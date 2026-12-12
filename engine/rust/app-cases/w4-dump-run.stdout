@@ -1,0 +1,636 @@
+{
+  "command" : {
+    "abstract" : "Show help for this utility.",
+    "arguments" : [
+      {
+        "abstract" : "ひらがなで表記された入力",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "positional",
+        "parsingStrategy" : "default",
+        "shouldDisplay" : true,
+        "valueName" : "input"
+      },
+      {
+        "abstract" : "The parameter n (n best parameter) for internal viterbi search.",
+        "defaultValue" : "10",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_n_best"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_n_best"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_n_best"
+      },
+      {
+        "abstract" : "Display top n candidates.",
+        "defaultValue" : "1",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "short",
+            "name" : "n"
+          },
+          {
+            "kind" : "long",
+            "name" : "top_n"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "top_n"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "top_n"
+      },
+      {
+        "abstract" : "gguf format model weight for zenz.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "zenz"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "zenz"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "zenz"
+      },
+      {
+        "abstract" : "Enable mixing English Candidates.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "mix_english_candidate"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "mix_english_candidate"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "mix_english_candidate"
+      },
+      {
+        "abstract" : "Japanese prediction mode: automix\/manualmix\/disabled.",
+        "defaultValue" : "automix",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "prediction_mode"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "prediction_mode"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "prediction_mode"
+      },
+      {
+        "abstract" : "Enable memory.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "enable_memory"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "enable_memory"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "enable_memory"
+      },
+      {
+        "abstract" : "Enable read\/write memory.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "readwrite_memory"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "readwrite_memory"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "readwrite_memory"
+      },
+      {
+        "abstract" : "Enable readonly memory.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "readonly_memory"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "readonly_memory"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "readonly_memory"
+      },
+      {
+        "abstract" : "Show only whole conversion (完全一致変換).",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "only_whole_conversion"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "only_whole_conversion"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "only_whole_conversion"
+      },
+      {
+        "abstract" : "Show internal score for the candidate.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "report_score"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "report_score"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "report_score"
+      },
+      {
+        "abstract" : "Use roman2kana input.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "roman2kana"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "roman2kana"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "roman2kana"
+      },
+      {
+        "abstract" : "User Dictionary JSON file path",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_user_dictionary"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_user_dictionary"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_user_dictionary"
+      },
+      {
+        "abstract" : "inference limit for zenzai.",
+        "defaultValue" : "9223372036854775807",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_zenzai_inference_limit"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_zenzai_inference_limit"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_zenzai_inference_limit"
+      },
+      {
+        "abstract" : "enable rich n_best generation for zenzai.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_zenzai_rich_n_best"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_zenzai_rich_n_best"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_zenzai_rich_n_best"
+      },
+      {
+        "abstract" : "enable profile prompting for zenz-v2 and later.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_profile"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_profile"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_profile"
+      },
+      {
+        "abstract" : "enable topic prompting for zenz-v3 and later.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_topic"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_topic"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_topic"
+      },
+      {
+        "abstract" : "enable right context prompting for zenz-v3.2 and later.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_right_context"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_right_context"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_right_context"
+      },
+      {
+        "abstract" : "enable alignment separator prompting for zenz-v3.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_alignment_separator"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_alignment_separator"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_alignment_separator"
+      },
+      {
+        "abstract" : "Use zenz_v2 model.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "zenz_v2"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "zenz_v2"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "zenz_v2"
+      },
+      {
+        "abstract" : "Use zenz_v3 model.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "zenz_v3"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "zenz_v3"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "zenz_v3"
+      },
+      {
+        "abstract" : "Enable experimental zenzai predictive input.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "experimental_zenzai_predictive_input"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "experimental_zenzai_predictive_input"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "experimental_zenzai_predictive_input"
+      },
+      {
+        "abstract" : "Typo correction mode for normal conversion: auto\/on\/off.",
+        "defaultValue" : "auto",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_typo_mode"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_typo_mode"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_typo_mode"
+      },
+      {
+        "abstract" : "Prefix for experimental typo n-gram model files.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_typo_ngram_prefix"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_typo_ngram_prefix"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_typo_ngram_prefix"
+      },
+      {
+        "abstract" : "n for experimental typo n-gram LM. (default: 5)",
+        "defaultValue" : "5",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_typo_ngram_n"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_typo_ngram_n"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_typo_ngram_n"
+      },
+      {
+        "abstract" : "discount d for experimental typo n-gram LM. (default: 0.75)",
+        "defaultValue" : "0.75",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_typo_ngram_d"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_typo_ngram_d"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_typo_ngram_d"
+      },
+      {
+        "abstract" : "Marisa files for Base LM.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_zenzai_base_lm"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_zenzai_base_lm"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_zenzai_base_lm"
+      },
+      {
+        "abstract" : "Marisa files for Personal LM.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_zenzai_personal_lm"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_zenzai_personal_lm"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_zenzai_personal_lm"
+      },
+      {
+        "abstract" : "Strength of personalization (0.5 by default)",
+        "defaultValue" : "0.5",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "config_zenzai_personalization_alpha"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "config_zenzai_personalization_alpha"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "config_zenzai_personalization_alpha"
+      },
+      {
+        "abstract" : "Show help information.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "short",
+            "name" : "h"
+          },
+          {
+            "kind" : "long",
+            "name" : "help"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "help"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "help"
+      }
+    ],
+    "commandName" : "run",
+    "shouldDisplay" : true,
+    "subcommands" : [
+      {
+        "abstract" : "Show subcommand help information.",
+        "arguments" : [
+          {
+            "isOptional" : true,
+            "isRepeating" : true,
+            "kind" : "positional",
+            "parsingStrategy" : "default",
+            "shouldDisplay" : true,
+            "valueName" : "subcommands"
+          },
+          {
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "h"
+              },
+              {
+                "kind" : "long",
+                "name" : "help"
+              },
+              {
+                "kind" : "longWithSingleDash",
+                "name" : "help"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "help"
+            },
+            "shouldDisplay" : false,
+            "valueName" : "help"
+          }
+        ],
+        "commandName" : "help",
+        "shouldDisplay" : true,
+        "superCommands" : [
+          "anco",
+          "run"
+        ]
+      }
+    ],
+    "superCommands" : [
+      "anco"
+    ]
+  },
+  "serializationVersion" : 0
+}

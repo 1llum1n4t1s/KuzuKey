@@ -1,0 +1,3 @@
+Error: 2 unexpected arguments: 'foo', 'bar'
+Usage: anco ngram <subcommand>
+  See 'anco ngram --help' for more information.

@@ -1,0 +1,66 @@
+OVERVIEW: Start session for incremental input.
+
+USAGE: anco session [<options>] [<input>]
+
+ARGUMENTS:
+  <input>                 ひらがなで表記された入力
+
+OPTIONS:
+  --config_n_best <config_n_best>
+                          The parameter n (n best parameter) for internal
+                          viterbi search. (default: 10)
+  -n, --top_n <top_n>     Display top n candidates. (default: 1)
+  --zenz <zenz>           gguf format model weight for zenz.
+  --mix_english_candidate Enable mixing English Candidates.
+  --prediction_mode <prediction_mode>
+                          Japanese prediction mode: automix/manualmix/disabled.
+                          (default: automix)
+  --enable_memory         Enable memory.
+  --readwrite_memory <readwrite_memory>
+                          Enable read/write memory.
+  --readonly_memory <readonly_memory>
+                          Enable readonly memory.
+  --only_whole_conversion Show only whole conversion (完全一致変換).
+  --report_score          Show internal score for the candidate.
+  --roman2kana            Use roman2kana input.
+  --config_user_dictionary <config_user_dictionary>
+                          User Dictionary JSON file path
+  --config_zenzai_inference_limit <config_zenzai_inference_limit>
+                          inference limit for zenzai. (default:
+                          9223372036854775807)
+  --config_zenzai_rich_n_best
+                          enable rich n_best generation for zenzai.
+  --config_profile <config_profile>
+                          enable profile prompting for zenz-v2 and later.
+  --config_topic <config_topic>
+                          enable topic prompting for zenz-v3 and later.
+  --config_right_context <config_right_context>
+                          enable right context prompting for zenz-v3.2 and
+                          later.
+  --config_alignment_separator
+                          enable alignment separator prompting for zenz-v3.
+  --zenz_v2               Use zenz_v2 model.
+  --zenz_v3               Use zenz_v3 model.
+  --experimental_zenzai_predictive_input
+                          Enable experimental zenzai predictive input.
+  --config_typo_mode <config_typo_mode>
+                          Typo correction mode for normal conversion:
+                          auto/on/off. (default: auto)
+  --config_typo_ngram_prefix <config_typo_ngram_prefix>
+                          Prefix for experimental typo n-gram model files.
+  --config_typo_ngram_n <config_typo_ngram_n>
+                          n for experimental typo n-gram LM. (default: 5)
+                          (default: 5)
+  --config_typo_ngram_d <config_typo_ngram_d>
+                          discount d for experimental typo n-gram LM. (default:
+                          0.75) (default: 0.75)
+  --config_zenzai_base_lm <config_zenzai_base_lm>
+                          Marisa files for Base LM.
+  --config_zenzai_personal_lm <config_zenzai_personal_lm>
+                          Marisa files for Personal LM.
+  --config_zenzai_personalization_alpha <config_zenzai_personalization_alpha>
+                          Strength of personalization (0.5 by default)
+                          (default: 0.5)
+  --replay <replay>       history.txt for replay.
+  -h, --help              Show help information.
+

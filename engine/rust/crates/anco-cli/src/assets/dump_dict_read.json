@@ -1,0 +1,176 @@
+{
+  "command" : {
+    "abstract" : "Read dictionary data and extract informations",
+    "arguments" : [
+      {
+        "abstract" : "辞書データのfilename",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "positional",
+        "parsingStrategy" : "default",
+        "shouldDisplay" : true,
+        "valueName" : "target"
+      },
+      {
+        "abstract" : "The directory for dictionary data.",
+        "defaultValue" : ".\/",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "dictionary_dir"
+          },
+          {
+            "kind" : "short",
+            "name" : "d"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "dictionary_dir"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "dictionary_dir"
+      },
+      {
+        "abstract" : "Regex for entry ruby filter",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "ruby"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "ruby"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "ruby"
+      },
+      {
+        "abstract" : "Regex for entry word filter",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "word"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "word"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "word"
+      },
+      {
+        "abstract" : "Sort order",
+        "defaultValue" : "ruby",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "option",
+        "names" : [
+          {
+            "kind" : "long",
+            "name" : "sort"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "sort"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "sort"
+      },
+      {
+        "abstract" : "Show help information.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "short",
+            "name" : "h"
+          },
+          {
+            "kind" : "long",
+            "name" : "help"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "help"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "help"
+      }
+    ],
+    "commandName" : "read",
+    "shouldDisplay" : true,
+    "subcommands" : [
+      {
+        "abstract" : "Show subcommand help information.",
+        "arguments" : [
+          {
+            "isOptional" : true,
+            "isRepeating" : true,
+            "kind" : "positional",
+            "parsingStrategy" : "default",
+            "shouldDisplay" : true,
+            "valueName" : "subcommands"
+          },
+          {
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "h"
+              },
+              {
+                "kind" : "long",
+                "name" : "help"
+              },
+              {
+                "kind" : "longWithSingleDash",
+                "name" : "help"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "help"
+            },
+            "shouldDisplay" : false,
+            "valueName" : "help"
+          }
+        ],
+        "commandName" : "help",
+        "shouldDisplay" : true,
+        "superCommands" : [
+          "anco",
+          "dict",
+          "read"
+        ]
+      }
+    ],
+    "superCommands" : [
+      "anco",
+      "dict"
+    ]
+  },
+  "serializationVersion" : 0
+}

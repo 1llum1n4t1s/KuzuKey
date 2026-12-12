@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["-n", "3", "--experimental-dump-help"]
+status.code = 0
+fs.sandbox = true

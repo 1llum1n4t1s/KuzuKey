@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["ngram", "train", "--experimental-dump-help"]
+status.code = 0
+fs.sandbox = true

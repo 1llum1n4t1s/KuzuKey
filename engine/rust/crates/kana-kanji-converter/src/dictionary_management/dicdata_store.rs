@@ -1,0 +1,1617 @@
+//! `DictionaryManagement/DicdataStore.swift`
+//!
+//! 元は参照型（`final class`）で、内部のキャッシュを `private var` で書き換える。Rust では `&mut self` で受ける。
+//! 状態（`DicdataStoreState`）も `&mut` で渡す。
+//!
+//! 順序について（RULES.md、ADR-010）: Swift の `Dictionary` / `Set` の列挙順は不定なので、出力に届く所は
+//! 「最初に現れた順」の `IndexMap` で置き換えた。該当は `targetLOUDS`、`dynamicDicdata`、`stringToInfo`、
+//! `getDicdataFromLoudstxt3` のシャード分け、`Set(prefixIndices)`。Swift 側は実行ごとに順序が変わり得るので、
+//! 呼び出し側とテストは集合として比べる。
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use indexmap::IndexMap;
+use swift_utils::array_utils::has_prefix;
+use swift_utils::{Character, StringUtils, characters, debug, nfc};
+
+use super::data_structure::{DictionaryBuilder, Louds, MovingTowardPrefixSearchHelper};
+use super::dicdata_store_state::DicdataStoreState;
+use super::dicdata_tables::{NOT_PREDICTION_USABLE, WEAK_RELATING_SYMBOL_GROUPS};
+use super::entry::{CIDData, DicdataElement, DicdataElementMetadata, MIDData};
+use super::numeric_table::NUMERIC_RANGES;
+use super::spell_out::spell_out;
+use super::trap::{at, at_mut, at_ref, sub, sub_from, to_index, unwrap_or_trap};
+use super::typo_correction::{ProcessRange, TypoCorrectionGenerator, TypoGeneratorItem};
+use crate::PValue;
+use crate::conversion_algorithms::{LatticeIndex, LatticeNode, LatticeRange, RegisteredNode};
+use crate::converter_api::KeyboardLanguage;
+use crate::input_management::ComposingText;
+use swift_utils::data_utils::to_array;
+
+/// 半角・全角の対応表（`fullwidthToHalfwidth` と `halfwidthToFullwidth`）
+type WidthTables = (HashMap<Character, Character>, HashMap<Character, Character>);
+
+/// `CCLatter`
+#[derive(Clone, Debug)]
+pub struct CCLatter {
+    pub former: usize,
+    cc_line: Option<Arc<[PValue]>>,
+}
+
+impl CCLatter {
+    /// `get(_:)`
+    #[must_use]
+    pub fn get(&self, latter: usize) -> PValue {
+        self.cc_line.as_ref().map_or(-25.0, |line| at(line, latter))
+    }
+}
+
+/// `lookupDicdata` の `inputRange` / `surfaceRange`: `(startIndex, endIndexRange)`
+pub type IndexRange = (usize, Option<Range<usize>>);
+
+/// `movingTowardPrefixSearch` の戻り値
+pub struct PrefixSearchResult {
+    pub string_to_info: IndexMap<Vec<Character>, (LatticeIndex, PValue)>,
+    pub indices: Vec<(String, Vec<usize>)>,
+    pub temporary_memory_dicdata: Vec<DicdataElement>,
+}
+
+/// 検索に使う LOUDS と、その `MovingTowardPrefixSearchHelper` の状態
+struct TargetLouds {
+    /// 辞書に最初に入れた元の文字列（元の `targetLOUDS` が保持するキー）
+    original_key: String,
+    louds: Arc<Louds>,
+    indices: Vec<(usize, usize)>,
+    stack: Vec<(usize, u8)>,
+}
+
+/// `UnifiedGenerator.SurfaceGenerator`
+struct SurfaceGenerator {
+    surface: Vec<Character>,
+    range: ProcessRange,
+    current_index: usize,
+}
+
+impl SurfaceGenerator {
+    fn new(surface: Vec<Character>, range: ProcessRange) -> Self {
+        let current_index = range.right_index_range.start;
+        Self {
+            surface,
+            range,
+            current_index,
+        }
+    }
+
+    fn set_unreachable_path(&mut self, target: &[Character]) {
+        let suffix = sub_from(&self.surface, self.range.left_index);
+        let mut matched = 0;
+        for (index, t) in target.iter().enumerate() {
+            let Some(s) = suffix.get(index) else {
+                break;
+            };
+            if s != t {
+                return;
+            }
+            matched += 1;
+        }
+        if matched == target.len() {
+            // new upper boundを計算
+            let current_lower_bound = self.range.right_index_range.start;
+            let current_upper_bound = self.range.right_index_range.end;
+            let target_upper_bound = self.range.left_index + target.len();
+            self.range.right_index_range = current_lower_bound.min(target_upper_bound)
+                ..current_upper_bound.min(target_upper_bound);
+        }
+    }
+
+    fn next_item(&mut self) -> Option<TypoGeneratorItem> {
+        if self.current_index < self.surface.len()
+            && self.current_index < self.range.right_index_range.end
+        {
+            let current = self.current_index;
+            self.current_index += 1;
+            let characters = sub(&self.surface, self.range.left_index..current + 1).to_vec();
+            return Some((characters, (LatticeIndex::Surface(current), 0.0)));
+        }
+        None
+    }
+}
+
+/// `UnifiedGenerator`
+#[derive(Default)]
+struct UnifiedGenerator {
+    typo_correction_generator: Option<TypoCorrectionGenerator>,
+    surface_generator: Option<SurfaceGenerator>,
+}
+
+impl UnifiedGenerator {
+    fn set_unreachable_path(&mut self, target: &[Character]) {
+        if let Some(generator) = &mut self.typo_correction_generator {
+            generator.set_unreachable_path(target);
+        }
+        if let Some(generator) = &mut self.surface_generator {
+            generator.set_unreachable_path(target);
+        }
+    }
+
+    fn next_item(&mut self) -> Option<TypoGeneratorItem> {
+        if let Some(next) = self
+            .surface_generator
+            .as_mut()
+            .and_then(SurfaceGenerator::next_item)
+        {
+            return Some(next);
+        }
+        if let Some(next) = self
+            .typo_correction_generator
+            .as_mut()
+            .and_then(TypoCorrectionGenerator::next_item)
+        {
+            return Some(next);
+        }
+        None
+    }
+}
+
+/// `public final class DicdataStore`
+pub struct DicdataStore {
+    cc_parsed: Vec<bool>,
+    cc_lines: HashMap<usize, Arc<[PValue]>>,
+    mm_value: Vec<PValue>,
+
+    loudses: HashMap<String, Arc<Louds>>,
+    loudstxts: HashMap<String, Vec<u8>>,
+    imported_loudses: HashSet<String>,
+    chars_id: HashMap<Character, u8>,
+
+    /// 辞書のエントリの最大長さ
+    pub maxlength: usize,
+    /// この値以下のスコアを持つエントリは積極的に無視する
+    pub threshold: PValue,
+    mid_count: usize,
+    cid_count: usize,
+
+    dictionary_url: PathBuf,
+}
+
+/// 辞書のキー（`String` の `==` は正規等価なので NFC にそろえる）
+fn key_of(string: &str) -> String {
+    nfc(string).into_owned()
+}
+
+impl DicdataStore {
+    /// `init(dictionaryURL:preloadDictionary:)`
+    #[must_use]
+    pub fn new(dictionary_url: &Path, preload_dictionary: bool) -> Self {
+        let mut store = Self {
+            cc_parsed: vec![false; 1319],
+            cc_lines: HashMap::new(),
+            mm_value: Vec::new(),
+            loudses: HashMap::new(),
+            loudstxts: HashMap::new(),
+            imported_loudses: HashSet::new(),
+            chars_id: HashMap::new(),
+            maxlength: 20,
+            threshold: -17.0,
+            mid_count: 502,
+            cid_count: 1319,
+            dictionary_url: dictionary_url.to_path_buf(),
+        };
+        store.setup(preload_dictionary);
+        store
+    }
+
+    /// 初期化時のセットアップ用の関数。プロパティリストを読み込み、連接確率リストを読み込んで行分割し保存しておく。
+    fn setup(&mut self, preload_dictionary: bool) {
+        match crate::file_system::read_to_string_utf8(
+            &self.dictionary_url.join("louds/charID.chid"),
+        ) {
+            Ok(string) => {
+                self.chars_id = DictionaryBuilder::char_id_map(&string);
+            }
+            Err(error) => {
+                debug!(
+                    "Error: louds/charID.chidが存在しません。このエラーは深刻ですが、テスト時には無視できる場合があります。Description:",
+                    error
+                );
+            }
+        }
+        match fs::read(self.dictionary_url.join("mm.binary")) {
+            Ok(binary_data) => {
+                self.mm_value = to_array::<f32>(&binary_data);
+            }
+            Err(error) => {
+                debug!(
+                    "Error: mm.binaryが存在しません。このエラーは深刻ですが、テスト時には無視できる場合があります。Description:",
+                    error
+                );
+                self.mm_value = vec![0.0; self.mid_count * self.mid_count];
+            }
+        }
+        if preload_dictionary {
+            self.preload_dictionary();
+        }
+    }
+
+    /// ファイルI/Oの遅延を減らすために、辞書を事前に読み込む関数。
+    fn preload_dictionary(&mut self) {
+        let Ok(entries) = fs::read_dir(self.dictionary_url.join("louds")) else {
+            return;
+        };
+        let urls: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .collect();
+        for url in urls {
+            let identifier = url
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let path_ext = url
+                .extension()
+                .map(|extension| extension.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match path_ext.as_str() {
+                "louds" => {
+                    // userやmemoryは実行中に更新される場合があるため、キャッシュから除外
+                    if identifier == "user" || identifier == "memory" {
+                        continue;
+                    }
+                    if let Some(louds) = Louds::load(&identifier, &self.dictionary_url) {
+                        self.loudses.insert(key_of(&identifier), Arc::new(louds));
+                    } else {
+                        self.loudses.remove(&key_of(&identifier));
+                    }
+                }
+                "loudstxt3" => {
+                    if let Ok(data) = fs::read(&url) {
+                        self.loudstxts.insert(key_of(&identifier), data);
+                    } else {
+                        debug!("Error: Could not load loudstxt3 file at", url.display());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `prepareState()`
+    #[must_use]
+    pub fn prepare_state(&self) -> DicdataStoreState {
+        DicdataStoreState::new(&self.dictionary_url)
+    }
+
+    /// `character2charId(_:)`
+    #[must_use]
+    pub fn character2char_id(&self, character: &Character) -> u8 {
+        self.chars_id.get(character).copied().unwrap_or(u8::MAX)
+    }
+
+    /// 文字列の各文字を文字IDにする（`map(self.character2charId(_:))`）
+    fn char_ids_of(&self, string: &str) -> Vec<u8> {
+        characters(string)
+            .iter()
+            .map(|character| self.character2char_id(character))
+            .collect()
+    }
+
+    /// ペナルティ関数。文字数で決める。
+    #[must_use]
+    pub fn get_penalty(data: &DicdataElement) -> PValue {
+        -2.0 / characters(&data.word).len() as PValue
+    }
+
+    /// 計算時に利用。無視すべきデータかどうか。
+    fn should_be_removed_value(&self, value: PValue, word_count: usize) -> bool {
+        let d = value - self.threshold;
+        if d < 0.0 {
+            return true;
+        }
+        // dは正
+        -2.0 / (word_count as PValue) < -d
+    }
+
+    /// 計算時に利用。無視すべきデータかどうか。
+    #[must_use]
+    pub fn should_be_removed(&self, data: &DicdataElement) -> bool {
+        let d = data.value() - self.threshold;
+        if d < 0.0 {
+            return true;
+        }
+        Self::get_penalty(data) < -d
+    }
+
+    /// `loadLOUDS(query:state:)`
+    pub fn load_louds(&mut self, query: &str, state: &mut DicdataStoreState) -> Option<Arc<Louds>> {
+        if query == "user" {
+            if state.user_dictionary_has_loaded() {
+                return state.user_dictionary_louds();
+            }
+            let loaded = state
+                .user_dictionary_url
+                .as_deref()
+                .and_then(Louds::load_user_dictionary);
+            if let Some(louds) = loaded {
+                let louds = Arc::new(louds);
+                state.update_user_dictionary_louds(Some(Arc::clone(&louds)));
+                return Some(louds);
+            }
+            state.update_user_dictionary_louds(None);
+            debug!(
+                "Error: ユーザ辞書のloudsファイルの読み込みに失敗しましたが、このエラーは深刻ではありません。"
+            );
+        }
+        if query == "user_shortcuts" {
+            if state.user_shortcuts_has_loaded() {
+                return state.user_shortcuts_louds();
+            }
+            let loaded = state
+                .user_dictionary_url
+                .as_deref()
+                .and_then(Louds::load_user_shortcuts);
+            if let Some(louds) = loaded {
+                let louds = Arc::new(louds);
+                state.update_user_shortcuts_louds(Some(Arc::clone(&louds)));
+                return Some(louds);
+            }
+            state.update_user_shortcuts_louds(None);
+            debug!(
+                "Error: ユーザショートカット辞書のloudsファイルの読み込みに失敗しましたが、このエラーは深刻ではありません。"
+            );
+        }
+        if query == "memory" {
+            if state.memory_has_loaded() {
+                return state.memory_louds();
+            }
+            let loaded = state.memory_url().as_deref().and_then(Louds::load_memory);
+            if let Some(louds) = loaded {
+                let louds = Arc::new(louds);
+                state.update_memory_louds(Some(Arc::clone(&louds)));
+                return Some(louds);
+            }
+            state.update_memory_louds(None);
+            debug!(
+                "Error: ユーザ辞書のloudsファイルの読み込みに失敗しましたが、このエラーは深刻ではありません。"
+            );
+        }
+
+        // ここから先は元の実装でも user / user_shortcuts / memory の失敗後に落ちてくる（標準辞書の同名ファイルを探す）。
+        let key = key_of(query);
+        if self.imported_loudses.contains(&key) {
+            return self.loudses.get(&key).cloned();
+        }
+
+        // 一部のASCII文字は共通のエスケープ関数で処理する
+        let identifier = DictionaryBuilder::escaped_identifier(query);
+
+        if let Some(louds) = Louds::load(&identifier, &self.dictionary_url) {
+            let louds = Arc::new(louds);
+            self.loudses.insert(key.clone(), Arc::clone(&louds));
+            self.imported_loudses.insert(key);
+            Some(louds)
+        } else {
+            // このケースでもinsertは行う
+            self.imported_loudses.insert(key);
+            debug!(
+                "Error: IDが識別子のloudsファイルの読み込みに失敗しました。",
+                identifier, query
+            );
+            None
+        }
+    }
+
+    /// 完全一致検索を行う関数。
+    ///
+    /// 入力の文字ID列がLOUDS内のノードと完全一致する場合、そのノードのインデックスを返す。
+    /// 一致しない場合は空の配列を返す。
+    pub fn perfect_matching_search(
+        &mut self,
+        query: &str,
+        char_ids: &[u8],
+        state: &mut DicdataStoreState,
+    ) -> Vec<usize> {
+        let Some(louds) = self.load_louds(query, state) else {
+            return Vec::new();
+        };
+        louds.search_node_index(char_ids).into_iter().collect()
+    }
+
+    /// ユーザショートカット辞書から、rubyと完全一致するエントリを抽出して`DicdataElement`列を返す
+    pub fn get_perfect_matched_user_shortcuts_dicdata(
+        &mut self,
+        ruby: &str,
+        state: &mut DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        let mut results: Vec<DicdataElement> = state
+            .dynamic_user_shortcuts()
+            .iter()
+            .filter(|element| nfc(&element.ruby) == nfc(ruby))
+            .cloned()
+            .collect();
+        let char_ids = self.char_ids_of(ruby);
+        let indices = self.perfect_matching_search("user_shortcuts", &char_ids, state);
+        if indices.is_empty() {
+            return results;
+        }
+        results.extend(self.get_dicdata_from_loudstxt3("user_shortcuts", &indices, state));
+        results
+    }
+
+    /// `movingTowardPrefixSearch(...)`
+    pub fn moving_toward_prefix_search(
+        &mut self,
+        composing_text: &ComposingText,
+        input_process_range: Option<ProcessRange>,
+        surface_process_range: Option<ProcessRange>,
+        use_memory: bool,
+        need_typo_correction: bool,
+        state: &mut DicdataStoreState,
+    ) -> PrefixSearchResult {
+        let mut generator = UnifiedGenerator::default();
+        if let Some(surface_process_range) = surface_process_range {
+            generator.surface_generator = Some(SurfaceGenerator::new(
+                characters(&composing_text.convert_target().to_katakana()),
+                surface_process_range,
+            ));
+        }
+        // Register TypoCorrectionGenerator only when typo correction is enabled
+        if let Some(input_process_range) = input_process_range
+            && need_typo_correction
+        {
+            generator.typo_correction_generator = Some(TypoCorrectionGenerator::new(
+                composing_text.input(),
+                input_process_range,
+            ));
+        }
+        let mut target_louds: IndexMap<String, TargetLouds> = IndexMap::new();
+        let mut string_to_info: Vec<TypoGeneratorItem> = Vec::new();
+        // 動的辞書（一時学習データ、動的ユーザ辞書）から取り出されたデータ
+        let mut dynamic_dicdata: IndexMap<usize, Vec<DicdataElement>> = IndexMap::new();
+        // ジェネレータを舐める
+        while let Some((characters, info)) = generator.next_item() {
+            let Some(first_character) = characters.first() else {
+                continue;
+            };
+            let char_ids: Vec<u8> = characters
+                .iter()
+                .map(|character| self.character2char_id(character))
+                .collect();
+            let keys: Vec<String> = if use_memory {
+                vec![
+                    first_character.as_str().to_string(),
+                    "user".to_string(),
+                    "memory".to_string(),
+                ]
+            } else {
+                vec![first_character.as_str().to_string(), "user".to_string()]
+            };
+            let mut updated = false;
+            let mut available_max_index = 0;
+            for key in keys {
+                let map_key = key_of(&key);
+                if !target_louds.contains_key(&map_key)
+                    && let Some(louds) = self.load_louds(&key, state)
+                {
+                    target_louds.insert(
+                        map_key.clone(),
+                        TargetLouds {
+                            original_key: key.clone(),
+                            louds,
+                            indices: Vec::new(),
+                            stack: Vec::new(),
+                        },
+                    );
+                }
+                let Some(slot) = target_louds.get_mut(&map_key) else {
+                    continue;
+                };
+                let louds = Arc::clone(&slot.louds);
+                let mut helper = MovingTowardPrefixSearchHelper::new(&louds);
+                helper.indices = std::mem::take(&mut slot.indices);
+                helper.stack = std::mem::take(&mut slot.stack);
+                let result = helper.update(&char_ids);
+                slot.indices = helper.indices;
+                slot.stack = helper.stack;
+                updated = updated || result.0;
+                available_max_index = available_max_index.max(result.1);
+            }
+            // 短期記憶についてはこの位置で処理する
+            let (temporary_dicdata, temporary_available_max_index) = state
+                .learning_memory_manager
+                .moving_toward_prefix_search_on_temporary_memory(&char_ids, 0..usize::MAX);
+            updated = updated || !temporary_dicdata.is_empty();
+            available_max_index = available_max_index.max(temporary_available_max_index);
+            for (depth, dicdata) in temporary_dicdata {
+                for data in dicdata {
+                    if info.1 == 0.0 {
+                        // 元の実装では、ペナルティが0のとき、この後の調整済みの追加と合わせて2回追加される
+                        dynamic_dicdata.entry(depth).or_default().push(data.clone());
+                    }
+                    let ratio = at(Self::penalty_ratio(), to_index(data.lcid));
+                    let p_unit: PValue = Self::get_penalty(&data) / 2.0; // 負の値
+                    let adjust = p_unit * info.1 * ratio;
+                    if self
+                        .should_be_removed_value(data.value() + adjust, characters_len(&data.ruby))
+                    {
+                        continue;
+                    }
+                    dynamic_dicdata
+                        .entry(depth)
+                        .or_default()
+                        .push(data.adjusted_data(adjust));
+                }
+            }
+            if !state.dynamic_user_dictionary().is_empty() {
+                // 動的ユーザ辞書にデータがある場合、この位置で処理する
+                let katakana_string: String = characters
+                    .iter()
+                    .map(Character::as_str)
+                    .collect::<String>()
+                    .to_katakana();
+                let dynamic_user_dict_result =
+                    Self::get_match_dynamic_user_dict(&katakana_string, state);
+                updated = updated || !dynamic_user_dict_result.is_empty();
+                // 辞書の前方一致が途切れた先まで読みが続く単語がある場合、探索を打ち切らない
+                let katakana_count = characters_len(&katakana_string);
+                if state.dynamic_user_dictionary().iter().any(|element| {
+                    characters_len(&element.ruby) > katakana_count
+                        && has_prefix_string(&element.ruby, &katakana_string)
+                }) {
+                    updated = true;
+                    available_max_index = available_max_index.max(characters.len() - 1);
+                }
+                for data in dynamic_user_dict_result {
+                    let depth = characters.len();
+                    if info.1 == 0.0 {
+                        dynamic_dicdata.entry(depth).or_default().push(data);
+                    } else {
+                        let ratio = at(Self::penalty_ratio(), to_index(data.lcid));
+                        let p_unit: PValue = Self::get_penalty(&data) / 2.0; // 負の値
+                        let adjust = p_unit * info.1 * ratio;
+                        if self.should_be_removed_value(
+                            data.value() + adjust,
+                            characters_len(&data.ruby),
+                        ) {
+                            continue;
+                        }
+                        dynamic_dicdata
+                            .entry(depth)
+                            .or_default()
+                            .push(data.adjusted_data(adjust));
+                    }
+                }
+            }
+            if available_max_index < characters.len() - 1 {
+                // 到達不可能だったパスを通知
+                generator.set_unreachable_path(sub(&characters, 0..available_max_index + 2));
+            }
+            if updated {
+                string_to_info.push((characters, info));
+            }
+        }
+        let min_count = string_to_info
+            .iter()
+            .map(|(characters, _)| characters.len())
+            .min()
+            .unwrap_or(0);
+        // `Dictionary(_:uniquingKeysWith:)`
+        let mut unique_string_to_info: IndexMap<Vec<Character>, (LatticeIndex, PValue)> =
+            IndexMap::new();
+        for (characters, info) in string_to_info {
+            if let Some(existing) = unique_string_to_info.get_mut(&characters) {
+                let (lhs, rhs) = (*existing, info);
+                *existing = if lhs.1 < rhs.1 {
+                    lhs
+                } else if lhs.1 == rhs.1 {
+                    match (lhs.0, rhs.0) {
+                        // どっちでもいい
+                        (LatticeIndex::Input(_), LatticeIndex::Input(_))
+                        | (LatticeIndex::Surface(_), LatticeIndex::Surface(_)) => lhs,
+                        // surfaceIndexを優先
+                        (LatticeIndex::Surface(_), LatticeIndex::Input(_)) => lhs,
+                        (LatticeIndex::Input(_), LatticeIndex::Surface(_)) => rhs,
+                    }
+                } else {
+                    rhs
+                };
+            } else {
+                unique_string_to_info.insert(characters, info);
+            }
+        }
+        let depth_range = min_count.saturating_sub(1)..usize::MAX;
+        let indices = target_louds
+            .iter()
+            .map(|(_, slot)| {
+                let louds = Arc::clone(&slot.louds);
+                let mut helper = MovingTowardPrefixSearchHelper::new(&louds);
+                helper.indices.clone_from(&slot.indices);
+                (
+                    slot.original_key.clone(),
+                    helper.indices_in_depth(depth_range.clone()),
+                )
+            })
+            .collect();
+        let temporary_memory_dicdata = dynamic_dicdata
+            .into_iter()
+            .flat_map(|(key, value)| {
+                if min_count < key + 1 {
+                    value
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        PrefixSearchResult {
+            string_to_info: unique_string_to_info,
+            indices,
+            temporary_memory_dicdata,
+        }
+    }
+
+    /// prefixを起点として、それに続く語（prefix match）をLOUDS上で探索する関数。
+    ///
+    /// 「ABC」→「ABC」「ABCD」「ABCDE」などを対象とする検索。
+    fn starting_from_prefix_search(
+        &mut self,
+        query: &str,
+        char_ids: &[u8],
+        depth: i64,
+        max_count: i64,
+        state: &mut DicdataStoreState,
+    ) -> Vec<usize> {
+        let Some(louds) = self.load_louds(query, state) else {
+            return Vec::new();
+        };
+        louds.prefix_node_indices(char_ids, depth, max_count)
+    }
+
+    /// `getDicdataFromLoudstxt3(identifier:indices:state:)`
+    #[must_use]
+    pub fn get_dicdata_from_loudstxt3(
+        &self,
+        identifier: &str,
+        indices: &[usize],
+        state: &DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        // Group indices by shard
+        let mut dict: IndexMap<usize, Vec<i64>> = IndexMap::new();
+        for &index in indices {
+            dict.entry(index >> DictionaryBuilder::SHARD_SHIFT)
+                .or_default()
+                .push(local_index(index));
+        }
+        let cache = |file_id: &str| self.loudstxts.get(&key_of(file_id)).map(Vec::as_slice);
+        let mut data: Vec<DicdataElement> = Vec::new();
+        if identifier == "user"
+            && let Some(user_dictionary_url) = state.user_dictionary_url.as_deref()
+        {
+            for (key, value) in &dict {
+                let file_id = format!("{identifier}{key}");
+                data.extend(Louds::get_user_dictionary_data_for_loudstxt3(
+                    &file_id,
+                    value,
+                    cache(&file_id),
+                    user_dictionary_url,
+                ));
+            }
+            for element in &mut data {
+                element.metadata = DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
+            }
+        }
+        if identifier == "user_shortcuts"
+            && let Some(user_dictionary_url) = state.user_dictionary_url.as_deref()
+        {
+            for (key, value) in &dict {
+                let file_id = format!("{identifier}{key}");
+                data.extend(Louds::get_user_shortcuts_data_for_loudstxt3(
+                    &file_id,
+                    value,
+                    cache(&file_id),
+                    user_dictionary_url,
+                ));
+            }
+            for element in &mut data {
+                element.metadata = DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
+            }
+        }
+        if identifier == "memory"
+            && let Some(memory_url) = state.memory_url()
+        {
+            for (key, value) in &dict {
+                let file_id = format!("{identifier}{key}");
+                data.extend(Louds::get_memory_data_for_loudstxt3(
+                    &file_id,
+                    value,
+                    cache(&file_id),
+                    &memory_url,
+                ));
+            }
+            for element in &mut data {
+                element.metadata = DicdataElementMetadata::IS_LEARNED;
+            }
+        }
+        for (key, value) in &dict {
+            // Default dictionary shards are stored under escaped identifiers with concatenated shard suffix
+            let escaped = DictionaryBuilder::escaped_identifier(identifier);
+            let file_id = format!("{escaped}{key}");
+            data.extend(Louds::get_data_for_loudstxt3(
+                &file_id,
+                value,
+                cache(&file_id),
+                &self.dictionary_url,
+            ));
+        }
+        data
+    }
+
+    /// 辞書データを取得する
+    ///
+    /// - `input_range`: 検索に用いる`composingText.input`の範囲。
+    /// - `surface_range`: 検索に用いる`composingText.convertTarget`の範囲。
+    /// - `need_typo_correction`: 誤り訂正を行うかどうか
+    ///
+    /// 発見された辞書データを`LatticeNode`のインスタンスとしたものを返す。
+    pub fn lookup_dicdata(
+        &mut self,
+        composing_text: &ComposingText,
+        input_range: Option<&IndexRange>,
+        surface_range: Option<&IndexRange>,
+        need_typo_correction: bool,
+        state: &mut DicdataStoreState,
+    ) -> Vec<LatticeNode> {
+        let input_process_range = if let Some(input_range) = input_range {
+            let to_input_index_left = input_range
+                .1
+                .as_ref()
+                .map_or(input_range.0, |range| range.start);
+            let to_input_index_right = input_range
+                .1
+                .as_ref()
+                .map_or(composing_text.input().len(), |range| range.end)
+                .min(input_range.0 + self.maxlength);
+            if input_range.0 > to_input_index_left || to_input_index_left >= to_input_index_right {
+                debug!(
+                    "lookup_dicdata",
+                    "index is wrong",
+                    format!("{input_range:?}")
+                );
+                return Vec::new();
+            }
+            Some(ProcessRange {
+                left_index: input_range.0,
+                right_index_range: to_input_index_left..to_input_index_right,
+            })
+        } else {
+            None
+        };
+
+        let surface_process_range = if let Some(surface_range) = surface_range {
+            let to_surface_index_left = surface_range
+                .1
+                .as_ref()
+                .map_or(surface_range.0, |range| range.start);
+            let to_surface_index_right = surface_range
+                .1
+                .as_ref()
+                .map_or(characters_len(composing_text.convert_target()), |range| {
+                    range.end
+                })
+                .min(surface_range.0 + self.maxlength);
+            if surface_range.0 > to_surface_index_left
+                || to_surface_index_left >= to_surface_index_right
+            {
+                debug!(
+                    "lookup_dicdata",
+                    "index is wrong",
+                    format!("{surface_range:?}")
+                );
+                return Vec::new();
+            }
+            Some(ProcessRange {
+                left_index: surface_range.0,
+                right_index_range: to_surface_index_left..to_surface_index_right,
+            })
+        } else {
+            None
+        };
+        if input_process_range.is_none() && surface_process_range.is_none() {
+            debug!(
+                "lookup_dicdata",
+                "either of inputProcessRange and surfaceProcessRange must not be nil"
+            );
+            return Vec::new();
+        }
+
+        let mut lattice_nodes: Vec<LatticeNode> = Vec::new();
+        let need_bos = input_range.is_some_and(|range| range.0 == 0)
+            || surface_range.is_some_and(|range| range.0 == 0);
+        let append_node = |lattice_nodes: &mut Vec<LatticeNode>,
+                           element: DicdataElement,
+                           end_index: LatticeIndex| {
+            let range = match end_index {
+                LatticeIndex::Input(end_index) => LatticeRange::Input {
+                    from: unwrap_or_trap(input_range.map(|range| range.0)) as isize,
+                    to: end_index as isize + 1,
+                },
+                LatticeIndex::Surface(end_index) => LatticeRange::Surface {
+                    from: unwrap_or_trap(surface_range.map(|range| range.0)) as isize,
+                    to: end_index as isize + 1,
+                },
+            };
+            let mut node = LatticeNode::new(element, range);
+            if need_bos {
+                node.prevs.push(RegisteredNode::bos_node());
+            }
+            lattice_nodes.push(node);
+        };
+
+        // 元の実装は、調整後ではなく調整前の要素を返す（そのまま移した）
+        let penaltized_element_if_feasible = |this: &Self,
+                                              element: DicdataElement,
+                                              ruby_count: usize,
+                                              penalty: PValue|
+         -> Option<DicdataElement> {
+            if penalty == 0.0 {
+                return Some(element);
+            }
+            let ratio = at(Self::penalty_ratio(), to_index(element.lcid));
+            let p_unit: PValue = Self::get_penalty(&element) / 2.0; // 負の値
+            let adjust = p_unit * penalty * ratio;
+            if this.should_be_removed_value(element.value() + adjust, ruby_count) {
+                None
+            } else {
+                Some(element)
+            }
+        };
+
+        // MARK: 誤り訂正の対象を列挙する。非常に重い処理。
+        let use_memory = state.learning_memory_manager.enabled();
+        let PrefixSearchResult {
+            string_to_info,
+            indices,
+            temporary_memory_dicdata: additional_dicdata,
+        } = self.moving_toward_prefix_search(
+            composing_text,
+            input_process_range,
+            surface_process_range.clone(),
+            use_memory,
+            need_typo_correction,
+            state,
+        );
+
+        for element in additional_dicdata {
+            let ruby_array = characters(&element.ruby);
+            let Some(info) = string_to_info.get(&ruby_array).copied() else {
+                continue;
+            };
+            if let Some(element) =
+                penaltized_element_if_feasible(self, element, ruby_array.len(), info.1)
+            {
+                append_node(&mut lattice_nodes, element, info.0);
+            }
+        }
+
+        // MARK: 検索によって得たindicesから辞書データを実際に取り出していく
+        for (identifier, value) in indices {
+            let items = self.get_dicdata_from_loudstxt3(&identifier, &value, state);
+            for element in items {
+                let ruby_array = characters(&element.ruby);
+                let Some(info) = string_to_info.get(&ruby_array).copied() else {
+                    continue;
+                };
+                if let Some(element) =
+                    penaltized_element_if_feasible(self, element, ruby_array.len(), info.1)
+                {
+                    append_node(&mut lattice_nodes, element, info.0);
+                }
+            }
+        }
+
+        // 機械的に一部のデータを生成する
+        if let Some(surface_process_range) = surface_process_range {
+            let chars = characters(&composing_text.convert_target().to_katakana());
+            let mut segment: String = sub(
+                &chars,
+                surface_process_range.left_index..surface_process_range.right_index_range.start,
+            )
+            .iter()
+            .map(Character::as_str)
+            .collect();
+            for i in surface_process_range.right_index_range.clone() {
+                segment.push_str(at_ref(&chars, i).as_str());
+                let result = self.get_wise_dicdata(
+                    &segment,
+                    surface_process_range.left_index..i + 1,
+                    &chars,
+                    state.keyboard_language,
+                );
+                for element in result {
+                    append_node(&mut lattice_nodes, element, LatticeIndex::Surface(i));
+                }
+            }
+        }
+        lattice_nodes
+    }
+
+    /// `getZeroHintPredictionDicdata(lastRcid:)`
+    #[must_use]
+    pub fn get_zero_hint_prediction_dicdata(&self, last_rcid: i64) -> Vec<DicdataElement> {
+        let path = self.dictionary_url.join(format!("p/pc_{last_rcid}.csv"));
+        match crate::file_system::read_to_string_utf8(&path) {
+            Ok(csv_string) => {
+                // `split(separator: "\n")` は Character 単位（"\r\n" は 1 文字なので "\n" とは別）で、空の断片は捨てる
+                let chars = characters(&csv_string);
+                chars
+                    .split(|character| character.as_str() == "\n")
+                    .filter(|line| !line.is_empty())
+                    .map(|line| {
+                        let fields: Vec<String> = line
+                            .split(|character| character.as_str() == ",")
+                            .map(|field| field.iter().map(Character::as_str).collect())
+                            .collect();
+                        Self::parse_loudstxt2_formatted_entry(&fields)
+                    })
+                    .collect()
+            }
+            Err(error) => {
+                debug!(
+                    "Error: Zero Hint Predictionのためのデータの読み込みに失敗しました。このエラーは深刻ですが、テスト時には無視できる場合があります。",
+                    last_rcid, error
+                );
+                Vec::new()
+            }
+        }
+    }
+
+    /// 辞書から予測変換データを読み込む関数
+    pub fn get_prediction_louds_dicdata(
+        &mut self,
+        key: &str,
+        state: &mut DicdataStoreState,
+        include_exact_match: bool,
+    ) -> Vec<DicdataElement> {
+        let key_characters = characters(key);
+        let count = key_characters.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        // 最大700件に絞ることによって低速化を回避する。
+        let max_count: i64 = 700;
+        let mut result: Vec<DicdataElement> = Vec::new();
+        let first = at_ref(&key_characters, 0).as_str().to_string();
+        let char_ids = self.char_ids_of(key);
+        // 1, 2文字に対する予測変換は候補数が大きいので、depth（〜文字数）を制限する
+        let depth: i64 = if count == 1 {
+            3
+        } else if count == 2 {
+            5
+        } else {
+            i64::MAX
+        };
+        let mut prefix_indices =
+            self.starting_from_prefix_search(&first, &char_ids, depth, max_count, state);
+        if include_exact_match && (prefix_indices.len() as i64) < max_count {
+            prefix_indices.extend(self.perfect_matching_search(&first, &char_ids, state));
+        }
+
+        result.extend(
+            self.get_dicdata_from_loudstxt3(&first, &unique_in_order(&prefix_indices), state)
+                .into_iter()
+                .filter(|element| at(Self::prediction_usable(), to_index(element.rcid))),
+        );
+        let mut user_dict_indices =
+            self.starting_from_prefix_search("user", &char_ids, i64::MAX, max_count, state);
+        if include_exact_match && (user_dict_indices.len() as i64) < max_count {
+            user_dict_indices.extend(self.perfect_matching_search("user", &char_ids, state));
+        }
+        result.extend(self.get_dicdata_from_loudstxt3(
+            "user",
+            &unique_in_order(&user_dict_indices),
+            state,
+        ));
+        if state.learning_memory_manager.enabled() {
+            let mut memory_dict_indices =
+                self.starting_from_prefix_search("memory", &char_ids, i64::MAX, max_count, state);
+            if include_exact_match && (memory_dict_indices.len() as i64) < max_count {
+                memory_dict_indices
+                    .extend(self.perfect_matching_search("memory", &char_ids, state));
+            }
+            result.extend(self.get_dicdata_from_loudstxt3(
+                "memory",
+                &unique_in_order(&memory_dict_indices),
+                state,
+            ));
+            result.extend(
+                state
+                    .learning_memory_manager
+                    .temporary_prefix_match(&char_ids),
+            );
+        }
+        result
+    }
+
+    /// 英字入力では小文字を対応する大文字にも一致させる。大文字は厳密一致。
+    pub fn get_english_prediction_dicdata(
+        &mut self,
+        key: &str,
+        state: &mut DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        if !key.is_english_dictionary_prefix() {
+            return Vec::new();
+        }
+        let lower_a = unwrap_or_trap(Character::new("a"));
+        let lower_z = unwrap_or_trap(Character::new("z"));
+        let character_options: Vec<Vec<Character>> = characters(key)
+            .into_iter()
+            .map(|character| {
+                if super::data_structure::compare_characters(&lower_a, &character).is_le()
+                    && super::data_structure::compare_characters(&character, &lower_z).is_le()
+                {
+                    let upper = unwrap_or_trap(Character::new(&character.as_str().to_uppercase()));
+                    return vec![character, upper];
+                }
+                vec![character]
+            })
+            .collect();
+        let char_options: Vec<Vec<u8>> = character_options
+            .iter()
+            .map(|options| {
+                options
+                    .iter()
+                    .filter_map(|character| self.chars_id.get(character).copied())
+                    .collect()
+            })
+            .collect();
+        let mut queries: Vec<String> = at_ref(&character_options, 0)
+            .iter()
+            .map(|character| character.as_str().to_string())
+            .collect();
+        queries.push("user".to_string());
+        if state.learning_memory_manager.enabled() {
+            queries.push("memory".to_string());
+        }
+        let max_count: i64 = 700;
+        let mut result: Vec<DicdataElement> = Vec::new();
+        for query in queries {
+            let Some(louds) = self.load_louds(&query, state) else {
+                continue;
+            };
+            let indices = louds.prefix_node_indices_with_options(&char_options, max_count);
+            let entries = self.get_dicdata_from_loudstxt3(&query, &indices, state);
+            result.extend(entries.into_iter().filter(|element| {
+                query == "user"
+                    || query == "memory"
+                    || at(Self::prediction_usable(), to_index(element.rcid))
+            }));
+        }
+        if state.learning_memory_manager.enabled() {
+            result.extend(
+                state
+                    .learning_memory_manager
+                    .temporary_prefix_match_options(&char_options, max_count),
+            );
+        }
+        result
+    }
+
+    /// `parseLoudstxt2FormattedEntry(from:)`
+    fn parse_loudstxt2_formatted_entry(data_string: &[String]) -> DicdataElement {
+        let ruby = at_ref(data_string, 0).clone();
+        let word = if at_ref(data_string, 1).is_empty() {
+            ruby.clone()
+        } else {
+            at_ref(data_string, 1).clone()
+        };
+        let lcid = at_ref(data_string, 2).parse::<i64>().unwrap_or(0);
+        let rcid = at_ref(data_string, 3).parse::<i64>().unwrap_or(lcid);
+        let mid = at_ref(data_string, 4).parse::<i64>().unwrap_or(0);
+        let value: PValue =
+            swift_utils::float_parse::swift_float(at_ref(data_string, 5)).unwrap_or(-30.0);
+        DicdataElement::new(
+            word,
+            ruby,
+            lcid,
+            rcid,
+            mid,
+            value,
+            0.0,
+            DicdataElementMetadata::EMPTY,
+        )
+    }
+
+    /// 補足的な辞書情報を得る。
+    ///
+    /// - `convert_target`: カタカナ変換済みの文字列
+    ///
+    /// 入力全体をカタカナとかひらがなに変換するやつは、Converter側でやっているので注意。
+    #[must_use]
+    pub fn get_wise_dicdata(
+        &self,
+        convert_target: &str,
+        surface_range: Range<usize>,
+        full_text: &[Character],
+        keyboard_language: KeyboardLanguage,
+    ) -> Vec<DicdataElement> {
+        let mut result: Vec<DicdataElement> = Vec::new();
+        result.extend(self.get_japanese_number_dicdata(convert_target));
+        // 直前・直後の数値チェックを高速に行う（全文字列から判断）
+        {
+            let prev_is_number =
+                surface_range.start >= 1 && is_number(at_ref(full_text, surface_range.start - 1));
+            let j = surface_range.end;
+            let next_is_number = j < full_text.len() && is_number(at_ref(full_text, j));
+            if !(prev_is_number || next_is_number)
+                && let Ok(number) = convert_target.parse::<i64>()
+            {
+                result.push(DicdataElement::from_ruby(
+                    convert_target,
+                    CIDData::数.cid(),
+                    MIDData::小さい数字.mid(),
+                    -14.0,
+                    0.0,
+                    DicdataElementMetadata::EMPTY,
+                ));
+                if (number as f64) <= 1E12
+                    && -1E12 <= (number as f64)
+                    && let Some(kansuji) = spell_out(number)
+                {
+                    result.push(DicdataElement::with_cid(
+                        kansuji,
+                        convert_target,
+                        CIDData::数.cid(),
+                        MIDData::小さい数字.mid(),
+                        -16.0,
+                        0.0,
+                        DicdataElementMetadata::EMPTY,
+                    ));
+                }
+            }
+        }
+        // convertTargetを英単語として候補に追加する
+        if keyboard_language == KeyboardLanguage::EnUS && convert_target.only_roman_alphabet() {
+            result.push(DicdataElement::from_ruby(
+                convert_target,
+                CIDData::固有名詞.cid(),
+                MIDData::英単語.mid(),
+                -14.0,
+                0.0,
+                DicdataElementMetadata::EMPTY,
+            ));
+        }
+        let convert_target_characters = characters(convert_target);
+        // convertTargetが1文字のケースでは、ひらがな・カタカナに変換したものを候補に追加する
+        if convert_target_characters.len() == 1 {
+            let katakana = convert_target.to_katakana();
+            let hiragana = convert_target.to_hiragana();
+            if nfc(&katakana) == nfc(&hiragana) {
+                // カタカナとひらがなが同じ場合（記号など）
+                result.push(DicdataElement::from_ruby(
+                    katakana,
+                    CIDData::固有名詞.cid(),
+                    MIDData::一般.mid(),
+                    -14.0,
+                    0.0,
+                    DicdataElementMetadata::EMPTY,
+                ));
+            } else {
+                // カタカナとひらがなが異なる場合は両方追加
+                let hiragana_element = DicdataElement::with_cid(
+                    hiragana,
+                    katakana.clone(),
+                    CIDData::固有名詞.cid(),
+                    MIDData::一般.mid(),
+                    -13.0,
+                    0.0,
+                    DicdataElementMetadata::EMPTY,
+                );
+                let katakana_element = DicdataElement::from_ruby(
+                    katakana,
+                    CIDData::固有名詞.cid(),
+                    MIDData::一般.mid(),
+                    -14.0,
+                    0.0,
+                    DicdataElementMetadata::EMPTY,
+                );
+                result.push(hiragana_element);
+                result.push(katakana_element);
+            }
+        }
+        // 記号変換
+        if convert_target_characters.len() == 1
+            && let Some(first) = convert_target_characters.first()
+        {
+            let mut value: PValue = -14.0;
+            let (fullwidth_to_halfwidth, halfwidth_to_fullwidth) = Self::width_tables();
+            let hs = fullwidth_to_halfwidth.get(first).unwrap_or(first);
+
+            let symbol = |word: String, value: PValue| {
+                DicdataElement::with_cid(
+                    word,
+                    convert_target,
+                    CIDData::記号.cid(),
+                    MIDData::一般.mid(),
+                    value,
+                    0.0,
+                    DicdataElementMetadata::EMPTY,
+                )
+            };
+            if hs != first {
+                result.push(symbol(convert_target.to_string(), value));
+                value -= 5.0;
+                result.push(symbol(hs.as_str().to_string(), value));
+                value -= 5.0;
+            }
+            if let Some(fs) = halfwidth_to_fullwidth.get(first)
+                && fs != first
+            {
+                result.push(symbol(convert_target.to_string(), value));
+                value -= 5.0;
+                result.push(symbol(fs.as_str().to_string(), value));
+                // 元の実装はここでも `value -= 5.0` するが、以後読まれないので省く
+            }
+        }
+        if let Some(group) = Self::weak_relating_symbol_lookup().get(&key_of(convert_target)) {
+            let mut value: PValue = -34.0;
+            let (_, halfwidth_to_fullwidth) = Self::width_tables();
+            for symbol in group {
+                if nfc(symbol) == nfc(convert_target) {
+                    continue;
+                }
+                result.push(DicdataElement::with_cid(
+                    symbol.clone(),
+                    convert_target,
+                    CIDData::記号.cid(),
+                    MIDData::一般.mid(),
+                    value,
+                    0.0,
+                    DicdataElementMetadata::EMPTY,
+                ));
+                value -= 5.0;
+                let symbol_characters = characters(symbol);
+                if symbol_characters.len() == 1
+                    && let Some(first) = symbol_characters.first()
+                    && let Some(fs) = halfwidth_to_fullwidth.get(first)
+                    && fs != first
+                {
+                    result.push(DicdataElement::with_cid(
+                        fs.as_str().to_string(),
+                        convert_target,
+                        CIDData::記号.cid(),
+                        MIDData::一般.mid(),
+                        value,
+                        0.0,
+                        DicdataElementMetadata::EMPTY,
+                    ));
+                    value -= 5.0;
+                }
+            }
+        }
+        result
+    }
+
+    /// 記号に対する半角・全角変換（`fullwidthToHalfwidth`, `halfwidthToFullwidth`）
+    ///
+    /// 元は `"＋ー＊..."` を `applyingTransform(.fullwidthToHalfwidth)` で変換して作る。
+    /// 変換結果は `swift-golden` の `dicdata` モードで実測した（`tests/golden/dicdata.json`）。
+    fn width_tables() -> &'static WidthTables {
+        static TABLES: OnceLock<WidthTables> = OnceLock::new();
+        TABLES.get_or_init(|| {
+            let from = characters("＋ー＊＝・！＃％＆＇＂〜｜￡＄￥＠｀；：＜＞，．＼／＿￣－");
+            let to = characters("+ｰ*=･!#%&'\"〜|£$¥@`;:<>,.\\/_¯-");
+            let mut full_to_half = HashMap::new();
+            let mut half_to_full = HashMap::new();
+            for (f, t) in from.into_iter().zip(to) {
+                full_to_half.insert(f.clone(), t.clone());
+                half_to_full.insert(t, f);
+            }
+            (full_to_half, half_to_full)
+        })
+    }
+
+    /// 高速ルックアップ用（記号→同一グループ）
+    fn weak_relating_symbol_lookup() -> &'static HashMap<String, Vec<String>> {
+        static LOOKUP: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+        LOOKUP.get_or_init(|| {
+            let mut map: HashMap<String, Vec<String>> = HashMap::new();
+            for group in WEAK_RELATING_SYMBOL_GROUPS {
+                for c in *group {
+                    map.entry(key_of(c))
+                        .or_default()
+                        .extend(group.iter().map(|s| (*s).to_string()));
+                }
+            }
+            // `uniqued()`: 最初に現れた順で重複を取り除く
+            map.into_iter()
+                .map(|(key, value)| {
+                    let mut seen: HashSet<String> = HashSet::new();
+                    let unique = value
+                        .into_iter()
+                        .filter(|symbol| seen.insert(key_of(symbol)))
+                        .collect();
+                    (key, unique)
+                })
+                .collect()
+        })
+    }
+
+    /// `loadCCBinary(url:)`
+    fn load_cc_binary(path: &Path) -> Vec<(i32, f32)> {
+        match fs::read(path) {
+            Ok(binary_data) => binary_data
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .filter_map(|chunk| {
+                    let key = i32::from_ne_bytes(chunk.get(0..4)?.try_into().ok()?);
+                    let value = f32::from_ne_bytes(chunk.get(4..8)?.try_into().ok()?);
+                    Some((key, value))
+                })
+                .collect(),
+            Err(error) => {
+                debug!(
+                    "Error: 品詞連接コストデータの読み込みに失敗しました。このエラーは深刻ですが、テスト時には無視できる場合があります。",
+                    error
+                );
+                Vec::new()
+            }
+        }
+    }
+
+    /// 動的ユーザ辞書からrubyに等しい語を返す。
+    #[must_use]
+    pub fn get_match_dynamic_user_dict(
+        ruby: &str,
+        state: &DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        state
+            .dynamic_user_dictionary()
+            .iter()
+            .filter(|element| nfc(&element.ruby) == nfc(ruby))
+            .cloned()
+            .collect()
+    }
+
+    /// 動的ユーザ辞書からrubyに先頭一致する語を返す。
+    #[must_use]
+    pub fn get_prefix_match_dynamic_user_dict(
+        ruby: &str,
+        state: &DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        state
+            .dynamic_user_dictionary()
+            .iter()
+            .filter(|element| has_prefix_string(&element.ruby, ruby))
+            .cloned()
+            .collect()
+    }
+
+    /// `loadCCLine(_:)`
+    fn load_cc_line(&mut self, former: usize) {
+        let path = self.dictionary_url.join(format!("cb/{former}.binary"));
+        let values = Self::load_cc_binary(&path);
+        *at_mut(&mut self.cc_parsed, former) = true;
+        let Some(&(_, first_value)) = values.first() else {
+            return;
+        };
+        // `assert(firstKey == -1)` は debug ビルド限定
+        let mut line: Vec<PValue> = vec![first_value; self.cid_count];
+        for &(k, v) in values.iter().skip(1) {
+            *at_mut(&mut line, to_index(i64::from(k))) = v;
+        }
+        self.cc_lines.insert(former, Arc::from(line));
+    }
+
+    /// class idから連接確率を得る関数
+    ///
+    /// 特定の`former`に対して繰り返し`getCCValue`を実行する場合、`getCCLatter`を用いた方がアクセス効率が良い
+    pub fn get_cc_value(&mut self, former: i64, latter: i64) -> PValue {
+        let former = to_index(former);
+        if !at(&self.cc_parsed, former) {
+            self.load_cc_line(former);
+        }
+        self.cc_lines
+            .get(&former)
+            .map_or(-25.0, |line| at(line, to_index(latter)))
+    }
+
+    /// 特定の`former`に対して繰り返し`getCCValue`を実行する場合、`getCCLatter`を用いた方がアクセス効率が良い
+    pub fn get_cc_latter(&mut self, former: i64) -> CCLatter {
+        let former = to_index(former);
+        if !at(&self.cc_parsed, former) {
+            self.load_cc_line(former);
+        }
+        CCLatter {
+            former,
+            cc_line: self.cc_lines.get(&former).cloned(),
+        }
+    }
+
+    /// meaning idから意味連接尤度を得る関数
+    #[must_use]
+    pub fn get_mm_value(&self, former: i64, latter: i64) -> PValue {
+        if former == 500 || latter == 500 {
+            return 0.0;
+        }
+        // 元は `mmValue[former * midCount + latter]` で、合成した添字だけが範囲検査される
+        let mid_count = i64::try_from(self.mid_count).unwrap_or(i64::MAX);
+        at(
+            &self.mm_value,
+            to_index(
+                former
+                    .checked_mul(mid_count)
+                    .and_then(|value| value.checked_add(latter))
+                    .unwrap_or(-1),
+            ),
+        )
+    }
+
+    /// class idから、文節かどうかを判断する関数。
+    #[must_use]
+    pub fn is_clause(former: i64, latter: i64) -> bool {
+        // EOSが基本多いので、この順の方がヒット率が上がると思われる。
+        let latter_wordtype = at(Self::word_types(), to_index(latter));
+        if latter_wordtype == 3 {
+            return false;
+        }
+        let former_wordtype = at(Self::word_types(), to_index(former));
+        if former_wordtype == 3 {
+            return false;
+        }
+        if latter_wordtype == 0 {
+            return former_wordtype != 0;
+        }
+        if latter_wordtype == 1 {
+            return former_wordtype != 0;
+        }
+        false
+    }
+
+    /// - 3 when BOS/EOS
+    /// - 0 when preposition
+    /// - 1 when core
+    /// - 2 when postposition
+    #[must_use]
+    pub fn word_types() -> &'static [u8] {
+        static WORD_TYPES: OnceLock<Vec<u8>> = OnceLock::new();
+        WORD_TYPES.get_or_init(|| {
+            let bos_eos: [i64; 2] = [CIDData::Bos.cid(), CIDData::Eos.cid()];
+            let preposition: [i64; 6] = [1315, 6, 557, 558, 559, 560];
+            let inposition = |cid: i64| {
+                (561..868).contains(&cid)
+                    || (1283..1297).contains(&cid)
+                    || (1306..1310).contains(&cid)
+                    || (11..53).contains(&cid)
+                    || (555..557).contains(&cid)
+                    || (1281..1283).contains(&cid)
+                    || [1314, 3, 2, 4, 5, 1, 9].contains(&cid)
+            };
+            (0..=1319_i64)
+                .map(|cid| {
+                    if bos_eos.contains(&cid) {
+                        3 // BOS/EOS
+                    } else if preposition.contains(&cid) {
+                        0 // 前置
+                    } else if inposition(cid) {
+                        1 // 内容
+                    } else {
+                        2 // 後置
+                    }
+                })
+                .collect()
+        })
+    }
+
+    /// `includeMMValueCalculation(_:)`
+    #[must_use]
+    pub fn include_mm_value_calculation(data: &DicdataElement) -> bool {
+        // 非自立動詞
+        if (895..=1280).contains(&data.lcid) || (895..=1280).contains(&data.rcid) {
+            return true;
+        }
+        // 非自立名詞
+        if (1297..=1305).contains(&data.lcid) || (1297..=1305).contains(&data.rcid) {
+            return true;
+        }
+        // 内容語かどうか
+        at(Self::word_types(), to_index(data.lcid)) == 1
+            || at(Self::word_types(), to_index(data.rcid)) == 1
+    }
+
+    /// `penaltyRatio`
+    #[must_use]
+    pub fn penalty_ratio() -> &'static [PValue] {
+        static RATIO: OnceLock<Vec<PValue>> = OnceLock::new();
+        RATIO.get_or_init(|| (0..=1319_i64).map(Self::get_typo_penalty_ratio).collect())
+    }
+
+    /// `_getTypoPenaltyRatio(_:)`
+    #[must_use]
+    pub fn get_typo_penalty_ratio(lcid: i64) -> PValue {
+        // 助詞147...368, 助動詞369...554
+        if (147..=554).contains(&lcid) {
+            return 2.5;
+        }
+        1.0
+    }
+
+    /// 予測変換で終端になれない品詞id（`predictionUsable`）
+    #[must_use]
+    pub fn prediction_usable() -> &'static [bool] {
+        static USABLE: OnceLock<Vec<bool>> = OnceLock::new();
+        USABLE.get_or_init(|| (0..=1319_i64).map(Self::get_prediction_usable).collect())
+    }
+
+    /// `_getPredictionUsable(_:)`
+    #[must_use]
+    pub fn get_prediction_usable(rcid: i64) -> bool {
+        !NOT_PREDICTION_USABLE
+            .iter()
+            .any(|table| table.contains(&rcid))
+    }
+
+    /// 学習を有効にする語彙を決める。
+    #[must_use]
+    pub fn need_w_value_memory(data: &DicdataElement) -> bool {
+        // 助詞、助動詞
+        if (147..=554).contains(&data.lcid) {
+            return false;
+        }
+        // 接頭辞
+        if (557..=560).contains(&data.lcid) {
+            return false;
+        }
+        // 接尾名詞を除去
+        if (1297..=1305).contains(&data.lcid) {
+            return false;
+        }
+        // 記号を除去
+        if (6..=9).contains(&data.lcid) {
+            return false;
+        }
+        if data.lcid == 0 || data.lcid == 1316 {
+            return false;
+        }
+
+        true
+    }
+}
+
+/// `String.count`（書記素クラスターの数）
+fn characters_len(string: &str) -> usize {
+    characters(string).len()
+}
+
+/// `String.hasPrefix(_:)`（`Character` 単位の比較）
+fn has_prefix_string(string: &str, prefix: &str) -> bool {
+    has_prefix(&characters(string), &characters(prefix))
+}
+
+/// `Character.isNumber`（先頭のスカラーの `Unicode.Scalar.Properties.numericType != nil`）
+fn is_number(character: &Character) -> bool {
+    let Some(first) = character.as_str().chars().next() else {
+        return false;
+    };
+    let value = u32::from(first);
+    NUMERIC_RANGES
+        .iter()
+        .any(|&(from, to)| from <= value && value <= to)
+}
+
+/// `value & DictionaryBuilder.localMask`
+fn local_index(index: usize) -> i64 {
+    // INFALLIBLE: マスクで 11 ビットに収まる。
+    i64::try_from(index & DictionaryBuilder::LOCAL_MASK).unwrap_or(0)
+}
+
+/// `Set(indices)` を最初に現れた順にしたもの
+fn unique_in_order(indices: &[usize]) -> Vec<usize> {
+    let mut seen: HashSet<usize> = HashSet::new();
+    indices
+        .iter()
+        .copied()
+        .filter(|index| seen.insert(*index))
+        .collect()
+}

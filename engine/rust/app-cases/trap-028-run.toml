@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "-7", "-n", "5"]
+status.code = 160
+fs.sandbox = true

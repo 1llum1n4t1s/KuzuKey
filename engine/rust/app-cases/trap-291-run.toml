@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "きょうはいいてんきですね", "-n", "3", "--config_typo_mode", "héllo wörld"]
+status.code = 160
+fs.sandbox = true

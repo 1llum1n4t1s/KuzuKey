@@ -1,0 +1,4 @@
+Error: The value '1.5' is invalid for '--min_count <min_count>'
+Help:  --min_count <min_count>  Minimum count threshold for saving LM entries
+Usage: anco ngram train [<target>] [--output_dir <output_dir>] [-n <n>] [--resume <resume>] [--min_count <min_count>]
+  See 'anco ngram train --help' for more information.

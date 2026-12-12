@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["ngram", "train", "corpus.txt", "-n", "3", "-o", "out", "--resume", "r", "--min_count", "2"]
+status.code = -1073741795
+fs.sandbox = true

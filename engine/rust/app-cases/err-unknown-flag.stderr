@@ -1,0 +1,3 @@
+Error: Unknown option '--nope'. Did you mean '--top_n'?
+Usage: anco run [<options>] [<input>]
+  See 'anco run --help' for more information.

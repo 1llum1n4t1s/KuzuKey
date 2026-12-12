@@ -1,0 +1,7 @@
+.build/
+Sources/SwiftUtils/
+Sources/EfficientNGram/
+Info.plist
+Sources/DictionaryData/Entry/
+Sources/DictionaryData/DataStructure/
+Sources/DictionaryData/Learning/

@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["--", "--generate-completion-script", "bash"]
+status.code = 160
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["dict", "read", "A", "-d", "D:/Dev/Kuzukey/engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage/Dictionary", "--word", "[A-Z]+", "--sort", "ruby"]
+status.code = 0
+fs.sandbox = true

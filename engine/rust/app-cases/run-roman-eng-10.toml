@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "vu", "-n", "5", "--roman2kana", "--mix_english_candidate"]
+status.code = 0
+fs.sandbox = true

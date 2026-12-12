@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["ngram", "train"]
+status.code = -1073741795
+fs.sandbox = true

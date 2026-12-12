@@ -1,0 +1,19 @@
+[package]
+name = "efficient-ngram"
+description = "Rust port of AzooKeyKanaKanjiConverter Sources/EfficientNGram, inference side (wave 0)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+# tokenizer/ のデータ（ku-nlp/gpt2-small-japanese-char）は CC BY-SA 4.0
+license = "MIT AND CC-BY-SA-4.0"
+
+[dependencies]
+swift-utils.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

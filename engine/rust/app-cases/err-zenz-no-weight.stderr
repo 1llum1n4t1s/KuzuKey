@@ -1,0 +1,3 @@
+Error: zenz version is specified but --zenz weight is not specified
+Usage: anco <subcommand>
+  See 'anco --help' for more information.

@@ -1,0 +1,2 @@
+{"time":"2026-12-12T14:39:42Z","command":"app wire","change":"wire","unit":"anco-cli","crate_dir":"rust/anco-cli","skipped_gate":true,"routes":["anco","run","session","evaluate","zenz_evaluate"],"version":"5.3.1","commit":"2b86d6a7920797545bc5be05b98755e81db4c428"}
+{"time":"2026-12-12T14:39:48Z","command":"app wire","change":"wire","unit":"anco-cli","crate_dir":"rust/crates/anco-cli","skipped_gate":true,"routes":["anco","run","session","evaluate","zenz_evaluate"],"version":"5.3.1","commit":"2b86d6a7920797545bc5be05b98755e81db4c428"}

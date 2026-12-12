@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/swift-utils",
+    "crates/efficient-ngram",
+    "crates/kana-kanji-converter",
+    "crates/kana-kanji-converter-default-dictionary",
+    "crates/anco-cli",
+]
+# front-door（rust-anything が作った入口）は別の workspace のまま扱う。
+exclude = ["app", "app-cases"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+license = "MIT"
+
+[workspace.dependencies]
+swift-utils = { path = "crates/swift-utils" }
+efficient-ngram = { path = "crates/efficient-ngram" }
+kana-kanji-converter = { path = "crates/kana-kanji-converter" }
+kana-kanji-converter-default-dictionary = { path = "crates/kana-kanji-converter-default-dictionary" }
+# Zenzai の llama.cpp の backend（kana-kanji-converter の feature `zenzai` の後ろだけで使う）
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
+llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
+unicode-segmentation = "1"
+unicode-normalization = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Swift の `Regex`（`dict read --ruby/--word`）に近い構文（先読み・後方参照・所有量指定子）を持つ正規表現。research/swift-regex.md
+fancy-regex = "0.17"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+arithmetic_side_effects = "allow"
+
+# Swift は整数オーバーフローで停止（trap）する。release でも検査を残す。
+[profile.release]
+overflow-checks = true
+
+[profile.dev]
+overflow-checks = true

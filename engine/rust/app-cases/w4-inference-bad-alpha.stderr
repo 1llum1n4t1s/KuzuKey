@@ -1,0 +1,4 @@
+Error: The value 'abc' is invalid for '--alpha <alpha>'
+Help:  --alpha <alpha>  alpha for flavored decoding
+Usage: anco ngram inference [<lm-pattern>] [--another_lm <another_lm>] [--alpha <alpha>] [--prompt <prompt>] [-n <n>] [--length <length>]
+  See 'anco ngram inference --help' for more information.

@@ -1,0 +1,14 @@
+OVERVIEW: Evaluate quality of pure zenz's Conversion for input data.
+
+USAGE: anco zenz_evaluate [<input-file>] [--output <output>] [--stable] [--zenz <zenz>]
+
+ARGUMENTS:
+  <input-file>            query, answer, tagを備えたjsonファイルへのパス
+
+OPTIONS:
+  --output <output>       Output file path.
+  --stable                Report only stable properties; timestamps and values
+                          will not be reported.
+  --zenz <zenz>           gguf format model weight for zenz.
+  -h, --help              Show help information.
+

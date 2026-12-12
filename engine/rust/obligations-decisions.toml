@@ -1,0 +1,71 @@
+[[waive]]
+adr = "ADR-019"
+date = "2026-12-12"
+reason = "bridge が扱えない（ジェネリック・クロージャ）。移植済みで Rust の単体テストで確かめた。本人が ADR-014 で除外を決めた"
+items = ["export:Sources/SwiftUtils/Debug.swift#debug", "export:Sources/SwiftUtils/WithMutableValue.swift#withMutableValue"]
+
+[[waive]]
+adr = "ADR-026"
+date = "2026-12-12"
+reason = "Windows の元は Zenzai なしのビルドで、この2関数は #if canImport(SwiftyMarisa) && Zenzai の中にありコンパイルされない。bridge も記録もできない。本物の Trainer は移さない（ADR-011、ADR-025）。本人が除外を判断した"
+items = ["export:Sources/EfficientNGram/Trainer.swift#readLinesFromFile", "export:Sources/EfficientNGram/Trainer.swift#trainNGram"]
+
+[[attest]]
+adr = "ADR-022"
+date = "2026-12-12"
+family = "export"
+reason = "本人が確認して署名した。export は移植済みで外した6件を除き Rust のテストで確かめた。command・flag・route・env・error-path は検出器が無いので、anco の6コマンドと28オプションを元の実出力と突き合わせ、環境変数と異常終了の箇所は Grep で確かめた。dict と ngram は ADR-005 で範囲外のまま元に任せている"
+state = "partial"
+obligations = 6
+unlisted = 4
+fingerprint = "6edd9b0c5b880b01"
+
+[[attest]]
+adr = "ADR-022"
+date = "2026-12-12"
+family = "command"
+reason = "本人が確認して署名した。export は移植済みで外した6件を除き Rust のテストで確かめた。command・flag・route・env・error-path は検出器が無いので、anco の6コマンドと28オプションを元の実出力と突き合わせ、環境変数と異常終了の箇所は Grep で確かめた。dict と ngram は ADR-005 で範囲外のまま元に任せている"
+state = "unknown"
+obligations = 0
+unlisted = 4
+fingerprint = "7cbc30edb4e159c5"
+
+[[attest]]
+adr = "ADR-022"
+date = "2026-12-12"
+family = "flag"
+reason = "本人が確認して署名した。export は移植済みで外した6件を除き Rust のテストで確かめた。command・flag・route・env・error-path は検出器が無いので、anco の6コマンドと28オプションを元の実出力と突き合わせ、環境変数と異常終了の箇所は Grep で確かめた。dict と ngram は ADR-005 で範囲外のまま元に任せている"
+state = "unknown"
+obligations = 0
+unlisted = 4
+fingerprint = "7cbc30edb4e159c5"
+
+[[attest]]
+adr = "ADR-022"
+date = "2026-12-12"
+family = "route"
+reason = "本人が確認して署名した。export は移植済みで外した6件を除き Rust のテストで確かめた。command・flag・route・env・error-path は検出器が無いので、anco の6コマンドと28オプションを元の実出力と突き合わせ、環境変数と異常終了の箇所は Grep で確かめた。dict と ngram は ADR-005 で範囲外のまま元に任せている"
+state = "unknown"
+obligations = 0
+unlisted = 4
+fingerprint = "7cbc30edb4e159c5"
+
+[[attest]]
+adr = "ADR-022"
+date = "2026-12-12"
+family = "env"
+reason = "本人が確認して署名した。export は移植済みで外した6件を除き Rust のテストで確かめた。command・flag・route・env・error-path は検出器が無いので、anco の6コマンドと28オプションを元の実出力と突き合わせ、環境変数と異常終了の箇所は Grep で確かめた。dict と ngram は ADR-005 で範囲外のまま元に任せている"
+state = "unknown"
+obligations = 0
+unlisted = 4
+fingerprint = "7cbc30edb4e159c5"
+
+[[attest]]
+adr = "ADR-022"
+date = "2026-12-12"
+family = "error-path"
+reason = "本人が確認して署名した。export は移植済みで外した6件を除き Rust のテストで確かめた。command・flag・route・env・error-path は検出器が無いので、anco の6コマンドと28オプションを元の実出力と突き合わせ、環境変数と異常終了の箇所は Grep で確かめた。dict と ngram は ADR-005 で範囲外のまま元に任せている"
+state = "unknown"
+obligations = 0
+unlisted = 4
+fingerprint = "7cbc30edb4e159c5"

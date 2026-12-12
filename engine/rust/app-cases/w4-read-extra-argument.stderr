@@ -1,0 +1,3 @@
+Error: Unexpected argument 'b'
+Usage: anco dict read [<target>] [--dictionary_dir <dictionary_dir>] [--ruby <ruby>] [--word <word>] [--sort <sort>]
+  See 'anco dict read --help' for more information.

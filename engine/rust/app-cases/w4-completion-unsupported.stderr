@@ -1,0 +1,5 @@
+Error: Can't generate completion scripts for 'powershell'.
+Please use --generate-completion-script=<shell> with one of:
+    zsh bash fish
+Usage: anco <subcommand>
+  See 'anco --help' for more information.

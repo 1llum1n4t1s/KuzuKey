@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "konnnichiha", "-n", "-7", "--roman2kana"]
+status.code = 160
+fs.sandbox = true

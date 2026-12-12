@@ -1,0 +1,5 @@
+bin.name = "anco"
+args = ["dict", "build", "--work_dir", "sub/w"]
+status.code = 0
+fs.sandbox = true
+fs.base = "w4-build-subdir.in"

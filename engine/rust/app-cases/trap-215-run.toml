@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "héllo wörld", "--prediction_mode", "zzz"]
+status.code = 160
+fs.sandbox = true

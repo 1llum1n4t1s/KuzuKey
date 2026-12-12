@@ -1,0 +1,29 @@
+Working with nothing mode. Memory path is ./ -- file:///C:/Users/IMT/AppData/Local/Temp/[..]/cwd/.
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+displayTopN=5
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+[とうきょう|]
+[1m0[m. 東京都
+[1m1[m. 東京市
+[1m2[m. 東京
+[1m3[m. 東京府
+[1m4[m. Tokyo
+[1m[..]
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+onlyWholeConversion=true
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+[とうきょうおおさか|]
+[1m[..]
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+predictionMode=disabled
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+[とうきょうおおさかなごや|]
+[1m[..]
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m

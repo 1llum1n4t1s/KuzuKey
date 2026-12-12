@@ -1,0 +1,13 @@
+{
+  "schema": "rust-anything/front-door@1",
+  "name": "anco",
+  "commands": [
+    "dict",
+    "evaluate",
+    "ngram",
+    "run",
+    "session",
+    "zenz_evaluate"
+  ],
+  "units": []
+}

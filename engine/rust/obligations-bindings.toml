@@ -1,0 +1,13 @@
+# 元の Swift の関数と、それを動かす記録済みケースの対応（rust-anything obligations）。
+# Windows の元は Zenzai トレイト無しでビルドされ、EfficientNGram は Mock になる（ADR-011）。
+# その挙動（`generateText` は "[Error] Unsupported"、`trainNGramFromFile` は停止）を `anco ngram` のケースで確かめている。
+
+[[bind]]
+obligation = "export:Sources/EfficientNGram/Inference.swift#generateText"
+cases = ["cli:w4-inference-bare", "cli:w4-inference-lm", "cli:w4-inference-full", "cli:w4-inference-empty-prompt"]
+reason = "`anco ngram inference` が呼ぶ。Windows の元では常に \"[Error] Unsupported\" を返す（Rust 版は efficient-ngram::generate_text）"
+
+[[bind]]
+obligation = "export:Sources/EfficientNGram/Trainer.swift#trainNGramFromFile"
+cases = ["cli:w4-train-bare", "cli:w4-train-full", "cli:w4-train-with-file"]
+reason = "`anco ngram train` が呼ぶ。Windows の元では fatalError で停止する（Rust 版は efficient-ngram::train_ngram_from_file が Err を返し、anco-cli が停止を再現する）"

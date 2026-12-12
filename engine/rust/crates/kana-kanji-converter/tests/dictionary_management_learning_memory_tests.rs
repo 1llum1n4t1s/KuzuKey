@@ -1,0 +1,348 @@
+//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/LearningMemoryTests.swift` の移植（8 件）。期待値は元のまま。
+#![expect(
+    clippy::expect_used,
+    reason = "テストの補助関数。同梱データ・一時フォルダーの操作で、失敗したらテストが失敗してよい"
+)]
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use kana_kanji_converter::converter_api::Candidate;
+use kana_kanji_converter::dictionary_management::data_structure::{DictionaryBuilder, Louds};
+use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
+use kana_kanji_converter::dictionary_management::entry::{
+    CIDData, DicdataElement, DicdataElementMetadata, MIDData,
+};
+use kana_kanji_converter::dictionary_management::learning_memory::{
+    LearningConfig, LearningManager, LongTermLearningMemory,
+};
+use kana_kanji_converter::dictionary_management::learning_type::LearningType;
+use kana_kanji_converter::input_management::ComposingCount;
+use swift_utils::{Character, characters};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+/// 一時フォルダー（Drop で消す）。
+struct TmpDir(PathBuf);
+
+impl TmpDir {
+    fn new(name: &str) -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!("{name}-{}-{n}", std::process::id()));
+        fs::create_dir_all(&path).expect("create tmp dir");
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TmpDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn resource_url() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../Tests/KanaKanjiConverterModuleTests/DictionaryMock")
+}
+
+fn get_config_for_memory_test(memory_url: &Path) -> LearningConfig {
+    LearningConfig {
+        learning_type: LearningType::InputAndOutput,
+        max_memory_count: 32,
+        memory_url: Some(memory_url.to_path_buf()),
+    }
+}
+
+fn element(word: &str, ruby: &str, cid: CIDData, value: f32) -> DicdataElement {
+    DicdataElement::with_cid(
+        word,
+        ruby,
+        cid.cid(),
+        MIDData::一般.mid(),
+        value,
+        0.0,
+        DicdataElementMetadata::EMPTY,
+    )
+}
+
+fn parse_all(binary: &[u8]) -> Vec<DicdataElement> {
+    let count = Louds::loudstxt3_entry_count(binary).expect("entry count");
+    let indices: Vec<i64> = (0..count as i64).collect();
+    Louds::parse_loudstxt3_binary(binary, &indices)
+}
+
+#[test]
+fn test_tabs_are_not_learned_as_words_or_combined_entries() {
+    let dir = TmpDir::new("LearningMemoryTabs");
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+    manager
+        .char2_u8
+        .insert(Character::new("\t").expect("tab"), 255);
+    let valid = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    let invalid_word = element("テ\tスト", "テスト", CIDData::一般名詞, -10.0);
+    let invalid_ruby = element("テスト", "テ\tスト", CIDData::一般名詞, -10.0);
+    manager.update(std::slice::from_ref(&invalid_word));
+    manager.update(std::slice::from_ref(&invalid_ruby));
+    assert!(!manager.save());
+
+    manager.update(&[valid.clone(), invalid_word, valid.clone()]);
+    assert!(manager.save());
+    // Re-merge the saved data to check numeric rows and metadata stay aligned.
+    manager.update(std::slice::from_ref(&valid));
+    assert!(manager.save());
+    let data = fs::read(dir.path().join("memory0.loudstxt3")).expect("read");
+    let parsed = parse_all(&data);
+    assert_eq!(
+        parsed.iter().map(|d| d.word.clone()).collect::<Vec<_>>(),
+        vec![valid.word.clone()]
+    );
+    assert_eq!(
+        parsed.iter().map(|d| d.ruby.clone()).collect::<Vec<_>>(),
+        vec![valid.ruby.clone()]
+    );
+}
+
+#[test]
+fn test_save_keeps_later_shards_when_earlier_shard_is_missing() {
+    let dir = TmpDir::new("LearningMemoryShards");
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+    let long_ruby = "テ".repeat(DictionaryBuilder::ENTRIES_PER_SHARD);
+    let old = element("長い読み", &long_ruby, CIDData::一般名詞, -10.0);
+    let lost = element("消える語", "テスト", CIDData::一般名詞, -11.0);
+    manager.update(std::slice::from_ref(&old));
+    manager.update(std::slice::from_ref(&lost));
+    assert!(manager.save());
+    assert!(dir.path().join("memory1.loudstxt3").exists());
+    fs::remove_file(dir.path().join("memory0.loudstxt3")).expect("remove");
+
+    let new = element("テスター", "テスター", CIDData::一般名詞, -12.0);
+    manager.update(std::slice::from_ref(&new));
+    assert!(manager.save());
+    let mut parsed: Vec<DicdataElement> = Vec::new();
+    for shard in 0..=1 {
+        let data = fs::read(dir.path().join(format!("memory{shard}.loudstxt3"))).expect("read");
+        parsed.extend(parse_all(&data));
+    }
+    let words: HashSet<String> = parsed.iter().map(|d| d.word.clone()).collect();
+    let expected: HashSet<String> = [old.word.clone(), new.word.clone()].into_iter().collect();
+    assert_eq!(words, expected);
+}
+
+#[test]
+fn test_save_discards_corrupt_stored_entries() {
+    for corruption in [
+        "extra-tab",
+        "truncated-rows",
+        "invalid-offset",
+        "truncated-header",
+    ] {
+        let dir = TmpDir::new("LearningMemoryCorrupt");
+        let mut manager = LearningManager::new(&resource_url());
+        let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+        let old = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+        manager.update(std::slice::from_ref(&old));
+        assert!(manager.save());
+        let url = dir.path().join("memory0.loudstxt3");
+        let mut data = fs::read(&url).expect("read");
+        let count = Louds::loudstxt3_entry_count(&data).expect("entry count");
+        let last_offset_position = 2 + (count - 1) * 4;
+        let last_offset: usize = (0..4).fold(0, |acc, i| {
+            acc | (usize::from(data[last_offset_position + i]) << (i * 8))
+        });
+        match corruption {
+            "extra-tab" => data.extend("\t余分".bytes()),
+            "truncated-rows" => data.truncate(last_offset + 2),
+            "invalid-offset" => {
+                data[last_offset_position..last_offset_position + 4].copy_from_slice(&[0, 0, 0, 0]);
+            }
+            _ => data = vec![1],
+        }
+        fs::write(&url, &data).expect("write");
+        let new = element("テスター", "テスター", CIDData::一般名詞, -12.0);
+        manager.update(std::slice::from_ref(&new));
+        assert!(manager.save(), "{corruption}");
+        let saved = fs::read(&url).expect("read");
+        let parsed = parse_all(&saved);
+        assert_eq!(
+            parsed.iter().map(|d| d.word.clone()).collect::<Vec<_>>(),
+            vec![new.word.clone()],
+            "{corruption}"
+        );
+        assert_eq!(
+            parsed.iter().map(|d| d.ruby.clone()).collect::<Vec<_>>(),
+            vec![new.ruby.clone()],
+            "{corruption}"
+        );
+    }
+}
+
+#[test]
+fn test_save_skips_when_no_pending_memory() {
+    let dir = TmpDir::new("LearningMemoryTest");
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+
+    assert!(!manager.save());
+
+    let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    manager.update(&[element]);
+    assert!(manager.save());
+    assert!(!manager.save());
+}
+
+#[test]
+fn test_pause_file_is_cleared_on_init() {
+    let dir = TmpDir::new("LearningMemoryTest");
+    let config = get_config_for_memory_test(dir.path());
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(config.clone());
+
+    let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    manager.update(&[element]);
+    manager.save();
+
+    // ポーズファイルを設置
+    let pause_url = dir.path().join(".pause");
+    fs::write(&pause_url, []).expect("create pause file");
+    assert!(LongTermLearningMemory::memory_collapsed(dir.path()));
+
+    // ここで副作用が発生
+    let _ = manager.update_config(config);
+
+    // 学習の破壊状態が回復されていることを確認
+    assert!(!LongTermLearningMemory::memory_collapsed(dir.path()));
+    let _ = fs::remove_file(&pause_url);
+}
+
+#[test]
+fn test_memory_files_create_and_remove() {
+    let dir = TmpDir::new("LearningMemoryTest");
+    let config = get_config_for_memory_test(dir.path());
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(config);
+
+    let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    manager.update(&[element]);
+    manager.save();
+
+    let files: Vec<String> = fs::read_dir(dir.path())
+        .expect("read dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(files.iter().any(|f| f == "memory.louds"));
+    assert!(files.iter().any(|f| f == "memory.loudschars2"));
+    assert!(files.iter().any(|f| f == "memory.memorymetadata"));
+    assert!(files.iter().any(|f| f.ends_with(".loudstxt3")));
+
+    manager.reset_memory();
+    let files_after: Vec<_> = fs::read_dir(dir.path()).expect("read dir").collect();
+    assert!(files_after.is_empty());
+}
+
+fn learned(
+    store: &mut DicdataStore,
+    state: &mut kana_kanji_converter::dictionary_management::dicdata_store_state::DicdataStoreState,
+    char_ids: &[u8],
+) -> Vec<DicdataElement> {
+    let indices = store.perfect_matching_search("memory", char_ids, state);
+    store.get_dicdata_from_loudstxt3("memory", &indices, state)
+}
+
+fn char_ids(store: &DicdataStore, text: &str) -> Vec<u8> {
+    characters(text)
+        .iter()
+        .map(|c| store.character2char_id(c))
+        .collect()
+}
+
+fn forget_candidate(element: &DicdataElement) -> Candidate {
+    Candidate::new(
+        element.word.clone(),
+        element.value(),
+        ComposingCount::InputCount(3),
+        element.mid,
+        vec![element.clone()],
+        true,
+        true,
+    )
+}
+
+#[test]
+fn test_forget_memory() {
+    let dir = TmpDir::new("LearningManagerPersistence");
+    let mut dicdata_store = DicdataStore::new(&resource_url(), false);
+
+    let config = get_config_for_memory_test(dir.path());
+    let mut state = dicdata_store.prepare_state();
+    let _ = state.learning_memory_manager.update_config(config);
+    let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    state
+        .learning_memory_manager
+        .update(std::slice::from_ref(&element));
+    state.learning_memory_manager.save();
+
+    let ids = char_ids(&dicdata_store, "テスト");
+    let dicdata = learned(&mut dicdata_store, &mut state, &ids);
+    assert!(!dicdata.is_empty());
+    assert!(
+        dicdata
+            .iter()
+            .any(|d| d.word == element.word && d.ruby == element.ruby)
+    );
+
+    state.forget_memory(&forget_candidate(&element));
+    let dicdata2 = learned(&mut dicdata_store, &mut state, &ids);
+    assert!(
+        !dicdata2
+            .iter()
+            .any(|d| d.word == element.word && d.ruby == element.ruby)
+    );
+}
+
+#[test]
+fn test_coarse_forget_memory() {
+    // ForgetMemoryは「粗い」チェックを行うため、品詞が異なっていても同時に忘却される
+    let dir = TmpDir::new("LearningManagerPersistence");
+    let mut dicdata_store = DicdataStore::new(&resource_url(), false);
+
+    let config = get_config_for_memory_test(dir.path());
+    let mut state = dicdata_store.prepare_state();
+    let _ = state.learning_memory_manager.update_config(config);
+    let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    state
+        .learning_memory_manager
+        .update(std::slice::from_ref(&element));
+    let different_cid_element = self::element("テスト", "テスト", CIDData::固有名詞, -10.0);
+    state
+        .learning_memory_manager
+        .update(&[different_cid_element]);
+    state.learning_memory_manager.save();
+
+    let ids = char_ids(&dicdata_store, "テスト");
+    let dicdata = learned(&mut dicdata_store, &mut state, &ids);
+    assert!(!dicdata.is_empty());
+    assert_eq!(
+        dicdata
+            .iter()
+            .filter(|d| d.word == element.word && d.ruby == element.ruby)
+            .count(),
+        2
+    );
+
+    state.forget_memory(&forget_candidate(&element));
+
+    let dicdata2 = learned(&mut dicdata_store, &mut state, &ids);
+    assert!(
+        !dicdata2
+            .iter()
+            .any(|d| d.word == element.word && d.ruby == element.ruby)
+    );
+}

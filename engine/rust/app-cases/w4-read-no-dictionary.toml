@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["dict", "read", "ア"]
+status.code = 0
+fs.sandbox = true

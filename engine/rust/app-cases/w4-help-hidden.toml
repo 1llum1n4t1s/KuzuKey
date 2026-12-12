@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["help", "--help-hidden"]
+status.code = 160
+fs.sandbox = true

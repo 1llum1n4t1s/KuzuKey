@@ -1,0 +1,4 @@
+Error: Missing value for '--config_n_best <config_n_best>'
+Help:  --config_n_best <config_n_best>  The parameter n (n best parameter) for internal viterbi search.
+Usage: anco evaluate [<options>] [<input-file>]
+  See 'anco evaluate --help' for more information.

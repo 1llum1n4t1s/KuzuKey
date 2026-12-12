@@ -1,0 +1,4 @@
+:m
+:e abc
+:cfg nokey
+:q

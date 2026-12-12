@@ -1,0 +1,1264 @@
+//! `DictionaryManagement/LearningMemory.swift`: 学習（長期記憶のファイル・一時記憶・`LearningManager`）。
+//!
+//! ファイルの形式・書き出しの順序・壊れたファイルの扱いは元のまま。
+//! 元が `Date()` から読む「今日」は、`LearningManager` が持つ時計（`Clock`）から読む（golden とテストで固定するため）。
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+use swift_utils::data_utils::{FromNativeBytes, to_array};
+use swift_utils::{Character, characters, nfc};
+
+use super::data_structure::{DictionaryBuilder, Louds, Loudstxt3Builder, Row};
+use super::dicdata_store::DicdataStore;
+use super::entry::{CIDData, DicdataElement, DicdataElementMetadata, MIDData};
+use super::learning_type::LearningType;
+use super::trap::{at_mut, at_ref, to_u8, to_u32, today_from_seconds};
+use crate::PValue;
+
+/// `MemoryLayout<MetadataElement>.size`
+const METADATA_SIZE: usize = 5;
+
+/// `private struct MetadataElement`（ファイル上は 5 バイト: lastUsedDay・lastUpdatedDay（UInt16）・count（UInt8））。
+#[derive(Clone, Copy, Debug)]
+struct MetadataElement {
+    last_used_day: u16,
+    last_updated_day: u16,
+    count: u8,
+}
+
+impl MetadataElement {
+    /// `init(day:count:)`: `lastUsedDay` と `lastUpdatedDay` は同じ日になる。
+    fn new(day: u16, count: u8) -> Self {
+        Self {
+            last_used_day: day,
+            last_updated_day: day,
+            count,
+        }
+    }
+}
+
+impl FromNativeBytes for MetadataElement {
+    const SIZE: usize = METADATA_SIZE;
+
+    fn from_ne_slice(bytes: &[u8]) -> Option<Self> {
+        let [a, b, c, d, e] = *bytes else {
+            return None;
+        };
+        Some(Self {
+            last_used_day: u16::from_ne_bytes([a, b]),
+            last_updated_day: u16::from_ne_bytes([c, d]),
+            count: e,
+        })
+    }
+}
+
+/// 学習のファイルを読み書きするときのエラー。
+#[derive(Debug)]
+pub enum LearningMemoryError {
+    /// `.pause`が存在するため更新を停止する場合（`UpdateError.pauseFileExist`）
+    PauseFileExist,
+    /// ファイルの読み書き・コピー・削除の失敗
+    Io(io::Error),
+}
+
+impl From<io::Error> for LearningMemoryError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl std::fmt::Display for LearningMemoryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PauseFileExist => write!(f, "pause file exists"),
+            Self::Io(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for LearningMemoryError {}
+
+/// `MetadataBlock`
+struct MetadataBlock {
+    metadata: Vec<MetadataElement>,
+}
+
+impl MetadataBlock {
+    fn make_binary(&self) -> Vec<u8> {
+        let mut data = Vec::new();
+        // エントリのカウントを1byteでエンコード
+        data.push(to_u8(self.metadata.len()));
+        for element in &self.metadata {
+            // `lastUpdatedDay` は `lastUsedDay` と同じにして書く（`MetadataElement(day:count:)`）。
+            data.extend_from_slice(&element.last_used_day.to_ne_bytes());
+            data.extend_from_slice(&element.last_used_day.to_ne_bytes());
+            data.push(element.count);
+        }
+        data
+    }
+}
+
+/// `DataBlock`
+struct DataBlock {
+    ruby: String,
+    data: Vec<Row>,
+}
+
+impl DataBlock {
+    fn new(dicdata: &[DicdataElement]) -> Self {
+        let mut ruby = String::new();
+        let mut data = Vec::new();
+        for element in dicdata {
+            if ruby.is_empty() {
+                ruby.clone_from(&element.ruby);
+            }
+            data.push(Row::new(
+                element.word.clone(),
+                element.lcid,
+                element.rcid,
+                element.mid,
+                element.value(),
+            ));
+        }
+        Self { ruby, data }
+    }
+}
+
+/// `String ==`（Unicode の正規等価）
+fn same_string(a: &str, b: &str) -> bool {
+    nfc(a) == nfc(b)
+}
+
+/// 長期記憶用の構造体（`LongTermLearningMemory`）
+pub struct LongTermLearningMemory;
+
+impl LongTermLearningMemory {
+    fn pause_file_url(directory_url: &Path) -> PathBuf {
+        directory_url.join(".pause")
+    }
+
+    fn louds_file_url(as_temporary_file: bool, directory_url: &Path) -> PathBuf {
+        directory_url.join(if as_temporary_file {
+            "memory.louds.2"
+        } else {
+            "memory.louds"
+        })
+    }
+
+    fn metadata_file_url(as_temporary_file: bool, directory_url: &Path) -> PathBuf {
+        directory_url.join(if as_temporary_file {
+            "memory.memorymetadata.2"
+        } else {
+            "memory.memorymetadata"
+        })
+    }
+
+    fn louds_chars_file_url(as_temporary_file: bool, directory_url: &Path) -> PathBuf {
+        directory_url.join(if as_temporary_file {
+            "memory.loudschars2.2"
+        } else {
+            "memory.loudschars2"
+        })
+    }
+
+    fn loudstxt3_file_url(value: usize, as_temporary_file: bool, directory_url: &Path) -> PathBuf {
+        if as_temporary_file {
+            directory_url.join(format!("memory{value}.loudstxt3.2"))
+        } else {
+            directory_url.join(format!("memory{value}.loudstxt3"))
+        }
+    }
+
+    /// `FileManager.fileExists(atPath:)`
+    fn file_exist(url: &Path) -> bool {
+        url.exists()
+    }
+
+    /// `FileManager.removeItem(at:)`（ファイルもフォルダーも消す）
+    fn remove_item(url: &Path) -> io::Result<()> {
+        crate::file_system::remove_item(url)
+    }
+
+    /// `FileManager.contentsOfDirectory(at:)`: 名前の順（元は不定）で返す。
+    fn contents_of_directory(directory_url: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut paths = fs::read_dir(directory_url)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        paths.sort();
+        Ok(paths)
+    }
+
+    /// 上書きする関数
+    /// - `from_url`: 上書きする内容を持ったファイル。消去はされない。
+    /// - `to_url`: 上書きされるファイル。元あったファイルは消去され、`from_url`の中身になる。
+    fn overwrite(from_url: &Path, to_url: &Path) -> io::Result<()> {
+        // これは成功してもしなくても良い（`try?`）
+        let _ = Self::remove_item(to_url);
+        // `copyItem` は先にファイルがあると失敗する。`.2`ファイルは残したままreplaceを実施する。
+        crate::file_system::copy_item(from_url, to_url)
+    }
+
+    /// 学習が壊れた状態にあるか判定する関数
+    #[must_use]
+    pub fn memory_collapsed(directory_url: &Path) -> bool {
+        Self::file_exist(&Self::pause_file_url(directory_url))
+    }
+
+    /// `txtFileSplit`
+    pub const TXT_FILE_SPLIT: usize = DictionaryBuilder::ENTRIES_PER_SHARD;
+
+    /// 出現数(`metadata.count`)と単語の長さ(`dicdata.ruby.count`)に基づいてvalueを決める。
+    fn value_for_data(metadata: &MetadataElement, dicdata: &DicdataElement) -> PValue {
+        let d = 1.0 - f64::from(metadata.count) / 255.0;
+        let ruby_count = characters(&dicdata.ruby).len() as f64;
+        (-1.0 - 4.0 / ruby_count - 3.0 * d.powf(3.0)) as PValue
+    }
+
+    /// 関連するファイルを全て削除する
+    ///
+    /// # Errors
+    /// フォルダーを読めないとき、またはファイルを消せないとき。
+    pub fn reset(directory_url: &Path) -> io::Result<()> {
+        // 全削除する
+        for file in Self::contents_of_directory(directory_url)? {
+            let path = file.to_string_lossy();
+            if path.ends_with(".loudstxt3")
+                || path.ends_with(".loudschars2")
+                || path.ends_with(".memorymetadata")
+                || path.ends_with(".louds")
+                || path.ends_with(".loudstxt3.2")
+                || path.ends_with(".loudschars2.2")
+                || path.ends_with(".memorymetadata.2")
+                || path.ends_with(".louds.2")
+                || path.ends_with(".pause")
+                || path.ends_with("learningMemory.txt")
+            {
+                Self::remove_item(&file)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 一時記憶と長期記憶の学習データをマージする
+    ///
+    /// `today` は元が `LearningManager.today` から読む「今日」。
+    ///
+    /// # Errors
+    /// 復旧・書き出しに失敗したとき。
+    pub fn merge(
+        temp_trie: TemporalLearningMemoryTrie,
+        forget_targets: &[DicdataElement],
+        directory_url: &Path,
+        max_memory_count: i64,
+        char2_u8: &HashMap<Character, u8>,
+        today: impl FnOnce() -> u16,
+    ) -> Result<(), LearningMemoryError> {
+        // MARK: `.pause`ファイルが存在する場合、`merge`を行う前に`.2`ファイルの復活を試み、失敗した場合は`merge`を諦める。
+        if Self::file_exist(&Self::pause_file_url(directory_url)) {
+            swift_utils::debug!(
+                "LongTermLearningMemory merge collapsion detected, trying recovery..."
+            );
+            Self::overwrite_temp_files(directory_url, None, None, None, None, true)?;
+        }
+
+        // MARK: ここで、前回のファイルの更新は問題なく成功していることが確認できる
+        let today = today();
+        let mut new_trie = temp_trie;
+        // 構造:
+        // dataCount(UInt32), count, data*count, count, data*count, ...
+        // MARK: 読み出しは、`metadataFile`が存在しなかった場合（学習が一切ない場合）に失敗する。
+        let lt_metadata = fs::read(Self::metadata_file_url(false, directory_url))
+            .unwrap_or_else(|_| vec![0, 0, 0, 0]);
+        let mut metadata_offset = 0_usize;
+        // 最初の4byteはentry countに対応する
+        let entry_count = match lt_metadata.first_chunk::<4>() {
+            Some(bytes) => u32::from_ne_bytes(*bytes),
+            None => 0,
+        };
+        metadata_offset += 4;
+        let entry_count = entry_count as usize;
+
+        // 忘却対象の表層形（`Set<String>`: 正規等価で比べる）
+        let forget_target_words: HashSet<String> = forget_targets
+            .iter()
+            .map(|element| nfc(&element.word).into_owned())
+            .collect();
+        let split = Self::TXT_FILE_SPLIT;
+        // それぞれのloudstxt3ファイルに対して処理を行う
+        'shards: for loudstxt_index in 0..entry_count.div_ceil(split) {
+            let url = Self::loudstxt3_file_url(loudstxt_index, false, directory_url);
+            let loudstxt_data = fs::read(url).unwrap_or_default();
+            // Advance metadata even for a missing or malformed shard so subsequent
+            // shards retain their correspondence with the metadata stream.
+            let count = split.min(entry_count - loudstxt_index * split);
+            let has_valid_header = Louds::loudstxt3_entry_count(&loudstxt_data) == Some(count);
+            for i in 0..count {
+                if metadata_offset >= lt_metadata.len() {
+                    break 'shards;
+                }
+                // メタデータの読み取り
+                // 1byteで項目数
+                let item_count = lt_metadata
+                    .get(metadata_offset)
+                    .copied()
+                    .map_or(0, usize::from);
+                metadata_offset += 1;
+                if item_count > (lt_metadata.len() - metadata_offset) / METADATA_SIZE {
+                    break 'shards;
+                }
+                let metadata: Vec<MetadataElement> = lt_metadata
+                    .get(metadata_offset..metadata_offset + item_count * METADATA_SIZE)
+                    .map(to_array::<MetadataElement>)
+                    .unwrap_or_default();
+                metadata_offset += item_count * METADATA_SIZE;
+
+                if !has_valid_header {
+                    continue;
+                }
+                // バイナリ内部でのindex
+                let elements = Louds::parse_loudstxt3_binary(
+                    &loudstxt_data,
+                    &[i64::try_from(i).unwrap_or(i64::MAX)],
+                );
+                // 該当部分を取り出してメタデータに従ってフィルター、trieに追加
+                if elements.len() != metadata.len() {
+                    continue;
+                }
+                let Some(ruby) = elements.first().map(|element| element.ruby.clone()) else {
+                    continue;
+                };
+                let Some(chars) = LearningManager::key_to_chars(&ruby, char2_u8) else {
+                    continue;
+                };
+                let mut new_dicdata: Vec<DicdataElement> = Vec::new();
+                let mut new_metadata: Vec<MetadataElement> = Vec::new();
+                for (dicdata_element, metadata_element) in elements.into_iter().zip(metadata) {
+                    // 忘却対象である場合は弾く（粗いチェック）
+                    if forget_target_words.contains(nfc(&dicdata_element.word).as_ref()) {
+                        continue;
+                    }
+                    if !same_string(&ruby, &dicdata_element.ruby) {
+                        continue;
+                    }
+                    let mut metadata_element = metadata_element;
+                    if today < metadata_element.last_updated_day
+                        || today < metadata_element.last_used_day
+                    {
+                        // 変なデータが入っているとアンダーフローが起こるため、明示的に新しいデータを入れ直す
+                        metadata_element = MetadataElement::new(today, 1);
+                    }
+                    if today - metadata_element.last_used_day >= 128 {
+                        // 128日以上使っていない単語は除外
+                        continue;
+                    }
+                    let mut dicdata_element = dicdata_element;
+                    // 32日ごとにカウントを半減させる
+                    while today - metadata_element.last_updated_day > 32 {
+                        metadata_element.count >>= 1;
+                        metadata_element.last_updated_day += 32;
+                    }
+                    // カウントがゼロになる場合除外
+                    if metadata_element.count == 0 {
+                        continue;
+                    }
+                    dicdata_element.base_value =
+                        Self::value_for_data(&metadata_element, &dicdata_element);
+                    new_dicdata.push(dicdata_element);
+                    new_metadata.push(metadata_element);
+                }
+                new_trie.append(new_dicdata, &chars, new_metadata);
+            }
+            // メモリ数上限を超過した場合、長いものから捨てる
+            if i64::try_from(new_trie.dicdata.len()).unwrap_or(i64::MAX) > max_memory_count {
+                break;
+            }
+        }
+        // newTrieのデータからLOUDSを作り書き出す
+        Self::update(&new_trie, directory_url)
+    }
+
+    /// ファイルを安全に書き出すため、以下の手順を取る
+    ///
+    /// 1. 各ファイルを`memory.louds.2`のように書き出す
+    /// 2. `.pause`を書き出す
+    /// 3. それぞれの`.2`を元ファイルの位置にコピーする
+    /// 4. `.pause`を削除する
+    ///
+    /// # Errors
+    /// `.pause`があるとき（`PauseFileExist`）、またはファイルの書き出し・コピーに失敗したとき。
+    pub fn update(
+        trie: &TemporalLearningMemoryTrie,
+        directory_url: &Path,
+    ) -> Result<(), LearningMemoryError> {
+        // MARK: `.pause`の存在を確認し、存在していれば失敗させる
+        if Self::file_exist(&Self::pause_file_url(directory_url)) {
+            return Err(LearningMemoryError::PauseFileExist);
+        }
+
+        // MARK: 各ファイルを`.2`で書き出す
+        let mut nodes2_characters: Vec<u8> = vec![0x0, 0x0];
+        let mut dicdata: Vec<DataBlock> = vec![DataBlock::new(&[]), DataBlock::new(&[])];
+        let mut metadata: Vec<MetadataBlock> = vec![
+            MetadataBlock {
+                metadata: Vec::new(),
+            },
+            MetadataBlock {
+                metadata: Vec::new(),
+            },
+        ];
+        let mut bits: Vec<bool> = vec![true, false];
+        let mut current_nodes: Vec<(u8, usize)> = trie.sorted_children(0);
+        bits.extend(std::iter::repeat_n(true, current_nodes.len()));
+        bits.push(false);
+        while !current_nodes.is_empty() {
+            for &(character, node_index) in &current_nodes {
+                let node = trie.node(node_index);
+                nodes2_characters.push(character);
+                let elements: Vec<DicdataElement> = node
+                    .data_indices
+                    .iter()
+                    .map(|&index| at_ref(&trie.dicdata, index).clone())
+                    .collect();
+                dicdata.push(DataBlock::new(&elements));
+                metadata.push(MetadataBlock {
+                    metadata: node
+                        .data_indices
+                        .iter()
+                        .map(|&index| *at_ref(&trie.metadata, index))
+                        .collect(),
+                });
+                bits.extend(std::iter::repeat_n(true, node.children.len()));
+                bits.push(false);
+            }
+            current_nodes = current_nodes
+                .iter()
+                .flat_map(|&(_, node_index)| trie.sorted_children(node_index))
+                .collect();
+        }
+
+        let louds_file_temp = Self::louds_file_url(true, directory_url);
+        let louds_chars_file_temp = Self::louds_chars_file_url(true, directory_url);
+        DictionaryBuilder::write_louds(
+            &bits,
+            &nodes2_characters,
+            &louds_file_temp,
+            &louds_chars_file_temp,
+        )?;
+        let metadata_file_temp = Self::metadata_file_url(true, directory_url);
+        {
+            // エントリ数をUInt32でマップ
+            let mut result = to_u32(metadata.len()).to_ne_bytes().to_vec();
+            for block in &metadata {
+                result.extend(block.make_binary());
+            }
+            crate::file_system::write_data(&metadata_file_temp, &result)?;
+        }
+
+        let loudstxt3_file_count = {
+            // Build sequential entries for loudstxt3
+            let entries: Vec<(String, Vec<Row>)> = dicdata
+                .into_iter()
+                .map(|line| (line.ruby, line.data))
+                .collect();
+            Loudstxt3Builder::write_sequential_shards(&entries, Self::TXT_FILE_SPLIT, |index| {
+                Self::loudstxt3_file_url(index, true, directory_url)
+            })?
+        };
+
+        // MARK: `.pause`ファイルを書き出す
+        crate::file_system::write_data(&Self::pause_file_url(directory_url), &[])?;
+
+        // MARK: 各`.2`のファイルで元のファイルを上書きする
+        Self::overwrite_temp_files(
+            directory_url,
+            Some(&louds_file_temp),
+            Some(&louds_chars_file_temp),
+            Some(&metadata_file_temp),
+            Some(loudstxt3_file_count),
+            // MARK: 成功の場合、`.pause`ファイルも削除する
+            true,
+        )?;
+        Ok(())
+    }
+
+    /// 上書きが全て成功するまで、一時ファイルは削除してはいけない。安全のため、`.pause`を除きそもそも一時ファイルを一切削除しないようにする。
+    fn overwrite_temp_files(
+        directory_url: &Path,
+        louds_file_temp: Option<&Path>,
+        louds_chars_file_temp: Option<&Path>,
+        metadata_file_temp: Option<&Path>,
+        loudstxt3_file_count: Option<usize>,
+        removing_read2_file: bool,
+    ) -> io::Result<()> {
+        let default_louds_chars = Self::louds_chars_file_url(true, directory_url);
+        Self::overwrite(
+            louds_chars_file_temp.unwrap_or(&default_louds_chars),
+            &Self::louds_chars_file_url(false, directory_url),
+        )?;
+        let default_metadata = Self::metadata_file_url(true, directory_url);
+        Self::overwrite(
+            metadata_file_temp.unwrap_or(&default_metadata),
+            &Self::metadata_file_url(false, directory_url),
+        )?;
+        if let Some(count) = loudstxt3_file_count {
+            for i in 0..count {
+                Self::overwrite(
+                    &Self::loudstxt3_file_url(i, true, directory_url),
+                    &Self::loudstxt3_file_url(i, false, directory_url),
+                )?;
+            }
+        } else {
+            for file in Self::contents_of_directory(directory_url)? {
+                let path = file.to_string_lossy().into_owned();
+                if let Some(target) = path.strip_suffix(".loudstxt3.2") {
+                    Self::overwrite(&file, Path::new(&format!("{target}.loudstxt3")))?;
+                }
+            }
+        }
+        // 読み出し側で最初に読み出されるのは`.louds`なので、これを最後に書き出す方が安全
+        let default_louds = Self::louds_file_url(true, directory_url);
+        Self::overwrite(
+            louds_file_temp.unwrap_or(&default_louds),
+            &Self::louds_file_url(false, directory_url),
+        )?;
+        if removing_read2_file {
+            Self::remove_item(&Self::pause_file_url(directory_url))?;
+        }
+        Ok(())
+    }
+}
+
+/// `TemporalLearningMemoryTrie.Node`
+#[derive(Clone, Debug, Default)]
+struct Node {
+    /// loudstxt3の中のデータのインデックスリスト
+    data_indices: Vec<usize>,
+    /// characterのIDからインデックスへのマッピング。
+    /// 元は `[UInt8: Int]`（列挙順は不定）。挿入順（最初に現れた順）にする。
+    children: IndexMap<u8, usize>,
+}
+
+/// 一時記憶用のデータなので、複雑な形状にしない。
+#[derive(Clone, Debug)]
+pub struct TemporalLearningMemoryTrie {
+    nodes: Vec<Node>,
+    dicdata: Vec<DicdataElement>,
+    metadata: Vec<MetadataElement>,
+}
+
+impl Default for TemporalLearningMemoryTrie {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TemporalLearningMemoryTrie {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            nodes: vec![Node::default()],
+            dicdata: Vec::new(),
+            metadata: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.dicdata.is_empty()
+    }
+
+    fn node(&self, index: usize) -> &Node {
+        at_ref(&self.nodes, index)
+    }
+
+    fn node_mut(&mut self, index: usize) -> &mut Node {
+        at_mut(&mut self.nodes, index)
+    }
+
+    /// 子をキーの昇順に並べたもの
+    fn sorted_children(&self, index: usize) -> Vec<(u8, usize)> {
+        let mut children: Vec<(u8, usize)> = self
+            .node(index)
+            .children
+            .iter()
+            .map(|(&key, &value)| (key, value))
+            .collect();
+        children.sort_by_key(|&(key, _)| key);
+        children
+    }
+
+    /// `chars` をたどってノードを返す。無ければ作る。
+    fn find_or_create_node(&mut self, chars: &[u8]) -> usize {
+        let mut index = 0;
+        for &char in chars {
+            if let Some(&next_index) = self.node(index).children.get(&char) {
+                index = next_index;
+            } else {
+                let next_index = self.nodes.len();
+                self.node_mut(index).children.insert(char, next_index);
+                self.nodes.push(Node::default());
+                index = next_index;
+            }
+        }
+        index
+    }
+
+    /// 同じノードにあることがわかっているデータを一括で追加する場面で利用する関数
+    /// 主にマージ時の利用を想定
+    fn append(
+        &mut self,
+        dicdata: Vec<DicdataElement>,
+        chars: &[u8],
+        metadata: Vec<MetadataElement>,
+    ) {
+        debug_assert_eq!(
+            dicdata.len(),
+            metadata.len(),
+            "count of dicdata and metadata do not match"
+        );
+        let index = self.find_or_create_node(chars);
+        for (dicdata_element, metadata_element) in dicdata.into_iter().zip(metadata) {
+            let found = self.node(index).data_indices.iter().copied().find(|&i| {
+                Self::same_dicdata_if_ruby_is_equal(at_ref(&self.dicdata, i), &dicdata_element)
+            });
+            if let Some(data_index) = found {
+                // すでにnodes[index]に同じデータが存在している場合、カウントを加算し、最後に使った日を後の方に変更する
+                let current = at_mut(&mut self.metadata, data_index);
+                current.last_used_day = current.last_used_day.max(metadata_element.last_used_day);
+                current.last_updated_day = current
+                    .last_updated_day
+                    .max(metadata_element.last_updated_day);
+                current.count += (u8::MAX - current.count).min(metadata_element.count);
+                let updated = *current;
+                let target = at_mut(&mut self.dicdata, data_index);
+                *target = dicdata_element;
+                // valueを更新する
+                target.base_value = LongTermLearningMemory::value_for_data(&updated, target);
+                target.metadata = DicdataElementMetadata::IS_LEARNED;
+            } else {
+                // まだnodes[index]に同じデータが存在していない場合、data末尾に新しい要素を追加してnodes[index]を更新する
+                let data_index = self.dicdata.len();
+                let mut dicdata_element = dicdata_element;
+                dicdata_element.metadata = DicdataElementMetadata::IS_LEARNED;
+                self.dicdata.push(dicdata_element);
+                self.metadata.push(metadata_element);
+                self.node_mut(index).data_indices.push(data_index);
+            }
+        }
+    }
+
+    /// ルビが同じだとわかっている場合に2つのDicdataElementが同じものか判定する関数
+    fn same_dicdata_if_ruby_is_equal(left: &DicdataElement, right: &DicdataElement) -> bool {
+        left.lcid == right.lcid && left.rcid == right.rcid && same_string(&left.word, &right.word)
+    }
+
+    /// `memorize(dicdataElement:chars:)`。`day` は元が `LearningManager.today` から読む「今日」。
+    pub fn memorize(&mut self, dicdata_element: &DicdataElement, chars: &[u8], day: u16) {
+        self.memorize_with(dicdata_element, chars, || day);
+    }
+
+    /// `memorize` の「今日」を、元と同じく文字列の検証と辿りの後で初めて読む版。
+    pub fn memorize_with(
+        &mut self,
+        dicdata_element: &DicdataElement,
+        chars: &[u8],
+        today: impl FnOnce() -> u16,
+    ) {
+        // Reject before creating nodes or metadata, including synthesized phrase entries.
+        if !Loudstxt3Builder::is_valid_text(&dicdata_element.ruby, &dicdata_element.word) {
+            return;
+        }
+        let index = self.find_or_create_node(chars);
+        let day = today();
+        let found = self.node(index).data_indices.iter().copied().find(|&i| {
+            Self::same_dicdata_if_ruby_is_equal(at_ref(&self.dicdata, i), dicdata_element)
+        });
+        if let Some(data_index) = found {
+            let current = at_mut(&mut self.metadata, data_index);
+            current.count += (u8::MAX - current.count).min(1);
+            current.last_used_day = day;
+            let updated = *current;
+            // adjustを更新する
+            let target = at_mut(&mut self.dicdata, data_index);
+            target.adjust = LongTermLearningMemory::value_for_data(&updated, dicdata_element)
+                - dicdata_element.base_value;
+            target.metadata = DicdataElementMetadata::IS_LEARNED;
+        } else {
+            let data_index = self.dicdata.len();
+            let mut dicdata_element = dicdata_element.clone();
+            let metadata_element = MetadataElement::new(day, 1);
+            // adjustを更新する
+            dicdata_element.adjust =
+                LongTermLearningMemory::value_for_data(&metadata_element, &dicdata_element)
+                    - dicdata_element.base_value;
+            dicdata_element.metadata = DicdataElementMetadata::IS_LEARNED;
+            self.dicdata.push(dicdata_element);
+            self.metadata.push(metadata_element);
+            self.node_mut(index).data_indices.push(data_index);
+        }
+    }
+
+    /// `forget(dicdataElement:chars:)`: 存在しない（途中で道が切れる）ときは `false`。
+    pub fn forget(&mut self, dicdata_element: &DicdataElement, chars: &[u8]) -> bool {
+        let mut index = 0;
+        for char in chars {
+            if let Some(&next_index) = self.node(index).children.get(char) {
+                index = next_index;
+            } else {
+                // 存在しない場合
+                return false;
+            }
+        }
+        // 存在する場合
+        // 判定を緩めにする（表層形が一致すればすべて削除する）
+        let dicdata = &self.dicdata;
+        let node = at_mut(&mut self.nodes, index);
+        node.data_indices
+            .retain(|&i| !same_string(&at_ref(dicdata, i).word, &dicdata_element.word));
+        true
+    }
+
+    #[must_use]
+    pub fn perfect_match(&self, chars: &[u8]) -> Vec<DicdataElement> {
+        let mut index = 0;
+        for char in chars {
+            if let Some(&next_index) = self.node(index).children.get(char) {
+                index = next_index;
+            } else {
+                return Vec::new();
+            }
+        }
+        self.node(index)
+            .data_indices
+            .iter()
+            .map(|&i| at_ref(&self.dicdata, i).clone())
+            .collect()
+    }
+
+    /// `movingTowardPrefixSearch(chars:depth:)`
+    ///
+    /// 戻り値の辞書（元は `[Int: [DicdataElement]]`）は、`depth` の小さい順（最初に現れた順）。
+    /// `available_max_index` は元のまま「最後に子へ進む前のノードの番号」。
+    #[must_use]
+    pub fn moving_toward_prefix_search(
+        &self,
+        chars: &[u8],
+        depth: Range<usize>,
+    ) -> (IndexMap<usize, Vec<DicdataElement>>, usize) {
+        let mut index = 0;
+        let mut available_max_index = 0;
+        let mut indices: IndexMap<usize, Vec<usize>> = IndexMap::new();
+        for (offset, char) in chars.iter().enumerate() {
+            if let Some(&next_index) = self.node(index).children.get(char) {
+                available_max_index = index;
+                index = next_index;
+                if depth.contains(&offset) {
+                    indices.insert(offset, self.node(index).data_indices.clone());
+                }
+            } else {
+                return (self.map_values(indices), available_max_index);
+            }
+        }
+        (self.map_values(indices), available_max_index)
+    }
+
+    fn map_values(
+        &self,
+        indices: IndexMap<usize, Vec<usize>>,
+    ) -> IndexMap<usize, Vec<DicdataElement>> {
+        indices
+            .into_iter()
+            .map(|(offset, items)| {
+                (
+                    offset,
+                    items
+                        .into_iter()
+                        .map(|i| at_ref(&self.dicdata, i).clone())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// `prefixMatch(chars:)`
+    #[must_use]
+    pub fn prefix_match(&self, chars: &[u8]) -> Vec<DicdataElement> {
+        let mut index = 0;
+        for char in chars {
+            if let Some(&next_index) = self.node(index).children.get(char) {
+                index = next_index;
+            } else {
+                return Vec::new();
+            }
+        }
+        let mut node_indices: Vec<usize> = self.node(index).children.values().copied().collect();
+        let mut indices: Vec<usize> = self.node(index).data_indices.clone();
+        while let Some(index) = node_indices.pop() {
+            node_indices.extend(self.node(index).children.values().copied());
+            indices.extend(self.node(index).data_indices.iter().copied());
+        }
+        indices
+            .into_iter()
+            .map(|i| at_ref(&self.dicdata, i).clone())
+            .collect()
+    }
+
+    /// `prefixMatch(charOptions:maxCount:)`
+    #[must_use]
+    pub fn prefix_match_options(
+        &self,
+        char_options: &[Vec<u8>],
+        max_count: i64,
+    ) -> Vec<DicdataElement> {
+        let Ok(max_count) = usize::try_from(max_count) else {
+            return Vec::new();
+        };
+        if max_count == 0 {
+            return Vec::new();
+        }
+        let mut matching_nodes = vec![0_usize];
+        for options in char_options {
+            matching_nodes = matching_nodes
+                .iter()
+                .flat_map(|&parent| {
+                    options
+                        .iter()
+                        .filter_map(move |option| self.node(parent).children.get(option).copied())
+                })
+                .collect();
+            if matching_nodes.is_empty() {
+                return Vec::new();
+            }
+        }
+        let mut indices: Vec<usize> = matching_nodes
+            .iter()
+            .flat_map(|&node| self.node(node).data_indices.iter().copied())
+            .take(max_count)
+            .collect();
+        let mut pending: Vec<usize> = matching_nodes
+            .iter()
+            .flat_map(|&node| self.node(node).children.values().copied())
+            .collect();
+        while indices.len() < max_count {
+            let Some(index) = pending.pop() else {
+                break;
+            };
+            let remaining = max_count - indices.len();
+            indices.extend(
+                self.node(index)
+                    .data_indices
+                    .iter()
+                    .copied()
+                    .take(remaining),
+            );
+            pending.extend(self.node(index).children.values().copied());
+        }
+        indices
+            .into_iter()
+            .map(|i| at_ref(&self.dicdata, i).clone())
+            .collect()
+    }
+}
+
+/// `LearningConfig`
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LearningConfig {
+    pub learning_type: LearningType,
+    pub max_memory_count: i64,
+    pub memory_url: Option<PathBuf>,
+}
+
+impl Default for LearningConfig {
+    fn default() -> Self {
+        Self {
+            learning_type: LearningType::Nothing,
+            max_memory_count: 0,
+            memory_url: None,
+        }
+    }
+}
+
+/// 「今日」を決めるための時計。1970-01-01 00:00:00 UTC からの秒数を返す（元の `Date().timeIntervalSince1970`）。
+pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
+
+/// 実際の時刻を返す時計
+#[must_use]
+pub fn system_clock() -> Clock {
+    Arc::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |duration| duration.as_secs_f64())
+    })
+}
+
+/// `final class LearningManager`
+pub struct LearningManager {
+    pub char2_u8: HashMap<Character, u8>,
+    temporary_memory: TemporalLearningMemoryTrie,
+    config: LearningConfig,
+    memory_collapsed: bool,
+    clock: Clock,
+}
+
+impl LearningManager {
+    /// `updateChar2Int8(bundleURL:target:)`: `louds/charID.chid` が読めなければ空のまま。
+    fn update_char2_int8(bundle_url: &Path) -> HashMap<Character, u8> {
+        match crate::file_system::read_to_string_utf8(&bundle_url.join("louds/charID.chid")) {
+            Ok(string) => DictionaryBuilder::char_id_map(&string),
+            Err(error) => {
+                swift_utils::debug!(
+                    "Error: louds/charID.chidが存在しません。このエラーは深刻ですが、テスト時には無視できる場合があります。Description:",
+                    error
+                );
+                HashMap::new()
+            }
+        }
+    }
+
+    /// `init(dictionaryURL:)`。時計は実際の時刻。
+    #[must_use]
+    pub fn new(dictionary_url: &Path) -> Self {
+        Self::with_clock(dictionary_url, system_clock())
+    }
+
+    /// `init(dictionaryURL:)`（時計を指定する）
+    #[must_use]
+    pub fn with_clock(dictionary_url: &Path, clock: Clock) -> Self {
+        Self {
+            char2_u8: Self::update_char2_int8(dictionary_url),
+            temporary_memory: TemporalLearningMemoryTrie::new(),
+            config: LearningConfig::default(),
+            memory_collapsed: false,
+            clock,
+        }
+    }
+
+    /// `static var today`: `UInt16(Int(Date().timeIntervalSince1970) / 86400) - 19000`
+    #[must_use]
+    pub fn today(&self) -> u16 {
+        today_from_seconds((self.clock)())
+    }
+
+    /// `keyToChars(_:char2UInt8:)`
+    #[must_use]
+    pub fn key_to_chars(key: &str, char2_u8: &HashMap<Character, u8>) -> Option<Vec<u8>> {
+        let mut chars = Vec::new();
+        for character in characters(key) {
+            chars.push(*char2_u8.get(&character)?);
+        }
+        Some(chars)
+    }
+
+    #[must_use]
+    pub fn config(&self) -> &LearningConfig {
+        &self.config
+    }
+
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        !self.memory_collapsed && self.config.learning_type.need_using_memory()
+    }
+
+    /// `updateConfig(_:)`。元の戻り値（キャッシュを捨てるべきか）は常に `false`。
+    pub fn update_config(&mut self, new_config: LearningConfig) -> bool {
+        // 更新の必要がなければ何もしない
+        if !new_config.learning_type.need_using_memory() {
+            self.config = new_config;
+            return false;
+        }
+        // ここで更新
+        self.config = new_config.clone();
+
+        // 学習の壊れ状態を確認
+        let Some(memory_url) = new_config.memory_url.as_deref() else {
+            return false;
+        };
+        self.memory_collapsed = LongTermLearningMemory::memory_collapsed(memory_url);
+        if self.memory_collapsed && new_config.learning_type.need_using_memory() {
+            let result = LongTermLearningMemory::merge(
+                TemporalLearningMemoryTrie::new(),
+                &[],
+                memory_url,
+                new_config.max_memory_count,
+                &self.char2_u8,
+                || self.today(),
+            );
+            if let Err(error) = result {
+                swift_utils::debug!("automatic merge failed", error);
+            }
+            self.memory_collapsed = LongTermLearningMemory::memory_collapsed(memory_url);
+        }
+
+        match new_config.learning_type {
+            LearningType::InputAndOutput | LearningType::OnlyOutput => {}
+            LearningType::Nothing => {
+                self.temporary_memory = TemporalLearningMemoryTrie::new();
+            }
+        }
+        false
+    }
+
+    #[must_use]
+    pub fn temporary_perfect_match(&self, char_ids: &[u8]) -> Vec<DicdataElement> {
+        if !self.config.learning_type.need_using_memory() {
+            return Vec::new();
+        }
+        self.temporary_memory.perfect_match(char_ids)
+    }
+
+    /// `movingTowardPrefixSearchOnTemporaryMemory(charIDs:depth:)`（`depth` の既定は `0 ..< .max`）
+    #[must_use]
+    pub fn moving_toward_prefix_search_on_temporary_memory(
+        &self,
+        char_ids: &[u8],
+        depth: Range<usize>,
+    ) -> (IndexMap<usize, Vec<DicdataElement>>, usize) {
+        if !self.config.learning_type.need_using_memory() {
+            return (IndexMap::new(), 0);
+        }
+        self.temporary_memory
+            .moving_toward_prefix_search(char_ids, depth)
+    }
+
+    #[must_use]
+    pub fn temporary_prefix_match(&self, char_ids: &[u8]) -> Vec<DicdataElement> {
+        if !self.config.learning_type.need_using_memory() {
+            return Vec::new();
+        }
+        self.temporary_memory.prefix_match(char_ids)
+    }
+
+    #[must_use]
+    pub fn temporary_prefix_match_options(
+        &self,
+        char_options: &[Vec<u8>],
+        max_count: i64,
+    ) -> Vec<DicdataElement> {
+        if !self.config.learning_type.need_using_memory() {
+            return Vec::new();
+        }
+        self.temporary_memory
+            .prefix_match_options(char_options, max_count)
+    }
+
+    /// `update(data:)`
+    pub fn update(&mut self, data: &[DicdataElement]) {
+        self.update_with_part(&[], data);
+    }
+
+    /// `update(data:updatePart:)`: `update_part` のみを更新する。`data` の部分は更新しない。
+    pub fn update_with_part(&mut self, data: &[DicdataElement], update_part: &[DicdataElement]) {
+        if !self.config.learning_type.need_update_memory() {
+            return;
+        }
+        // 「今日」は元と同じく memorize の中で初めて読む（2022-01-08 より前の時計で trap するため）
+        let clock = self.clock.clone();
+        let day = || today_from_seconds(clock());
+        // 単語単位
+        for datum in update_part {
+            if !DicdataStore::need_w_value_memory(datum) {
+                continue;
+            }
+            let Some(chars) = Self::key_to_chars(&datum.ruby, &self.char2_u8) else {
+                continue;
+            };
+            self.temporary_memory.memorize_with(datum, &chars, day);
+        }
+
+        if data.len() + update_part.len() == 1 {
+            return;
+        }
+        // 文節単位bigram
+        {
+            let mut first_clause: Option<DicdataElement> = None;
+            let mut second_clause: Option<DicdataElement> = None;
+            for (index, datum) in data.iter().chain(update_part).enumerate() {
+                if let Some(mut new_first_clause) = first_clause.clone() {
+                    if let Some(mut new_second_clause) = second_clause.clone() {
+                        if DicdataStore::is_clause(new_first_clause.rcid, datum.lcid) {
+                            // 更新対象のindexでなければcontinueする
+                            if data.len() > index {
+                                continue;
+                            }
+                            // firstClauseとsecondClauseがあって文節境界である場合, bigramを作って学習に入れる
+                            let element = Self::joined(&new_first_clause, &new_second_clause);
+                            // firstClauseを押し出す
+                            first_clause = second_clause.take();
+                            second_clause = Some(datum.clone());
+                            let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8)
+                            else {
+                                continue;
+                            };
+                            self.temporary_memory.memorize_with(&element, &chars, day);
+                        } else {
+                            // firstClauseとsecondClauseがあって文節境界でない場合, secondClauseをアップデート
+                            new_second_clause.word.push_str(&datum.word);
+                            new_second_clause.ruby.push_str(&datum.ruby);
+                            new_second_clause.rcid = datum.rcid;
+                            if DicdataStore::include_mm_value_calculation(datum) {
+                                new_second_clause.mid = datum.mid;
+                            }
+                            new_second_clause.base_value += datum.base_value;
+                            second_clause = Some(new_second_clause);
+                        }
+                    } else if DicdataStore::is_clause(new_first_clause.rcid, datum.lcid) {
+                        // firstClauseがあって文節境界である場合, secondClauseを作る
+                        second_clause = Some(datum.clone());
+                    } else {
+                        // firstClauseがあって文節境界でない場合, firstClauseをアップデート
+                        new_first_clause.word.push_str(&datum.word);
+                        new_first_clause.ruby.push_str(&datum.ruby);
+                        new_first_clause.rcid = datum.rcid;
+                        if DicdataStore::include_mm_value_calculation(datum) {
+                            new_first_clause.mid = datum.mid;
+                        }
+                        new_first_clause.base_value += datum.base_value;
+                        first_clause = Some(new_first_clause);
+                    }
+                } else {
+                    first_clause = Some(datum.clone());
+                }
+            }
+            if let (Some(first_clause), Some(second_clause)) = (&first_clause, &second_clause) {
+                let element = Self::joined(first_clause, second_clause);
+                if let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) {
+                    self.temporary_memory.memorize_with(&element, &chars, day);
+                }
+            }
+        }
+        // 全体
+        let all: Vec<&DicdataElement> = data.iter().chain(update_part).collect();
+        let mut value: PValue = 0.0;
+        for element in &all {
+            value += element.base_value;
+        }
+        let element = DicdataElement::new(
+            all.iter()
+                .map(|element| element.word.as_str())
+                .collect::<String>(),
+            all.iter()
+                .map(|element| element.ruby.as_str())
+                .collect::<String>(),
+            all.first()
+                .map_or(CIDData::一般名詞.cid(), |element| element.lcid),
+            all.last()
+                .map_or(CIDData::一般名詞.cid(), |element| element.rcid),
+            all.last()
+                .map_or(MIDData::一般.mid(), |element| element.mid),
+            value,
+            0.0,
+            DicdataElementMetadata::EMPTY,
+        );
+        let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) else {
+            return;
+        };
+        self.temporary_memory.memorize_with(&element, &chars, day);
+    }
+
+    /// 2 つの文節をつないだ要素（lcid・rcid は前の文節、mid は後ろの文節）
+    fn joined(first: &DicdataElement, second: &DicdataElement) -> DicdataElement {
+        DicdataElement::new(
+            format!("{}{}", first.word, second.word),
+            format!("{}{}", first.ruby, second.ruby),
+            first.lcid,
+            first.rcid,
+            second.mid,
+            first.base_value + second.base_value,
+            0.0,
+            DicdataElementMetadata::EMPTY,
+        )
+    }
+
+    /// データに含まれる語彙の学習をリセットする関数
+    pub fn forget_memory(&mut self, data: &[DicdataElement]) {
+        if !self.config.learning_type.need_update_memory() {
+            return;
+        }
+        // 1. temporary memoryを削除する
+        for element in data {
+            let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) else {
+                continue;
+            };
+            self.temporary_memory.forget(element, &chars);
+        }
+        let Some(memory_url) = self.config.memory_url.clone() else {
+            return;
+        };
+        // 2. longterm memoryを削除する
+        let result = LongTermLearningMemory::merge(
+            self.temporary_memory.clone(),
+            data,
+            &memory_url,
+            self.config.max_memory_count,
+            &self.char2_u8,
+            || self.today(),
+        );
+        match result {
+            // マージが済んだので、temporaryMemoryを空にする
+            Ok(()) => self.temporary_memory = TemporalLearningMemoryTrie::new(),
+            // アップデートに失敗した場合、そのまま諦める。
+            Err(error) => {
+                swift_utils::debug!(
+                    "LearningManager resetLearning: Failed to save LongTermLearningMemory",
+                    error
+                );
+            }
+        }
+        // 状態を更新する
+        self.memory_collapsed = LongTermLearningMemory::memory_collapsed(&memory_url);
+    }
+
+    /// `save()`: 保存を試みたら `true`（保存に失敗しても `true`）。
+    pub fn save(&mut self) -> bool {
+        let Some(memory_url) = self
+            .config
+            .memory_url
+            .clone()
+            .filter(|_| self.config.learning_type.need_update_memory())
+        else {
+            return false;
+        };
+        if self.temporary_memory.is_empty() {
+            return false;
+        }
+        let result = LongTermLearningMemory::merge(
+            self.temporary_memory.clone(),
+            &[],
+            &memory_url,
+            self.config.max_memory_count,
+            &self.char2_u8,
+            || self.today(),
+        );
+        match result {
+            // マージが済んだので、temporaryMemoryを空にする
+            Ok(()) => self.temporary_memory = TemporalLearningMemoryTrie::new(),
+            // アップデートに失敗した場合、そのまま諦める。
+            Err(error) => {
+                swift_utils::debug!(
+                    "LearningManager save: Failed to save LongTermLearningMemory",
+                    error
+                );
+            }
+        }
+        // 状態を更新する
+        self.memory_collapsed = LongTermLearningMemory::memory_collapsed(&memory_url);
+        true
+    }
+
+    /// `resetMemory()`
+    pub fn reset_memory(&mut self) {
+        self.temporary_memory = TemporalLearningMemoryTrie::new();
+        let Some(memory_url) = self.config.memory_url.as_deref() else {
+            return;
+        };
+        if let Err(error) = LongTermLearningMemory::reset(memory_url) {
+            swift_utils::debug!("LearningManager reset failed", error);
+        }
+    }
+}

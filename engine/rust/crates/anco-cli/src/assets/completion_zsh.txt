@@ -1,0 +1,340 @@
+#compdef anco
+
+__anco_complete() {
+    local -ar non_empty_completions=("${@:#(|:*)}")
+    local -ar empty_completions=("${(M)@:#(|:*)}")
+    _describe -V '' non_empty_completions -- empty_completions -P $'\'\''
+}
+
+__anco_custom_complete() {
+    local -a completions
+    completions=("${(@f)"$("${command_name}" "${@}" "${command_line[@]}")"}")
+    if [[ "${#completions[@]}" -gt 1 ]]; then
+        __anco_complete "${completions[@]:0:-1}"
+    fi
+}
+
+__anco_cursor_index_in_current_word() {
+    if [[ -z "${QIPREFIX}${IPREFIX}${PREFIX}" ]]; then
+        printf 0
+    else
+        printf %s "${#${(z)LBUFFER}[-1]}"
+    fi
+}
+
+_anco() {
+    emulate -RL zsh -G
+    setopt extendedglob nullglob numericglobsort
+    unsetopt aliases banghist
+
+    local -xr SAP_SHELL=zsh
+    local -x SAP_SHELL_VERSION
+    SAP_SHELL_VERSION="$(builtin emulate zsh -c 'printf %s "${ZSH_VERSION}"')"
+    local -r SAP_SHELL_VERSION
+
+    local context state state_descr line
+    local -A opt_args
+
+    local -r command_name="${words[1]}"
+    local -ar command_line=("${words[@]}")
+    local -ir current_word_index="$((CURRENT - 1))"
+
+    local -i ret=1
+    local -ar arg_specs=(
+        '(-h --help)'{-h,--help}'[Show help information.]'
+        '(-): :->command'
+        '(-)*:: :->arg'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+    case "${state}" in
+    command)
+        local -ar subcommands=(
+            'run:Show help for this utility.'
+            'dict:Show dict information'
+            'evaluate:Evaluate quality of Conversion for input data.'
+            'zenz_evaluate:Evaluate quality of pure zenz'\''s Conversion for input data.'
+            'session:Start session for incremental input.'
+            'ngram:Use EfficientNGram Implementation'
+            'help:Show subcommand help information.'
+        )
+        _describe -V subcommand subcommands && ret=0
+        ;;
+    arg)
+        case "${words[1]}" in
+        run|dict|evaluate|zenz_evaluate|session|ngram|help)
+            "_anco_${words[1]}" && ret=0
+            ;;
+        esac
+        ;;
+    esac
+
+    return "${ret}"
+}
+
+_anco_run() {
+    local -i ret=1
+    local -ar arg_specs=(
+        ':input:'
+        '--config_n_best[The parameter n (n best parameter) for internal viterbi search.]:config_n_best:'
+        '(-n --top_n)'{-n,--top_n}'[Display top n candidates.]:top_n:'
+        '--zenz[gguf format model weight for zenz.]:zenz:'
+        '--mix_english_candidate[Enable mixing English Candidates.]'
+        '--prediction_mode[Japanese prediction mode\: automix/manualmix/disabled.]:prediction_mode:'
+        '--enable_memory[Enable memory.]'
+        '--readwrite_memory[Enable read/write memory.]:readwrite_memory:'
+        '--readonly_memory[Enable readonly memory.]:readonly_memory:'
+        '--only_whole_conversion[Show only whole conversion (完全一致変換).]'
+        '--report_score[Show internal score for the candidate.]'
+        '--roman2kana[Use roman2kana input.]'
+        '--config_user_dictionary[User Dictionary JSON file path]:config_user_dictionary:'
+        '--config_zenzai_inference_limit[inference limit for zenzai.]:config_zenzai_inference_limit:'
+        '--config_zenzai_rich_n_best[enable rich n_best generation for zenzai.]'
+        '--config_profile[enable profile prompting for zenz-v2 and later.]:config_profile:'
+        '--config_topic[enable topic prompting for zenz-v3 and later.]:config_topic:'
+        '--config_right_context[enable right context prompting for zenz-v3.2 and later.]:config_right_context:'
+        '--config_alignment_separator[enable alignment separator prompting for zenz-v3.]'
+        '--zenz_v2[Use zenz_v2 model.]'
+        '--zenz_v3[Use zenz_v3 model.]'
+        '--experimental_zenzai_predictive_input[Enable experimental zenzai predictive input.]'
+        '--config_typo_mode[Typo correction mode for normal conversion\: auto/on/off.]:config_typo_mode:'
+        '--config_typo_ngram_prefix[Prefix for experimental typo n-gram model files.]:config_typo_ngram_prefix:'
+        '--config_typo_ngram_n[n for experimental typo n-gram LM. (default\: 5)]:config_typo_ngram_n:'
+        '--config_typo_ngram_d[discount d for experimental typo n-gram LM. (default\: 0.75)]:config_typo_ngram_d:'
+        '--config_zenzai_base_lm[Marisa files for Base LM.]:config_zenzai_base_lm:'
+        '--config_zenzai_personal_lm[Marisa files for Personal LM.]:config_zenzai_personal_lm:'
+        '--config_zenzai_personalization_alpha[Strength of personalization (0.5 by default)]:config_zenzai_personalization_alpha:'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_dict() {
+    local -i ret=1
+    local -ar arg_specs=(
+        '(-h --help)'{-h,--help}'[Show help information.]'
+        '(-): :->command'
+        '(-)*:: :->arg'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+    case "${state}" in
+    command)
+        local -ar subcommands=(
+            'read:Read dictionary data and extract informations'
+            'build:Build louds dictionary files and cost files from source files.'
+        )
+        _describe -V subcommand subcommands && ret=0
+        ;;
+    arg)
+        case "${words[1]}" in
+        read|build)
+            "_anco_dict_${words[1]}" && ret=0
+            ;;
+        esac
+        ;;
+    esac
+
+    return "${ret}"
+}
+
+_anco_dict_read() {
+    local -i ret=1
+    local -ar arg_specs=(
+        ':target:'
+        '(--dictionary_dir -d)'{--dictionary_dir,-d}'[The directory for dictionary data.]:dictionary_dir:'
+        '--ruby[Regex for entry ruby filter]:ruby:'
+        '--word[Regex for entry word filter]:word:'
+        '--sort[Sort order]:sort:'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_dict_build() {
+    local -i ret=1
+    local -ar arg_specs=(
+        '--work_dir[Work directory that contains (1) `c/` which contains csv file named '\''cid.csv'\'' for each cid, and mm.csv which is a csv file of mid-mid bigram matrix; (2) `worddict/`, which contains tsv formatted file of the dictionary; (3) mm.csv which is a csv file of mid-mid bigram matrix.]:work_dir:'
+        '(-k --gitkeep)'{-k,--gitkeep}'[Adds .gitkeep file.]'
+        '(-c --clean)'{-c,--clean}'[Cleans target directory.]'
+        '(-v --verbose)'{-v,--verbose}'[Verbose logs.]'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_evaluate() {
+    local -i ret=1
+    local -ar arg_specs=(
+        ':input-file:'
+        '--output[Output file path.]:output:'
+        '--config_n_best[The parameter n (n best parameter) for internal viterbi search.]:config_n_best:'
+        '(-n --top_n)'{-n,--top_n}'[Display top n candidates.]:top_n:'
+        '--zenz[gguf format model weight for zenz.]:zenz:'
+        '--mix_english_candidate[Enable mixing English Candidates.]'
+        '--prediction_mode[Japanese prediction mode\: automix/manualmix/disabled.]:prediction_mode:'
+        '--enable_memory[Enable memory.]'
+        '--readwrite_memory[Enable read/write memory.]:readwrite_memory:'
+        '--readonly_memory[Enable readonly memory.]:readonly_memory:'
+        '--only_whole_conversion[Show only whole conversion (完全一致変換).]'
+        '--report_score[Show internal score for the candidate.]'
+        '--roman2kana[Use roman2kana input.]'
+        '--config_user_dictionary[User Dictionary JSON file path]:config_user_dictionary:'
+        '--config_zenzai_inference_limit[inference limit for zenzai.]:config_zenzai_inference_limit:'
+        '--config_zenzai_rich_n_best[enable rich n_best generation for zenzai.]'
+        '--config_profile[enable profile prompting for zenz-v2 and later.]:config_profile:'
+        '--config_topic[enable topic prompting for zenz-v3 and later.]:config_topic:'
+        '--config_right_context[enable right context prompting for zenz-v3.2 and later.]:config_right_context:'
+        '--config_alignment_separator[enable alignment separator prompting for zenz-v3.]'
+        '--zenz_v2[Use zenz_v2 model.]'
+        '--zenz_v3[Use zenz_v3 model.]'
+        '--experimental_zenzai_predictive_input[Enable experimental zenzai predictive input.]'
+        '--config_typo_mode[Typo correction mode for normal conversion\: auto/on/off.]:config_typo_mode:'
+        '--config_typo_ngram_prefix[Prefix for experimental typo n-gram model files.]:config_typo_ngram_prefix:'
+        '--config_typo_ngram_n[n for experimental typo n-gram LM. (default\: 5)]:config_typo_ngram_n:'
+        '--config_typo_ngram_d[discount d for experimental typo n-gram LM. (default\: 0.75)]:config_typo_ngram_d:'
+        '--config_zenzai_base_lm[Marisa files for Base LM.]:config_zenzai_base_lm:'
+        '--config_zenzai_personal_lm[Marisa files for Personal LM.]:config_zenzai_personal_lm:'
+        '--config_zenzai_personalization_alpha[Strength of personalization (0.5 by default)]:config_zenzai_personalization_alpha:'
+        '--stable[Report only stable properties; timestamps and values will not be reported.]'
+        '--config_zenzai_ignore_left_context[ignore left_context]'
+        '--config_zenzai_ignore_right_context[ignore right_context]'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_zenz_evaluate() {
+    local -i ret=1
+    local -ar arg_specs=(
+        ':input-file:'
+        '--output[Output file path.]:output:'
+        '--stable[Report only stable properties; timestamps and values will not be reported.]'
+        '--zenz[gguf format model weight for zenz.]:zenz:'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_session() {
+    local -i ret=1
+    local -ar arg_specs=(
+        ':input:'
+        '--config_n_best[The parameter n (n best parameter) for internal viterbi search.]:config_n_best:'
+        '(-n --top_n)'{-n,--top_n}'[Display top n candidates.]:top_n:'
+        '--zenz[gguf format model weight for zenz.]:zenz:'
+        '--mix_english_candidate[Enable mixing English Candidates.]'
+        '--prediction_mode[Japanese prediction mode\: automix/manualmix/disabled.]:prediction_mode:'
+        '--enable_memory[Enable memory.]'
+        '--readwrite_memory[Enable read/write memory.]:readwrite_memory:'
+        '--readonly_memory[Enable readonly memory.]:readonly_memory:'
+        '--only_whole_conversion[Show only whole conversion (完全一致変換).]'
+        '--report_score[Show internal score for the candidate.]'
+        '--roman2kana[Use roman2kana input.]'
+        '--config_user_dictionary[User Dictionary JSON file path]:config_user_dictionary:'
+        '--config_zenzai_inference_limit[inference limit for zenzai.]:config_zenzai_inference_limit:'
+        '--config_zenzai_rich_n_best[enable rich n_best generation for zenzai.]'
+        '--config_profile[enable profile prompting for zenz-v2 and later.]:config_profile:'
+        '--config_topic[enable topic prompting for zenz-v3 and later.]:config_topic:'
+        '--config_right_context[enable right context prompting for zenz-v3.2 and later.]:config_right_context:'
+        '--config_alignment_separator[enable alignment separator prompting for zenz-v3.]'
+        '--zenz_v2[Use zenz_v2 model.]'
+        '--zenz_v3[Use zenz_v3 model.]'
+        '--experimental_zenzai_predictive_input[Enable experimental zenzai predictive input.]'
+        '--config_typo_mode[Typo correction mode for normal conversion\: auto/on/off.]:config_typo_mode:'
+        '--config_typo_ngram_prefix[Prefix for experimental typo n-gram model files.]:config_typo_ngram_prefix:'
+        '--config_typo_ngram_n[n for experimental typo n-gram LM. (default\: 5)]:config_typo_ngram_n:'
+        '--config_typo_ngram_d[discount d for experimental typo n-gram LM. (default\: 0.75)]:config_typo_ngram_d:'
+        '--config_zenzai_base_lm[Marisa files for Base LM.]:config_zenzai_base_lm:'
+        '--config_zenzai_personal_lm[Marisa files for Personal LM.]:config_zenzai_personal_lm:'
+        '--config_zenzai_personalization_alpha[Strength of personalization (0.5 by default)]:config_zenzai_personalization_alpha:'
+        '--replay[history.txt for replay.]:replay:'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_ngram() {
+    local -i ret=1
+    local -ar arg_specs=(
+        '(-h --help)'{-h,--help}'[Show help information.]'
+        '(-): :->command'
+        '(-)*:: :->arg'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+    case "${state}" in
+    command)
+        local -ar subcommands=(
+            'train:Train ngram and write the data'
+            'inference:Inference using ngram'
+        )
+        _describe -V subcommand subcommands && ret=0
+        ;;
+    arg)
+        case "${words[1]}" in
+        train|inference)
+            "_anco_ngram_${words[1]}" && ret=0
+            ;;
+        esac
+        ;;
+    esac
+
+    return "${ret}"
+}
+
+_anco_ngram_train() {
+    local -i ret=1
+    local -ar arg_specs=(
+        ':target:'
+        '(--output_dir -o)'{--output_dir,-o}'[The directory for output lm data.]:output_dir:'
+        '-n[n-gram'\''s n]:n:'
+        '--resume[Resume from these lm data]:resume:'
+        '--min_count[Minimum count threshold for saving LM entries]:min_count:'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_ngram_inference() {
+    local -i ret=1
+    local -ar arg_specs=(
+        ':lm-pattern:'
+        '--another_lm[Another lm for flavored decoding]:another_lm:'
+        '--alpha[alpha for flavored decoding]:alpha:'
+        '(--prompt -p)'{--prompt,-p}'[The prompt for inference.]:prompt:'
+        '-n[n-gram'\''s n]:n:'
+        '(--length -l)'{--length,-l}'[token length for generation]:length:'
+        '(-h --help)'{-h,--help}'[Show help information.]'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+_anco_help() {
+    local -i ret=1
+    local -ar arg_specs=(
+        '*:subcommands:'
+    )
+    _arguments -w -s -S : "${arg_specs[@]}" && ret=0
+
+    return "${ret}"
+}
+
+if [[ "${funcstack[1]}" = _anco ]]; then
+    _anco "${@}"
+else
+    compdef _anco anco
+fi

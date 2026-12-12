@@ -1,0 +1,16 @@
+OVERVIEW: Build louds dictionary files and cost files from source files.
+
+USAGE: anco dict build [--work_dir <work_dir>] [--gitkeep] [--clean] [--verbose]
+
+OPTIONS:
+  --work_dir <work_dir>   Work directory that contains (1) `c/` which contains
+                          csv file named 'cid.csv' for each cid, and mm.csv
+                          which is a csv file of mid-mid bigram matrix; (2)
+                          `worddict/`, which contains tsv formatted file of the
+                          dictionary; (3) mm.csv which is a csv file of mid-mid
+                          bigram matrix.
+  -k, --gitkeep           Adds .gitkeep file.
+  -c, --clean             Cleans target directory.
+  -v, --verbose           Verbose logs.
+  -h, --help              Show help information.
+

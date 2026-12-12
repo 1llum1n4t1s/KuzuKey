@@ -1,0 +1,5 @@
+bin.name = "anco"
+args = ["ngram", "train", "corpus.txt"]
+status.code = -1073741795
+fs.sandbox = true
+fs.base = "w4-train-with-file.in"

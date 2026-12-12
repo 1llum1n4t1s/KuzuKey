@@ -1,0 +1,282 @@
+//! `DictionaryManagement/DicdataStoreState.swift`
+//!
+//! 元は参照型（`final class`）で、`DicdataStore` のメソッドが引数に取って書き換える。
+//! Rust では `&mut DicdataStoreState` で受ける。
+//!
+//! 移していない: 非推奨の `updateIfRequired(options:)`（`ConvertRequestOptions` が ConverterAPI にあり、
+//! 引数で個別の更新関数を呼ぶだけなので、同じ更新は `update_*` を直接呼べば足りる）。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::data_structure::Louds;
+use super::entry::{DicdataElement, DicdataElementMetadata};
+use super::learning_memory::{Clock, LearningConfig, LearningManager};
+use super::learning_type::LearningType;
+use crate::conversion_algorithms::{PostCompositionPredictionCandidate, PredictionType};
+use crate::converter_api::{Candidate, KeyboardLanguage};
+
+/// `final class DicdataStoreState`
+pub struct DicdataStoreState {
+    pub keyboard_language: KeyboardLanguage,
+    dynamic_user_dictionary: Vec<DicdataElement>,
+    dynamic_user_shortcuts: Vec<DicdataElement>,
+    pub learning_memory_manager: LearningManager,
+
+    pub user_dictionary_url: Option<PathBuf>,
+
+    user_dictionary_has_loaded: bool,
+    user_dictionary_louds: Option<Arc<Louds>>,
+
+    // user_shortcuts 辞書
+    user_shortcuts_has_loaded: bool,
+    user_shortcuts_louds: Option<Arc<Louds>>,
+
+    memory_has_loaded: bool,
+    memory_louds: Option<Arc<Louds>>,
+    static_conversion_cache_eligibility: Option<bool>,
+}
+
+impl DicdataStoreState {
+    /// `init(dictionaryURL:)`（時計は実際の時刻）
+    #[must_use]
+    pub fn new(dictionary_url: &Path) -> Self {
+        Self::with_learning_memory_manager(LearningManager::new(dictionary_url))
+    }
+
+    /// `init(dictionaryURL:)`（学習の時計を指定する）
+    #[must_use]
+    pub fn with_clock(dictionary_url: &Path, clock: Clock) -> Self {
+        Self::with_learning_memory_manager(LearningManager::with_clock(dictionary_url, clock))
+    }
+
+    fn with_learning_memory_manager(learning_memory_manager: LearningManager) -> Self {
+        Self {
+            keyboard_language: KeyboardLanguage::JaJP,
+            dynamic_user_dictionary: Vec::new(),
+            dynamic_user_shortcuts: Vec::new(),
+            learning_memory_manager,
+            user_dictionary_url: None,
+            user_dictionary_has_loaded: false,
+            user_dictionary_louds: None,
+            user_shortcuts_has_loaded: false,
+            user_shortcuts_louds: None,
+            memory_has_loaded: false,
+            memory_louds: None,
+            static_conversion_cache_eligibility: None,
+        }
+    }
+
+    #[must_use]
+    pub fn dynamic_user_dictionary(&self) -> &[DicdataElement] {
+        &self.dynamic_user_dictionary
+    }
+
+    #[must_use]
+    pub fn dynamic_user_shortcuts(&self) -> &[DicdataElement] {
+        &self.dynamic_user_shortcuts
+    }
+
+    /// `memoryURL`
+    #[must_use]
+    pub fn memory_url(&self) -> Option<PathBuf> {
+        self.learning_memory_manager.config().memory_url.clone()
+    }
+
+    #[must_use]
+    pub fn user_dictionary_has_loaded(&self) -> bool {
+        self.user_dictionary_has_loaded
+    }
+
+    #[must_use]
+    pub fn user_dictionary_louds(&self) -> Option<Arc<Louds>> {
+        self.user_dictionary_louds.clone()
+    }
+
+    #[must_use]
+    pub fn user_shortcuts_has_loaded(&self) -> bool {
+        self.user_shortcuts_has_loaded
+    }
+
+    #[must_use]
+    pub fn user_shortcuts_louds(&self) -> Option<Arc<Louds>> {
+        self.user_shortcuts_louds.clone()
+    }
+
+    #[must_use]
+    pub fn memory_has_loaded(&self) -> bool {
+        self.memory_has_loaded
+    }
+
+    #[must_use]
+    pub fn memory_louds(&self) -> Option<Arc<Louds>> {
+        self.memory_louds.clone()
+    }
+
+    /// `updateUserDictionaryURL(_:forceReload:)`
+    pub fn update_user_dictionary_url(&mut self, new_url: &Path, force_reload: bool) {
+        if self.user_dictionary_url.as_deref() != Some(new_url) || force_reload {
+            self.user_dictionary_url = Some(new_url.to_path_buf());
+            self.static_conversion_cache_eligibility = None;
+            self.user_dictionary_louds = None;
+            self.user_dictionary_has_loaded = false;
+            self.user_shortcuts_louds = None;
+            self.user_shortcuts_has_loaded = false;
+        }
+    }
+
+    /// `updateKeyboardLanguage(_:)`
+    pub fn update_keyboard_language(&mut self, new_language: KeyboardLanguage) {
+        self.keyboard_language = new_language;
+    }
+
+    /// `updateLearningConfig(_:)`
+    pub fn update_learning_config(&mut self, new_config: LearningConfig) {
+        if *self.learning_memory_manager.config() != new_config {
+            self.static_conversion_cache_eligibility = None;
+            let updated = self.learning_memory_manager.update_config(new_config);
+            if updated {
+                self.reset_memory_louds_cache();
+            }
+        }
+    }
+
+    /// `updateMemoryLOUDS(_:)`
+    pub fn update_memory_louds(&mut self, new_louds: Option<Arc<Louds>>) {
+        self.memory_louds = new_louds;
+        self.memory_has_loaded = true;
+    }
+
+    /// `updateUserDictionaryLOUDS(_:)`
+    pub fn update_user_dictionary_louds(&mut self, new_louds: Option<Arc<Louds>>) {
+        self.user_dictionary_louds = new_louds;
+        self.user_dictionary_has_loaded = true;
+    }
+
+    /// `updateUserShortcutsLOUDS(_:)`
+    pub fn update_user_shortcuts_louds(&mut self, new_louds: Option<Arc<Louds>>) {
+        self.user_shortcuts_louds = new_louds;
+        self.user_shortcuts_has_loaded = true;
+    }
+
+    /// `importDynamicUserDictionary(_:shortcuts:)`
+    pub fn import_dynamic_user_dictionary(
+        &mut self,
+        dicdata: Vec<DicdataElement>,
+        shortcuts: Vec<DicdataElement>,
+    ) {
+        self.static_conversion_cache_eligibility = None;
+        self.dynamic_user_dictionary = dicdata;
+        for element in &mut self.dynamic_user_dictionary {
+            element.metadata = DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
+        }
+        self.dynamic_user_shortcuts = shortcuts;
+        for element in &mut self.dynamic_user_shortcuts {
+            element.metadata = DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
+        }
+    }
+
+    /// 辞書状態を跨いで変換結果を共有しても安全かを返す。
+    ///
+    /// 学習・動的辞書・永続ユーザ辞書のいずれかが有効な場合は、同じ入力でも
+    /// 候補列が変わり得るため共有しない。
+    pub fn can_share_static_conversion_results(&mut self) -> bool {
+        if let Some(eligibility) = self.static_conversion_cache_eligibility {
+            return eligibility;
+        }
+        if self.learning_memory_manager.config().learning_type != LearningType::Nothing
+            || !self.dynamic_user_dictionary.is_empty()
+            || !self.dynamic_user_shortcuts.is_empty()
+        {
+            self.static_conversion_cache_eligibility = Some(false);
+            return false;
+        }
+        let Some(user_dictionary_url) = &self.user_dictionary_url else {
+            self.static_conversion_cache_eligibility = Some(true);
+            return true;
+        };
+        let user_dictionary_files = [
+            "user.loudschars2",
+            "user.louds",
+            "user_shortcuts.loudschars2",
+            "user_shortcuts.louds",
+        ];
+        let has_user_dictionary_file = user_dictionary_files
+            .iter()
+            .any(|name| user_dictionary_url.join(name).exists());
+        self.static_conversion_cache_eligibility = Some(!has_user_dictionary_file);
+        !has_user_dictionary_file
+    }
+
+    fn reset_memory_louds_cache(&mut self) {
+        self.memory_louds = None;
+        self.memory_has_loaded = false;
+    }
+
+    /// `saveMemory()`
+    pub fn save_memory(&mut self) {
+        if self.learning_memory_manager.save() {
+            self.reset_memory_louds_cache();
+        }
+    }
+
+    /// `resetMemory()`
+    pub fn reset_memory(&mut self) {
+        self.learning_memory_manager.reset_memory();
+        self.reset_memory_louds_cache();
+    }
+
+    /// `forgetMemory(_:)`
+    pub fn forget_memory(&mut self, candidate: &Candidate) {
+        self.learning_memory_manager.forget_memory(&candidate.data);
+        self.reset_memory_louds_cache();
+    }
+
+    /// 学習を反映する（`updateLearningData(_:with: DicdataElement?)`）
+    pub fn update_learning_data(
+        &mut self,
+        candidate: &Candidate,
+        previous: Option<&DicdataElement>,
+    ) {
+        // 学習対象外の候補は無視
+        if !candidate.is_learning_target {
+            return;
+        }
+        if let Some(previous) = previous {
+            let data: Vec<DicdataElement> = std::iter::once(previous.clone())
+                .chain(candidate.data.iter().cloned())
+                .collect();
+            self.learning_memory_manager.update(&data);
+        } else {
+            self.learning_memory_manager.update(&candidate.data);
+        }
+    }
+
+    /// 予測変換に基づいて学習を反映する（`updateLearningData(_:with: PostCompositionPredictionCandidate)`）
+    pub fn update_learning_data_with_prediction(
+        &mut self,
+        candidate: &Candidate,
+        prediction_candidate: &PostCompositionPredictionCandidate,
+    ) {
+        // 学習対象外の候補は無視
+        if !candidate.is_learning_target {
+            return;
+        }
+        match &prediction_candidate.prediction_type {
+            PredictionType::Additional { data } => {
+                self.learning_memory_manager
+                    .update_with_part(&candidate.data, data);
+            }
+            PredictionType::Replacement {
+                target_data,
+                replacement_data,
+            } => {
+                // `dropLast(k)` は k が要素数より大きければ空になる
+                let keep = candidate.data.len().saturating_sub(target_data.len());
+                let kept: Vec<DicdataElement> = candidate.data.iter().take(keep).cloned().collect();
+                self.learning_memory_manager
+                    .update_with_part(&kept, replacement_data);
+            }
+        }
+    }
+}

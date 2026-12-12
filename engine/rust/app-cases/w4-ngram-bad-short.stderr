@@ -1,0 +1,3 @@
+Error: Unknown option '-x'
+Usage: anco ngram <subcommand>
+  See 'anco ngram --help' for more information.

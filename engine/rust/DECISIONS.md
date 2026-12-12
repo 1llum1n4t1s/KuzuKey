@@ -1,0 +1,163 @@
+# 変換エンジンの Rust 移植: 決定記録
+
+AzooKeyKanaKanjiConverter（Swift）を Rust へ移す作業の決定。番号は付け直さない。変える場合は新しい ADR で置き換える。
+
+## ADR-001: 最新版を移植する
+Status: accepted (2026-12-12)
+Context: Kuzukey（元 azooKey-Windows）が固定しているエンジンは `7d5dd99`（2025-03-18）で、最新の `6da8174`（2026-11-29）より 394 コミット古い。
+Decision: `6da8174` を移植の元にする。
+Consequences: 古い版との差分を後から移植し直す手間がなくなる。Kuzukey の Swift サーバー（`server-swift`）とは版がずれるため、切り替え時に API の違いを吸収する必要がある。
+
+## ADR-002: 元のソースを `engine/` に置き、Rust は `engine/rust/` に置く
+Status: accepted (2026-12-12)
+Context: rust-anything のアプリ全体の移植は、元のリポジトリの直下に `rust/` を作る前提。
+Decision: `6da8174` のソースを `engine/` へコピーし（`.git` と `.github` は除く）、比べるための元として残す。移植成果は `engine/rust/` に置く。
+Consequences: Kuzukey のリポジトリ1つで完結する。`engine/` の Swift は参照用で、Kuzukey のビルドには使わない。辞書のサブモジュール（`Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage` = `b96b783`、`azooKey_emoji_dictionary_storage` = `67b8226`）は、コミット時に gitlink として登録する。
+
+## ADR-003: `anco` の入出力で動作の同一性を確かめ、ライブラリも出す
+Status: accepted (2026-12-12)
+Context: rust-anything の単位ごとの記録は Swift のトップレベル関数しか扱えず、エンジンで橋渡しできるのは `EfficientNGram` の1関数だけ。エンジンには CLI `anco`（`Sources/CliTool`）がある。
+Decision: `anco` を外から動かして記録し（`app record`）、Rust 版を同じケースで再生（`app replay`）して確かめる。完成した Rust 版は Kuzukey のサーバーから使うライブラリ crate としても公開する。
+Consequences: 記録できるのは `anco` から届く機能に限られる。届かない機能は Swift のテストを Rust のテストへ移して確かめる。
+
+## ADR-004: Swift for Windows を導入する
+Status: accepted (2026-12-12)
+Context: 元のエンジンを動かして記録するには Swift ツールチェーンが要る（Package.swift は swift-tools-version 6.1）。
+Decision: winget の `Swift.Toolchain` をこの PC に入れる。
+Consequences: 数 GB のディスクを使う。Visual Studio の C++ ビルドツールと Windows SDK も要る。
+
+## ADR-005: 移植する範囲
+Status: accepted (2026-12-12)
+Context: エンジンには変換本体のほか、N-gram の学習ツールと辞書作成の開発者向けコマンドがある。
+Decision: 変換の本体、Zenzai、ユーザー辞書と学習、`anco` の変換系コマンドを移植する。`EfficientNGram` の Trainer と、辞書を作る開発者向けコマンド（`anco dict build` など）は移植しない。
+Consequences: 移植しない機能は `MAP.md` の範囲外に書き、obligations では本人の判断で除外する。
+
+## ADR-006: 依存ライブラリの代替は一次資料で調べてから決める
+Status: accepted (2026-12-12)
+Context: CZenzBackend・ZenzBackend（llama.cpp）、swift-tokenizers（Tokenizers・Hub）、SwiftyMarisa、HeapModule に既知の Rust 代替がない。
+Decision: 一次資料だけで調べ、`research/` に1依存1ファイルでまとめる。各依存を使う単位は、その調査を読んでから移植する。
+Consequences: 調査が終わるまで、それらを使う単位（Zenz など）は着手しない。
+
+## ADR-007: エラー文言は一致を求めない
+Status: accepted (2026-12-12)
+Context: `anco` の標準エラーの文言に依存するのは Kuzukey だけ。
+Decision: `app record` は `--stderr status-only` で記録し、終了コードが一致すればよい。
+Consequences: エラー文言の違いは不具合として扱わない。
+
+## ADR-008: wave ごとに止まって報告する
+Status: accepted (2026-12-12)
+Decision: wave 0〜3 のそれぞれが終わるたびに、gate・replay の結果、fallback の割合、残りを本人に報告し、続行の了承を得る。
+
+## ADR-009: 全部の確認に通ってから一度に切り替える
+Status: accepted (2026-12-12)
+Decision: Rust 版が `app lift` まで通るまで、Kuzukey は Swift 版のエンジン（`server-swift`）で動かす。通ったらまとめて Rust 版に切り替える。
+Consequences: それまでは Swift のビルド環境が Kuzukey の開発に必要なまま残る。
+
+## ADR-010: 同点の候補の順序は既知の差として受け入れる
+Status: accepted (2026-12-12)
+Context: スコアが同じ候補の並びは、元の実装でも実行ごとに変わる（Swift の Dictionary/Set の順序がハッシュの乱数で決まる。`SWIFT_DETERMINISTIC_HASHING=1` で順序が変わることを実測した）。上位 N 件で切ると、どの候補が入るかも変わる。記録の2回では揺れが出ず、replay で初めて失敗するケースがある。
+Decision: Rust 版は同点を決まった規則（辞書に出てきた順）で並べる。元の実装を何度も動かして揺れが出たケースを洗い出し、その揺れた行だけをケース側でワイルドカードにする（一覧は `app-cases/known-ties.md`）。ポート側の出力には手を入れない。
+Consequences: 揺れた行の中身は replay で確かめられない。そこは同じ入力に `--report_score` を付けたケースで、同点であること（スコアが等しいこと）を確かめる。
+
+## ADR-011: Windows の N-gram はまずダミーを再現する
+Status: accepted (2026-12-12)
+Context: 元の実装は Windows で SwiftyMarisa を使わず、EfficientNGram の推論は全部の語を確率 1/6000 とするダミーになる（`Sources/EfficientNGram/Inference.swift:243-263`）。記録は Windows で取ったので、ダミーの挙動が入っている。
+Decision: Rust 版もまず Windows ではダミーを再現し、記録と一致させる。本物（`rsmarisa` で `.marisa` を読む。research/SwiftyMarisa.md）は、全部の確認が通った後に別の変更として足す。
+Consequences: 本物を足すときは、変わるケースを `known-diffs` に理由つきで挙げ、本人の了承を得る。
+
+## ADR-012: 型だけの単位は、元のテストを Rust へ移して確かめる
+Status: accepted (2026-12-12)
+Context: Swift で rust-anything が単位ごとに記録・比較できるのはトップレベル関数だけで、エンジンでは EfficientNGram と SwiftUtils の一部しかない。`anco run` は変換全体が揃うまで Rust へ切り替えられない（wire できない）。
+Decision: 各単位の完了は、その単位に当たる Swift のテスト（XCTest）を Rust のテストへ移して通すことで確かめる。トップレベル関数は、さらに `gate` を通す。`anco` の 577 件の replay は、変換全体が揃った時点で確かめる。
+Consequences: wave の報告で、型だけの単位の「完了」は「テストを移して通した」であり、「記録と一致した」ではないと明記する。元のテストの Windows での通り方を基準として取っておく。
+
+## ADR-013: Rust の crate は Swift のモジュール（target）ごとに分ける
+Status: accepted (2026-12-12)
+Context: `bridge` は SwiftUtils でも全部の公開関数を拒否した（多重定義とジェネリック）。単位ごとの crate は使えない。KanaKanjiConverterModule の中の単位は internal のアクセスで互いに参照し合っており、単位ごとに crate を分けると循環する。
+Decision: `engine/rust/` を cargo workspace にし、Swift の target に合わせて `swift-utils`・`efficient-ngram`・`kana-kanji-converter`・`kana-kanji-converter-default-dictionary` の crate を置く。MAP の単位は crate の中のモジュールとして移す。`rust/app`（front-door）がこれらを使う。
+Consequences: 単位の状態は MAP で管理し、crate 単位では管理しない。
+
+## ADR-014: obligations の未記録の公開関数6個を除外する
+Status: accepted (2026-12-12)
+Context: `obligations --check` に、記録できない公開関数が6個残った。EfficientNGram の `generateText` と Trainer の3関数は ADR-005 で範囲外。SwiftUtils の `debug`・`withMutableValue` は bridge が扱えない（ジェネリック・クロージャ）が、移植して単体テストで確かめた。
+Decision: 6個とも obligations から除外する（本人の判断）。
+Consequences: `debug`・`withMutableValue` の確認は Rust の単体テストだけになる。実際の除外は `obligations waive` が書いた ADR-018・ADR-019 に記録した。
+
+## ADR-015: rsmarisa と C++ marisa-trie の互換を今確かめる
+Status: accepted (2026-12-12)
+Context: research/SwiftyMarisa.md は、rsmarisa が C++ 製の `.marisa` を読めるかを未検証とした。Windows の N-gram は ADR-011 でダミーのため、wave 1 で marisa を使う単位は無い。
+Decision: wave 1 の間に、SwiftyMarisa 同梱の C++ marisa-trie をビルドし、rsmarisa と互いのファイルを読み合わせる実験をする（本人の判断）。
+Consequences: 結果は research/SwiftyMarisa.md に追記する。本物の N-gram を足すのは ADR-011 のとおり後の別の変更。
+
+## ADR-016: wave 0 の Unicode の既知の差2つを受け入れる
+Status: accepted (2026-12-12)
+Context: 書記素分割（Swift が Extend としない37スカラーと、子音の無い Virama の後の列）と、`replacing_occurrences` の U+0344 の3件が Swift と違う（MAP.md）。
+Decision: 既知の差として受け入れる。テストは差の件数を固定したまま残す（本人の判断）。
+Consequences: これらの文字を含む入力では、変換の結果も Swift と違いうる。
+
+## ADR-017: Zenzai は「Zenzai なしのケースだけ厳密一致」で確かめる
+Status: accepted (2026-12-12)
+Context: Zenzai の結果は GPU・スレッド数・llama.cpp の版で変わりうる（research/ZenzBackend.md 5.3）。記録した 577 件はすべて Zenzai なしの anco で取った。
+Decision: Zenzai なしのケースは記録と厳密に一致させる。Zenzai は Swift のテストを移すことと、CPU 固定で上位候補が一致するかを見ることにとどめる（本人の判断）。MAP.md の未決の問いを閉じる。
+Consequences: Zenzai の数値の下位桁の違いは不具合として扱わない。
+
+## ADR-018: Waive 4 obligations
+Status: accepted (2026-12-12)
+Context: no recorded case exercises 4 obligations: `export:Sources/EfficientNGram/Inference.swift#generateText`, `export:Sources/EfficientNGram/Trainer.swift#readLinesFromFile`, `export:Sources/EfficientNGram/Trainer.swift#trainNGram`, `export:Sources/EfficientNGram/Trainer.swift#trainNGramFromFile`
+Decision: waived, because ADR-005 で範囲外（Trainer と generateText は移植しない）。本人が ADR-014 で除外を決めた
+Consequences: `app lift` no longer stops on them, and nothing proves the lifted program reproduces them; delete the entry from the decisions file to make them block again
+
+## ADR-019: Waive 2 obligations
+Status: accepted (2026-12-12)
+Context: no recorded case exercises 2 obligations: `export:Sources/SwiftUtils/Debug.swift#debug`, `export:Sources/SwiftUtils/WithMutableValue.swift#withMutableValue`
+Decision: waived, because bridge が扱えない（ジェネリック・クロージャ）。移植済みで Rust の単体テストで確かめた。本人が ADR-014 で除外を決めた
+Consequences: `app lift` no longer stops on them, and nothing proves the lifted program reproduces them; delete the entry from the decisions file to make them block again
+
+
+## ADR-020: 辞書のバンドルが無いときはエラーを返す
+Status: accepted (2026-12-12)
+Context: Swift の `Bundle.module` は、辞書のバンドルが見つからないと `fatalError` でプロセスごと異常終了する（Windows の終了コード 0xC000001D）。client の DLL は全アプリに読み込まれるので、止めると他のアプリを巻き込む（AGENTS.md）。記録した anco の577件に、この異常終了のケースは無い。
+Decision: Rust は `Err(DefaultDictionaryError::ResourceBundleNotFound { searched })` を返す。元と違う挙動として本人が受け入れた。辞書のフォルダーを引数で受け取る形も公開する。
+Consequences: anco を Rust につなぐ wave 3 で、辞書が無いときの終了コードが Swift と変わりうる。replay には現れないので、wave 3 で確かめる。
+## ADR-021: anco の変換系コマンドは別 crate に移し、辞書は glue が探す
+Status: accepted (2026-12-12)
+Context: wave 3 で `Sources/CliTool` の run・session・evaluate・zenz_evaluate を Rust にする。ライブラリ crate（ADR-013）は辞書のフォルダーを引数で受け取る形で、バンドルの場所は呼び出し側が決める。元の anco には swift-argument-parser の解析・文言が付いていて、clap の自動文言とは違う。
+Decision: `crates/anco-cli` に、swift-argument-parser の解析（`SplitArguments`・`LenientParser`・エラー文言）を最小限で移して使う。`rust/app` の clap は argv をコマンドへ振り分けるだけにして、生の argv を `anco_cli::run` に渡す。辞書バンドルは glue が `RUST_ANYTHING_DICTIONARY_BUNDLE`、無ければ `RUST_ANYTHING_REPO`（既定はこのリポジトリ）の `.build/out/Products/Release-windows-x86_64/…bundle` から決めて `Environment` で渡す。見つからなければ ADR-020 のとおりエラー（終了コード 1）。元が異常終了する経路（負の `--config_n_best`、`--config_typo_ngram_n 0`、`zenz_evaluate` の不正な `--zenz`）も `Err` で終了コード 1 にする。`dict`・`ngram`・補完スクリプトは ADR-005 のとおり元に任せる。
+Consequences: 配布時のバンドルの置き場所は決まっていないので、glue の探し方は仮。クラッシュ経路の終了コードは元の 29 から 1 に変わる（replay に現れない）。
+
+## ADR-022: Attest 6 families: export, command, flag, route, env, error-path
+Status: accepted (2026-12-12)
+Context: the ledger cannot prove these families complete (`export`: partial, 6 listed, 4 not listed; `command`: unknown, 0 listed, 4 not listed; `flag`: unknown, 0 listed, 4 not listed; `route`: unknown, 0 listed, 4 not listed; `env`: unknown, 0 listed, 4 not listed; `error-path`: unknown, 0 listed, 4 not listed)
+Decision: attested by a person, because 本人が確認して署名した。export は移植済みで外した6件を除き Rust のテストで確かめた。command・flag・route・env・error-path は検出器が無いので、anco の6コマンドと28オプションを元の実出力と突き合わせ、環境変数と異常終了の箇所は Grep で確かめた。dict と ngram は ADR-005 で範囲外のまま元に任せている
+Consequences: `app lift` accepts the families as they are listed today; the attestation stops holding as soon as the ledger of any of them changes, and a new one is then needed
+
+
+## ADR-023: anco の異常終了の経路は、エラーを返す形で受け入れる
+Status: accepted (2026-12-13)
+Context: 元の Swift が異常終了（終了コード 29）する経路がある。Rust では異常終了せず、エラーを標準エラーに出して終了コード 1 にしている。記録した577件にこれらの経路は無く、replay には現れない。
+Decision: 次の経路は、Rust がエラーを返す形で受け入れる（本人の判断）。`--config_n_best` に負の値を渡す場合、`session` で `:tc` と `--config_typo_ngram_n 0` を使う場合、`zenz_evaluate` の `--zenz` が空または `[` で始まって `]` が無い場合。辞書のバンドルが無い場合は ADR-020 のとおり。`NSError` の中身のキー順は、元が実行ごとに変わるので Rust は固定順にする。
+Consequences: これらの経路の終了コードは 29 から 1 に変わる。元と同じ終了コードに戻すときは、新しい ADR で決める。
+
+## ADR-024: dict と ngram も Rust に移し、lift する（ADR-005 を一部取り消す）
+Status: accepted (2026-12-13)   (supersedes ADR-005 の「Trainer と dict build は移植しない」の部分)
+Context: wave 3 の時点で anco の fallback は変換系のコマンドで 0%、残りは `dict` と `ngram` だけ。lift（元を消して純 Rust にする）にはこの2つも要る。
+Decision: `anco dict`（build・read）と `anco ngram`（train・inference）、`EfficientNGram` の Trainer と generateText を Rust に移し、lift する（本人の判断）。Windows の元は `#if canImport(SwiftyMarisa) && Zenzai` の外のビルドなので、Trainer などは元の Windows ビルドの挙動を再現する（ADR-011）。
+Consequences: ADR-018 の除外4件（generateText・readLinesFromFile・trainNGram・trainNGramFromFile）を取り消し、obligations に戻す。MAP.md の範囲外の節と、NGramCommands・DictCommands の行を wave 4 として開く。lift の前にもう一度、記録したケースの追加・独立審査・報告を行う。
+
+## ADR-025: dict・ngram・help・補完の移し方（正規表現・停止・アセット）
+Status: accepted (2026-12-13)
+Context: wave 4 で `anco dict`・`ngram`・`help`・補完・ダンプを移した。Windows の元（Zenzai なし）は、`ngram train` が `fatalError`、`ngram inference` が "[Error] Unsupported" を出すだけ。`dict read` は Swift の `Regex` を使い、並びに `sorted(by:)` を使う。
+Decision: (1) 元の Windows ビルドの挙動だけを移し、本物の Trainer・推論は足さない（ADR-011）。(2) `ngram train` と、元が範囲外参照で止まる `dict build` の形は、標準出力を出さず stderr に1行、終了コード `-1073741795` で終わる（`Outcome::Crash`。ADR-023 の exit 1 にはしない。元の終了コードのまま記録と一致させるため。変えるかは本人の判断）。例外として、辞書の書き出し中の停止（範囲外の値）は、Rust の panic 文が先に stderr に出るので複数行になる（文言は ADR-007 の範囲）。(3) 正規表現は `fancy-regex` 0.17（先読み・後方参照・所有量指定子）を使い、Swift 専用の構文は `translate_pattern` で直す。再現できないもの: 後方先読み（元もエラー）、`.` は元が書記素・Rust はスカラー、`\X` は近似、構文エラーの文言（ADR-007）。(4) `sorted(by:)` は `_stableSortImpl` を逐語で移す（ruby の比較子は狭義弱順序でないため）。(5) `help`・補完・ダンプの本文は元の実出力を `src/assets/` に置いて埋め込む（lift 後も実行時に読むファイルは無い）。(6) 複数シャードの `dict read`（例 ヲ）は元が実行ごとに順序を変えるので記録せず、Rust は初出順（ADR-010）。
+Consequences: 記録 147 件（`w4-*`）の `dict read` は `Sources/.../azooKey_dictionary_storage/Dictionary` の絶対パスを含み、そのフォルダーを消すとケースが壊れる。停止を記録した `w4-train-*` と `w4-build-*-stops` の stderr は `across_lines`（スレッド数で揺れるバックトレース）なので、lift 後の `cargo test` ではスキップされる。`trainNGram`・`readLinesFromFile` は Windows の元に無く、bridge も記録もできない。
+
+## ADR-026: Waive 2 obligations
+Status: accepted (2026-12-12)
+Context: no recorded case exercises 2 obligations: `export:Sources/EfficientNGram/Trainer.swift#readLinesFromFile`, `export:Sources/EfficientNGram/Trainer.swift#trainNGram`
+Decision: waived, because Windows の元は Zenzai なしのビルドで、この2関数は #if canImport(SwiftyMarisa) && Zenzai の中にありコンパイルされない。bridge も記録もできない。本物の Trainer は移さない（ADR-011、ADR-025）。本人が除外を判断した
+Consequences: `app lift` no longer stops on them, and nothing proves the lifted program reproduces them; delete the entry from the decisions file to make them block again
+
+## ADR-027: lift を手作業で行う（anco-cli は gate を通せない）
+Status: accepted (2026-12-13)
+Context: `rust-anything app lift` は `anco-cli` の gate が通らないと止まる。`anco-cli` は wave 3 で `app wire --skip-gate` を使って wire した（`rust-anything log` に記録）。元の単位 `Sources/CliTool/` は関数を export していないので `bridge` できず、crate に `rust-anything.json` が作れない。ほかの crate（efficient-ngram など）も `bridge` で作っていない。
+Decision: 本人の判断で、ツールの lift が行う手順を手作業で行った。(1) `rust/app` から元への fallback（`original.rs`・`cli.rs`・`units/`）と環境変数による切り替えを消し、`main.rs` が `anco-cli` を直接呼ぶ純 Rust にした。clap の依存も外した。(2) `Outcome::Fallback` を `anco-cli` から消した。(3) `tests/app_cases.rs` を足した。記録ケースを trycmd で `cargo test` に流す。`stderr = "status-only"` の設定どおり `.stderr` は比べず、記録した一時フォルダーの絶対パスは `[CWD]` に読み替え、`unordered`・`across_lines` のケースは replay に任せる（記録ケース自体は書き換えず、コピーに対して行う）。(4) gate は通っていない。`rust-anything app lift` は今後も gate で止まる。(5) 引数が Unicode として不正（孤立サロゲート）のとき、元は引数の取り込みでアクセス違反（0xC0000005）になる（実測）。Rust は U+FFFD にして実行する。
+Consequences: 純バイナリの replay は 724/724 一致（release ビルド）。`rust-anything app drift` は lift 後の CI 用なので、使えるかは未確認。辞書バンドルは、環境変数 `RUST_ANYTHING_DICTIONARY_BUNDLE` が無ければ元の Swift のビルド出力（`.build/.../*.bundle`）から読むままで、元のビルドを消すと辞書が見つからない（配布時の置き場所は別の判断）。

@@ -1,0 +1,4 @@
+Error: Missing value for '-d <dictionary_dir>'
+Help:  -d <dictionary_dir>  The directory for dictionary data.
+Usage: anco dict read [<target>] [--dictionary_dir <dictionary_dir>] [--ruby <ruby>] [--word <word>] [--sort <sort>]
+  See 'anco dict read --help' for more information.

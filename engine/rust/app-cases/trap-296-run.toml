@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "わたしはがくせいです", "-n", "0", "--prediction_mode", "manualmix"]
+status.code = 0
+fs.sandbox = true

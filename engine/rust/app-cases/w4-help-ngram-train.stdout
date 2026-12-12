@@ -1,0 +1,16 @@
+OVERVIEW: Train ngram and write the data
+
+USAGE: anco ngram train [<target>] [--output_dir <output_dir>] [-n <n>] [--resume <resume>] [--min_count <min_count>]
+
+ARGUMENTS:
+  <target>                学習テキストデータのfilename
+
+OPTIONS:
+  -o, --output_dir <output_dir>
+                          The directory for output lm data. (default: ./)
+  -n <n>                  n-gram's n (default: 5)
+  --resume <resume>       Resume from these lm data
+  --min_count <min_count> Minimum count threshold for saving LM entries
+                          (default: 1)
+  -h, --help              Show help information.
+

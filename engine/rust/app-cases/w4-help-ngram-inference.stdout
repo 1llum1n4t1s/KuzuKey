@@ -1,0 +1,16 @@
+OVERVIEW: Inference using ngram
+
+USAGE: anco ngram inference [<lm-pattern>] [--another_lm <another_lm>] [--alpha <alpha>] [--prompt <prompt>] [-n <n>] [--length <length>]
+
+ARGUMENTS:
+  <lm-pattern>            学習済みのLM
+
+OPTIONS:
+  --another_lm <another_lm>
+                          Another lm for flavored decoding
+  --alpha <alpha>         alpha for flavored decoding (default: 0.5)
+  -p, --prompt <prompt>   The prompt for inference. (default: これは)
+  -n <n>                  n-gram's n (default: 5)
+  -l, --length <length>   token length for generation (default: 100)
+  -h, --help              Show help information.
+

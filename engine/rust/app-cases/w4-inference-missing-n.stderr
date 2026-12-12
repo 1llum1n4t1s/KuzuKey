@@ -1,0 +1,4 @@
+Error: Missing value for '-n <n>'
+Help:  -n <n>  n-gram's n
+Usage: anco ngram inference [<lm-pattern>] [--another_lm <another_lm>] [--alpha <alpha>] [--prompt <prompt>] [-n <n>] [--length <length>]
+  See 'anco ngram inference --help' for more information.

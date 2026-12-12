@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "héllo wörld", "--zenz_v3"]
+status.code = 160
+fs.sandbox = true

@@ -1,0 +1,3 @@
+Error: Unknown option '--foo'
+Usage: anco dict <subcommand>
+  See 'anco dict --help' for more information.

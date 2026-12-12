@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["evaluate", "./evaluation.tsv", "--config_n_best", "-7"]
+status.code = 160
+fs.sandbox = true

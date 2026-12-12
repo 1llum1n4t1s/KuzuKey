@@ -1,0 +1,5 @@
+bin.name = "anco"
+args = ["dict", "build"]
+status.code = 1
+fs.sandbox = true
+fs.base = "w4-build-default-work-dir.in"

@@ -1,0 +1,330 @@
+{
+  "command" : {
+    "abstract" : "Show dict information",
+    "arguments" : [
+      {
+        "abstract" : "Show help information.",
+        "isOptional" : true,
+        "isRepeating" : false,
+        "kind" : "flag",
+        "names" : [
+          {
+            "kind" : "short",
+            "name" : "h"
+          },
+          {
+            "kind" : "long",
+            "name" : "help"
+          }
+        ],
+        "parsingStrategy" : "default",
+        "preferredName" : {
+          "kind" : "long",
+          "name" : "help"
+        },
+        "shouldDisplay" : true,
+        "valueName" : "help"
+      }
+    ],
+    "commandName" : "dict",
+    "shouldDisplay" : true,
+    "subcommands" : [
+      {
+        "abstract" : "Read dictionary data and extract informations",
+        "arguments" : [
+          {
+            "abstract" : "辞書データのfilename",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "positional",
+            "parsingStrategy" : "default",
+            "shouldDisplay" : true,
+            "valueName" : "target"
+          },
+          {
+            "abstract" : "The directory for dictionary data.",
+            "defaultValue" : ".\/",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "option",
+            "names" : [
+              {
+                "kind" : "long",
+                "name" : "dictionary_dir"
+              },
+              {
+                "kind" : "short",
+                "name" : "d"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "dictionary_dir"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "dictionary_dir"
+          },
+          {
+            "abstract" : "Regex for entry ruby filter",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "option",
+            "names" : [
+              {
+                "kind" : "long",
+                "name" : "ruby"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "ruby"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "ruby"
+          },
+          {
+            "abstract" : "Regex for entry word filter",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "option",
+            "names" : [
+              {
+                "kind" : "long",
+                "name" : "word"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "word"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "word"
+          },
+          {
+            "abstract" : "Sort order",
+            "defaultValue" : "ruby",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "option",
+            "names" : [
+              {
+                "kind" : "long",
+                "name" : "sort"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "sort"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "sort"
+          },
+          {
+            "abstract" : "Show help information.",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "h"
+              },
+              {
+                "kind" : "long",
+                "name" : "help"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "help"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "help"
+          }
+        ],
+        "commandName" : "read",
+        "shouldDisplay" : true,
+        "superCommands" : [
+          "anco",
+          "dict"
+        ]
+      },
+      {
+        "abstract" : "Build louds dictionary files and cost files from source files.",
+        "arguments" : [
+          {
+            "abstract" : "Work directory that contains (1) `c\/` which contains csv file named 'cid.csv' for each cid, and mm.csv which is a csv file of mid-mid bigram matrix; (2) `worddict\/`, which contains tsv formatted file of the dictionary; (3) mm.csv which is a csv file of mid-mid bigram matrix.",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "option",
+            "names" : [
+              {
+                "kind" : "long",
+                "name" : "work_dir"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "work_dir"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "work_dir"
+          },
+          {
+            "abstract" : "Adds .gitkeep file.",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "k"
+              },
+              {
+                "kind" : "long",
+                "name" : "gitkeep"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "gitkeep"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "gitkeep"
+          },
+          {
+            "abstract" : "Cleans target directory.",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "c"
+              },
+              {
+                "kind" : "long",
+                "name" : "clean"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "clean"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "clean"
+          },
+          {
+            "abstract" : "Verbose logs.",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "v"
+              },
+              {
+                "kind" : "long",
+                "name" : "verbose"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "verbose"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "verbose"
+          },
+          {
+            "abstract" : "Show help information.",
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "h"
+              },
+              {
+                "kind" : "long",
+                "name" : "help"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "help"
+            },
+            "shouldDisplay" : true,
+            "valueName" : "help"
+          }
+        ],
+        "commandName" : "build",
+        "shouldDisplay" : true,
+        "superCommands" : [
+          "anco",
+          "dict"
+        ]
+      },
+      {
+        "abstract" : "Show subcommand help information.",
+        "arguments" : [
+          {
+            "isOptional" : true,
+            "isRepeating" : true,
+            "kind" : "positional",
+            "parsingStrategy" : "default",
+            "shouldDisplay" : true,
+            "valueName" : "subcommands"
+          },
+          {
+            "isOptional" : true,
+            "isRepeating" : false,
+            "kind" : "flag",
+            "names" : [
+              {
+                "kind" : "short",
+                "name" : "h"
+              },
+              {
+                "kind" : "long",
+                "name" : "help"
+              },
+              {
+                "kind" : "longWithSingleDash",
+                "name" : "help"
+              }
+            ],
+            "parsingStrategy" : "default",
+            "preferredName" : {
+              "kind" : "long",
+              "name" : "help"
+            },
+            "shouldDisplay" : false,
+            "valueName" : "help"
+          }
+        ],
+        "commandName" : "help",
+        "shouldDisplay" : true,
+        "superCommands" : [
+          "anco",
+          "dict"
+        ]
+      }
+    ],
+    "superCommands" : [
+      "anco"
+    ]
+  },
+  "serializationVersion" : 0
+}

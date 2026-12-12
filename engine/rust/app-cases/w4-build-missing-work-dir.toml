@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["dict", "build", "--work_dir", "nosuch"]
+status.code = 1
+fs.sandbox = true

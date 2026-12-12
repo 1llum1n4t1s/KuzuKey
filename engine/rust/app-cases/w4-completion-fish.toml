@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["--generate-completion-script", "fish"]
+status.code = 0
+fs.sandbox = true

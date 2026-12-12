@@ -1,0 +1,20 @@
+[package]
+name = "anco"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The pure Rust build of the original `anco` CLI (lifted from the rust-anything front door)"
+
+[[bin]]
+name = "anco"
+path = "src/main.rs"
+
+[dependencies]
+anco-cli = { path = "../crates/anco-cli" }
+
+[dev-dependencies]
+regex = "1"
+serde_json = "1"
+trycmd = "0.15"
+
+[workspace]

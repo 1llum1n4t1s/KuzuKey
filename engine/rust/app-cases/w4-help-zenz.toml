@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["help", "zenz_evaluate"]
+status.code = 0
+fs.sandbox = true

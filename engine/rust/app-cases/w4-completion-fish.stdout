@@ -1,0 +1,234 @@
+function __anco_should_offer_completions_for_flags_or_options -a expected_commands
+    set -l non_repeating_flags_or_options $argv[2..]
+    set -l non_repeating_flags_or_options_absent 0
+    set -l positional_index 0
+    set -l commands
+    __anco_parse_tokens
+    test "$commands" = "$expected_commands"; and return $non_repeating_flags_or_options_absent
+end
+
+function __anco_should_offer_completions_for_positional -a expected_commands positional_index_comparison expected_positional_index
+    set -l non_repeating_flags_or_options
+    set -l non_repeating_flags_or_options_absent 0
+    set -l positional_index 0
+    set -l commands
+    __anco_parse_tokens
+    test "$commands" = "$expected_commands" -a \( "$positional_index" "$positional_index_comparison" "$expected_positional_index" \)
+end
+
+function __anco_parse_tokens -S
+    set -l unparsed_tokens (__anco_tokens -pc)
+    switch $unparsed_tokens[1]
+    case 'anco'
+        __anco_parse_subcommand 0 'h/help'
+        switch $unparsed_tokens[1]
+        case 'run'
+            __anco_parse_subcommand 1 'config_n_best=' 'n/top_n=' 'zenz=' 'mix_english_candidate' 'prediction_mode=' 'enable_memory' 'readwrite_memory=' 'readonly_memory=' 'only_whole_conversion' 'report_score' 'roman2kana' 'config_user_dictionary=' 'config_zenzai_inference_limit=' 'config_zenzai_rich_n_best' 'config_profile=' 'config_topic=' 'config_right_context=' 'config_alignment_separator' 'zenz_v2' 'zenz_v3' 'experimental_zenzai_predictive_input' 'config_typo_mode=' 'config_typo_ngram_prefix=' 'config_typo_ngram_n=' 'config_typo_ngram_d=' 'config_zenzai_base_lm=' 'config_zenzai_personal_lm=' 'config_zenzai_personalization_alpha=' 'h/help'
+        case 'dict'
+            __anco_parse_subcommand 0 'h/help'
+            switch $unparsed_tokens[1]
+            case 'read'
+                __anco_parse_subcommand 1 'd/dictionary_dir=' 'ruby=' 'word=' 'sort=' 'h/help'
+            case 'build'
+                __anco_parse_subcommand 0 'work_dir=' 'k/gitkeep' 'c/clean' 'v/verbose' 'h/help'
+            end
+        case 'evaluate'
+            __anco_parse_subcommand 1 'output=' 'config_n_best=' 'n/top_n=' 'zenz=' 'mix_english_candidate' 'prediction_mode=' 'enable_memory' 'readwrite_memory=' 'readonly_memory=' 'only_whole_conversion' 'report_score' 'roman2kana' 'config_user_dictionary=' 'config_zenzai_inference_limit=' 'config_zenzai_rich_n_best' 'config_profile=' 'config_topic=' 'config_right_context=' 'config_alignment_separator' 'zenz_v2' 'zenz_v3' 'experimental_zenzai_predictive_input' 'config_typo_mode=' 'config_typo_ngram_prefix=' 'config_typo_ngram_n=' 'config_typo_ngram_d=' 'config_zenzai_base_lm=' 'config_zenzai_personal_lm=' 'config_zenzai_personalization_alpha=' 'stable' 'config_zenzai_ignore_left_context' 'config_zenzai_ignore_right_context' 'h/help'
+        case 'zenz_evaluate'
+            __anco_parse_subcommand 1 'output=' 'stable' 'zenz=' 'h/help'
+        case 'session'
+            __anco_parse_subcommand 1 'config_n_best=' 'n/top_n=' 'zenz=' 'mix_english_candidate' 'prediction_mode=' 'enable_memory' 'readwrite_memory=' 'readonly_memory=' 'only_whole_conversion' 'report_score' 'roman2kana' 'config_user_dictionary=' 'config_zenzai_inference_limit=' 'config_zenzai_rich_n_best' 'config_profile=' 'config_topic=' 'config_right_context=' 'config_alignment_separator' 'zenz_v2' 'zenz_v3' 'experimental_zenzai_predictive_input' 'config_typo_mode=' 'config_typo_ngram_prefix=' 'config_typo_ngram_n=' 'config_typo_ngram_d=' 'config_zenzai_base_lm=' 'config_zenzai_personal_lm=' 'config_zenzai_personalization_alpha=' 'replay=' 'h/help'
+        case 'ngram'
+            __anco_parse_subcommand 0 'h/help'
+            switch $unparsed_tokens[1]
+            case 'train'
+                __anco_parse_subcommand 1 'o/output_dir=' 'n=' 'resume=' 'min_count=' 'h/help'
+            case 'inference'
+                __anco_parse_subcommand 1 'another_lm=' 'alpha=' 'p/prompt=' 'n=' 'l/length=' 'h/help'
+            end
+        case 'help'
+            __anco_parse_subcommand -r 1 
+        end
+    end
+end
+
+function __anco_tokens
+    if test (string split -m 1 -f 1 -- . "$FISH_VERSION") -gt 3
+        commandline --tokens-raw $argv
+    else
+        commandline -o $argv
+    end
+end
+
+function __anco_parse_subcommand -S -a positional_count
+    argparse -s r -- $argv
+    set -l option_specs $argv[2..]
+    set -l is_repeating_positional $_flag_r
+    set -el _flag_r
+    set -a commands $unparsed_tokens[1]
+    set positional_index 0
+    while true
+        set -e unparsed_tokens[1]
+        argparse -sn "$commands" $option_specs -- $unparsed_tokens 2> /dev/null
+        set unparsed_tokens $argv
+        set positional_index (math $positional_index + 1)
+        for non_repeating_flag_or_option in $non_repeating_flags_or_options
+            if set -ql "_flag_$(string replace -a - _ -- $non_repeating_flag_or_option)"
+                set non_repeating_flags_or_options_absent 1
+                break
+            end
+        end
+        test (count $unparsed_tokens) -eq 0 -o \( -z "$is_repeating_positional" -a "$positional_index" -gt "$positional_count" \) && break
+    end
+end
+
+function __anco_complete_directories
+    set -l token (commandline -t)
+    string match -- '*/' $token
+    set -l subdirs $token*/
+    printf %s\n $subdirs
+end
+
+function __anco_custom_completion
+    set -x SAP_SHELL fish
+    set -x SAP_SHELL_VERSION $FISH_VERSION
+    set -l tokens (__anco_tokens -p)
+    if test -z "$(__anco_tokens -t)"
+        set -l index (count (__anco_tokens -pc))
+        set tokens $tokens[..$index] \'\' $tokens[(math $index + 1)..]
+    end
+    command $tokens[1] $argv $tokens
+end
+
+complete -c 'anco' -f
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco" -eq 1' -fa 'run' -d 'Show help for this utility.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco" -eq 1' -fa 'dict' -d 'Show dict information'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco" -eq 1' -fa 'evaluate' -d 'Evaluate quality of Conversion for input data.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco" -eq 1' -fa 'zenz_evaluate' -d 'Evaluate quality of pure zenz\'s Conversion for input data.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco" -eq 1' -fa 'session' -d 'Start session for incremental input.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco" -eq 1' -fa 'ngram' -d 'Use EfficientNGram Implementation'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco" -eq 1' -fa 'help' -d 'Show subcommand help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_n_best' -l 'config_n_best' -d 'The parameter n (n best parameter) for internal viterbi search.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" n top_n' -s 'n' -l 'top_n' -d 'Display top n candidates.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" zenz' -l 'zenz' -d 'gguf format model weight for zenz.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" mix_english_candidate' -l 'mix_english_candidate' -d 'Enable mixing English Candidates.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" prediction_mode' -l 'prediction_mode' -d 'Japanese prediction mode: automix/manualmix/disabled.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" enable_memory' -l 'enable_memory' -d 'Enable memory.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" readwrite_memory' -l 'readwrite_memory' -d 'Enable read/write memory.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" readonly_memory' -l 'readonly_memory' -d 'Enable readonly memory.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" only_whole_conversion' -l 'only_whole_conversion' -d 'Show only whole conversion (完全一致変換).'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" report_score' -l 'report_score' -d 'Show internal score for the candidate.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" roman2kana' -l 'roman2kana' -d 'Use roman2kana input.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_user_dictionary' -l 'config_user_dictionary' -d 'User Dictionary JSON file path' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_zenzai_inference_limit' -l 'config_zenzai_inference_limit' -d 'inference limit for zenzai.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_zenzai_rich_n_best' -l 'config_zenzai_rich_n_best' -d 'enable rich n_best generation for zenzai.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_profile' -l 'config_profile' -d 'enable profile prompting for zenz-v2 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_topic' -l 'config_topic' -d 'enable topic prompting for zenz-v3 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_right_context' -l 'config_right_context' -d 'enable right context prompting for zenz-v3.2 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_alignment_separator' -l 'config_alignment_separator' -d 'enable alignment separator prompting for zenz-v3.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" zenz_v2' -l 'zenz_v2' -d 'Use zenz_v2 model.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" zenz_v3' -l 'zenz_v3' -d 'Use zenz_v3 model.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" experimental_zenzai_predictive_input' -l 'experimental_zenzai_predictive_input' -d 'Enable experimental zenzai predictive input.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_typo_mode' -l 'config_typo_mode' -d 'Typo correction mode for normal conversion: auto/on/off.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_typo_ngram_prefix' -l 'config_typo_ngram_prefix' -d 'Prefix for experimental typo n-gram model files.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_typo_ngram_n' -l 'config_typo_ngram_n' -d 'n for experimental typo n-gram LM. (default: 5)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_typo_ngram_d' -l 'config_typo_ngram_d' -d 'discount d for experimental typo n-gram LM. (default: 0.75)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_zenzai_base_lm' -l 'config_zenzai_base_lm' -d 'Marisa files for Base LM.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_zenzai_personal_lm' -l 'config_zenzai_personal_lm' -d 'Marisa files for Personal LM.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" config_zenzai_personalization_alpha' -l 'config_zenzai_personalization_alpha' -d 'Strength of personalization (0.5 by default)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco run" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco dict" -eq 1' -fa 'read' -d 'Read dictionary data and extract informations'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco dict" -eq 1' -fa 'build' -d 'Build louds dictionary files and cost files from source files.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict read" d dictionary_dir' -l 'dictionary_dir' -s 'd' -d 'The directory for dictionary data.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict read" ruby' -l 'ruby' -d 'Regex for entry ruby filter' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict read" word' -l 'word' -d 'Regex for entry word filter' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict read" sort' -l 'sort' -d 'Sort order' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict read" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict build" work_dir' -l 'work_dir' -d 'Work directory that contains (1) `c/` which contains csv file named \'cid.csv\' for each cid, and mm.csv which is a csv file of mid-mid bigram matrix; (2) `worddict/`, which contains tsv formatted file of the dictionary; (3) mm.csv which is a csv file of mid-mid bigram matrix.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict build" gitkeep k' -s 'k' -l 'gitkeep' -d 'Adds .gitkeep file.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict build" c clean' -s 'c' -l 'clean' -d 'Cleans target directory.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict build" v verbose' -s 'v' -l 'verbose' -d 'Verbose logs.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco dict build" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" output' -l 'output' -d 'Output file path.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_n_best' -l 'config_n_best' -d 'The parameter n (n best parameter) for internal viterbi search.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" n top_n' -s 'n' -l 'top_n' -d 'Display top n candidates.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" zenz' -l 'zenz' -d 'gguf format model weight for zenz.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" mix_english_candidate' -l 'mix_english_candidate' -d 'Enable mixing English Candidates.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" prediction_mode' -l 'prediction_mode' -d 'Japanese prediction mode: automix/manualmix/disabled.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" enable_memory' -l 'enable_memory' -d 'Enable memory.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" readwrite_memory' -l 'readwrite_memory' -d 'Enable read/write memory.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" readonly_memory' -l 'readonly_memory' -d 'Enable readonly memory.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" only_whole_conversion' -l 'only_whole_conversion' -d 'Show only whole conversion (完全一致変換).'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" report_score' -l 'report_score' -d 'Show internal score for the candidate.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" roman2kana' -l 'roman2kana' -d 'Use roman2kana input.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_user_dictionary' -l 'config_user_dictionary' -d 'User Dictionary JSON file path' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_zenzai_inference_limit' -l 'config_zenzai_inference_limit' -d 'inference limit for zenzai.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_zenzai_rich_n_best' -l 'config_zenzai_rich_n_best' -d 'enable rich n_best generation for zenzai.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_profile' -l 'config_profile' -d 'enable profile prompting for zenz-v2 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_topic' -l 'config_topic' -d 'enable topic prompting for zenz-v3 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_right_context' -l 'config_right_context' -d 'enable right context prompting for zenz-v3.2 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_alignment_separator' -l 'config_alignment_separator' -d 'enable alignment separator prompting for zenz-v3.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" zenz_v2' -l 'zenz_v2' -d 'Use zenz_v2 model.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" zenz_v3' -l 'zenz_v3' -d 'Use zenz_v3 model.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" experimental_zenzai_predictive_input' -l 'experimental_zenzai_predictive_input' -d 'Enable experimental zenzai predictive input.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_typo_mode' -l 'config_typo_mode' -d 'Typo correction mode for normal conversion: auto/on/off.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_typo_ngram_prefix' -l 'config_typo_ngram_prefix' -d 'Prefix for experimental typo n-gram model files.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_typo_ngram_n' -l 'config_typo_ngram_n' -d 'n for experimental typo n-gram LM. (default: 5)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_typo_ngram_d' -l 'config_typo_ngram_d' -d 'discount d for experimental typo n-gram LM. (default: 0.75)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_zenzai_base_lm' -l 'config_zenzai_base_lm' -d 'Marisa files for Base LM.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_zenzai_personal_lm' -l 'config_zenzai_personal_lm' -d 'Marisa files for Personal LM.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_zenzai_personalization_alpha' -l 'config_zenzai_personalization_alpha' -d 'Strength of personalization (0.5 by default)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" stable' -l 'stable' -d 'Report only stable properties; timestamps and values will not be reported.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_zenzai_ignore_left_context' -l 'config_zenzai_ignore_left_context' -d 'ignore left_context'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" config_zenzai_ignore_right_context' -l 'config_zenzai_ignore_right_context' -d 'ignore right_context'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco evaluate" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco zenz_evaluate" output' -l 'output' -d 'Output file path.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco zenz_evaluate" stable' -l 'stable' -d 'Report only stable properties; timestamps and values will not be reported.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco zenz_evaluate" zenz' -l 'zenz' -d 'gguf format model weight for zenz.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco zenz_evaluate" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_n_best' -l 'config_n_best' -d 'The parameter n (n best parameter) for internal viterbi search.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" n top_n' -s 'n' -l 'top_n' -d 'Display top n candidates.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" zenz' -l 'zenz' -d 'gguf format model weight for zenz.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" mix_english_candidate' -l 'mix_english_candidate' -d 'Enable mixing English Candidates.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" prediction_mode' -l 'prediction_mode' -d 'Japanese prediction mode: automix/manualmix/disabled.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" enable_memory' -l 'enable_memory' -d 'Enable memory.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" readwrite_memory' -l 'readwrite_memory' -d 'Enable read/write memory.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" readonly_memory' -l 'readonly_memory' -d 'Enable readonly memory.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" only_whole_conversion' -l 'only_whole_conversion' -d 'Show only whole conversion (完全一致変換).'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" report_score' -l 'report_score' -d 'Show internal score for the candidate.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" roman2kana' -l 'roman2kana' -d 'Use roman2kana input.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_user_dictionary' -l 'config_user_dictionary' -d 'User Dictionary JSON file path' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_zenzai_inference_limit' -l 'config_zenzai_inference_limit' -d 'inference limit for zenzai.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_zenzai_rich_n_best' -l 'config_zenzai_rich_n_best' -d 'enable rich n_best generation for zenzai.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_profile' -l 'config_profile' -d 'enable profile prompting for zenz-v2 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_topic' -l 'config_topic' -d 'enable topic prompting for zenz-v3 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_right_context' -l 'config_right_context' -d 'enable right context prompting for zenz-v3.2 and later.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_alignment_separator' -l 'config_alignment_separator' -d 'enable alignment separator prompting for zenz-v3.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" zenz_v2' -l 'zenz_v2' -d 'Use zenz_v2 model.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" zenz_v3' -l 'zenz_v3' -d 'Use zenz_v3 model.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" experimental_zenzai_predictive_input' -l 'experimental_zenzai_predictive_input' -d 'Enable experimental zenzai predictive input.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_typo_mode' -l 'config_typo_mode' -d 'Typo correction mode for normal conversion: auto/on/off.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_typo_ngram_prefix' -l 'config_typo_ngram_prefix' -d 'Prefix for experimental typo n-gram model files.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_typo_ngram_n' -l 'config_typo_ngram_n' -d 'n for experimental typo n-gram LM. (default: 5)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_typo_ngram_d' -l 'config_typo_ngram_d' -d 'discount d for experimental typo n-gram LM. (default: 0.75)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_zenzai_base_lm' -l 'config_zenzai_base_lm' -d 'Marisa files for Base LM.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_zenzai_personal_lm' -l 'config_zenzai_personal_lm' -d 'Marisa files for Personal LM.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" config_zenzai_personalization_alpha' -l 'config_zenzai_personalization_alpha' -d 'Strength of personalization (0.5 by default)' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" replay' -l 'replay' -d 'history.txt for replay.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco session" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco ngram" -eq 1' -fa 'train' -d 'Train ngram and write the data'
+complete -c 'anco' -n '__anco_should_offer_completions_for_positional "anco ngram" -eq 1' -fa 'inference' -d 'Inference using ngram'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram train" o output_dir' -l 'output_dir' -s 'o' -d 'The directory for output lm data.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram train" n' -s 'n' -d 'n-gram\'s n' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram train" resume' -l 'resume' -d 'Resume from these lm data' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram train" min_count' -l 'min_count' -d 'Minimum count threshold for saving LM entries' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram train" h help' -s 'h' -l 'help' -d 'Show help information.'
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram inference" another_lm' -l 'another_lm' -d 'Another lm for flavored decoding' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram inference" alpha' -l 'alpha' -d 'alpha for flavored decoding' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram inference" p prompt' -l 'prompt' -s 'p' -d 'The prompt for inference.' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram inference" n' -s 'n' -d 'n-gram\'s n' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram inference" l length' -l 'length' -s 'l' -d 'token length for generation' -rfka ''
+complete -c 'anco' -n '__anco_should_offer_completions_for_flags_or_options "anco ngram inference" h help' -s 'h' -l 'help' -d 'Show help information.'

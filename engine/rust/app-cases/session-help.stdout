@@ -1,0 +1,22 @@
+Working with nothing mode. Memory path is ./ -- file:///C:/Users/IMT/AppData/Local/Temp/[..]/cwd/.
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+== anco session commands ==
+:q, :quit - quit session
+:c, :clear - clear composition
+:d, :del - delete one character
+:n, :next - see more candidates
+:s, :save - save memory
+:ip [n] [max_entropy=F] [min_length=N] - predict next input character(s) (zenz-v3)
+:tc [n] [beam=N] [top_k=N] [max_steps=N] [alpha=F] [beta=F] [gamma=F] - typo correction candidates (LM + channel)
+:m, :move %d - move cursor by relative offset
+:e, :edit %d - edit segment boundary by relative offset
+:cfg key=value - update session config
+:%d - select candidate at that index (like :3 to select 3rd candidate)
+:ctx %s - set the string as context
+:input %s - insert special characters to input
+eot - end of text (for finalizing composition)
+:dump %s - dump command history to specified file name (default: history.txt)
+:tc [n] [beam=N] [top_k=N] [max_steps=N] [alpha=F] [beta=F] [gamma=F] - typo correction candidates (LM + channel)
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m

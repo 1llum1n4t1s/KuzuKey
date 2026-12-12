@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "2026ねん12がつ12にち", "-n", "-7", "--prediction_mode", "disabled"]
+status.code = 160
+fs.sandbox = true

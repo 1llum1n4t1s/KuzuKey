@@ -1,0 +1,3 @@
+Error: Unknown --config_typo_mode 'zzz'. Use auto/on/off.
+Usage: anco <subcommand>
+  See 'anco --help' for more information.

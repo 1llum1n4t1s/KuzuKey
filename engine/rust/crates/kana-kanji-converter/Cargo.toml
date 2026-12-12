@@ -1,0 +1,33 @@
+[package]
+name = "kana-kanji-converter"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+swift-utils.workspace = true
+efficient-ngram.workspace = true
+indexmap = "2"
+llama-cpp-2 = { workspace = true, optional = true }
+# flash attention の指定（`llama_flash_attn_type`）が llama-cpp-2 から再公開されていないため、直接使う
+llama-cpp-sys-2 = { workspace = true, optional = true }
+# feature `zenzai` だけ: モデルを借りる llama.cpp の context を、モデルと一緒に持つための（安全な API の）自己参照
+self_cell = { version = "1", optional = true }
+serde_json.workspace = true
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+
+[features]
+default = []
+# 元の Swift トレイト `Zenzai`: llama.cpp（llama-cpp-2）で Zenz のモデルを動かす。既定は無効で、
+# 無効のときは元の Windows ビルドと同じ「モデルを読めない」空の NeuralRuntime になる。
+zenzai = ["dep:llama-cpp-2", "dep:llama-cpp-sys-2", "dep:self_cell"]
+# 元の Swift トレイト `ZenzaiCPU`: `zenzai` の CPU 専用版（GPU に載せない）。
+zenzai-cpu = ["zenzai"]
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

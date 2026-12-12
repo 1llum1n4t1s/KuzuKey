@@ -1,0 +1,12 @@
+Working with nothing mode. Memory path is ./ -- file:///C:/Users/IMT/AppData/Local/Temp/[..]/cwd/.
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+[1mError[m: Failed to parse command: :m
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+[1mError[m: Failed to parse command: :e abc
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m
+[1mError[m: Failed to parse command: :cfg nokey
+
+[1m== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==[m

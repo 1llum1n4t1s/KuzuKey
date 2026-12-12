@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["session", "--roman2kana", "-n", "0", "--disable_prediction"]
+status.code = 160
+fs.sandbox = true

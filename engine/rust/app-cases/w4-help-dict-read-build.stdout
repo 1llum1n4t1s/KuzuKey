@@ -1,0 +1,15 @@
+OVERVIEW: Read dictionary data and extract informations
+
+USAGE: anco dict read [<target>] [--dictionary_dir <dictionary_dir>] [--ruby <ruby>] [--word <word>] [--sort <sort>]
+
+ARGUMENTS:
+  <target>                辞書データのfilename
+
+OPTIONS:
+  -d, --dictionary_dir <dictionary_dir>
+                          The directory for dictionary data. (default: ./)
+  --ruby <ruby>           Regex for entry ruby filter
+  --word <word>           Regex for entry word filter
+  --sort <sort>           Sort order (default: ruby)
+  -h, --help              Show help information.
+

@@ -1,0 +1,13 @@
+OVERVIEW: Show dict information
+
+USAGE: anco dict <subcommand>
+
+OPTIONS:
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  read                    Read dictionary data and extract informations
+  build                   Build louds dictionary files and cost files from
+                          source files.
+
+  See 'anco help dict <subcommand>' for detailed help.

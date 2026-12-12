@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["ngram", "inference", "lm", "-n", "3", "-l", "7", "-p", "あした", "--alpha", "0.3", "--another_lm", "b"]
+status.code = 0
+fs.sandbox = true

@@ -1,0 +1,13 @@
+[package]
+name = "kana-kanji-converter-default-dictionary"
+description = "Rust port of AzooKeyKanaKanjiConverter Sources/KanaKanjiConverterModuleWithDefaultDictionary (wave 2)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+kana-kanji-converter.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,4 @@
+bin.name = "anco"
+args = ["run", "すもももももももものうち", "-n", "5", "--only_whole_conversion"]
+status.code = 0
+fs.sandbox = true
