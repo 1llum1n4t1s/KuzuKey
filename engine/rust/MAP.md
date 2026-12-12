@@ -2,7 +2,7 @@
 
 **目的:** AzooKeyKanaKanjiConverter `6da8174`（`engine/`）を純 Rust のエンジンにし、Kuzukey のサーバーから使う。
 
-**決定:** [DECISIONS.md](DECISIONS.md)（ADR-001〜027）。用語は [GLOSSARY.md](GLOSSARY.md)。調査は [research/](research/)。
+**決定:** [DECISIONS.md](DECISIONS.md)（ADR-001〜028）。用語は [GLOSSARY.md](GLOSSARY.md)。調査は [research/](research/)。
 
 ## 単位と状態
 
