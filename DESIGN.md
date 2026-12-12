@@ -11,6 +11,7 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 | `crates/client` | `azookey_windows.dll`（x64・x86） | TSF テキストサービス。キー入力の処理、未確定文字列の編集、言語バーと入力モード |
 | `crates/server` | `azookey-server.exe` | 変換サーバー。Swift の変換エンジンを FFI で呼び、候補を返す |
 | `server-swift` | `azookey-server.dll` | AzooKeyKanaKanjiConverter のラッパー。辞書と絵文字辞書はサブモジュール |
+| `engine` | （ビルド未接続） | AzooKeyKanaKanjiConverter の subtree。本家への追従と手元での変更の置き場で、現在の `server-swift` はまだ GitHub 上の本家（`Package.swift` で固定したコミット）を参照する |
 | `crates/ui` | `ui.exe` | 候補ウィンドウと入力モード表示 |
 | `crates/launcher` | `launcher.exe` | 設定のバックエンド（cpu/cuda/vulkan）に応じて `llama_*` を PATH に足し、server と ui を起動・監視 |
 | `crates/shared` | ライブラリ | gRPC 定義と設定 `AppConfig` |
