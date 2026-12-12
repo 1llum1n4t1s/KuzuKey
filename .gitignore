@@ -1,0 +1,9 @@
+target
+build
+scripts/*.exe
+logs/*
+.idea
+
+*.gguf
+*.dll
+*.lib
