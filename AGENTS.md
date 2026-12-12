@@ -1,0 +1,27 @@
+# AGENTS.md
+
+Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を出発点にした Windows 向け日本語 IME です。全体の構成は [DESIGN.md](DESIGN.md)、利用者向けの導入・ビルド手順は [README.md](README.md) を参照してください。
+
+## 構成
+
+- `crates/client`: TSF テキストサービス（`azookey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
+- `crates/server`: 変換サーバー（`azookey-server.exe`）。Swift 製の `server-swift` を FFI で呼ぶ。
+- `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`）。
+- `crates/launcher`: バックエンド別の llama DLL を PATH に足して server と ui を起動する。
+- `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。
+- `frontend`: Tauri 2 製の設定アプリ。`installer`: Inno Setup スクリプト。
+- `server-swift`: AzooKeyKanaKanjiConverter を包む Swift パッケージ。辞書はサブモジュール。
+
+## コマンド
+
+- 全体ビルド: `cargo make build --debug` または `--release`（どちらか必須）。format → Swift → x64 → x86 → Tauri → `build/` へ集約 → インストーラーの順で動く。Swift 6、protoc、Node.js、Inno Setup、`llama_cpu`/`llama_cuda`/`llama_vulkan` と `zenz.gguf` をルートに置く必要がある（CI の `.github/workflows/actions.yml` が取得手順の正本）。
+- Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
+- CI は push と PR で Windows ランナーの全体ビルドを行う。
+
+## 守ること
+
+- client の DLL はエクスプローラーなど全アプリに読み込まれる。`panic!`・`todo!`・`unwrap` の失敗はデスクトップ全体を巻き込むので、client 側ではエラーを戻り値で扱う（経緯は `crates/client/docs/memo.md`）。
+- IPC の契約（`crates/shared/*.proto` と名前付きパイプ名 `azookey_server` / `azookey_ui`）を変えるときは、client・server・ui を同時に合わせる。別々のプロセスとして配布されるため、片側だけの変更は実行時にしか壊れない。
+- 設定ファイルは `%APPDATA%\Azookey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。
+- 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前の変更（Azookey → Kuzukey）は進行中で、識別子・パス・CLSID を変えると既存インストールの登録と設定が引き継がれなくなるので、変えるときは影響をまとめて扱う。
+- 動作確認で IME を `regsvr32` 登録するのは仮想マシンなど専用環境で行う。
