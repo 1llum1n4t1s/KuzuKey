@@ -10,7 +10,6 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 | --- | --- | --- |
 | `crates/client` | `azookey_windows.dll`（x64・x86） | TSF テキストサービス。キー入力の処理、未確定文字列の編集、言語バーと入力モード |
 | `crates/server` | `azookey-server.exe` | 変換サーバー。`engine/rust` の変換エンジンを直接呼び、候補を返す |
-| `server-swift` | （ビルドから外れた） | 旧 Swift 版の変換サーバー。削除予定 |
 | `engine` | 辞書のコピー元 | AzooKeyKanaKanjiConverter（`6da8174`）の subtree。Swift ソースは移植の比較元。辞書と絵文字辞書はサブモジュール |
 | `engine/rust` | ライブラリ crate と `anco` CLI | 変換エンジンの Rust 移植。ルートとは別の Cargo workspace（ルートの `exclude`）。server が path 依存で使う |
 | `crates/ui` | `ui.exe` | 候補ウィンドウと入力モード表示 |

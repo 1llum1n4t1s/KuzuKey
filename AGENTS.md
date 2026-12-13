@@ -10,7 +10,6 @@ Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 - `crates/launcher`: server と ui を起動する。バックエンド別の llama DLL を PATH に足す処理は、Zenzai を入れるまで使われない。
 - `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。
 - `frontend`: Tauri 2 製の設定アプリ。`installer`: Inno Setup スクリプト。
-- `server-swift`: 旧 Swift 版の変換サーバー。ビルドからは外れている（削除予定）。
 
 ## コマンド
 
