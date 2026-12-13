@@ -6,7 +6,7 @@ export const General = () => {
         <div className="space-y-8">
             <section className="space-y-2">
                 <h1 className="text-sm font-bold text-foreground">バージョンと更新プログラム</h1>
-                <div className="flex items-center space-x-4 rounded-md border p-4">
+                <div className="flex items-center space-x-4 rounded-xl border bg-card p-4">
                     <RefreshCcw />
                     <div className="flex-1 space-y-1">
                         <p className="text-sm font-medium leading-none">
@@ -23,7 +23,7 @@ export const General = () => {
             </section>
             {/* <section className="space-y-2">
                 <h1 className="text-sm font-bold text-foreground">診断とフィードバック</h1>
-                <div className="flex items-center space-x-4 rounded-md border p-4">
+                <div className="flex items-center space-x-4 rounded-xl border bg-card p-4">
                     <FileChartColumn />
                     <div className="flex-1 space-y-1">
                         <p className="text-sm font-medium leading-none">

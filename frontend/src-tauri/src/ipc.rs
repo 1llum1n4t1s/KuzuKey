@@ -49,7 +49,16 @@ impl IPCService {
 // implement methods to interact with kkc server
 impl IPCService {
     pub fn update_config(&mut self) -> anyhow::Result<()> {
-        let request = tonic::Request::new(shared::proto::UpdateConfigRequest {});
+        self.send_update_config(false)
+    }
+
+    /// 設定を読み直させたうえで、学習した入力履歴を消させる。
+    pub fn reset_learning(&mut self) -> anyhow::Result<()> {
+        self.send_update_config(true)
+    }
+
+    fn send_update_config(&mut self, reset_learning: bool) -> anyhow::Result<()> {
+        let request = tonic::Request::new(shared::proto::UpdateConfigRequest { reset_learning });
         self.runtime
             .clone()
             .block_on(self.kuzukey_client.update_config(request))?;

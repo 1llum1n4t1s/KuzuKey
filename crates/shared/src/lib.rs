@@ -9,6 +9,8 @@ pub mod proto {
         tonic::include_file_descriptor_set!("kuzukey_service_descriptor");
 }
 
+pub mod user_dictionary;
+
 fn get_config_root() -> PathBuf {
     let appdata = PathBuf::from(std::env::var("APPDATA").unwrap());
     appdata.join("Kuzukey")
@@ -23,10 +25,158 @@ pub struct ZenzaiConfig {
     pub backend: String,
 }
 
+/// 候補ウィンドウなどの表示。項目が無い古い設定ファイルでも読めるよう、すべて既定値を持つ。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct AppearanceConfig {
+    /// 表示に使うフォントのファミリー名。空なら同梱の IBM Plex Sans JP。
+    pub font_family: String,
+    /// 候補の文字の大きさ（CSS の px）。
+    pub font_size: f32,
+    /// 配色。`auto`（Windows の設定に従う）・`light`・`dark`。
+    pub theme: String,
+}
+
+pub const THEMES: [&str; 3] = ["auto", "light", "dark"];
+
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+pub const MIN_FONT_SIZE: f32 = 8.0;
+pub const MAX_FONT_SIZE: f32 = 48.0;
+
+impl Default for AppearanceConfig {
+    fn default() -> Self {
+        AppearanceConfig {
+            font_family: String::new(),
+            font_size: DEFAULT_FONT_SIZE,
+            theme: "auto".to_string(),
+        }
+    }
+}
+
+impl AppearanceConfig {
+    /// 範囲外の大きさ・CSS に埋め込めない名前を、既定の値に直す。
+    pub fn sanitized(mut self) -> Self {
+        if !self.font_size.is_finite() {
+            self.font_size = DEFAULT_FONT_SIZE;
+        }
+        self.font_size = self.font_size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        let name = self.font_family.trim();
+        let usable = name.chars().count() <= 100
+            && !name.chars().any(|c| {
+                c.is_control() || matches!(c, '"' | '\\' | '\'' | '<' | '>' | ';' | '{' | '}')
+            });
+        self.font_family = if usable {
+            name.to_string()
+        } else {
+            String::new()
+        };
+        if !THEMES.contains(&self.theme.as_str()) {
+            self.theme = "auto".to_string();
+        }
+        self
+    }
+}
+
+/// キーテンプレートと、キーの割り当て。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct KeyConfig {
+    /// `ms-ime`・`atok`。
+    pub template: String,
+    /// true のときだけ、下の 4 つのキーの割り当てを使う。
+    pub custom: bool,
+    /// 無変換キー。`none`・`ime-toggle`・`ime-on`・`ime-off`。
+    pub muhenkan: String,
+    /// 変換キー。選べる値は無変換キーと同じ。
+    pub henkan: String,
+    /// Ctrl + Space。`none`・`ime-toggle`。
+    pub ctrl_space: String,
+    /// Shift + Space。`other-width-space`・`none`・`ime-toggle`。
+    pub shift_space: String,
+}
+
+impl Default for KeyConfig {
+    fn default() -> Self {
+        KeyConfig {
+            template: "ms-ime".to_string(),
+            custom: false,
+            muhenkan: "ime-off".to_string(),
+            henkan: "ime-on".to_string(),
+            ctrl_space: "none".to_string(),
+            shift_space: "other-width-space".to_string(),
+        }
+    }
+}
+
+impl KeyConfig {
+    /// 知らない値を既定値に直す。
+    pub fn sanitized(mut self) -> Self {
+        const ON_OFF: &[&str] = &["none", "ime-toggle", "ime-on", "ime-off"];
+        let default = KeyConfig::default();
+        let keep = |value: &mut String, allowed: &[&str], fallback: &str| {
+            if !allowed.contains(&value.as_str()) {
+                *value = fallback.to_string();
+            }
+        };
+        keep(&mut self.template, &["ms-ime", "atok"], &default.template);
+        keep(&mut self.muhenkan, ON_OFF, &default.muhenkan);
+        keep(&mut self.henkan, ON_OFF, &default.henkan);
+        keep(
+            &mut self.ctrl_space,
+            &["none", "ime-toggle"],
+            &default.ctrl_space,
+        );
+        keep(
+            &mut self.shift_space,
+            &["other-width-space", "none", "ime-toggle"],
+            &default.shift_space,
+        );
+        self
+    }
+}
+
+/// 変換の動作。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct InputConfig {
+    /// true なら、入力しながら変換結果を表示する（ライブ変換）。false なら、かなのまま入力し、Space で変換する。
+    pub live_conversion: bool,
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        InputConfig {
+            live_conversion: true,
+        }
+    }
+}
+
+/// 入力履歴の学習。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct LearningConfig {
+    /// true なら、確定した変換を覚えて、次からの変換に使う。
+    pub enable: bool,
+}
+
+impl Default for LearningConfig {
+    fn default() -> Self {
+        LearningConfig { enable: true }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AppConfig {
     pub version: String,
     pub zenzai: ZenzaiConfig,
+    #[serde(default)]
+    pub appearance: AppearanceConfig,
+    #[serde(default)]
+    pub keys: KeyConfig,
+    #[serde(default)]
+    pub input: InputConfig,
+    #[serde(default)]
+    pub learning: LearningConfig,
 }
 
 impl Default for AppConfig {
@@ -38,6 +188,10 @@ impl Default for AppConfig {
                 profile: "".to_string(),
                 backend: "cpu".to_string(),
             },
+            appearance: AppearanceConfig::default(),
+            keys: KeyConfig::default(),
+            input: InputConfig::default(),
+            learning: LearningConfig::default(),
         }
     }
 }
@@ -84,5 +238,74 @@ pub fn cpu_supports_zenzai() -> bool {
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
     {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn appearance(family: &str, size: f32, theme: &str) -> AppearanceConfig {
+        AppearanceConfig {
+            font_family: family.into(),
+            font_size: size,
+            theme: theme.into(),
+        }
+    }
+
+    #[test]
+    fn old_settings_without_appearance_still_load() {
+        let json = r#"{"version":"0.1.0","zenzai":{"enable":true,"profile":"p","backend":"cpu"}}"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.appearance, AppearanceConfig::default());
+        assert_eq!(config.appearance.theme, "auto");
+        assert_eq!(config.keys, KeyConfig::default());
+        assert_eq!(config.input, InputConfig::default());
+        assert!(config.input.live_conversion);
+        assert!(config.learning.enable);
+        assert!(config.zenzai.enable);
+    }
+
+    #[test]
+    fn missing_appearance_fields_take_defaults() {
+        let json = r#"{"version":"0.1.0","zenzai":{"enable":false,"profile":"","backend":"cpu"},"appearance":{"font_size":20}}"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.appearance.font_size, 20.0);
+        assert_eq!(config.appearance.font_family, "");
+        assert_eq!(config.appearance.theme, "auto");
+    }
+
+    #[test]
+    fn sanitized_clamps_size_and_drops_unsafe_names() {
+        let big = appearance(" Yu Gothic UI ", 999.0, "dark").sanitized();
+        assert_eq!(big.font_size, MAX_FONT_SIZE);
+        assert_eq!(big.font_family, "Yu Gothic UI");
+        assert_eq!(big.theme, "dark");
+        let small = appearance("", 1.0, "light").sanitized();
+        assert_eq!(small.font_size, MIN_FONT_SIZE);
+        assert_eq!(small.theme, "light");
+        let nan = appearance("", f32::NAN, "sepia").sanitized();
+        assert_eq!(nan.font_size, DEFAULT_FONT_SIZE);
+        assert_eq!(nan.theme, "auto");
+        for bad in ["a\"b", "a\\b", "x;y", "<b>", "a\nb"] {
+            assert_eq!(
+                appearance(bad, 14.0, "auto").sanitized().font_family,
+                "",
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn key_config_replaces_unknown_values_with_defaults() {
+        let json =
+            r#"{"template":"vje","custom":true,"muhenkan":"ime-toggle","ctrl_space":"ime-on"}"#;
+        let keys: KeyConfig = serde_json::from_str(json).unwrap();
+        let keys = keys.sanitized();
+        assert_eq!(keys.template, "ms-ime");
+        assert!(keys.custom);
+        assert_eq!(keys.muhenkan, "ime-toggle");
+        assert_eq!(keys.henkan, "ime-on");
+        assert_eq!(keys.ctrl_space, "none");
     }
 }

@@ -39,7 +39,11 @@ async fn append(service: &MyKuzukeyService, text: &str) -> ComposingText {
 
 async fn shrink(service: &MyKuzukeyService, offset: i32) -> ComposingText {
     service
-        .shrink_text(Request::new(ShrinkTextRequest { offset }))
+        .shrink_text(Request::new(ShrinkTextRequest {
+            offset,
+            committed_text: String::new(),
+            committed_index: 0,
+        }))
         .await
         .unwrap()
         .into_inner()
@@ -56,7 +60,7 @@ async fn converts_typed_romaji() {
     assert!(!composing_text.suggestions.is_empty());
 
     service
-        .clear_text(Request::new(ClearTextRequest {}))
+        .clear_text(Request::new(ClearTextRequest::default()))
         .await
         .unwrap();
 

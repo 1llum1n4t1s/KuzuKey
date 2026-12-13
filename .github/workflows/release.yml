@@ -85,6 +85,8 @@ jobs:
           cargo build -p kuzukey-windows --target=i686-pc-windows-msvc --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo make fetch_zenz
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo make fetch_fonts
           exit $LASTEXITCODE
 
       - name: Sigilune を導入

@@ -1,21 +1,28 @@
 //! gRPC のサービス。変換は時間がかかるので、`spawn_blocking` の中で行う。
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
-    AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse, MoveCursorRequest,
-    MoveCursorResponse, RemoveTextRequest, RemoveTextResponse, SetContextRequest,
-    SetContextResponse, ShrinkTextRequest, ShrinkTextResponse, UpdateConfigRequest,
-    UpdateConfigResponse,
+    AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse,
+    GetClientConfigRequest, GetClientConfigResponse, MoveCursorRequest, MoveCursorResponse,
+    RemoveTextRequest, RemoveTextResponse, SetContextRequest, SetContextResponse,
+    ShrinkTextRequest, ShrinkTextResponse, UpdateConfigRequest, UpdateConfigResponse,
 };
 use tonic::{Request, Response, Status};
 
 use crate::engine::Engine;
 
+/// 確定してから、学習をファイルに書くまでの時間。続けて確定する間は、まとめて 1 回で書く
+const SAVE_DELAY: Duration = Duration::from_secs(5);
+
 pub struct MyKuzukeyService {
     // 編集と候補の計算を同じロックの中で行い、間に別の要求が割り込まないようにする
     engine: Arc<Mutex<Engine>>,
+    // client に渡す設定は、変換や学習の保存を待たずに読む（engine のロックを取らない）
+    settings_file: Option<PathBuf>,
 }
 
 /// エンジンが panic して poison になっていたら、入力中の状態を捨てて使い続ける。
@@ -31,6 +38,7 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
 impl MyKuzukeyService {
     pub fn new(engine: Engine) -> Self {
         Self {
+            settings_file: engine.settings_file(),
             engine: Arc::new(Mutex::new(engine)),
         }
     }
@@ -44,6 +52,18 @@ impl MyKuzukeyService {
         tokio::task::spawn_blocking(move || operation(&mut lock(&engine)))
             .await
             .map_err(|error| Status::internal(format!("conversion failed: {error}")))
+    }
+
+    /// 応答を返した後に、学習をまとめて保存する。
+    fn save_learning_later(&self) {
+        let engine = Arc::clone(&self.engine);
+        tokio::spawn(async move {
+            tokio::time::sleep(SAVE_DELAY).await;
+            let saved = tokio::task::spawn_blocking(move || lock(&engine).save_learning()).await;
+            if let Err(error) = saved {
+                eprintln!("Failed to save the learning data: {error}");
+            }
+        });
     }
 }
 
@@ -86,9 +106,21 @@ impl KuzukeyService for MyKuzukeyService {
 
     async fn clear_text(
         &self,
-        _: Request<ClearTextRequest>,
+        request: Request<ClearTextRequest>,
     ) -> Result<Response<ClearTextResponse>, Status> {
-        self.run(Engine::clear_text).await?;
+        let ClearTextRequest {
+            committed_text,
+            committed_index,
+        } = request.into_inner();
+        let save = self
+            .run(move |engine| {
+                engine.commit_text(&committed_text, committed_index);
+                engine.request_save()
+            })
+            .await?;
+        if save {
+            self.save_learning_later();
+        }
         Ok(Response::new(ClearTextResponse {}))
     }
 
@@ -96,8 +128,20 @@ impl KuzukeyService for MyKuzukeyService {
         &self,
         request: Request<ShrinkTextRequest>,
     ) -> Result<Response<ShrinkTextResponse>, Status> {
-        let offset = request.into_inner().offset;
-        let composing_text = self.run(move |engine| engine.shrink_text(offset)).await?;
+        let ShrinkTextRequest {
+            offset,
+            committed_text,
+            committed_index,
+        } = request.into_inner();
+        let (composing_text, save) = self
+            .run(move |engine| {
+                let composing_text = engine.shrink_text(offset, &committed_text, committed_index);
+                (composing_text, engine.request_save())
+            })
+            .await?;
+        if save {
+            self.save_learning_later();
+        }
 
         Ok(Response::new(ShrinkTextResponse {
             composing_text: Some(composing_text),
@@ -113,11 +157,34 @@ impl KuzukeyService for MyKuzukeyService {
         Ok(Response::new(SetContextResponse {}))
     }
 
+    async fn get_client_config(
+        &self,
+        _: Request<GetClientConfigRequest>,
+    ) -> Result<Response<GetClientConfigResponse>, Status> {
+        let settings_file = self.settings_file.clone();
+        let (live_conversion, keys_json) = tokio::task::spawn_blocking(move || {
+            crate::settings::client_settings(settings_file.as_deref())
+        })
+        .await
+        .map_err(|error| Status::internal(format!("reading settings failed: {error}")))?;
+        Ok(Response::new(GetClientConfigResponse {
+            live_conversion,
+            keys_json,
+        }))
+    }
+
     async fn update_config(
         &self,
-        _: Request<UpdateConfigRequest>,
+        request: Request<UpdateConfigRequest>,
     ) -> Result<Response<UpdateConfigResponse>, Status> {
-        self.run(Engine::load_config).await?;
+        let reset_learning = request.into_inner().reset_learning;
+        self.run(move |engine| {
+            engine.load_config();
+            if reset_learning {
+                engine.reset_learning();
+            }
+        })
+        .await?;
         Ok(Response::new(UpdateConfigResponse {}))
     }
 }

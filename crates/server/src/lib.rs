@@ -2,6 +2,7 @@ pub mod candidate;
 pub mod engine;
 pub mod service;
 pub mod settings;
+pub mod user_words;
 
 use async_stream::stream;
 use futures_core::stream::Stream;

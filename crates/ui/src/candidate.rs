@@ -13,7 +13,9 @@ use windows::Win32::{
 };
 use wry::WebViewBuilder;
 
-use crate::UserEvent;
+use shared::AppearanceConfig;
+
+use crate::{appearance, UserEvent};
 
 pub fn create_candidate_window(event_loop: &EventLoop<UserEvent>) -> Result<Window> {
     let window = WindowBuilder::new()
@@ -42,29 +44,65 @@ pub fn create_candidate_window(event_loop: &EventLoop<UserEvent>) -> Result<Wind
     Ok(window)
 }
 
-pub fn create_candidate_webview<'a>() -> Result<WebViewBuilder<'a>> {
+pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<WebViewBuilder<'a>> {
     let webview_builder = WebViewBuilder::new()
     .with_transparent(true)
+    .with_custom_protocol(appearance::FONT_SCHEME.to_string(), appearance::font_protocol)
+    .with_initialization_script(&appearance::initialization_script(appearance))
     .with_html(
         r##"
         <html>
             <head>
                 <style>
+                    @font-face {
+                        font-family: "IBM Plex Sans JP";
+                        font-weight: 400;
+                        src: url("http://kuzukey.localhost/fonts/IBMPlexSansJP-Regular.woff2") format("woff2");
+                        font-display: block;
+                    }
+                    @font-face {
+                        font-family: "IBM Plex Sans JP";
+                        font-weight: 700;
+                        src: url("http://kuzukey.localhost/fonts/IBMPlexSansJP-Bold.woff2") format("woff2");
+                        font-display: block;
+                    }
+                    /* 配色は light-dark() で持つ。自動はシステムの設定（color-scheme）に従い、ライト・ダークは html の data-theme で固定する。 */
+                    :root {
+                        color-scheme: light dark;
+                        --kz-font: "IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif;
+                        --kz-size: 14px;
+                        --kz-surface: light-dark(#FFFFFF, #1C1C1E);
+                        --kz-hairline: light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.12));
+                        --kz-label: light-dark(#1D1D1F, #F5F5F7);
+                        --kz-secondary: light-dark(rgba(60, 60, 67, 0.72), rgba(235, 235, 245, 0.60));
+                        --kz-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
+                        --kz-accent: light-dark(#0071E3, #0A6CFF);
+                        --kz-on-accent: #FFFFFF;
+                        --kz-on-accent-secondary: rgba(255, 255, 255, 0.94);
+                        --kz-scroll: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.32));
+                        --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
+                    }
+                    :root[data-theme="light"] { color-scheme: light; }
+                    :root[data-theme="dark"] { color-scheme: dark; }
                     body, html {
                         overscroll-behavior: none;
                     }
                     body {
                         margin: 0;
                         padding: 7px;
-                        filter: drop-shadow(3px 3px 3px rgba(0, 0, 0, 0.1));
+                        font-family: var(--kz-font);
+                        color: var(--kz-label);
+                        -webkit-font-smoothing: antialiased;
+                        filter: drop-shadow(0 2px 5px var(--kz-shadow));
                     }
+
                     main {
                         width: 100%;
                         height: 100%;
-                        padding: 8px;
-                        border: 1px solid #E4E4E4;
-                        border-radius: 10px;
-                        background-color: #FFFFFF;
+                        padding: 6px;
+                        border: 1px solid var(--kz-hairline);
+                        border-radius: 12px;
+                        background-color: var(--kz-surface);
                         box-sizing: border-box;
                         display: flex;
                         flex-direction: column;
@@ -80,78 +118,49 @@ pub fn create_candidate_webview<'a>() -> Result<WebViewBuilder<'a>> {
                         counter-reset: number 0;
                         user-select: none;
                         cursor: pointer;
-
-                        &::-webkit-scrollbar {
-                            width: 5px;
-                        }
-
-                        &::-webkit-scrollbar-thumb {
-                            background-color: #BCBCBC;
-                            border-radius: 10px;
-                        }
+                    }
+                    ol::-webkit-scrollbar { width: 5px; }
+                    ol::-webkit-scrollbar-thumb {
+                        background-color: var(--kz-scroll);
+                        border-radius: 10px;
                     }
                     li {
-                        padding: 0.5rem;
-                        font-size: 0.9rem;
+                        padding: 0.5rem 0.625rem;
+                        font-size: var(--kz-size);
+                        line-height: 1.3;
+                        border-radius: 8px;
                         display: flex;
                         align-items: center;
                         scroll-snap-align: start;
-
-                        &::before {
-                            content: counter(number);
-                            counter-increment: number 1;
-                            color: #636363;
-                            font-weight: bold;
-                            font-size: 0.75rem;
-                            margin: 0 0.75rem 0 2;
-                            width: 0.75rem;
-                        }
-
-                        &[data-selected] {
-                            background-color: #D4F0FF;
-                            border-radius: 3px;
-                            margin-right: 5px;
-                            outline: 1px solid #2CB5FF;
-                            outline-offset: -1px;
-                        }
+                    }
+                    li::before {
+                        content: counter(number);
+                        counter-increment: number 1;
+                        color: var(--kz-secondary);
+                        font-weight: 700;
+                        font-size: calc(var(--kz-size) * 0.83);
+                        font-variant-numeric: tabular-nums;
+                        margin: 0 0.75rem 0 0;
+                        width: 0.75rem;
+                    }
+                    li[data-selected] {
+                        background-color: var(--kz-accent);
+                        color: var(--kz-on-accent);
+                        margin-right: 5px;
+                    }
+                    li[data-selected]::before {
+                        color: var(--kz-on-accent-secondary);
                     }
                     footer {
                         display: flex;
                         justify-content: space-between;
                         align-items: center;
-                        padding: 8 10 5 10;
-                        border-top: 1px solid #E4E4E4;
-                        font-size: 0.8rem;
+                        padding: 8px 10px 4px 10px;
+                        margin-top: 4px;
+                        border-top: 1px solid var(--kz-separator);
+                        color: var(--kz-secondary);
+                        font-size: calc(var(--kz-size) * 0.89);
                         user-select: none;
-                    }
-
-                    @media (prefers-color-scheme: dark) {
-                        body {
-                            color: #FFFFFF;
-                        }
-                        main {
-                            border: 1px solid #424242;
-                            background-color: #1E1E1E;
-                        }
-                        ol::-webkit-scrollbar-thumb {
-                            background-color: #757575;
-                        }
-                        li {
-                            color: #E0E0E0;
-                        
-                            &::before {
-                                color: #BDBDBD;
-                            }
-
-                            &[data-selected] {
-                                background-color: #3949AB;
-                                outline: 1px solid #5C6BC0;
-                            }
-                        }
-                            
-                        footer {
-                            border-top: 1px solid #424242;
-                        }
                     }
                 </style>
                 <script>
@@ -208,48 +217,61 @@ pub fn create_candidate_webview<'a>() -> Result<WebViewBuilder<'a>> {
 
                     function adjustWindowSize() {
                         const candidateList = document.getElementById('candidate-list');
-                        
-                        // Clear any existing items
-                        candidateList.innerHTML = '';
-                        
-                        // Add 5 test items to measure
-                        for (let i = 0; i < 5; i++) {
-                            const li = document.createElement('li');
-                            li.textContent = `Item ${i+1}`;
-                            candidateList.appendChild(li);
-                        }
-                        
-                        // Calculate heights
+
+                        // 表示中の候補は消さずに、測定用の行を1つだけ足して高さを測る
+                        const probe = document.createElement('li');
+                        probe.textContent = 'Item';
+                        candidateList.appendChild(probe);
+                        const itemHeight = probe.offsetHeight;
+                        candidateList.removeChild(probe);
+
                         const footer = document.querySelector('footer');
                         const main = document.querySelector('main');
                         const body = document.body;
-                        
-                        // Get the height of a single item
-                        const itemHeight = candidateList.children[0].offsetHeight;
-                        
-                        // Calculate the height needed for exactly 5 items
+
+                        // 5件ぶんの高さ
                         const candidateListHeight = itemHeight * 5;
                         const footerHeight = footer.offsetHeight;
-                        const mainPadding = parseInt(window.getComputedStyle(main).paddingTop) + 
+                        const mainPadding = parseInt(window.getComputedStyle(main).paddingTop) +
                                            parseInt(window.getComputedStyle(main).paddingBottom);
-                        const bodyPadding = parseInt(window.getComputedStyle(body).paddingTop) + 
+                        const bodyPadding = parseInt(window.getComputedStyle(body).paddingTop) +
                                           parseInt(window.getComputedStyle(body).paddingBottom);
-                        
-                        // Calculate total window height needed
+
                         const totalHeight = candidateListHeight + footerHeight + mainPadding + bodyPadding;
-                        
-                        // Clear the test items
-                        candidateList.innerHTML = '';
-                        
+
                         window.ipc.postMessage(JSON.stringify({
                             type: 'resize',
                             height: totalHeight
                         }));
                     }
 
-                    
+                    // フォントと文字の大きさを反映する。大きさが変わると行の高さも変わるので、窓の高さを測り直す
+                    function setAppearance(appearance) {
+                        const root = document.documentElement;
+                        if (appearance.theme === 'light' || appearance.theme === 'dark') {
+                            root.setAttribute('data-theme', appearance.theme);
+                        } else {
+                            root.removeAttribute('data-theme');
+                        }
+                        const family = String(appearance.family || '').replace(/["\\]/g, '');
+                        const list = (family ? '"' + family + '", ' : '') +
+                            '"IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif';
+                        root.style.setProperty('--kz-font', list);
+                        root.style.setProperty('--kz-size', appearance.size + 'px');
+                        const done = () => setTimeout(adjustWindowSize, 20);
+                        if (document.fonts && document.fonts.ready) {
+                            document.fonts.ready.then(done);
+                        } else {
+                            done();
+                        }
+                    }
+
                     window.addEventListener('DOMContentLoaded', () => {
-                        setTimeout(adjustWindowSize, 50); // Small delay to ensure rendering is complete
+                        if (window.__appearance) {
+                            setAppearance(window.__appearance);
+                        } else {
+                            setTimeout(adjustWindowSize, 50); // Small delay to ensure rendering is complete
+                        }
                     });
                 </script>
             </head>
@@ -259,7 +281,7 @@ pub fn create_candidate_webview<'a>() -> Result<WebViewBuilder<'a>> {
                     </ol>
                     <footer>
                         <svg width="20" height="14" viewBox="0 0 22 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M3.5 8C4.59202 9.04403 7.54398 10.3978 13.5068 9.93754M1.25349 5.39919C2.77722 0.413397 8.08911 0.79692 10.9673 1.24436C14.2687 1.71311 20.8969 3.82675 20.9985 8.53129C21.1255 14.412 13.1894 15.3069 10.0784 14.9233C6.96748 14.5398 -0.46071 13.0696 1.25349 5.39919Z" stroke="#838384" stroke-width="1.5" stroke-linecap="round"/>
+                            <path d="M3.5 8C4.59202 9.04403 7.54398 10.3978 13.5068 9.93754M1.25349 5.39919C2.77722 0.413397 8.08911 0.79692 10.9673 1.24436C14.2687 1.71311 20.8969 3.82675 20.9985 8.53129C21.1255 14.412 13.1894 15.3069 10.0784 14.9233C6.96748 14.5398 -0.46071 13.0696 1.25349 5.39919Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
                         </svg>
                     </footer>
                 </main>

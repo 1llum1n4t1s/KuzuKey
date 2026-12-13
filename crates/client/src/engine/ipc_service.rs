@@ -119,6 +119,21 @@ impl IPCService {
         Ok(candidates)
     }
 
+    /// server から、client が使う設定（ライブ変換を使うか、`keys` の JSON）を受け取る。
+    pub fn get_client_config(&mut self) -> anyhow::Result<(bool, String)> {
+        let request = tonic::Request::new(shared::proto::GetClientConfigRequest {});
+        // 全アプリのキー入力を止めないよう、待つのは短い時間だけにする（切れたら設定ファイルを読む）
+        let response = self
+            .runtime
+            .clone()
+            .block_on(tokio::time::timeout(
+                Duration::from_millis(300),
+                self.kuzukey_client.get_client_config(request),
+            ))??
+            .into_inner();
+        Ok((response.live_conversion, response.keys_json))
+    }
+
     #[tracing::instrument]
     pub fn remove_text(&mut self) -> anyhow::Result<Candidates> {
         let request = tonic::Request::new(shared::proto::RemoveTextRequest {});
@@ -155,8 +170,11 @@ impl IPCService {
     }
 
     #[tracing::instrument]
-    pub fn clear_text(&mut self) -> anyhow::Result<()> {
-        let request = tonic::Request::new(shared::proto::ClearTextRequest {});
+    pub fn clear_text(&mut self, committed_text: String, index: i32) -> anyhow::Result<()> {
+        let request = tonic::Request::new(shared::proto::ClearTextRequest {
+            committed_text,
+            committed_index: index,
+        });
         let _response = self
             .runtime
             .clone()
@@ -166,8 +184,17 @@ impl IPCService {
     }
 
     #[tracing::instrument]
-    pub fn shrink_text(&mut self, offset: i32) -> anyhow::Result<Candidates> {
-        let request = tonic::Request::new(shared::proto::ShrinkTextRequest { offset });
+    pub fn shrink_text(
+        &mut self,
+        offset: i32,
+        committed_text: String,
+        index: i32,
+    ) -> anyhow::Result<Candidates> {
+        let request = tonic::Request::new(shared::proto::ShrinkTextRequest {
+            offset,
+            committed_text,
+            committed_index: index,
+        });
         let response = self
             .runtime
             .clone()

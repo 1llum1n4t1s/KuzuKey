@@ -40,6 +40,10 @@ message MoveCursorRequest {
 // Request message for ShrinkText.
 message ShrinkTextRequest {
   int32 offset = 1;
+  // 確定する候補の文字列。学習に使う（空なら学習しない）。
+  string committed_text = 2;
+  // 確定した候補の、候補一覧での位置。同じ文字列の候補が複数あるときに、選んだものを学習するのに使う。
+  int32 committed_index = 3;
 }
 
 message ShrinkTextResponse {
@@ -52,7 +56,12 @@ message MoveCursorResponse {
 }
 
 // Request message for ClearText.
-message ClearTextRequest {}
+message ClearTextRequest {
+  // 入力全体を確定したときの文字列。学習に使う（取り消しなどは空）。
+  string committed_text = 1;
+  // 確定した候補の、候補一覧での位置（ShrinkTextRequest と同じ）。
+  int32 committed_index = 2;
+}
 
 // Response message for ClearText.
 message ClearTextResponse {}
@@ -63,8 +72,19 @@ message SetContextRequest {
 
 message SetContextResponse {}
 
-message UpdateConfigRequest {}
+message UpdateConfigRequest {
+  // true のとき、設定を読み直したうえで、学習した入力履歴を消す。
+  bool reset_learning = 1;
+}
 message UpdateConfigResponse {}
+
+// client が使う設定を、server に尋ねる。AppContainer のアプリは settings.json を読めないため。
+message GetClientConfigRequest {}
+message GetClientConfigResponse {
+  bool live_conversion = 1;
+  // settings.json の `keys`（JSON の文字列。設定が無ければ空）
+  string keys_json = 2;
+}
 
 
 // Service definition for text editing operations.
@@ -76,4 +96,5 @@ service KuzukeyService {
   rpc ClearText (ClearTextRequest) returns (ClearTextResponse);
   rpc SetContext (SetContextRequest) returns (SetContextResponse);
   rpc UpdateConfig (UpdateConfigRequest) returns (UpdateConfigResponse);
+  rpc GetClientConfig (GetClientConfigRequest) returns (GetClientConfigResponse);
 }

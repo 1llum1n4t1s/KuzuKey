@@ -6,7 +6,13 @@ pub enum ClientAction {
     EndComposition,
 
     AppendText(String),
+    /// 入力中にせず、そのまま挿入する。
+    InsertText(String),
     RemoveText,
+    /// 入力中の文字を、文書へ書き込まずに捨てる。
+    CancelText,
+    /// 変換を取り消して、かなの読みの表示に戻す（ライブ変換を使わないとき）。
+    ShowReading,
     ShrinkText(String),
 
     SetTextWithType(SetTextType),

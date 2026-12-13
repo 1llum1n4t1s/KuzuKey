@@ -1,4 +1,3 @@
-use std::cmp::max;
 use std::sync::Arc;
 
 use anyhow::Context as _;
@@ -24,6 +23,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE},
 };
 
+pub mod appearance;
 pub mod candidate;
 pub mod indicator;
 pub mod ipc;
@@ -70,7 +70,8 @@ async fn main() -> anyhow::Result<()> {
 
     let proxy_clone = event_loop_proxy.clone();
     let candidate_window = candidate::create_candidate_window(&event_loop)?;
-    let candidate_webview_builder = candidate::create_candidate_webview()?;
+    let mut applied_appearance = appearance::load();
+    let candidate_webview_builder = candidate::create_candidate_webview(&applied_appearance)?;
     let candidate_webview = candidate_webview_builder
         .with_devtools(true)
         .with_ipc_handler(move |message| {
@@ -90,7 +91,8 @@ async fn main() -> anyhow::Result<()> {
         .build(&candidate_window)?;
 
     let indicator_window = indicator::create_indicator_window(&event_loop)?;
-    let indicator_webview = indicator::create_indicator_webview(&indicator_window)?;
+    let indicator_webview =
+        indicator::create_indicator_webview(&indicator_window, &applied_appearance)?;
 
     // handle window actions
     let proxy_clone = event_loop_proxy.clone();
@@ -181,6 +183,15 @@ async fn main() -> anyhow::Result<()> {
                 UserEvent::WindowAction(action) => {
                     match action {
                         WindowAction::Show => {
+                            // 設定アプリでフォントや大きさを変えたら、次に出すときから反映する
+                            let latest = appearance::load();
+                            if latest != applied_appearance {
+                                let script = appearance::apply_script(&latest);
+                                let _ = candidate_webview.evaluate_script(&script);
+                                let _ = indicator_webview.evaluate_script(&script);
+                                applied_appearance = latest;
+                            }
+
                             // if mode indicator is already shown, hide it
                             let mut task_guard = match task_guard.try_lock() {
                                 Ok(guard) => guard,
@@ -267,7 +278,7 @@ async fn main() -> anyhow::Result<()> {
 
                             let height = candidate_window.inner_size().height as i32;
                             candidate_window.set_inner_size(PhysicalSize::new(
-                                max(225, 120 + max_len * 18),
+                                appearance::candidate_width(max_len, applied_appearance.font_size),
                                 height as u32,
                             ));
 

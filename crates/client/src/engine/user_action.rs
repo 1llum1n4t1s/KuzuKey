@@ -2,7 +2,7 @@ use crate::extension::VKeyExt;
 use anyhow::{Context, Result};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, ToUnicode, VK_SHIFT};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum UserAction {
     Input(char),
     Backspace,
@@ -17,7 +17,7 @@ pub enum UserAction {
     ToggleInputMode,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Navigation {
     Up,
     Down,
@@ -25,7 +25,7 @@ pub enum Navigation {
     Right,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Function {
     Six,
     Seven,

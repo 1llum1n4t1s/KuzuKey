@@ -66,7 +66,7 @@ export const Zenzai = () => {
         <div className="space-y-8">
             <section className="space-y-2">
                 <h1 className="text-sm font-bold text-foreground">Zenzai</h1>
-                <div className="flex items-center space-x-4 rounded-md border p-4">
+                <div className="flex items-center space-x-4 rounded-xl border bg-card p-4">
                     <Bot />
                     <div className="flex-1 space-y-1">
                         <p className="text-sm font-medium leading-none">
@@ -78,7 +78,7 @@ export const Zenzai = () => {
                     </div>
                     <Switch checked={value.enable} disabled={!available} onCheckedChange={handleZenzaiChange} />
                 </div>
-                <div className="space-y-4 rounded-md border p-4">
+                <div className="space-y-4 rounded-xl border bg-card p-4">
                     <div className="flex items-center space-x-4 ">
                         <User />
                         <div className="flex-1 space-y-1">

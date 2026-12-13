@@ -14,7 +14,9 @@ use windows::Win32::{
 };
 use wry::{WebView, WebViewBuilder};
 
-use crate::UserEvent;
+use shared::AppearanceConfig;
+
+use crate::{appearance, UserEvent};
 
 pub fn create_indicator_window(event_loop: &EventLoop<UserEvent>) -> Result<Window> {
     let window = WindowBuilder::new()
@@ -45,48 +47,97 @@ pub fn create_indicator_window(event_loop: &EventLoop<UserEvent>) -> Result<Wind
     Ok(window)
 }
 
-pub fn create_indicator_webview(window: &Window) -> Result<WebView> {
+pub fn create_indicator_webview(window: &Window, appearance: &AppearanceConfig) -> Result<WebView> {
     let webview = WebViewBuilder::new()
         .with_transparent(true)
+        .with_custom_protocol(appearance::FONT_SCHEME.to_string(), appearance::font_protocol)
+        .with_initialization_script(&appearance::initialization_script(appearance))
         .with_html(
             r##"
         <html>
             <head>
                 <style>
+                    @font-face {
+                        font-family: "IBM Plex Sans JP";
+                        font-weight: 400;
+                        src: url("http://kuzukey.localhost/fonts/IBMPlexSansJP-Regular.woff2") format("woff2");
+                        font-display: block;
+                    }
+                    @font-face {
+                        font-family: "IBM Plex Sans JP";
+                        font-weight: 700;
+                        src: url("http://kuzukey.localhost/fonts/IBMPlexSansJP-Bold.woff2") format("woff2");
+                        font-display: block;
+                    }
+                    /* 配色は light-dark() で持つ。自動はシステムの設定（color-scheme）に従い、ライト・ダークは html の data-theme で固定する。 */
+                    :root {
+                        color-scheme: light dark;
+                        --kz-font: "IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif;
+                        --kz-size: 14px;
+                        --kz-surface: light-dark(#FFFFFF, #1C1C1E);
+                        --kz-hairline: light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.12));
+                        --kz-label: light-dark(#1D1D1F, #F5F5F7);
+                        --kz-secondary: light-dark(rgba(60, 60, 67, 0.72), rgba(235, 235, 245, 0.60));
+                        --kz-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
+                        --kz-accent: light-dark(#0071E3, #0A6CFF);
+                        --kz-on-accent: #FFFFFF;
+                        --kz-on-accent-secondary: rgba(255, 255, 255, 0.94);
+                        --kz-scroll: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.32));
+                        --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
+                    }
+                    :root[data-theme="light"] { color-scheme: light; }
+                    :root[data-theme="dark"] { color-scheme: dark; }
                     body, html {
                         overscroll-behavior: none;
                     }
                     body {
                         margin: 0;
                         padding: 7px;
-                        filter: drop-shadow(3px 3px 3px rgba(0, 0, 0, 0.1));
+                        font-family: var(--kz-font);
+                        color: var(--kz-label);
+                        -webkit-font-smoothing: antialiased;
+                        filter: drop-shadow(0 2px 5px var(--kz-shadow));
                     }
+
                     main {
                         width: 100%;
                         height: 100%;
-                        border: 1px solid #2CB5FF;
-                        border-radius: 8px;
-                        background-color: #FFFFFF;
+                        border: 1px solid var(--kz-hairline);
+                        border-radius: 12px;
+                        background-color: var(--kz-surface);
                         box-sizing: border-box;
                         display: flex;
                         justify-content: center;
                         align-items: center;
-                    }
-
-                    @media (prefers-color-scheme: dark) {
-                        body {
-                            color: #FFFFFF;
-                        }
-                        main {
-                            border: 1px solid #5C6BC0;
-                            background-color: #1E1E1E;
-                        }
+                        font-size: 26px;
+                        font-weight: 400;
+                        user-select: none;
                     }
                 </style>
                 <script>
                     function updateInputMethod(text) {
                         document.querySelector('main').innerText = text;
                     }
+
+                    // フォントと配色を反映する（表示は小さな窓に収まる固定の大きさのまま）
+                    function setAppearance(appearance) {
+                        const root = document.documentElement;
+                        if (appearance.theme === 'light' || appearance.theme === 'dark') {
+                            root.setAttribute('data-theme', appearance.theme);
+                        } else {
+                            root.removeAttribute('data-theme');
+                        }
+                        const family = String(appearance.family || '').replace(/["\\]/g, '');
+                        const list = (family ? '"' + family + '", ' : '') +
+                            '"IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif';
+                        document.documentElement.style.setProperty('--kz-font', list);
+                    }
+
+                    window.addEventListener('DOMContentLoaded', () => {
+                        if (window.__appearance) {
+                            setAppearance(window.__appearance);
+                        }
+                    });
                 </script>
             </head>
             <body style="margin: 0;">

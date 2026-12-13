@@ -1,4 +1,4 @@
-import { Bot, Settings, Megaphone } from "lucide-react"
+import { Bot, Settings, Megaphone, Palette, Keyboard, Languages, BookOpen } from "lucide-react"
 
 import {
     Sidebar,
@@ -19,11 +19,26 @@ const contents = [
         url: "/",
         icon: Settings,
     },
-    // {
-    //     title: "外観",
-    //     url: "/appearance",
-    //     icon: Palette,
-    // },
+    {
+        title: "変換",
+        url: "/conversion",
+        icon: Languages,
+    },
+    {
+        title: "ユーザー辞書",
+        url: "/dictionary",
+        icon: BookOpen,
+    },
+    {
+        title: "キー設定",
+        url: "/keys",
+        icon: Keyboard,
+    },
+    {
+        title: "外観",
+        url: "/appearance",
+        icon: Palette,
+    },
     {
         title: "Zenzai",
         url: "/zenzai",
@@ -51,7 +66,7 @@ export function AppSidebar() {
                     <SidebarGroupContent>
                         <SidebarMenu>
                             {contents.map((item) => (
-                                <SidebarMenuItem key={item.title} className={currentPath == item.url ? "[&>*]:bg-sidebar-accent" : ""}>
+                                <SidebarMenuItem key={item.title} className={currentPath == item.url ? "[&>*]:bg-primary! [&>*]:text-primary-foreground!" : ""}>
                                     <SidebarMenuButton asChild>
                                         <a href={item.url}>
                                             <item.icon />
@@ -69,7 +84,7 @@ export function AppSidebar() {
                     <SidebarGroupContent>
                         <SidebarMenu>
                             {footer.map((item) => (
-                                <SidebarMenuItem key={item.title} className={currentPath == item.url ? "[&>*]:bg-sidebar-accent" : ""}>
+                                <SidebarMenuItem key={item.title} className={currentPath == item.url ? "[&>*]:bg-primary! [&>*]:text-primary-foreground!" : ""}>
                                     <SidebarMenuButton asChild>
                                         <a href={item.url}>
                                             <item.icon />

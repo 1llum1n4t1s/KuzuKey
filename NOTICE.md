@@ -12,6 +12,7 @@ Kuzukey は、次のプロジェクトのソースコードを出発点にして
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ（CC BY-SA 4.0）: `engine/rust/crates/efficient-ngram` が実行ファイルに埋め込んでいます
 - [Miwa-Keita/zenz-v3-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf)（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)）: Zenzai のモデル `zenz.gguf`（`ggml-model-Q5_K_M.gguf`、リビジョン `d48369e`）。変更せずにインストーラーへ同梱しています。上流の llama.cpp が読めるよう、読み込み時にメタデータ（`tokenizer.ggml.pre` など）を読み替えますが、ファイルは書き換えません
 - [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT License, Copyright (c) 2023-2026 The ggml authors。`ggml-cpu/llamafile/sgemm.cpp` は Copyright 2024 Mozilla Foundation、同じ MIT License）: Zenzai の推論。[utilityai/llama-cpp-rs](https://github.com/utilityai/llama-cpp-rs)（`llama-cpp-2`、MIT OR Apache-2.0）経由で静的にリンクしています（CPU のみ）
+- [IBM Plex Sans JP](https://github.com/IBM/plex)（[SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/), Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"）: 候補ウィンドウなどの既定のフォント。`@ibm/plex-sans-jp` 3.0.0 の Regular・Bold の woff2 を変更せずに `fonts` フォルダーへ同梱しています。ライセンス全文は `fonts\OFL.txt` にあります
 
 CC BY-SA 4.0 の条文は https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja にあります。その他の条文は、それぞれのリポジトリを参照してください。
 

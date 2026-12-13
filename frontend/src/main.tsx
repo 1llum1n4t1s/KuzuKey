@@ -8,6 +8,9 @@ import { AppSidebar } from "@/components/app-sidebar"
 
 import { General } from "@/pages/general"
 import { Appearance } from "@/pages/appearance"
+import { Keys } from "@/pages/keys"
+import { Conversion } from "@/pages/conversion"
+import { UserDictionary } from "@/pages/dictionary"
 import { Zenzai } from "@/pages/zenzai"
 import { About } from "@/pages/about"
 import { Toaster } from "@/components/ui/sonner"
@@ -18,9 +21,12 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <BrowserRouter>
         <AppSidebar />
         <main className="w-full p-6">
-          <ThemeProvider defaultTheme="system" storageKey="vite-ui-theme">
+          <ThemeProvider>
             <Routes>
               <Route path="/" element={<General />} />
+              <Route path="/conversion" element={<Conversion />} />
+              <Route path="/dictionary" element={<UserDictionary />} />
+              <Route path="/keys" element={<Keys />} />
               <Route path="/appearance" element={<Appearance />} />
               <Route path="/zenzai" element={<Zenzai />} />
               <Route path="/about" element={<About />} />

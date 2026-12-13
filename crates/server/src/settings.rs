@@ -6,10 +6,22 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZenzaiSettings {
     pub enable: bool,
     pub profile: String,
+    /// 入力履歴の学習（`learning.enable`）。設定が無いときは有効。
+    pub learning: bool,
+}
+
+impl Default for ZenzaiSettings {
+    fn default() -> Self {
+        Self {
+            enable: false,
+            profile: String::new(),
+            learning: true,
+        }
+    }
 }
 
 impl ZenzaiSettings {
@@ -31,6 +43,9 @@ impl ZenzaiSettings {
         if let Some(profile) = zenzai["profile"].as_str() {
             self.profile = profile.to_string();
         }
+        if let Some(learning) = value["learning"]["enable"].as_bool() {
+            self.learning = learning;
+        }
     }
 
     pub fn load(&mut self, path: &Path) {
@@ -39,6 +54,21 @@ impl ZenzaiSettings {
             Err(error) => eprintln!("Failed to read settings: {error}"),
         }
     }
+}
+
+/// client が使う設定（ライブ変換を使うか、`keys` の JSON）。読めなければ既定値（使う、空）。
+pub fn client_settings(path: Option<&Path>) -> (bool, String) {
+    let Some(bytes) = path.and_then(|path| std::fs::read(path).ok()) else {
+        return (true, String::new());
+    };
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return (true, String::new());
+    };
+    (
+        value["input"]["live_conversion"].as_bool().unwrap_or(true),
+        value.get("keys").map(Value::to_string).unwrap_or_default(),
+    )
 }
 
 pub fn default_settings_path() -> Option<PathBuf> {
@@ -54,6 +84,7 @@ mod tests {
         ZenzaiSettings {
             enable: true,
             profile: "前の値".to_string(),
+            learning: false,
         }
     }
 
@@ -70,9 +101,20 @@ mod tests {
         let expected = ZenzaiSettings {
             enable: false,
             profile: "技術者".to_string(),
+            learning: false,
         };
         assert_eq!(applied(json), expected);
         assert_eq!(applied(&format!("\u{FEFF}{json}")), expected);
+    }
+
+    #[test]
+    fn reads_learning_switch() {
+        let mut settings = current();
+        settings.apply_json(br#"{"learning":{"enable":true}}"#);
+        assert!(settings.learning);
+        settings.apply_json(br#"{"learning":{"enable":false}}"#);
+        assert!(!settings.learning);
+        assert!(ZenzaiSettings::default().learning);
     }
 
     #[test]
@@ -81,7 +123,7 @@ mod tests {
             "{}",
             r#"{"zenzai":{}}"#,
             r#"{"zenzai":null}"#,
-            r#"{"zenzai":{"enable":"no","profile":1}}"#,
+            r#"{"zenzai":{"enable":"no","profile":1},"learning":{"enable":"yes"}}"#,
             "[]",
         ] {
             assert_eq!(applied(json), current(), "{json}");

@@ -1,73 +1,77 @@
-import { createContext, useContext, useLayoutEffect, useState } from "react"
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react"
+import { invoke } from "@tauri-apps/api/core"
 
-type Theme = "dark" | "light" | "system"
+// 自動（Windows の設定に合わせる）・ライト・ダーク。候補ウィンドウと同じ設定（`appearance.theme`）を使う
+export type Theme = "auto" | "light" | "dark"
 
-type ThemeProviderProps = {
-  children: React.ReactNode
-  defaultTheme?: Theme
-  storageKey?: string
-}
+const STORAGE_KEY = "kuzukey-theme"
 
 type ThemeProviderState = {
   theme: Theme
+  resolved: "light" | "dark"
   setTheme: (theme: Theme) => void
 }
 
-const initialState: ThemeProviderState = {
-  theme: "system",
+const ThemeProviderContext = createContext<ThemeProviderState>({
+  theme: "auto",
+  resolved: "light",
   setTheme: () => null,
-}
+})
 
-const ThemeProviderContext = createContext<ThemeProviderState>(initialState)
+const isTheme = (value: unknown): value is Theme =>
+  value === "auto" || value === "light" || value === "dark"
 
-export function ThemeProvider({
-  children,
-  defaultTheme = "system",
-  storageKey = "vite-ui-theme",
-  ...props
-}: ThemeProviderProps) {
-  const [theme, setTheme] = useState<Theme>(
-    () => (localStorage.getItem(storageKey) as Theme) || defaultTheme
-  )
+const systemQuery = () => window.matchMedia("(prefers-color-scheme: dark)")
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  // 起動直後のちらつきを避けるため、前回の値を先に使い、設定ファイルの値で上書きする
+  const [theme, setThemeState] = useState<Theme>(() => {
+    const cached = localStorage.getItem(STORAGE_KEY)
+    return isTheme(cached) ? cached : "auto"
+  })
+  const [systemDark, setSystemDark] = useState(() => systemQuery().matches)
+
+  useEffect(() => {
+    invoke<{ appearance?: { theme?: string } }>("get_config")
+      .then((config) => {
+        const saved = config.appearance?.theme
+        if (isTheme(saved)) {
+          localStorage.setItem(STORAGE_KEY, saved)
+          setThemeState(saved)
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    const query = systemQuery()
+    const onChange = () => setSystemDark(query.matches)
+    query.addEventListener("change", onChange)
+    return () => query.removeEventListener("change", onChange)
+  }, [])
+
+  const resolved = theme === "auto" ? (systemDark ? "dark" : "light") : theme
 
   useLayoutEffect(() => {
-    const root = window.document.documentElement
+    document.documentElement.classList.toggle("dark", resolved === "dark")
+    // タイトルバーを窓の背景色に合わせる（Rust 側。ブラウザーで開いたときは何もしない）
+    invoke("set_window_theme", { mode: theme, resolved }).catch(() => {})
+  }, [theme, resolved])
 
-    root.classList.remove("light", "dark")
-
-    if (theme === "system") {
-      const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
-        .matches
-        ? "dark"
-        : "light"
-
-      root.classList.add(systemTheme)
-      return
-    }
-
-    root.classList.add(theme)
-  }, [theme])
-
-  const value = {
+  const value: ThemeProviderState = {
     theme,
-    setTheme: (theme: Theme) => {
-      localStorage.setItem(storageKey, theme)
-      setTheme(theme)
+    resolved,
+    setTheme: (next: Theme) => {
+      localStorage.setItem(STORAGE_KEY, next)
+      setThemeState(next)
     },
   }
 
   return (
-    <ThemeProviderContext.Provider {...props} value={value}>
+    <ThemeProviderContext.Provider value={value}>
       {children}
     </ThemeProviderContext.Provider>
   )
 }
 
-export const useTheme = () => {
-  const context = useContext(ThemeProviderContext)
-
-  if (context === undefined)
-    throw new Error("useTheme must be used within a ThemeProvider")
-
-  return context
-}
+export const useTheme = () => useContext(ThemeProviderContext)
