@@ -14,7 +14,7 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { LoadState, Page, Section, SettingRow } from "@/components/page";
+import { Card, LoadState, Page, Section, SettingRow, SubRow } from "@/components/page";
 import { describeError, useConfig } from "@/lib/config";
 
 export const Conversion = () => {
@@ -31,36 +31,37 @@ export const Conversion = () => {
 
     if (!config) {
         return (
-            <Page title="変換">
+            <Page>
                 <LoadState what="設定" error={error} reload={reload} />
             </Page>
         );
     }
 
     return (
-        <Page title="変換">
+        <Page>
             <Section title="入力中の変換">
-                <SettingRow
-                    className="rounded-xl border bg-card"
-                    icon={<Zap />}
-                    title="ライブ変換"
-                    description="入力しながら、変換結果を表示します。オフにすると、かなのまま入力し、Space キーで変換します"
-                >
-                    {(label) => (
-                        <Switch
-                            {...label}
-                            checked={config.input.live_conversion}
-                            onCheckedChange={(value) =>
-                                save((data) => {
-                                    data.input = { ...data.input, live_conversion: value };
-                                })
-                            }
-                        />
-                    )}
-                </SettingRow>
+                <Card>
+                    <SettingRow
+                        icon={<Zap />}
+                        title="ライブ変換"
+                        description="入力しながら、変換結果を表示します。オフにすると、かなのまま入力し、Space キーで変換します"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.input.live_conversion}
+                                onCheckedChange={(value) =>
+                                    save((data) => {
+                                        data.input = { ...data.input, live_conversion: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                </Card>
             </Section>
             <Section title="学習">
-                <div className="rounded-xl border bg-card">
+                <Card>
                     <SettingRow
                         icon={<History />}
                         title="入力履歴の学習"
@@ -78,7 +79,7 @@ export const Conversion = () => {
                             />
                         )}
                     </SettingRow>
-                    <div className="border-t py-3 pl-14 pr-4">
+                    <SubRow>
                         <AlertDialog>
                             <AlertDialogTrigger className={buttonVariants({ variant: "secondary" })}>
                                 入力履歴の消去
@@ -101,8 +102,8 @@ export const Conversion = () => {
                                 </AlertDialogFooter>
                             </AlertDialogContent>
                         </AlertDialog>
-                    </div>
-                </div>
+                    </SubRow>
+                </Card>
             </Section>
         </Page>
     );

@@ -21,6 +21,21 @@ pub const BUNDLED_FAMILY: &str = "IBM Plex Sans JP";
 /// 配信してよい同梱フォントのファイル名（これ以外は 404 にする）。
 const FONT_FILES: [&str; 2] = ["IBMPlexSansJP-Regular.woff2", "IBMPlexSansJP-Bold.woff2"];
 
+/// 候補ウィンドウと入力モード表示に共通の頭。各ページは、続けて固有の `<style>`・`<script>` を書き、`</head>` を閉じる。
+pub const PAGE_HEAD: &str = concat!(
+    r#"<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+"#,
+    include_str!("palette.css"),
+    include_str!("base.css"),
+    "</style>\n<script>\n",
+    include_str!("appearance.js"),
+    "</script>\n",
+);
+
 fn settings_path() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
     Some(PathBuf::from(appdata).join("KuzuKey").join("settings.json"))

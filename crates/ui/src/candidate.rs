@@ -46,58 +46,26 @@ pub fn create_candidate_window(event_loop: &EventLoop<UserEvent>) -> Result<Wind
 
 pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<WebViewBuilder<'a>> {
     let webview_builder = WebViewBuilder::new()
-    .with_transparent(true)
-    .with_custom_protocol(appearance::FONT_SCHEME.to_string(), appearance::font_protocol)
-    .with_initialization_script(&appearance::initialization_script(appearance))
-    .with_initialization_script(format!("window.__pageSize = {CANDIDATE_PAGE_SIZE};"))
-    .with_html(
-        r##"<!DOCTYPE html>
-        <html lang="ja">
-            <head>
-                <meta charset="utf-8">
-                <style>
-                    @font-face {
-                        font-family: "IBM Plex Sans JP";
-                        font-weight: 400;
-                        src: url("http://kuzukey.localhost/fonts/IBMPlexSansJP-Regular.woff2") format("woff2");
-                        font-display: block;
-                    }
-                    @font-face {
-                        font-family: "IBM Plex Sans JP";
-                        font-weight: 700;
-                        src: url("http://kuzukey.localhost/fonts/IBMPlexSansJP-Bold.woff2") format("woff2");
-                        font-display: block;
-                    }
-                    /* 配色は light-dark() で持つ。自動はシステムの設定（color-scheme）に従い、ライト・ダークは html の data-theme で固定する。 */
-                    :root {
-                        color-scheme: light dark;
-                        --kz-font: "IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif;
-                        --kz-size: 14px;
-                        --kz-surface: light-dark(#FFFFFF, #1C1C1E);
-                        --kz-hairline: light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.12));
-                        --kz-label: light-dark(#1D1D1F, #F5F5F7);
-                        --kz-secondary: light-dark(rgba(60, 60, 67, 0.72), rgba(235, 235, 245, 0.60));
-                        --kz-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
-                        --kz-accent: light-dark(#0071E3, #0A6CFF);
-                        --kz-on-accent: #FFFFFF;
-                        --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
-                    }
-                    :root[data-theme="light"] { color-scheme: light; }
-                    :root[data-theme="dark"] { color-scheme: dark; }
-                    body, html {
-                        /* 窓の大きさを合わせる前の一瞬に、スクロールバーを出さない */
-                        overflow: hidden;
-                        overscroll-behavior: none;
-                    }
-                    body {
-                        margin: 0;
-                        padding: 7px;
-                        font-family: var(--kz-font);
-                        color: var(--kz-label);
-                        -webkit-font-smoothing: antialiased;
-                        filter: drop-shadow(0 2px 5px var(--kz-shadow));
-                    }
+        .with_transparent(true)
+        .with_custom_protocol(
+            appearance::FONT_SCHEME.to_string(),
+            appearance::font_protocol,
+        )
+        .with_initialization_script(&appearance::initialization_script(appearance))
+        .with_initialization_script(format!("window.__pageSize = {CANDIDATE_PAGE_SIZE};"))
+        .with_html(html());
 
+    Ok(webview_builder)
+}
+
+fn html() -> String {
+    [appearance::PAGE_HEAD, PAGE].concat()
+}
+
+const PAGE: &str = r##"                <style>
+                    :root {
+                        --kz-size: 14px;
+                    }
                     /* 窓の今の大きさに左右されないよう、中身の幅と高さにする（測った値で窓を合わせる）。
                        下限は窓の幅 225px から body の余白を引いた値。上限はモニターの作業領域。 */
                     main {
@@ -105,10 +73,6 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                         min-width: 211px;
                         max-width: var(--kz-max-width, none);
                         padding: 6px;
-                        border: 1px solid var(--kz-hairline);
-                        border-radius: 12px;
-                        background-color: var(--kz-surface);
-                        box-sizing: border-box;
                         display: flex;
                         flex-direction: column;
                     }
@@ -254,17 +218,8 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
 
                     // フォントと文字の大きさを反映する。大きさが変わると行の高さも変わるので、窓の大きさを測り直す
                     function setAppearance(appearance) {
-                        const root = document.documentElement;
-                        if (appearance.theme === 'light' || appearance.theme === 'dark') {
-                            root.setAttribute('data-theme', appearance.theme);
-                        } else {
-                            root.removeAttribute('data-theme');
-                        }
-                        const family = String(appearance.family || '').replace(/["\\]/g, '');
-                        const list = (family ? '"' + family + '", ' : '') +
-                            '"IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif';
-                        root.style.setProperty('--kz-font', list);
-                        root.style.setProperty('--kz-size', appearance.size + 'px');
+                        applyThemeAndFont(appearance);
+                        document.documentElement.style.setProperty('--kz-size', appearance.size + 'px');
                         render();
                     }
 
@@ -294,8 +249,4 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                     </footer>
                 </main>
             </body>
-        </html>"##,
-    );
-
-    Ok(webview_builder)
-}
+        </html>"##;

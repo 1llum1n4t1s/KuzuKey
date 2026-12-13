@@ -1,0 +1,13 @@
+// フォントと配色を反映する。各ページの setAppearance が使う。
+function applyThemeAndFont(appearance) {
+    const root = document.documentElement;
+    if (appearance.theme === 'light' || appearance.theme === 'dark') {
+        root.setAttribute('data-theme', appearance.theme);
+    } else {
+        root.removeAttribute('data-theme');
+    }
+    const family = String(appearance.family || '').replace(/["\\]/g, '');
+    const list = (family ? '"' + family + '", ' : '') +
+        '"IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif';
+    root.style.setProperty('--kz-font', list);
+}

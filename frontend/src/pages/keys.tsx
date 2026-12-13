@@ -1,14 +1,8 @@
 import { useId } from "react";
 import { Keyboard, SquareStack } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
-import { LoadState, Page, Section, SettingRow } from "@/components/page";
+import { OptionSelect } from "@/components/option-select";
+import { Card, LoadState, Page, Section, SettingRow, SubRow } from "@/components/page";
 import { useConfig, type KeyConfig } from "@/lib/config";
 
 const TEMPLATES = [
@@ -66,7 +60,7 @@ export const Keys = () => {
 
     if (!config) {
         return (
-            <Page title="キー設定">
+            <Page>
                 <LoadState what="設定" error={error} reload={reload} />
             </Page>
         );
@@ -74,30 +68,25 @@ export const Keys = () => {
     const keys = config.keys;
 
     return (
-        <Page title="キー設定" note="変更は、数秒以内に反映されます">
+        <Page note="変更は、数秒以内に反映されます">
             <Section title="キーテンプレート">
-                <div className="rounded-xl border bg-card">
+                <Card>
                     <SettingRow
                         icon={<SquareStack />}
                         title="テンプレート"
                         description="入力中の編集と変換に使うキーを選びます"
                     >
                         {(label) => (
-                            <Select value={keys.template} onValueChange={(template) => change({ template })}>
-                                <SelectTrigger {...label} className="w-52">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {TEMPLATES.map((t) => (
-                                        <SelectItem key={t.value} value={t.value}>
-                                            {t.label}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <OptionSelect
+                                {...label}
+                                className="w-52"
+                                value={keys.template}
+                                options={TEMPLATES}
+                                onValueChange={(template) => change({ template })}
+                            />
                         )}
                     </SettingRow>
-                    <div className="space-y-2 border-t py-3 pl-14 pr-4 text-xs">
+                    <SubRow className="space-y-2 text-xs">
                         <table className="w-full">
                             <caption className="pb-1 text-left text-muted-foreground">
                                 テンプレートで変わるキー（入力中）
@@ -137,11 +126,11 @@ export const Keys = () => {
                         <p className="text-muted-foreground">
                             F6〜F10 と Ctrl+U・I・O・P（ひらがな・カタカナ・全角英数への変換）は共通です
                         </p>
-                    </div>
-                </div>
+                    </SubRow>
+                </Card>
             </Section>
             <Section title="キーの割り当て">
-                <div className="rounded-xl border bg-card">
+                <Card>
                     <SettingRow
                         icon={<Keyboard />}
                         title="各キーに機能を割り当てる"
@@ -157,31 +146,20 @@ export const Keys = () => {
                     </SettingRow>
                     {keys.custom &&
                         ASSIGNMENTS.map((assignment) => (
-                            <div
-                                key={assignment.key}
-                                className="flex items-center justify-between border-t py-3 pl-14 pr-4"
-                            >
+                            <SubRow key={assignment.key} className="flex items-center justify-between">
                                 <p id={`${id}-${assignment.key}`} className="text-sm">
                                     {assignment.label}
                                 </p>
-                                <Select
+                                <OptionSelect
+                                    aria-labelledby={`${id}-${assignment.key}`}
+                                    className="w-52"
                                     value={keys[assignment.key]}
+                                    options={assignment.options}
                                     onValueChange={(value) => change({ [assignment.key]: value })}
-                                >
-                                    <SelectTrigger aria-labelledby={`${id}-${assignment.key}`} className="w-52">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {assignment.options.map((o) => (
-                                            <SelectItem key={o.value} value={o.value}>
-                                                {o.label}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
+                                />
+                            </SubRow>
                         ))}
-                </div>
+                </Card>
             </Section>
         </Page>
     );

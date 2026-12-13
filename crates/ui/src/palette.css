@@ -1,0 +1,12 @@
+/* 候補ウィンドウ・入力モード表示の配色。設定アプリの「外観」の見本（.kz-preview）も、このファイルを読む。 */
+:root,
+.kz-preview {
+    --kz-surface: light-dark(#FFFFFF, #1C1C1E);
+    --kz-hairline: light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.12));
+    --kz-label: light-dark(#1D1D1F, #F5F5F7);
+    --kz-secondary: light-dark(rgba(60, 60, 67, 0.72), rgba(235, 235, 245, 0.60));
+    --kz-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
+    --kz-accent: light-dark(#0071E3, #0A6CFF);
+    --kz-on-accent: #FFFFFF;
+    --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
+}

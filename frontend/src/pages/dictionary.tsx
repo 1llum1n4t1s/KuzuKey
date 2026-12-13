@@ -3,13 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
+import { OptionSelect } from "@/components/option-select";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -20,7 +14,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { LoadState, Page, Section } from "@/components/page";
+import { Card, LoadState, Page, Section } from "@/components/page";
 import { describeError, enqueue } from "@/lib/config";
 
 type Word = { reading: string; word: string; pos: string; comment: string };
@@ -136,7 +130,7 @@ export const UserDictionary = () => {
 
     if (entries === null) {
         return (
-            <Page title="ユーザー辞書">
+            <Page>
                 <LoadState what="ユーザー辞書" error={loadError} reload={reload} />
             </Page>
         );
@@ -239,67 +233,62 @@ export const UserDictionary = () => {
     );
 
     return (
-        <Page title="ユーザー辞書">
+        <Page>
             <Section title="単語の登録">
-                <form
-                    className="space-y-4 rounded-xl border bg-card p-4"
-                    onSubmit={submit}
-                    onKeyDown={(event) => {
-                        // 変換を確定する Enter と、押し続けた Enter では送信しない
-                        if (
-                            event.key === "Enter" &&
-                            (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat)
-                        ) {
-                            event.preventDefault();
-                        }
-                    }}
-                >
-                    <div className="grid grid-cols-2 gap-4">
-                        {field(
-                            "読み（ひらがな）",
-                            <Input value={form.reading} onChange={(e) => setForm({ ...form, reading: e.target.value })} />,
-                        )}
-                        {field(
-                            "語句",
-                            <Input value={form.word} onChange={(e) => setForm({ ...form, word: e.target.value })} />,
-                        )}
-                        {field(
-                            "品詞",
-                            <Select value={form.pos} onValueChange={(pos) => setForm({ ...form, pos })}>
-                                <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {POS.map((p) => (
-                                        <SelectItem key={p.value} value={p.value}>
-                                            {p.label}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>,
-                        )}
-                        {field(
-                            "ユーザー コメント",
-                            <Input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} />,
-                        )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Button type="submit">{selected === null ? "登録" : "更新"}</Button>
-                        {selected !== null && (
-                            <>
-                                <Button type="button" variant="secondary" onClick={() => remove(entries[selected])}>
-                                    削除
-                                </Button>
-                                <Button type="button" variant="ghost" onClick={reset}>
-                                    選択を解除
-                                </Button>
-                            </>
-                        )}
-                        <p className="text-xs text-muted-foreground">
-                            短縮よみは、読みを入力すると語句に置き換わります
-                        </p>
-                    </div>
-                </form>
+                <Card asChild className="space-y-4 p-4">
+                    <form
+                        onSubmit={submit}
+                        onKeyDown={(event) => {
+                            // 変換を確定する Enter と、押し続けた Enter では送信しない
+                            if (
+                                event.key === "Enter" &&
+                                (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat)
+                            ) {
+                                event.preventDefault();
+                            }
+                        }}
+                    >
+                        <div className="grid grid-cols-2 gap-4">
+                            {field(
+                                "読み（ひらがな）",
+                                <Input value={form.reading} onChange={(e) => setForm({ ...form, reading: e.target.value })} />,
+                            )}
+                            {field(
+                                "語句",
+                                <Input value={form.word} onChange={(e) => setForm({ ...form, word: e.target.value })} />,
+                            )}
+                            {field(
+                                "品詞",
+                                <OptionSelect
+                                    className="w-full"
+                                    value={form.pos}
+                                    options={POS}
+                                    onValueChange={(pos) => setForm({ ...form, pos })}
+                                />,
+                            )}
+                            {field(
+                                "ユーザー コメント",
+                                <Input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} />,
+                            )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Button type="submit">{selected === null ? "登録" : "更新"}</Button>
+                            {selected !== null && (
+                                <>
+                                    <Button type="button" variant="secondary" onClick={() => remove(entries[selected])}>
+                                        削除
+                                    </Button>
+                                    <Button type="button" variant="ghost" onClick={reset}>
+                                        選択を解除
+                                    </Button>
+                                </>
+                            )}
+                            <p className="text-xs text-muted-foreground">
+                                短縮よみは、読みを入力すると語句に置き換わります
+                            </p>
+                        </div>
+                    </form>
+                </Card>
             </Section>
             <Section title={`単語の一覧（総数: ${entries.length} 個）`}>
                 <div className="flex items-center justify-between gap-3">
@@ -309,7 +298,7 @@ export const UserDictionary = () => {
                         <Input className="w-44 text-foreground" value={filter} onChange={(e) => setFilter(e.target.value)} />
                     </label>
                 </div>
-                <div className="max-h-[420px] overflow-auto rounded-xl border bg-card">
+                <Card className="max-h-[420px] overflow-auto">
                     <table className="w-full table-fixed text-sm [overflow-wrap:anywhere]">
                         <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
                             <tr className="border-b">
@@ -360,7 +349,7 @@ export const UserDictionary = () => {
                             )}
                         </tbody>
                     </table>
-                </div>
+                </Card>
             </Section>
             <AlertDialog open={discardTo !== null} onOpenChange={(value) => value || setDiscardTo(null)}>
                 <AlertDialogContent>

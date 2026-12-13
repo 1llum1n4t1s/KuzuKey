@@ -1,18 +1,20 @@
 import { useId } from "react";
 import { useLocation } from "react-router";
+import { Slot } from "@radix-ui/react-slot";
 import { Button } from "@/components/ui/button";
 import { MENU } from "@/lib/menu";
 import { cn } from "@/lib/utils";
 
-export function Page({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+/** 1 ページの枠。見出しとアイコンは、左の一覧（MENU）の項目から取る。 */
+export function Page({ note, children }: { note?: string; children: React.ReactNode }) {
     const { pathname } = useLocation();
-    const icon = MENU.find((item) => item.url === pathname)?.icon;
+    const item = MENU.find((entry) => entry.url === pathname);
     return (
         <div className="space-y-4">
             <header className="space-y-1">
                 <div className="flex items-center gap-2.5">
-                    {icon && <img src={icon} alt="" className="size-6" />}
-                    <h1 className="text-xl font-bold text-foreground">{title}</h1>
+                    {item && <img src={item.icon} alt="" className="size-6" />}
+                    <h1 className="text-xl font-bold text-foreground">{item?.title}</h1>
                 </div>
                 {note && <p className="text-xs text-muted-foreground">{note}</p>}
             </header>
@@ -28,6 +30,17 @@ export function Section({ title, children }: { title: string; children: React.Re
             {children}
         </section>
     );
+}
+
+/** 設定のまとまりを囲む面。余白と中の並べ方は className で足す。 */
+export function Card({ asChild = false, className, ...props }: React.ComponentProps<"div"> & { asChild?: boolean }) {
+    const Comp = asChild ? Slot : "div";
+    return <Comp className={cn("rounded-xl border bg-card", className)} {...props} />;
+}
+
+/** Card の中で SettingRow の下に続く行。左端を見出しの文字にそろえる（p-4 + アイコン 24px + gap-4）。 */
+export function SubRow({ className, ...props }: React.ComponentProps<"div">) {
+    return <div className={cn("border-t py-3 pl-14 pr-4", className)} {...props} />;
 }
 
 export type LabelProps = { "aria-labelledby": string; "aria-describedby": string | undefined };
@@ -80,7 +93,7 @@ export function LoadState({ what, error, reload }: { what: string; error: string
         );
     }
     return (
-        <div role="alert" className="space-y-3 rounded-xl border bg-card p-4">
+        <Card role="alert" className="space-y-3 p-4">
             <p className="text-sm font-medium">{what}を読み込めませんでした</p>
             <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 原因: {error}
@@ -88,6 +101,6 @@ export function LoadState({ what, error, reload }: { what: string; error: string
                 再読み込みしても直らないときは、設定アプリを開き直してください。
             </p>
             <Button onClick={reload}>再読み込み</Button>
-        </div>
+        </Card>
     );
 }

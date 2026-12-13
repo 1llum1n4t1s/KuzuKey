@@ -1,9 +1,11 @@
 @import "tailwindcss";
+/* 候補ウィンドウの配色（--kz-*）。「外観」の見本と ui.exe で同じファイルを読む */
+@import "../../crates/ui/src/palette.css";
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  /* 配色は ui.exe の候補ウィンドウ（crates/ui/src/candidate.rs）と同じ系統。タイトルバーの色は src-tauri/src/lib.rs の window_colors と同じ値にする */
+  /* 配色は ui.exe の候補ウィンドウ（crates/ui/src/palette.css）と同じ系統。タイトルバーの色は src-tauri/src/lib.rs の window_colors と同じ値にする */
   --radius: 0.75rem;
   --background: #F5F5F7;
   --foreground: #1D1D1F;
@@ -147,17 +149,9 @@ html {
 }
 
 
-/* 外観ページのプレビュー。配色は ui.exe の候補ウィンドウ（crates/ui/src/candidate.rs）と同じ値にそろえる */
+/* 外観ページのプレビュー。形は ui.exe の候補ウィンドウ（crates/ui/src/candidate.rs）にそろえる */
 .kz-preview {
   color-scheme: light dark;
-  --kz-surface: light-dark(#FFFFFF, #1C1C1E);
-  --kz-hairline: light-dark(rgba(0, 0, 0, 0.10), rgba(255, 255, 255, 0.12));
-  --kz-label: light-dark(#1D1D1F, #F5F5F7);
-  --kz-secondary: light-dark(rgba(60, 60, 67, 0.72), rgba(235, 235, 245, 0.60));
-  --kz-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
-  --kz-accent: light-dark(#0071E3, #0A6CFF);
-  --kz-on-accent: #FFFFFF;
-  --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
   color: var(--kz-label);
 }
 .kz-preview[data-theme="light"] { color-scheme: light; }

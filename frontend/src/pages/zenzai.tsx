@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Bot, User } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { LoadState, Page, Section, SettingRow } from "@/components/page";
+import { Card, LoadState, Page, Section, SettingRow, SubRow } from "@/components/page";
 import { useFlushOnClose } from "@/lib/close";
 import { describeError, useConfig } from "@/lib/config";
 
@@ -12,7 +12,6 @@ const SAVE_DELAY_MS = 600;
 
 export const Zenzai = () => {
     const { config, error, reload, save } = useConfig();
-    const id = useId();
 
     // 使えないときの理由。undefined は確認中、null は使える
     const [unavailable, setUnavailable] = useState<string | null | undefined>(undefined);
@@ -62,7 +61,7 @@ export const Zenzai = () => {
 
     if (!config) {
         return (
-            <Page title="Zenzai">
+            <Page>
                 <LoadState what="設定" error={error} reload={reload} />
             </Page>
         );
@@ -70,13 +69,11 @@ export const Zenzai = () => {
     const zenzai = config.zenzai;
     const usable = unavailable === null;
     const profileDisabled = !usable || !zenzai.enable;
-    const titleId = `${id}-profile`;
-    const noteId = `${id}-note`;
 
     return (
-        <Page title="Zenzai">
+        <Page>
             <Section title="ニューラルかな漢字変換">
-                <div className="rounded-xl border bg-card">
+                <Card>
                     <SettingRow
                         icon={<Bot />}
                         title="Zenzai を有効化"
@@ -97,43 +94,43 @@ export const Zenzai = () => {
                         )}
                     </SettingRow>
                     {typeof unavailable === "string" && (
-                        <p role="status" className="border-t py-3 pl-14 pr-4 text-xs text-destructive">
+                        <SubRow role="status" className="text-xs text-destructive">
                             {unavailable}
-                        </p>
+                        </SubRow>
                     )}
-                </div>
-                <div className="space-y-3 rounded-xl border bg-card p-4">
-                    <div className="flex items-center gap-4">
-                        <User />
-                        <div className="flex-1 space-y-1">
-                            <p id={titleId} className="text-sm font-medium leading-none">
-                                変換プロファイル
-                            </p>
-                            <p id={noteId} className="text-xs text-muted-foreground">
-                                氏名や所属など、あなたについての情報です。指定すると、プロファイルに応じた変換候補が表示されます
-                                {usable && !zenzai.enable && "。Zenzai を有効にすると入力できます"}
-                            </p>
-                        </div>
-                    </div>
-                    <Textarea
-                        aria-labelledby={titleId}
-                        aria-describedby={noteId}
-                        placeholder="例）山田太郎、数学科の学生。"
-                        value={draft ?? zenzai.profile}
-                        disabled={profileDisabled}
-                        onChange={(event) => edit(event.target.value)}
-                        onCompositionStart={() => {
-                            composingRef.current = true;
-                            window.clearTimeout(timerRef.current);
-                        }}
-                        onCompositionEnd={(event) => {
-                            composingRef.current = false;
-                            edit(event.currentTarget.value);
-                            commit();
-                        }}
-                        onBlur={() => commit()}
-                    />
-                </div>
+                </Card>
+                <Card>
+                    <SettingRow
+                        className="flex-wrap gap-y-3"
+                        icon={<User />}
+                        title="変換プロファイル"
+                        description={
+                            "氏名や所属など、あなたについての情報です。指定すると、プロファイルに応じた変換候補が表示されます" +
+                            (usable && !zenzai.enable ? "。Zenzai を有効にすると入力できます" : "")
+                        }
+                    >
+                        {(label) => (
+                            <Textarea
+                                {...label}
+                                className="basis-full"
+                                placeholder="例）山田太郎、数学科の学生。"
+                                value={draft ?? zenzai.profile}
+                                disabled={profileDisabled}
+                                onChange={(event) => edit(event.target.value)}
+                                onCompositionStart={() => {
+                                    composingRef.current = true;
+                                    window.clearTimeout(timerRef.current);
+                                }}
+                                onCompositionEnd={(event) => {
+                                    composingRef.current = false;
+                                    edit(event.currentTarget.value);
+                                    commit();
+                                }}
+                                onBlur={() => commit()}
+                            />
+                        )}
+                    </SettingRow>
+                </Card>
             </Section>
         </Page>
     );

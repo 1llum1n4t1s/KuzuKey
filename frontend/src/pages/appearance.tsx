@@ -3,14 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { Type, ALargeSmall, SunMoon } from "lucide-react";
 import { useTheme, type Theme } from "@/components/theme-provider";
 import { Input } from "@/components/ui/input";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
-import { LoadState, Page, Section, SettingRow } from "@/components/page";
+import { OptionSelect } from "@/components/option-select";
+import { Card, LoadState, Page, Section, SettingRow } from "@/components/page";
 import { BUNDLED_FAMILY } from "@/lib/bundled-font";
 import { useFlushOnClose } from "@/lib/close";
 import { useConfig, type AppConfig } from "@/lib/config";
@@ -75,7 +69,7 @@ export const Appearance = () => {
 
     if (!config || !theme) {
         return (
-            <Page title="外観">
+            <Page>
                 <LoadState what="設定" error={error} reload={reload} />
             </Page>
         );
@@ -86,6 +80,10 @@ export const Appearance = () => {
 
     const selectValue = family === "" ? BUNDLED_VALUE : family;
     const options = family !== "" && !fonts.includes(family) ? [family, ...fonts] : fonts;
+    const fontOptions = [
+        { value: BUNDLED_VALUE, label: "IBM Plex Sans JP（同梱）" },
+        ...options.filter((name) => name !== BUNDLED_FAMILY).map((name) => ({ value: name, label: name })),
+    ];
     const previewFamily = family === "" ? `"${BUNDLED_FAMILY}"` : `"${family}", "${BUNDLED_FAMILY}"`;
     const previewStyle = {
         fontFamily: `${previewFamily}, "Yu Gothic UI", "Meiryo UI", sans-serif`,
@@ -93,7 +91,7 @@ export const Appearance = () => {
     };
 
     return (
-        <Page title="外観">
+        <Page>
             <Section title="プレビュー">
                 <div
                     role="img"
@@ -131,7 +129,7 @@ export const Appearance = () => {
                 </div>
             </Section>
             <Section title="表示の設定">
-                <div className="divide-y rounded-xl border bg-card">
+                <Card className="divide-y">
                     <SettingRow
                         className="py-3"
                         icon={<SunMoon />}
@@ -139,18 +137,13 @@ export const Appearance = () => {
                         description="候補ウィンドウ、入力モード表示、この設定アプリに使います"
                     >
                         {(label) => (
-                            <Select value={theme} onValueChange={(value) => change({ theme: value })}>
-                                <SelectTrigger {...label} className="w-56">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {THEMES.map((t) => (
-                                        <SelectItem key={t.value} value={t.value}>
-                                            {t.label}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <OptionSelect
+                                {...label}
+                                className="w-56"
+                                value={theme}
+                                options={THEMES}
+                                onValueChange={(value) => change({ theme: value })}
+                            />
                         )}
                     </SettingRow>
                     <SettingRow
@@ -160,26 +153,14 @@ export const Appearance = () => {
                         description="候補と入力モード表示の書体です"
                     >
                         {(label) => (
-                            <Select
+                            <OptionSelect
+                                {...label}
+                                className="w-56"
+                                contentClassName="max-h-80"
                                 value={selectValue}
-                                onValueChange={(value) =>
-                                    change({ font_family: value === BUNDLED_VALUE ? "" : value })
-                                }
-                            >
-                                <SelectTrigger {...label} className="w-56">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent className="max-h-80">
-                                    <SelectItem value={BUNDLED_VALUE}>IBM Plex Sans JP（同梱）</SelectItem>
-                                    {options
-                                        .filter((name) => name !== BUNDLED_FAMILY)
-                                        .map((name) => (
-                                            <SelectItem key={name} value={name}>
-                                                {name}
-                                            </SelectItem>
-                                        ))}
-                                </SelectContent>
-                            </Select>
+                                options={fontOptions}
+                                onValueChange={(value) => change({ font_family: value === BUNDLED_VALUE ? "" : value })}
+                            />
                         )}
                     </SettingRow>
                     <SettingRow
@@ -207,7 +188,7 @@ export const Appearance = () => {
                             />
                         )}
                     </SettingRow>
-                </div>
+                </Card>
             </Section>
         </Page>
     );
