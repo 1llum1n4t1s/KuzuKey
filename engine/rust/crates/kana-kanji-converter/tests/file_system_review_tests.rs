@@ -8,7 +8,7 @@ use kana_kanji_converter::converter_api::template_data::TemplateData;
 use kana_kanji_converter::file_system::{decode_json_bytes, write_atomically};
 
 fn work(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("KuzukeyReview-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("KuzuKeyReview-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     assert!(fs::create_dir_all(&dir).is_ok());
     dir

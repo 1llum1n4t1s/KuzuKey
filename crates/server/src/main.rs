@@ -8,7 +8,7 @@ use tonic_reflection::server::Builder as ReflectionBuilder;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("KuzukeyServer started");
+    println!("KuzuKeyServer started");
     // 辞書は実行ファイルと同じフォルダーにある
     let current_exe = std::env::current_exe()?;
     let directory = current_exe
@@ -25,7 +25,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let service = MyKuzukeyService::new(engine);
 
-    println!("KuzukeyServer listening");
+    println!("KuzuKeyServer listening");
 
     Server::builder()
         .add_service(KuzukeyServiceServer::new(service))

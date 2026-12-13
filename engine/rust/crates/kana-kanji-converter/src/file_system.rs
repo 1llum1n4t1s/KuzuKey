@@ -223,7 +223,7 @@ mod tests {
 
     impl Dir {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("KuzukeyFs-{}-{name}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("KuzuKeyFs-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             assert!(fs::create_dir_all(&dir).is_ok());
             Self(dir)

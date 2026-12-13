@@ -13,11 +13,11 @@ export const About = () => {
                             GitHub
                         </p>
                         <p className="text-xs text-muted-foreground">
-                            Kuzukey のリポジトリで、最新情報の確認や不具合の報告ができます
+                            KuzuKey のリポジトリで、最新情報の確認や不具合の報告ができます
                         </p>
                     </div>
                     <Button variant="secondary">
-                        <a href="https://github.com/1llum1n4t1s/Kuzukey" target="_blank" rel="noopener noreferrer">
+                        <a href="https://github.com/1llum1n4t1s/KuzuKey" target="_blank" rel="noopener noreferrer">
                             開く
                         </a>
                     </Button>

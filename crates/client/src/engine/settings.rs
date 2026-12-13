@@ -57,7 +57,7 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
 /// ライブ変換（入力しながら変換結果を表示する）を使うか。既定は使う。
 pub fn live_conversion() -> bool {
     std::env::var_os("APPDATA")
-        .map(|appdata| PathBuf::from(appdata).join("Kuzukey").join("settings.json"))
+        .map(|appdata| PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
         .and_then(|path| std::fs::read(path).ok())
         .is_none_or(|bytes| parse_live_conversion(&bytes))
 }

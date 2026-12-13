@@ -1,6 +1,6 @@
 //! 候補ウィンドウと入力モード表示のフォント・文字の大きさ。
 //!
-//! 設定（`%APPDATA%\Kuzukey\settings.json` の `appearance`）は、ウィンドウを出すたびに読み直す。
+//! 設定（`%APPDATA%\KuzuKey\settings.json` の `appearance`）は、ウィンドウを出すたびに読み直す。
 //! 設定アプリが保存した直後の変更が、ui の再起動なしで反映されるようにするため。
 //! 同梱の IBM Plex Sans JP は exe の隣の `fonts` フォルダーにあり、独自スキームの `kuzukey://` で WebView に渡す。
 //! フォルダーが無いとき（開発ビルド）は、システムのフォントで表示する。
@@ -25,7 +25,7 @@ const FONT_FILES: [&str; 2] = ["IBMPlexSansJP-Regular.woff2", "IBMPlexSansJP-Bol
 
 fn settings_path() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join("Kuzukey").join("settings.json"))
+    Some(PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
 }
 
 fn fonts_dir() -> Option<PathBuf> {

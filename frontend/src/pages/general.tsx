@@ -14,7 +14,7 @@ export const General = () => {
                         </p>
                     </div>
                     <Button  variant="secondary">
-                        <a href="https://github.com/1llum1n4t1s/Kuzukey/releases" className="flex items-center gap-x-2" target="_blank" rel="noopener noreferrer">
+                        <a href="https://github.com/1llum1n4t1s/KuzuKey/releases" className="flex items-center gap-x-2" target="_blank" rel="noopener noreferrer">
                             <ExternalLink />
                             更新を確認する
                         </a>

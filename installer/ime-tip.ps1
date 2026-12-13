@@ -1,4 +1,4 @@
-# Adds or removes Kuzukey in the user's input method list. Run by the installer as the installing user.
+# Adds or removes KuzuKey in the user's input method list. Run by the installer as the installing user.
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('Add', 'Remove')]

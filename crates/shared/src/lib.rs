@@ -13,7 +13,7 @@ pub mod user_dictionary;
 
 fn get_config_root() -> PathBuf {
     let appdata = PathBuf::from(std::env::var("APPDATA").unwrap());
-    appdata.join("Kuzukey")
+    appdata.join("KuzuKey")
 }
 
 const SETTINGS_FILENAME: &str = "settings.json";

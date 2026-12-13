@@ -82,7 +82,7 @@ fn reset_learning(state: tauri::State<AppState>) -> Result<(), String> {
         .map_err(|error| format!("入力履歴を消去できませんでした: {error}"))
 }
 
-// Zenzai が使えるか。モデル（zenz.gguf）が `%APPDATA%\Kuzukey`（Inno の導入先で、server が読む場所）にあり、
+// Zenzai が使えるか。モデル（zenz.gguf）が `%APPDATA%\KuzuKey`（Inno の導入先で、server が読む場所）にあり、
 // CPU が llama.cpp の前提の命令を持つこと。設定アプリは別のインストーラーで `%LOCALAPPDATA%` に入るので、自分の隣は見ない。
 #[tauri::command]
 fn zenzai_available() -> bool {
@@ -90,7 +90,7 @@ fn zenzai_available() -> bool {
         && std::env::var_os("APPDATA")
             .map(|appdata| {
                 PathBuf::from(appdata)
-                    .join("Kuzukey")
+                    .join("KuzuKey")
                     .join("zenz.gguf")
                     .is_file()
             })

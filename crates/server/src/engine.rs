@@ -144,7 +144,7 @@ impl Engine {
         self.clear_text();
     }
 
-    /// 設定と辞書のあるフォルダー（`%APPDATA%\Kuzukey`）。設定ファイルが無いテストでは None。
+    /// 設定と辞書のあるフォルダー（`%APPDATA%\KuzuKey`）。設定ファイルが無いテストでは None。
     fn data_directory(&self) -> Option<&Path> {
         self.paths.settings_file.as_deref().and_then(Path::parent)
     }
@@ -330,7 +330,7 @@ impl Engine {
             true,
             false,
             TypoCorrectionMode::Automatic,
-            Some(Metadata::new("Kuzukey for Windows")),
+            Some(Metadata::new("KuzuKey for Windows")),
         )
     }
 

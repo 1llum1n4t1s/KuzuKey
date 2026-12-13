@@ -4,20 +4,20 @@ AzooKeyKanaKanjiConverter（Swift）を Rust へ移す作業の決定。番号�
 
 ## ADR-001: 最新版を移植する
 Status: accepted (2026-12-12)
-Context: Kuzukey（元 azooKey-Windows）が固定しているエンジンは `7d5dd99`（2025-03-18）で、最新の `6da8174`（2026-11-29）より 394 コミット古い。
+Context: KuzuKey（元 azooKey-Windows）が固定しているエンジンは `7d5dd99`（2025-03-18）で、最新の `6da8174`（2026-11-29）より 394 コミット古い。
 Decision: `6da8174` を移植の元にする。
-Consequences: 古い版との差分を後から移植し直す手間がなくなる。Kuzukey の Swift サーバー（`server-swift`）とは版がずれるため、切り替え時に API の違いを吸収する必要がある。
+Consequences: 古い版との差分を後から移植し直す手間がなくなる。KuzuKey の Swift サーバー（`server-swift`）とは版がずれるため、切り替え時に API の違いを吸収する必要がある。
 
 ## ADR-002: 元のソースを `engine/` に置き、Rust は `engine/rust/` に置く
 Status: accepted (2026-12-12)
 Context: rust-anything のアプリ全体の移植は、元のリポジトリの直下に `rust/` を作る前提。
 Decision: `6da8174` のソースを `engine/` へコピーし（`.git` と `.github` は除く）、比べるための元として残す。移植成果は `engine/rust/` に置く。
-Consequences: Kuzukey のリポジトリ1つで完結する。`engine/` の Swift は参照用で、Kuzukey のビルドには使わない。辞書のサブモジュール（`Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage` = `b96b783`、`azooKey_emoji_dictionary_storage` = `67b8226`）は、コミット時に gitlink として登録する。
+Consequences: KuzuKey のリポジトリ1つで完結する。`engine/` の Swift は参照用で、KuzuKey のビルドには使わない。辞書のサブモジュール（`Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage` = `b96b783`、`azooKey_emoji_dictionary_storage` = `67b8226`）は、コミット時に gitlink として登録する。
 
 ## ADR-003: `anco` の入出力で動作の同一性を確かめ、ライブラリも出す
 Status: accepted (2026-12-12)
 Context: rust-anything の単位ごとの記録は Swift のトップレベル関数しか扱えず、エンジンで橋渡しできるのは `EfficientNGram` の1関数だけ。エンジンには CLI `anco`（`Sources/CliTool`）がある。
-Decision: `anco` を外から動かして記録し（`app record`）、Rust 版を同じケースで再生（`app replay`）して確かめる。完成した Rust 版は Kuzukey のサーバーから使うライブラリ crate としても公開する。
+Decision: `anco` を外から動かして記録し（`app record`）、Rust 版を同じケースで再生（`app replay`）して確かめる。完成した Rust 版は KuzuKey のサーバーから使うライブラリ crate としても公開する。
 Consequences: 記録できるのは `anco` から届く機能に限られる。届かない機能は Swift のテストを Rust のテストへ移して確かめる。
 
 ## ADR-004: Swift for Windows を導入する
@@ -40,7 +40,7 @@ Consequences: 調査が終わるまで、それらを使う単位（Zenz など�
 
 ## ADR-007: エラー文言は一致を求めない
 Status: accepted (2026-12-12)
-Context: `anco` の標準エラーの文言に依存するのは Kuzukey だけ。
+Context: `anco` の標準エラーの文言に依存するのは KuzuKey だけ。
 Decision: `app record` は `--stderr status-only` で記録し、終了コードが一致すればよい。
 Consequences: エラー文言の違いは不具合として扱わない。
 
@@ -50,8 +50,8 @@ Decision: wave 0〜3 のそれぞれが終わるたびに、gate・replay の結
 
 ## ADR-009: 全部の確認に通ってから一度に切り替える
 Status: accepted (2026-12-12)
-Decision: Rust 版が `app lift` まで通るまで、Kuzukey は Swift 版のエンジン（`server-swift`）で動かす。通ったらまとめて Rust 版に切り替える。
-Consequences: それまでは Swift のビルド環境が Kuzukey の開発に必要なまま残る。
+Decision: Rust 版が `app lift` まで通るまで、KuzuKey は Swift 版のエンジン（`server-swift`）で動かす。通ったらまとめて Rust 版に切り替える。
+Consequences: それまでは Swift のビルド環境が KuzuKey の開発に必要なまま残る。
 
 ## ADR-010: 同点の候補の順序は既知の差として受け入れる
 Status: accepted (2026-12-12)
@@ -168,14 +168,14 @@ Context: ADR-022 の attest の理由文（`obligations-decisions.toml` と ADR-
 Decision: 本人が理由文の書き直しを了承した。ツールが書き直せないので、ADR-022 の理由文のうち「dict と ngram は範囲外」の部分は、この ADR で置き換える。attest が確かめた範囲は、`anco` の 6 コマンド（run・session・evaluate・zenz_evaluate・dict・ngram）と 28 オプションを元の実出力と突き合わせたもの、環境変数と異常終了の箇所を Grep で確かめたもの。dict と ngram のコマンドとオプションは、wave 4 で記録ケース 147 件（`w4-*`）で突き合わせた（ADR-025）。
 Consequences: ADR-022 と `obligations-decisions.toml` の文言は古いまま残る。読むときはこの ADR を優先する。台帳が変わって attest が外れたら、新しい理由文で attest し直す。
 
-## ADR-029: Kuzukey の server を Rust エンジンに直結し、最初のインストーラーは Zenzai なしにする
+## ADR-029: KuzuKey の server を Rust エンジンに直結し、最初のインストーラーは Zenzai なしにする
 Status: accepted (2026-12-13)
-Context: Kuzukey の `crates/server` は Swift の `server-swift`（`azookey-server.dll`）を FFI で呼んでいた。移植が終わった（ADR-027）ので、Windows のインストーラーを Swift・llama なしで作りたい。Rust 側の Zenzai は、実モデルでの確認が一度もなく（`zenzai` feature の cmake ビルドもこの PC では未実施）、upstream の llama.cpp は Zenz の文字単位トークナイザー（`gpt2-small-japanese-char`）の pre-tokenizer を持たない見込み。GPU の切り替えは、launcher が `llama_*` の DLL を PATH に足す方式で、静的リンクの Rust 版では効かない。
+Context: KuzuKey の `crates/server` は Swift の `server-swift`（`azookey-server.dll`）を FFI で呼んでいた。移植が終わった（ADR-027）ので、Windows のインストーラーを Swift・llama なしで作りたい。Rust 側の Zenzai は、実モデルでの確認が一度もなく（`zenzai` feature の cmake ビルドもこの PC では未実施）、upstream の llama.cpp は Zenz の文字単位トークナイザー（`gpt2-small-japanese-char`）の pre-tokenizer を持たない見込み。GPU の切り替えは、launcher が `llama_*` の DLL を PATH に足す方式で、静的リンクの Rust 版では効かない。
 Decision: 本人の判断で、(1) `crates/server` は `kana-kanji-converter`・`kana-kanji-converter-default-dictionary`・`swift-utils` を path 依存で直接呼ぶ（FFI なし。ルートの workspace は `exclude = ["engine"]`）。(2) 最初のインストーラーは Zenzai を含めない。feature `zenzai` なしのビルドは常に `ZenzaiMode::off()` で、`llama_*`・`zenz.gguf` を同梱しない。設定アプリは `%APPDATA%\Azookey\zenz.gguf` が無ければ Zenzai のスイッチを無効にして理由を示す。(3) 辞書は exe の隣の `Dictionary`・`EmojiDictionary\emoji_all_E15.1.txt`（`engine/` のサブモジュールから `build/` へコピー）を引数で渡し、`RUST_ANYTHING_DICTIONARY_BUNDLE` には依存しない。(4) インストーラーは Inno Setup のまま（Velopack は、管理者権限と x64・x86 の COM/TSF 登録の手段が無いため使わない）。上書きインストールでは、旧版の Swift・llama・zenz のファイルと辞書を `[InstallDelete]` で消して入れ直す。(5) IPC の契約（proto・パイプ名・SDDL）と `settings.json` の形式は変えない。`LearningType::Nothing` で学習ファイルを作らない。(6) `corresponding_count` は、エンジンの `ComposingCount` を打った生の文字数に直して返す。独立セグメントの途中を指す `SurfaceCount` は近似になる（テストで固定）。
 Consequences: 変換結果は Swift 版と同じとは限らない（エンジンの版が上がった分の差と、ADR-010・016 の受け入れた差）。Zenzai は、トークナイザー方針の ADR・実モデルでの推論確認・GPU の扱い（バックエンドごとに server の exe を分けるなど）が決まるまで使えない。`server-swift` と、その辞書サブモジュールは、CI（Rust #8）が通った後に削除した。実機でのインストール・IME の動作は、専用環境で未確認。
 
 ## ADR-030: Zenzai は CPU 専用で server に静的リンクし、モデルを同梱する。fork の語彙は読み込み時の上書きで再現する
 Status: accepted (2026-12-13)
 Context: ADR-029 で Zenzai を外した。残っていた問いは、Zenz の GGUF が `tokenizer.ggml.pre = "gpt2-small-japanese-char"` で、上流の llama.cpp（`llama-cpp-2` 0.1.161 が持つもの）は `unknown pre-tokenizer type` で読み込みに失敗すること（実測）。azooKey の fork（`ebfced6c5`）の差分は、(a) その pre-tokenizer を GPT-2 と同じ分割にする、(b) 特殊トークンを `unk=0`・`pad=1`・`bos=2`・`eos=3` に固定し GGUF の値を読まない（GGUF は `bos=1`・`eos=2`）、(c) BPE の出力の `Ġ`（空白）・`Ċ`（改行）を `[UNK]` にする、の 3 つだけ。(c) はエンジンが先に空白を U+3000 に、改行を空に置き換える（`preprocess_text`）ので通常の入力では表に出ない。`llama-cpp-2` の `LlamaModelParams::append_kv_override` は文字列と整数の上書きに対応している。
-Decision: 本人の判断で、(1) 最初の版の Zenzai は CPU 専用（`zenzai-cpu`。llama.cpp を静的リンクし、OpenMP と GPU バックエンドは無し）にし、モデル `zenz-v3-small-gguf` の `ggml-model-Q5_K_M.gguf`（CC BY-SA 4.0、約 72 MB、固定リビジョン `d48369e`）をインストーラーに同梱する。(2) fork は使わない。`Model::load` はまず元と同じに読み、失敗したときだけ、`tokenizer.ggml.pre = gpt-2`、`unknown/padding/bos/eos_token_id = 0/1/2/3` の上書きを付けて読み直す（`FORK_VOCAB_OVERRIDES`）。GGUF のファイルは書き換えない。(3) 確認: 同じ入力のトークン列を、fork（`10131b2`）の `llama-tokenize --ids --no-bos --no-escape` と比べ、zenz-v3-small で 270 行（日本語・ASCII・私用領域・絵文字・全角空白）が完全に一致した。実モデルでの変換は、server のテスト（環境変数 `KUZUKEY_ZENZ_GGUF`）で、Zenzai ありの候補が変わり 1 入力 1 秒以内（release で約 0.03〜0.04 秒、Zenzai なしは 0.01〜0.02 秒）であることを確かめた。`llama-cpp-sys-2` は `GGML_NATIVE=OFF` でも、ggml の cmake が SSE4.2・AVX・AVX2・BMI2・FMA・F16C を既定で ON にする（独立審査で判明。AVX2 を指定しても速さが変わらなかったのはこのため）。そこで、server は `shared::cpu_supports_zenzai()`（実行時の CPU 判定）が偽なら Zenzai を使わず、設定アプリも同じ判定でスイッチを無効にする。(4) 設定の `backend` は読み書きの形式のために残すが、反映しない。launcher の `llama_*` の PATH の処理と、設定アプリのバックエンドの選択・`check_capability` は消した。設定アプリは、`%APPDATA%\Kuzukey\zenz.gguf`（Inno の導入先。設定アプリ自身は別のインストーラーで `%LOCALAPPDATA%` に入る）があり、CPU が前提を満たすときだけ Zenzai のスイッチを有効にする。(5) 既定は無効のまま（`enable = false`）。(6) モデルは `cargo make fetch_zenz` が固定リビジョンから取り、SHA-256 を照合して `build/` に置く。表記は `NOTICE.md`、設定アプリの「このソフトについて」、インストール先の `NOTICE.md` に載せる。
+Decision: 本人の判断で、(1) 最初の版の Zenzai は CPU 専用（`zenzai-cpu`。llama.cpp を静的リンクし、OpenMP と GPU バックエンドは無し）にし、モデル `zenz-v3-small-gguf` の `ggml-model-Q5_K_M.gguf`（CC BY-SA 4.0、約 72 MB、固定リビジョン `d48369e`）をインストーラーに同梱する。(2) fork は使わない。`Model::load` はまず元と同じに読み、失敗したときだけ、`tokenizer.ggml.pre = gpt-2`、`unknown/padding/bos/eos_token_id = 0/1/2/3` の上書きを付けて読み直す（`FORK_VOCAB_OVERRIDES`）。GGUF のファイルは書き換えない。(3) 確認: 同じ入力のトークン列を、fork（`10131b2`）の `llama-tokenize --ids --no-bos --no-escape` と比べ、zenz-v3-small で 270 行（日本語・ASCII・私用領域・絵文字・全角空白）が完全に一致した。実モデルでの変換は、server のテスト（環境変数 `KUZUKEY_ZENZ_GGUF`）で、Zenzai ありの候補が変わり 1 入力 1 秒以内（release で約 0.03〜0.04 秒、Zenzai なしは 0.01〜0.02 秒）であることを確かめた。`llama-cpp-sys-2` は `GGML_NATIVE=OFF` でも、ggml の cmake が SSE4.2・AVX・AVX2・BMI2・FMA・F16C を既定で ON にする（独立審査で判明。AVX2 を指定しても速さが変わらなかったのはこのため）。そこで、server は `shared::cpu_supports_zenzai()`（実行時の CPU 判定）が偽なら Zenzai を使わず、設定アプリも同じ判定でスイッチを無効にする。(4) 設定の `backend` は読み書きの形式のために残すが、反映しない。launcher の `llama_*` の PATH の処理と、設定アプリのバックエンドの選択・`check_capability` は消した。設定アプリは、`%APPDATA%\KuzuKey\zenz.gguf`（Inno の導入先。設定アプリ自身は別のインストーラーで `%LOCALAPPDATA%` に入る）があり、CPU が前提を満たすときだけ Zenzai のスイッチを有効にする。(5) 既定は無効のまま（`enable = false`）。(6) モデルは `cargo make fetch_zenz` が固定リビジョンから取り、SHA-256 を照合して `build/` に置く。表記は `NOTICE.md`、設定アプリの「このソフトについて」、インストール先の `NOTICE.md` に載せる。
 Consequences: 上流の llama.cpp が `gpt2-small-japanese-char` を後から知って元の読み込みが成功しても、`tokenizer.ggml.pre` が fork 専用の値なら上書きつきで読み直す（特殊トークンの ID が fork と違うため）。上流が BPE の分割を変えると fork とずれる恐れがあるため、`loads_fork_only_pre_tokenizer_with_the_forks_vocab`（モデルがあるときだけ動く）で fork の出力に固定している。fork の `[UNK]` 化は再現しない（空白・改行を前処理なしで渡す経路があると、元は `[UNK]`、こちらは落とす）。ビルドに CMake と libclang が要る。AVX2 などの無い CPU では Zenzai は使えない（変換は Zenzai なしで動く）。`append_kv_override` は呼ぶたびに標準エラーへ `saved ptr` を出す（llama-cpp-2 の実装。無害）。GPU（CUDA・Vulkan）、他のモデル、実機での体感の速さと精度は未対応・未確認。

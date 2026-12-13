@@ -1,4 +1,4 @@
-//! `%APPDATA%\Kuzukey\settings.json` のうち、server が使う項目を読む。
+//! `%APPDATA%\KuzuKey\settings.json` のうち、server が使う項目を読む。
 //!
 //! 読むだけで、書き戻さない。`shared::AppConfig` はファイルを書き戻し、壊れた内容で panic するので使わない。
 
@@ -73,7 +73,7 @@ pub fn client_settings(path: Option<&Path>) -> (bool, String) {
 
 pub fn default_settings_path() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join("Kuzukey").join("settings.json"))
+    Some(PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
 }
 
 #[cfg(test)]

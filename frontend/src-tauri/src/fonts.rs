@@ -64,14 +64,14 @@ pub fn system_font_families() -> Result<Vec<String>, String> {
     }
 }
 
-/// インストーラーが `%APPDATA%\Kuzukey\fonts` に置いた同梱フォントの中身。
+/// インストーラーが `%APPDATA%\KuzuKey\fonts` に置いた同梱フォントの中身。
 pub fn bundled_font(name: &str) -> Result<Vec<u8>, String> {
     if !BUNDLED_FONTS.contains(&name) {
         return Err("同梱していないフォントです".to_string());
     }
     let appdata = std::env::var_os("APPDATA").ok_or("APPDATA がありません")?;
     let path = PathBuf::from(appdata)
-        .join("Kuzukey")
+        .join("KuzuKey")
         .join("fonts")
         .join(name);
     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))

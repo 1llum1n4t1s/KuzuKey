@@ -1,6 +1,6 @@
 # 移植マップ
 
-**目的:** AzooKeyKanaKanjiConverter `6da8174`（`engine/`）を純 Rust のエンジンにし、Kuzukey のサーバーから使う。
+**目的:** AzooKeyKanaKanjiConverter `6da8174`（`engine/`）を純 Rust のエンジンにし、KuzuKey のサーバーから使う。
 
 **決定:** [DECISIONS.md](DECISIONS.md)（ADR-001〜029）。用語は [GLOSSARY.md](GLOSSARY.md)。調査は [research/](research/)。
 

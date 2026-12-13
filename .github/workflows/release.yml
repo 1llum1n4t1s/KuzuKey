@@ -110,7 +110,7 @@ jobs:
         # 署名したファイルが、有効・署名者あり・タイムスタンプありであることを、署名の step とは別に確かめる。
         run: |
           $files = @(Get-ChildItem build -Recurse -File -Include *.exe, *.dll, *.ps1 | ForEach-Object { $_.FullName })
-          $files += (Resolve-Path 'target/release/bundle/nsis/Kuzukey_*_x64-setup.exe').Path
+          $files += (Resolve-Path 'target/release/bundle/nsis/KuzuKey_*_x64-setup.exe').Path
           $files += (Resolve-Path 'target/release/frontend.exe').Path
           if ($files.Count -lt 9) { throw "検証する対象が少なすぎます: $($files.Count)" }
           $bad = @()

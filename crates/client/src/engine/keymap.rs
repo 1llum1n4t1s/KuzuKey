@@ -1,4 +1,4 @@
-//! キーテンプレートと、キーの割り当て（`%APPDATA%\Kuzukey\settings.json` の `keys`）。
+//! キーテンプレートと、キーの割り当て（`%APPDATA%\KuzuKey\settings.json` の `keys`）。
 //!
 //! この DLL は全アプリに読み込まれるので、設定は読むだけで、読めなければ既定値にする
 //! （`shared::AppConfig` はファイルを書き戻し、壊れた内容で panic するので使わない）。
@@ -35,7 +35,7 @@ pub struct Modifiers {
 
 pub fn load() -> KeyConfig {
     std::env::var_os("APPDATA")
-        .map(|appdata| PathBuf::from(appdata).join("Kuzukey").join("settings.json"))
+        .map(|appdata| PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
         .and_then(|path| std::fs::read(path).ok())
         .map_or_else(KeyConfig::default, |bytes| parse(&bytes))
 }

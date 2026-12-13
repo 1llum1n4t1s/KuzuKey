@@ -1,6 +1,6 @@
 # NOTICE
 
-Kuzukey は、次のプロジェクトのソースコードを出発点にしています。GitHub 上のフォークではなく、独立したリポジトリとして作り直す計画です。
+KuzuKey は、次のプロジェクトのソースコードを出発点にしています。GitHub 上のフォークではなく、独立したリポジトリとして作り直す計画です。
 
 - [fkunn1326/azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows)（MIT License, Copyright (c) 2026 fkunn1326）
   - 取り込んだコミット: `65835aa1afd9ae7fafd7c58a86ea017877ebc58f`

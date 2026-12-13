@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を出発点にした Windows 向け日本語 IME です。全体の構成は [DESIGN.md](DESIGN.md)、利用者向けの導入・ビルド手順は [README.md](README.md) を参照してください。
+KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を出発点にした Windows 向け日本語 IME です。全体の構成は [DESIGN.md](DESIGN.md)、利用者向けの導入・ビルド手順は [README.md](README.md) を参照してください。
 
 ## 構成
 
@@ -23,8 +23,8 @@ Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 
 - client の DLL はエクスプローラーなど全アプリに読み込まれる。`panic!`・`todo!`・`unwrap` の失敗はデスクトップ全体を巻き込むので、client 側ではエラーを戻り値で扱う（経緯は `crates/client/docs/memo.md`）。
 - IPC の契約（`crates/shared/*.proto` と名前付きパイプ名 `kuzukey_server` / `kuzukey_ui`）を変えるときは、client・server・ui を同時に合わせる。別々のプロセスとして配布されるため、片側だけの変更は実行時にしか壊れない。
-- 設定ファイルは `%APPDATA%\Kuzukey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねて受け取る（AppContainer のアプリは settings.json を読めないため。結果は 2 秒使い回し、尋ねられなければ `keymap.rs` が読むだけでファイルを読み、読めなければ既定値）。学習（`learning.enable`）とユーザー辞書（`%APPDATA%\Kuzukey\user_dictionary.json`、`shared::user_dictionary`）は server が読む（client の確定時に、確定した候補の文字列を `ShrinkText`・`ClearText` で server に伝え、server が学習する。履歴は `%APPDATA%\Kuzukey\learning`）。
-- 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前は Kuzukey に改めてあり（azooKey の作者の許諾により、azooKey の名前は使わない）、識別子・パス・CLSID・パイプ名を変えると既存インストールの登録と設定が引き継がれなくなるので、変えるときは影響をまとめて扱う。
+- 設定ファイルは `%APPDATA%\KuzuKey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねて受け取る（AppContainer のアプリは settings.json を読めないため。結果は 2 秒使い回し、尋ねられなければ `keymap.rs` が読むだけでファイルを読み、読めなければ既定値）。学習（`learning.enable`）とユーザー辞書（`%APPDATA%\KuzuKey\user_dictionary.json`、`shared::user_dictionary`）は server が読む（client の確定時に、確定した候補の文字列を `ShrinkText`・`ClearText` で server に伝え、server が学習する。履歴は `%APPDATA%\KuzuKey\learning`）。
+- 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前は KuzuKey に改めてあり（azooKey の作者の許諾により、azooKey の名前は使わない）、識別子・パス・CLSID・パイプ名を変えると既存インストールの登録と設定が引き継がれなくなるので、変えるときは影響をまとめて扱う。
 - 動作確認で IME を `regsvr32` 登録するのは仮想マシンなど専用環境で行う。
 
 ## engine/ の更新

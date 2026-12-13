@@ -21,7 +21,7 @@ use windows::{
 pub const CLSID_PREFIX: &str = "CLSID\\";
 pub const INPROC_SUFFIX: &str = "\\InProcServer32";
 
-pub const SERVICE_NAME: &str = "Kuzukey";
+pub const SERVICE_NAME: &str = "KuzuKey";
 
 // 2b442f5b-53a9-4687-bac6-1bc6037a4fdd
 pub const GUID_TEXT_SERVICE: GUID = GUID::from_u128(0x2b442f5b_53a9_4687_bac6_1bc6037a4fdd);

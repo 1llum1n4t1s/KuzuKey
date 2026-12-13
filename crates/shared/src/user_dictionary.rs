@@ -1,4 +1,4 @@
-//! ユーザー辞書（`%APPDATA%\Kuzukey\user_dictionary.json`）。
+//! ユーザー辞書（`%APPDATA%\KuzuKey\user_dictionary.json`）。
 //!
 //! 設定アプリが書き、server が読む。server は読むだけで、壊れていたら今の辞書を保つ。
 
@@ -129,7 +129,7 @@ impl UserDictionary {
 }
 
 pub fn path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("Kuzukey").join(FILENAME))
+    std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("KuzuKey").join(FILENAME))
 }
 
 /// 設定アプリ用。ファイルが無ければ空の辞書。壊れていれば `Err`。

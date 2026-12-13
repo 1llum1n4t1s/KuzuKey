@@ -2,10 +2,10 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 #include "CodeDependencies.iss"
 
-#define MyAppName "Kuzukey"
+#define MyAppName "KuzuKey"
 #define MyAppVersion "0.1.0-alpha.1"
 #define MyAppPublisher "1llum1n4t1s"
-#define MyAppURL "https://github.com/1llum1n4t1s/Kuzukey/"
+#define MyAppURL "https://github.com/1llum1n4t1s/KuzuKey/"
 
 [Setup]
 ; NOTE: The value of AppId uniquely identifies this application. Do not use the same AppId value in installers for other applications.
@@ -50,14 +50,14 @@ Source: "../build/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey.dll
 Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey32.dll"; Flags: ignoreversion regserver 32bit
 Source: "../NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe"
-Source: "../target/release/bundle/nsis/Kuzukey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
-Source: "./Kuzukey Startup.xml"; Flags: dontcopy noencryption
+Source: "../target/release/bundle/nsis/KuzuKey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
+Source: "./KuzuKey Startup.xml"; Flags: dontcopy noencryption
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [InstallDelete]
 ; 上書きインストールで、辞書を build/ から入れ直す（旧版の辞書だけにあったファイルが残らないように）
-Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsKuzukeyInstalled
-Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsKuzukeyInstalled
+Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsKuzuKeyInstalled
+Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsKuzuKeyInstalled
 
 [Run]
 Filename: "icacls"; \
@@ -76,31 +76,31 @@ Type: filesandordirs; Name: "{app}\ui.exe.WebView2"
 
 [UninstallRun]
 Filename: "schtasks"; \
-  Parameters: "/Delete /TN ""Kuzukey Startup"" /F"; \
+  Parameters: "/Delete /TN ""KuzuKey Startup"" /F"; \
   Flags: runhidden runascurrentuser
 
 [Code]
-// 旧版の Kuzukey が入っているフォルダーだけを InstallDelete の対象にする（導入先に既存の他のフォルダーを選んだ場合を守る）
-function IsKuzukeyInstalled: Boolean;
+// 旧版の KuzuKey が入っているフォルダーだけを InstallDelete の対象にする（導入先に既存の他のフォルダーを選んだ場合を守る）
+function IsKuzuKeyInstalled: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\kuzukey-server.exe'));
 end;
 
 function InitializeSetup: Boolean;
 begin
-  ExtractTemporaryFile('Kuzukey_0.1.0_x64-setup.exe');
+  ExtractTemporaryFile('KuzuKey_0.1.0_x64-setup.exe');
   Dependency_AddVC2015To2022x64;
   Dependency_AddVC2015To2022x86;
-  Dependency_Add('Kuzukey_0.1.0_x64-setup.exe',
+  Dependency_Add('KuzuKey_0.1.0_x64-setup.exe',
     '/S',
-    'Kuzukey',
+    'KuzuKey',
     '', '', True, False);
 
   Result := True;
 end;
 
 // {app} の中から起動した常駐プロセスだけを止める（ui.exe は他のアプリにもある名前なのでパスで絞る）
-procedure StopKuzukeyProcesses;
+procedure StopKuzuKeyProcesses;
 var
   Locator, Service, Processes, Process: Variant;
   AppDir, ExePath: String;
@@ -173,8 +173,8 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   // 既存の他のアプリのフォルダーを導入先に選んだ場合は、そのアプリを止めない
-  if IsKuzukeyInstalled then
-    StopKuzukeyProcesses;
+  if IsKuzuKeyInstalled then
+    StopKuzuKeyProcesses;
   DisplaceImeDlls;
   Result := '';
 end;
@@ -205,8 +205,8 @@ var
   TaskXmlContent: String;
   Dummy: Integer;
 begin
-  ExtractTemporaryFile('Kuzukey Startup.xml'); // ファイル展開
-  TaskXmlPath := ExpandConstant('{tmp}\Kuzukey Startup.xml');
+  ExtractTemporaryFile('KuzuKey Startup.xml'); // ファイル展開
+  TaskXmlPath := ExpandConstant('{tmp}\KuzuKey Startup.xml');
 
   LoadStringFromFile(TaskXmlPath, TaskXmlContentAnsi)
 
@@ -216,8 +216,8 @@ begin
   TaskXmlContentAnsi := AnsiString(TaskXmlContent);
   SaveStringToFile(TaskXmlPath, TaskXmlContentAnsi, False);
 
-  ShellExec('', 'schtasks', '/Create /F /TN "Kuzukey Startup" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
-  ShellExec('', 'schtasks', '/Run /TN "Kuzukey Startup"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
+  ShellExec('', 'schtasks', '/Create /F /TN "KuzuKey Startup" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
+  ShellExec('', 'schtasks', '/Run /TN "KuzuKey Startup"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
 end;
 
 procedure CreateVbsFile();
@@ -240,13 +240,13 @@ begin
   end;
 end;
 
-procedure UninstallKuzukey();
+procedure UninstallKuzuKey();
 var
   UninstallString: string;
   ResultCode: Integer;
 begin
   Log('Uninstalling the settings app');
-  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Kuzukey', 'UninstallString', UninstallString) then
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\KuzuKey', 'UninstallString', UninstallString) then
   begin
     if UninstallString <> '' then
     begin
@@ -260,7 +260,7 @@ begin
 end;
 
 
-// 利用者の入力方式の一覧に Kuzukey を足す・外す（ime-tip.ps1 を実行する。失敗しても導入・削除は続ける）。
+// 利用者の入力方式の一覧に KuzuKey を足す・外す（ime-tip.ps1 を実行する。失敗しても導入・削除は続ける）。
 // インストーラーは昇格前の利用者（ExecAsOriginalUser）で、アンインストーラーはそれが使えないので起動した利用者で実行する
 procedure UpdateInputMethod(const Action: String);
 var
@@ -301,7 +301,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     UpdateInputMethod('Remove');
-    StopKuzukeyProcesses;
+    StopKuzuKeyProcesses;
   end;
 
   if CurUninstallStep = usPostUninstall then
@@ -310,6 +310,6 @@ begin
     DisplaceImeDlls;
     if DirExists(ExpandConstant('{app}')) then
       ScheduleDelete(ExpandConstant('{app}'));
-    UninstallKuzukey();
+    UninstallKuzuKey();
   end;
 end;
