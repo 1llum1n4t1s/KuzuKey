@@ -17,5 +17,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [build-dependencies]
-tonic-build = "0.12.3"
+tonic-build = "0.14.9"
 protoc-bin-vendored = "3"
