@@ -46,6 +46,7 @@ Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey
 Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe"
 Source: "../target/release/bundle/nsis/Kuzukey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
 Source: "./Kuzukey Startup.xml"; Flags: dontcopy noencryption
+Source: "./ime-tip.ps1"; DestDir: "{app}"; Flags: ignoreversion
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [InstallDelete]
@@ -254,12 +255,33 @@ begin
 end;
 
 
+// 利用者の入力方式の一覧に Kuzukey を足す・外す（ime-tip.ps1 を実行する。失敗しても導入・削除は続ける）。
+// インストーラーは昇格前の利用者（ExecAsOriginalUser）で、アンインストーラーはそれが使えないので起動した利用者で実行する
+procedure UpdateInputMethod(const Action: String);
+var
+  ResultCode: Integer;
+  Exe, Params: String;
+  Started: Boolean;
+begin
+  Exe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ExpandConstant('{app}\ime-tip.ps1') + '" -Action ' + Action;
+  if IsUninstaller then
+    Started := Exec(Exe, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+  else
+    Started := ExecAsOriginalUser(Exe, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if Started then
+    Log('ime-tip.ps1 ' + Action + ' exit=' + IntToStr(ResultCode))
+  else
+    Log('ime-tip.ps1 ' + Action + ' could not be started');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
     CreateVbsFile();
     UpdateTaskXml();
+    UpdateInputMethod('Add');
   end;
 end;
 
@@ -272,7 +294,10 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
+    UpdateInputMethod('Remove');
     StopKuzukeyProcesses;
+  end;
 
   if CurUninstallStep = usPostUninstall then
   begin
