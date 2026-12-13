@@ -31,8 +31,8 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 
 - **IME 本体を DLL とプロセスに分ける**: TSF の DLL は全アプリに読み込まれ、32 ビットアプリ用に x86 版も要ります。重い変換エンジンや GPU 依存を別プロセスに置くことで、DLL を軽く保ち、エンジンの異常がアプリを落とさないようにしています。代わりに IPC の契約を 3 プロセスで揃える必要があります。
 - **候補ウィンドウを別プロセス（ui）にする**: 描画を client から切り離し、UIAccess で前面表示するためです。
-- **Zenzai は CPU だけの静的リンクにする**: llama.cpp を `llama-cpp-2` 経由で server に静的に組み込み、モデル（`zenz.gguf`）をインストーラーに同梱します。GPU（CUDA・Vulkan）は SDK とバイナリの分割が要るので対象外です（ADR-030）。
-- **変換エンジンは Rust 移植版を server から直接呼ぶ**: Swift for Windows への依存をなくすため、`engine/rust` に移植した（ADR-027 で Swift への fallback を外した）。同一性は Swift 版 `anco` の入出力を記録して Rust 版で再生して確かめ、同点候補の順序だけは辞書の出現順に固定する（決定記録は `engine/rust/DECISIONS.md`）。Zenzai は CPU 専用で server に静的に組み込み、モデルをインストーラーに同梱する（ADR-030）。AVX2 などの無い CPU では使えない。
+- **Zenzai は CPU だけの静的リンクにする**: llama.cpp を `llama-cpp-2` 経由で server に静的に組み込み、モデル（`zenz.gguf`）をインストーラーに同梱します。GPU（CUDA・Vulkan）は SDK とバイナリの分割が要るので対象外です（ADR-030）。AVX2 などの無い CPU では使えません。
+- **変換エンジンは Rust 移植版を server から直接呼ぶ**: Swift for Windows への依存をなくすため、`engine/rust` に移植した（ADR-027 で Swift への fallback を外した）。同一性は Swift 版 `anco` の入出力を記録して Rust 版で再生して確かめ、同点候補の順序だけは辞書の出現順に固定する（決定記録は `engine/rust/DECISIONS.md`）。
 
 ## 不変条件
 
