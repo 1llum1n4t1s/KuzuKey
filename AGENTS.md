@@ -17,6 +17,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 - 全体ビルド: `cargo make build --debug` または `--release`（どちらか必須）。format → x64 → x86 → Tauri → Zenzai のモデル取得（`fetch_zenz`）・同梱フォントの取得（`fetch_fonts`）→ `build/` へ集約（先に `build/` を消す）→ インストーラーの順で動く。cargo-make、Node.js、Inno Setup 6、CMake、LLVM（`libclang`）、`rustup target add i686-pc-windows-msvc` が要る（protoc は `crates/shared` が同梱版を使う）。辞書は `engine/` のサブモジュールから `build/` へコピーする。手順の正本は `.github/workflows/actions.yml`。Inno Setup が PATH に無いときは環境変数 `ISCC` か既定の導入先から探す。
 - Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
 - CI は push と PR で Windows ランナーの全体ビルドを行う。
+- 依存は Dependabot（`.github/dependabot.yml`、npm・Cargo・Actions を週次）が更新し、`dependabot-auto-merge.yml` が依存ファイルだけの差分で CI が通ったものをマージする（`engine/` と `release.yml` に触れる PR は手動）。Tauri は npm の `@tauri-apps/*` と Cargo の `tauri*` の major.minor がそろわないとビルドできないので、手で上げるときも両方を同時に合わせる。
 - 配信用の署名: 版タグ `v<主>.<副>.<パッチ>` の push で `.github/workflows/release.yml` が動き、Sigilune（Certum SimplySign のクラウド鍵）で署名したインストーラーを作る。環境変数 `KUZUKEY_SIGN=1` のとき `cargo make build --release` が署名する（Tauri は `frontend/src-tauri/tauri.sign.conf.json`、build/ の exe・dll は `sign_binaries`、インストーラーは Inno の `/DSign`）。Secrets（`SIGILUNE_EMAIL`・`SIGILUNE_TOTP_URI`）は版タグだけを許可した Environment `release` に置く。ローカルの通常ビルドは署名しない。
 
 ## 守ること
