@@ -2,7 +2,7 @@
 
 ## 目的
 
-Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IME です。かな漢字変換には AzooKeyKanaKanjiConverter（ニューラル変換 Zenzai を含む）を使います。現在のコードは azooKey-Windows のソースを取り込んだもので、ここから作り直していきます（出典は `NOTICE.md`）。
+Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IME です。かな漢字変換には AzooKeyKanaKanjiConverter を Rust に移植したエンジンを使います（ニューラル変換 Zenzai は現在無効）。現在のコードは azooKey-Windows のソースを取り込んだもので、ここから作り直していきます（出典は `NOTICE.md`）。
 
 ## 構成要素
 

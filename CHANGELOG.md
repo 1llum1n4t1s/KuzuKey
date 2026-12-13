@@ -8,3 +8,11 @@
 ### Added
 
 - azooKey-Windows のソースを取り込み、Kuzukey として開発を始めました（出典とライセンスは `NOTICE.md`）。
+
+### Changed
+
+- 変換サーバーを Rust 製の変換エンジンに置き換えました。Swift ランタイムが不要になります。
+
+### Removed
+
+- インストーラーから Zenzai（ニューラルかな漢字変換）と llama のバックエンド（CPU・CUDA・Vulkan）を外しました。設定の変換プロファイルとバックエンドは現在反映されません。
