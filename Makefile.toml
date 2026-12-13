@@ -89,10 +89,19 @@ $dir = "target/zenz"
 $file = "$dir/zenz.gguf"
 $sha = "501F605D088F5B988791A00AE19ED46985ED7C48144F364B2F3F1F951C9B2083"
 $url = "https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf/resolve/d48369e21adb9f49903eb7c54be1a1d9723eb805/ggml-model-Q5_K_M.gguf"
-if ((Test-Path $file) -and ((Get-FileHash $file -Algorithm SHA256).Hash -eq $sha)) { exit 0 }
+# Use .NET directly: Get-FileHash is not found when the runner overrides PSModulePath.
+function Get-Sha256Hex($path) {
+    $full = (Resolve-Path $path).Path
+    $stream = [System.IO.File]::OpenRead($full)
+    try {
+        $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($stream)
+        return ([System.BitConverter]::ToString($hash) -replace "-", "")
+    } finally { $stream.Dispose() }
+}
+if ((Test-Path $file) -and ((Get-Sha256Hex $file) -eq $sha)) { exit 0 }
 New-Item -ItemType Directory -Force $dir | Out-Null
 Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$file.part"
-if ((Get-FileHash "$file.part" -Algorithm SHA256).Hash -ne $sha) {
+if ((Get-Sha256Hex "$file.part") -ne $sha) {
     Remove-Item "$file.part" -Force
     Write-Error "SHA-256 of the downloaded Zenz model does not match"
     exit 1
