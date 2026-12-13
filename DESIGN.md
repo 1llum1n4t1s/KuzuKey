@@ -23,9 +23,9 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 1. アプリ内で読み込まれた client がキー入力を受け、入力文字を server へ送る（`AppendText` など、`service.proto`）。
 2. server は Rust エンジンで変換し、ひらがなと候補（`ComposingText`）を返す。
 3. client は未確定文字列を描画し、候補の表示位置と内容を ui へ送る（`window.proto`）。
-4. 確定時に client がアプリへ文字列を書き込む。
+4. 確定時に client がアプリへ文字列を書き込み、確定した候補を `ShrinkText`・`ClearText` で server に伝える。server はそれを入力履歴として学習する（保存は確定の 5 秒後にまとめ、`%APPDATA%\Kuzukey\learning` に置く）。
 
-通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server`、`\\.\pipe\kuzukey_ui`）上で行います。設定は `%APPDATA%\Kuzukey\settings.json` に保存し、各プロセスが `AppConfig` で読みます。
+通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server`、`\\.\pipe\kuzukey_ui`）上で行います。設定は `%APPDATA%\Kuzukey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため。結果は 2 秒使い回し、尋ねられないときだけファイルを直接読む）。ユーザー辞書（`user_dictionary.json`）は設定アプリが書き、server が読んで変換に使います。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
 
 ## 設計判断
 
