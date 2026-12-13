@@ -1,6 +1,6 @@
 //! `%APPDATA%\KuzuKey\settings.json` のうち、server が使う項目を読む。
 //!
-//! 読むだけで、書き戻さない。`shared::AppConfig` はファイルを書き戻し、壊れた内容で panic するので使わない。
+//! 読むだけで、書き戻さない。`shared::AppConfig` は 1 項目でも読めないと全体を捨てるので使わない。
 
 use std::path::{Path, PathBuf};
 

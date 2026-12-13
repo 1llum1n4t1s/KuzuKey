@@ -232,10 +232,6 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    pub fn write(&self) {
-        self.try_write().unwrap();
-    }
-
     /// 設定ファイルに書く。書けないときは、理由を返す（panic しない）。
     pub fn try_write(&self) -> Result<(), String> {
         let config_path = settings_path();
@@ -243,10 +239,6 @@ impl AppConfig {
         std::fs::create_dir_all(get_config_root())
             .and_then(|()| std::fs::write(&config_path, config_str))
             .map_err(|error| format!("{} に書き込めません（{error}）", config_path.display()))
-    }
-
-    pub fn read() -> Self {
-        Self::try_read().unwrap()
     }
 
     /// 設定ファイルを読む。無ければ既定値。読めない・壊れているときは、理由を返す（panic しない）。
@@ -265,16 +257,6 @@ impl AppConfig {
                 config_path.display()
             )
         })
-    }
-
-    pub fn new() -> Self {
-        let config_path = get_config_root();
-        if !config_path.exists() {
-            std::fs::create_dir_all(&config_path).unwrap();
-        }
-        let config = AppConfig::read();
-        config.write();
-        config
     }
 }
 

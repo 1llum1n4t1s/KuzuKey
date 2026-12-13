@@ -62,8 +62,11 @@ fn run_resident() {
     };
     wait_for_setup();
 
-    // 設定ファイルが無ければ既定の内容で作る（読み込みは server と設定アプリが行う）
-    let _config = AppConfig::new();
+    // 設定ファイルが無ければ既定の内容で作る（読み込みは使う各プロセスが行う）。
+    // 読めないファイルは書き換えずに起動を続ける（直すか消すかは利用者が決める。設定アプリが理由を出す）
+    if let Err(error) = AppConfig::try_read().and_then(|config| config.try_write()) {
+        eprintln!("{error}");
+    }
 
     let mut server = start_server();
     let ui = start_ui();
