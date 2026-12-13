@@ -13,7 +13,7 @@
 > 現在開発中であるため、安定性や機能に関しては保証できません。使用する際は自己責任でお願いします。
 
 # インストール方法
-[Release](https://github.com/1llum1n4t1s/Kuzukey/releases)から`kuzukey-setup.exe`をダウンロードし、インストーラーを実行してください。
+[Release](https://github.com/1llum1n4t1s/Kuzukey/releases)から`kuzukey-setup.exe`をダウンロードし、インストーラーを実行してください。インストールした利用者の入力方式の一覧（日本語）に Kuzukey が自動で追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
 
 # 機能
 
