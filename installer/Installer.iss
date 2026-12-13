@@ -36,6 +36,11 @@ SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
 SetupIconFile=../crates/client/res/kuzukey.ico
+; 配信用のビルドだけ、セットアップ本体とアンインストーラーに署名する（ISCC /DSign /Ssigilune=...）
+#ifdef Sign
+SignTool=sigilune
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
@@ -46,7 +51,6 @@ Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey
 Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe"
 Source: "../target/release/bundle/nsis/Kuzukey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
 Source: "./Kuzukey Startup.xml"; Flags: dontcopy noencryption
-Source: "./ime-tip.ps1"; DestDir: "{app}"; Flags: ignoreversion
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [InstallDelete]

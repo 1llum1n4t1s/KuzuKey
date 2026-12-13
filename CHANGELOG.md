@@ -7,6 +7,7 @@
 
 ### Added
 
+- 版タグの push で、Sigilune（Certum SimplySign）による署名付きのインストーラーを作る workflow を追加しました。
 - インストーラーが、利用者の入力方式の一覧に Kuzukey を追加し、アンインストールで外すようにしました。
 - azooKey-Windows のソースを取り込み、Kuzukey として開発を始めました（出典とライセンスは `NOTICE.md`）。
 

@@ -14,12 +14,23 @@ args = ["build", "${@}"]
 command = "cargo"
 args = ["build", "-p", "kuzukey-windows", "--target=i686-pc-windows-msvc", "${@}"]
 
+# KUZUKEY_SIGN=1 のとき（配信用の CI）だけ、Sigilune で署名する。frontend.exe・Tauri のアンインストーラーとセットアップ exe は
+# Tauri の signCommand（frontend/src-tauri/tauri.sign.conf.json）で、build/ の exe・dll は sign_binaries で、
+# インストーラーは Inno の SignTool で署名する。ローカルの通常ビルドは署名しない。
 [tasks.build_tauri]
-description = "Build the swift code"
-script_runner = "@shell"
+description = "Build the settings app (Tauri)"
+script_runner = "powershell"
+script_extension = "ps1"
 script = """
-cd frontend
-npm run tauri build
+$ErrorActionPreference = "Stop"
+Set-Location frontend
+if ($env:KUZUKEY_SIGN -eq "1") {
+    # tauri.sign.conf.json adds bundle.windows.signCommand (signs frontend.exe, the uninstaller and the setup)
+    npm run tauri build -- --config src-tauri/tauri.sign.conf.json
+} else {
+    npm run tauri build
+}
+exit $LASTEXITCODE
 """
 
 # iscc は PATH に無いことが多い。環境変数 ISCC、PATH の iscc、既定の導入先の順に探す。
@@ -42,7 +53,26 @@ if ([string]::IsNullOrEmpty($iscc)) {
     Write-Error "ISCC.exe not found. Install Inno Setup 6, add it to PATH, or set the ISCC environment variable."
     exit 1
 }
-& $iscc ./installer/Installer.iss
+if ($env:KUZUKEY_SIGN -eq "1") {
+    # Inno signs the setup and the uninstaller with Sigilune (see Sign in Installer.iss). Keep script comments ASCII:
+    # Windows PowerShell 5.1 reads this file as ANSI and a multibyte comment can swallow the line break.
+    & $iscc /DSign '/Ssigilune=sigilune sign --skip-signed $f' ./installer/Installer.iss
+} else {
+    & $iscc ./installer/Installer.iss
+}
+exit $LASTEXITCODE
+"""
+
+[tasks.sign_binaries]
+description = "Sign the binaries that go into the installer (only when KUZUKEY_SIGN=1)"
+script_runner = "powershell"
+script_extension = "ps1"
+script = """
+if ($env:KUZUKEY_SIGN -ne "1") { Write-Output "KUZUKEY_SIGN is not set; skip signing"; exit 0 }
+$ErrorActionPreference = "Stop"
+$files = @(Get-ChildItem build -Recurse -File -Include *.exe, *.dll, *.ps1 | ForEach-Object { $_.FullName })
+if ($files.Count -eq 0) { Write-Error "no binaries to sign in build/"; exit 1 }
+sigilune sign --skip-signed @files
 exit $LASTEXITCODE
 """
 
@@ -72,6 +102,7 @@ cp target/$str/launcher.exe build
 
 
 cp target/i686-pc-windows-msvc/$str/kuzukey_windows.dll build/x86
+cp installer/ime-tip.ps1 build
 
 $dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
 cp -Recurse -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary build
@@ -91,5 +122,6 @@ dependencies = [
     "build_x86",
     "build_tauri",
     "post_build",
+    "sign_binaries",
     "build_installer"
 ]

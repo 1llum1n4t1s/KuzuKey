@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "windows": {
+      "signCommand": {
+        "cmd": "sigilune",
+        "args": ["sign", "--skip-signed", "%1"]
+      }
+    }
+  }
+}
