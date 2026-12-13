@@ -14,9 +14,8 @@ args = ["build", "--features", "kuzukey-server/zenzai-cpu", "${@}"]
 command = "cargo"
 args = ["build", "-p", "kuzukey-windows", "--target=i686-pc-windows-msvc", "${@}"]
 
-# KUZUKEY_SIGN=1 のとき（配信用の CI）だけ、Sigilune で署名する。frontend.exe・Tauri のアンインストーラーとセットアップ exe は
-# Tauri の signCommand（frontend/src-tauri/tauri.sign.conf.json）で、build/ の exe・dll は sign_binaries で、
-# インストーラーは Inno の SignTool で署名する。ローカルの通常ビルドは署名しない。
+# KUZUKEY_SIGN=1 のとき（配信用の CI）だけ、Sigilune で署名する。build/ の exe・dll（設定アプリを含む）は
+# sign_binaries で、インストーラーは Inno の SignTool で署名する。ローカルの通常ビルドは署名しない。
 [tasks.build_tauri]
 description = "Build the settings app (Tauri)"
 script_runner = "powershell"
@@ -24,12 +23,8 @@ script_extension = "ps1"
 script = """
 $ErrorActionPreference = "Stop"
 Set-Location frontend
-if ($env:KUZUKEY_SIGN -eq "1") {
-    # tauri.sign.conf.json adds bundle.windows.signCommand (signs frontend.exe, the uninstaller and the setup)
-    npm run tauri build -- --config src-tauri/tauri.sign.conf.json
-} else {
-    npm run tauri build
-}
+# No bundle: the Inno setup installs the exe itself (see post_build).
+npm run tauri build -- --no-bundle
 exit $LASTEXITCODE
 """
 
@@ -176,6 +171,11 @@ cp target/$str/launcher.exe build
 
 cp target/i686-pc-windows-msvc/$str/kuzukey_windows.dll build/x86
 cp installer/ime-tip.ps1 build
+cp installer/remove-old-install.ps1 build
+
+# The settings app. "tauri build" is always a release build.
+cp target/release/frontend.exe build/kuzukey-settings.exe
+
 cp target/zenz/zenz.gguf build
 mkdir build/fonts -Force
 cp target/fonts/* build/fonts

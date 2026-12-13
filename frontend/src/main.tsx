@@ -14,13 +14,18 @@ import { UserDictionary } from "@/pages/dictionary"
 import { Zenzai } from "@/pages/zenzai"
 import { About } from "@/pages/about"
 import { Toaster } from "@/components/ui/sonner"
+import { loadBundledFont } from "@/lib/bundled-font"
+import { watchClose } from "@/lib/close"
+
+loadBundledFont();
+watchClose();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <SidebarProvider>
       <BrowserRouter>
         <AppSidebar />
-        <main className="w-full p-6">
+        <main className="min-w-0 flex-1 p-6">
           <ThemeProvider>
             <Routes>
               <Route path="/" element={<General />} />

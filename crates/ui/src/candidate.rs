@@ -13,7 +13,7 @@ use windows::Win32::{
 };
 use wry::WebViewBuilder;
 
-use shared::AppearanceConfig;
+use shared::{AppearanceConfig, CANDIDATE_PAGE_SIZE};
 
 use crate::{appearance, UserEvent};
 
@@ -49,10 +49,12 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
     .with_transparent(true)
     .with_custom_protocol(appearance::FONT_SCHEME.to_string(), appearance::font_protocol)
     .with_initialization_script(&appearance::initialization_script(appearance))
+    .with_initialization_script(format!("window.__pageSize = {CANDIDATE_PAGE_SIZE};"))
     .with_html(
-        r##"
-        <html>
+        r##"<!DOCTYPE html>
+        <html lang="ja">
             <head>
+                <meta charset="utf-8">
                 <style>
                     @font-face {
                         font-family: "IBM Plex Sans JP";
@@ -78,13 +80,13 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                         --kz-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
                         --kz-accent: light-dark(#0071E3, #0A6CFF);
                         --kz-on-accent: #FFFFFF;
-                        --kz-on-accent-secondary: rgba(255, 255, 255, 0.94);
-                        --kz-scroll: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.32));
                         --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
                     }
                     :root[data-theme="light"] { color-scheme: light; }
                     :root[data-theme="dark"] { color-scheme: dark; }
                     body, html {
+                        /* 窓の大きさを合わせる前の一瞬に、スクロールバーを出さない */
+                        overflow: hidden;
                         overscroll-behavior: none;
                     }
                     body {
@@ -96,9 +98,12 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                         filter: drop-shadow(0 2px 5px var(--kz-shadow));
                     }
 
+                    /* 窓の今の大きさに左右されないよう、中身の幅と高さにする（測った値で窓を合わせる）。
+                       下限は窓の幅 225px から body の余白を引いた値。上限はモニターの作業領域。 */
                     main {
-                        width: 100%;
-                        height: 100%;
+                        width: max-content;
+                        min-width: 211px;
+                        max-width: var(--kz-max-width, none);
                         padding: 6px;
                         border: 1px solid var(--kz-hairline);
                         border-radius: 12px;
@@ -110,19 +115,9 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                     ol {
                         margin: 0;
                         padding: 0;
-                        flex: 1;
-                        overflow-y: auto;
-                        scroll-snap-type: y proximity;
-                        list-style-position: inside;
                         list-style-type: none;
                         counter-reset: number 0;
                         user-select: none;
-                        cursor: pointer;
-                    }
-                    ol::-webkit-scrollbar { width: 5px; }
-                    ol::-webkit-scrollbar-thumb {
-                        background-color: var(--kz-scroll);
-                        border-radius: 10px;
                     }
                     li {
                         padding: 0.5rem 0.625rem;
@@ -131,7 +126,16 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                         border-radius: 8px;
                         display: flex;
                         align-items: center;
-                        scroll-snap-align: start;
+                    }
+                    li span {
+                        min-width: 0;
+                        overflow: hidden;
+                        white-space: nowrap;
+                        text-overflow: ellipsis;
+                    }
+                    /* 最後のページの空き行。高さだけを保つ */
+                    li[data-filler] {
+                        visibility: hidden;
                     }
                     li::before {
                         content: counter(number);
@@ -142,14 +146,18 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                         font-variant-numeric: tabular-nums;
                         margin: 0 0.75rem 0 0;
                         width: 0.75rem;
+                        flex: none;
+                    }
+                    /* 番号で選べないときは出さない。列の幅は保ち、文字の位置をずらさない */
+                    ol:not([data-selecting]) li::before {
+                        visibility: hidden;
                     }
                     li[data-selected] {
                         background-color: var(--kz-accent);
                         color: var(--kz-on-accent);
-                        margin-right: 5px;
                     }
                     li[data-selected]::before {
-                        color: var(--kz-on-accent-secondary);
+                        color: var(--kz-on-accent);
                     }
                     footer {
                         display: flex;
@@ -162,90 +170,89 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                         font-size: calc(var(--kz-size) * 0.89);
                         user-select: none;
                     }
+                    #position {
+                        font-variant-numeric: tabular-nums;
+                        margin-left: 12px;
+                    }
                 </style>
                 <script>
-                    function updateCandidates(candidates) {
-                        const candidateList = document.getElementById('candidate-list');
+                    const PAGE_SIZE = window.__pageSize;
+                    let candidates = [];
+                    // 負の値は、選択モードではない（ライブ変換の入力中は数字キーが入力になる）
+                    let selection = -1;
+                    // server 側の内容の番号。大きさと一緒に返し、窓がどの内容に合っているかを伝える
+                    let seq = 0;
 
-                        const existingItems = Array.from(candidateList.children);
-
-                        candidates.forEach((candidate, index) => {
-                            if (existingItems[index]) {
-                                existingItems[index].textContent = candidate;
+                    // 選択中の候補を含むページだけを描く。総件数が 1 ページ以上なら、最後のページも同じ行数にする
+                    function render() {
+                        const total = candidates.length;
+                        const selecting = selection >= 0;
+                        const start = selecting ? Math.floor(selection / PAGE_SIZE) * PAGE_SIZE : 0;
+                        const rows = Math.min(total, PAGE_SIZE);
+                        const items = [];
+                        for (let index = start; index < start + rows; index++) {
+                            const li = document.createElement('li');
+                            const text = document.createElement('span');
+                            if (index < total) {
+                                text.textContent = candidates[index];
+                                if (index === selection) {
+                                    li.setAttribute('data-selected', '');
+                                }
                             } else {
-                                const li = document.createElement('li');
-                                li.textContent = candidate;
-                                candidateList.appendChild(li);
+                                li.setAttribute('data-filler', '');
+                                text.textContent = ' ';
                             }
-                        });
-
-                        while (existingItems.length > candidates.length) {
-                            candidateList.removeChild(existingItems.pop());
+                            li.appendChild(text);
+                            items.push(li);
                         }
+                        const list = document.getElementById('candidate-list');
+                        list.toggleAttribute('data-selecting', selecting);
+                        list.replaceChildren(...items);
+                        document.getElementById('position').textContent =
+                            !total ? '' : selecting ? (selection + 1) + '/' + total : String(total);
+                        postSize();
                     }
 
-                    function updateSelection(index) {
-                        const candidateList = document.getElementById('candidate-list');
-                        const selected = candidateList.querySelector('[data-selected]');
-                        if (selected) {
-                            selected.removeAttribute('data-selected');
-                        }
-                        
-                        candidateList.children[index].setAttribute('data-selected', '');
-                        
-                        const itemHeight = candidateList.children[0].offsetHeight;
-                        const visibleItems = Math.floor(candidateList.clientHeight / itemHeight);
-                        
-                        const groupSize = 5;
-                        const groupIndex = Math.floor(index / groupSize);
-                        const scrollToIndex = groupIndex * groupSize;
-                        
-                        if (index === scrollToIndex || !isElementInView(candidateList.children[index], candidateList)) {
-                            candidateList.children[scrollToIndex].scrollIntoView({ behavior: "instant", block: "start", inline: "start" });
-                        }
-                    }
-                    
-                    function isElementInView(element, container) {
-                        const containerRect = container.getBoundingClientRect();
-                        const elementRect = element.getBoundingClientRect();
-                        
-                        return (
-                            elementRect.top >= containerRect.top &&
-                            elementRect.bottom <= containerRect.bottom
-                        );
-                    }
-
-                    function adjustWindowSize() {
-                        const candidateList = document.getElementById('candidate-list');
-
-                        // 表示中の候補は消さずに、測定用の行を1つだけ足して高さを測る
-                        const probe = document.createElement('li');
-                        probe.textContent = 'Item';
-                        candidateList.appendChild(probe);
-                        const itemHeight = probe.offsetHeight;
-                        candidateList.removeChild(probe);
-
-                        const footer = document.querySelector('footer');
-                        const main = document.querySelector('main');
-                        const body = document.body;
-
-                        // 5件ぶんの高さ
-                        const candidateListHeight = itemHeight * 5;
-                        const footerHeight = footer.offsetHeight;
-                        const mainPadding = parseInt(window.getComputedStyle(main).paddingTop) +
-                                           parseInt(window.getComputedStyle(main).paddingBottom);
-                        const bodyPadding = parseInt(window.getComputedStyle(body).paddingTop) +
-                                          parseInt(window.getComputedStyle(body).paddingBottom);
-
-                        const totalHeight = candidateListHeight + footerHeight + mainPadding + bodyPadding;
-
+                    // 中身の大きさ（body の余白込み）を返し、窓を合わせてもらう
+                    function postSize() {
+                        const rect = document.querySelector('main').getBoundingClientRect();
+                        const body = window.getComputedStyle(document.body);
                         window.ipc.postMessage(JSON.stringify({
                             type: 'resize',
-                            height: totalHeight
+                            width: Math.ceil(rect.width + parseFloat(body.paddingLeft) + parseFloat(body.paddingRight)),
+                            height: Math.ceil(rect.height + parseFloat(body.paddingTop) + parseFloat(body.paddingBottom)),
+                            seq: seq
                         }));
                     }
 
-                    // フォントと文字の大きさを反映する。大きさが変わると行の高さも変わるので、窓の高さを測り直す
+                    function updateCandidates(next, id) {
+                        candidates = next;
+                        selection = -1;
+                        seq = id;
+                        render();
+                    }
+
+                    function updateSelection(index, id) {
+                        seq = id;
+                        if (index < candidates.length) {
+                            selection = index;
+                        }
+                        render();
+                    }
+
+                    function setSeq(id) {
+                        seq = id;
+                    }
+
+                    // 窓の幅の上限（モニターの作業領域）。超える候補は省略記号にする
+                    function setMaxWidth(width) {
+                        const body = window.getComputedStyle(document.body);
+                        const inner = width - parseFloat(body.paddingLeft) - parseFloat(body.paddingRight);
+                        document.documentElement.style.setProperty('--kz-max-width', inner + 'px');
+                        postSize();
+                    }
+
+                    // フォントと文字の大きさを反映する。大きさが変わると行の高さも変わるので、窓の大きさを測り直す
                     function setAppearance(appearance) {
                         const root = document.documentElement;
                         if (appearance.theme === 'light' || appearance.theme === 'dark') {
@@ -258,20 +265,20 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                             '"IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif';
                         root.style.setProperty('--kz-font', list);
                         root.style.setProperty('--kz-size', appearance.size + 'px');
-                        const done = () => setTimeout(adjustWindowSize, 20);
-                        if (document.fonts && document.fonts.ready) {
-                            document.fonts.ready.then(done);
-                        } else {
-                            done();
-                        }
+                        render();
                     }
+
+                    // フォントは使われてから読み込まれるので、読み終えたら測り直す
+                    document.fonts.addEventListener('loadingdone', postSize);
 
                     window.addEventListener('DOMContentLoaded', () => {
                         if (window.__appearance) {
                             setAppearance(window.__appearance);
                         } else {
-                            setTimeout(adjustWindowSize, 50); // Small delay to ensure rendering is complete
+                            render();
                         }
+                        // これより前に送られた内容は届いていないので、送り直してもらう
+                        window.ipc.postMessage(JSON.stringify({ type: 'ready' }));
                     });
                 </script>
             </head>
@@ -283,6 +290,7 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
                         <svg width="20" height="14" viewBox="0 0 22 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <path d="M3.5 8C4.59202 9.04403 7.54398 10.3978 13.5068 9.93754M1.25349 5.39919C2.77722 0.413397 8.08911 0.79692 10.9673 1.24436C14.2687 1.71311 20.8969 3.82675 20.9985 8.53129C21.1255 14.412 13.1894 15.3069 10.0784 14.9233C6.96748 14.5398 -0.46071 13.0696 1.25349 5.39919Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
                         </svg>
+                        <span id="position"></span>
                     </footer>
                 </main>
             </body>

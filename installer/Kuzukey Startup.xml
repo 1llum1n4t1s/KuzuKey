@@ -12,8 +12,8 @@
   </Triggers>
   <Principals>
     <Principal id="Author">
-      <GroupId>S-1-5-32-544</GroupId>
-      <RunLevel>HighestAvailable</RunLevel>
+      <GroupId>S-1-5-32-545</GroupId>
+      <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
   </Principals>
   <Settings>
@@ -39,8 +39,8 @@
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>wscript.exe</Command>
-      <Arguments>PATH_TO_VBS</Arguments>
+      <Command>PATH_TO_WSCRIPT</Command>
+      <Arguments>"PATH_TO_VBS"</Arguments>
     </Exec>
   </Actions>
 </Task>

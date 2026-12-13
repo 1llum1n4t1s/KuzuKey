@@ -6,6 +6,8 @@
 #define MyAppVersion "0.1.0-alpha.1"
 #define MyAppPublisher "1llum1n4t1s"
 #define MyAppURL "https://github.com/1llum1n4t1s/KuzuKey/"
+; 版リソースには数値の版だけを入れられる（"0.1.0-alpha.1" は "0.1.0"）
+#define MyAppNumericVersion Copy(MyAppVersion, 1, Pos("-", MyAppVersion + "-") - 1)
 
 [Setup]
 ; NOTE: The value of AppId uniquely identifies this application. Do not use the same AppId value in installers for other applications.
@@ -18,7 +20,16 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={userappdata}\{#MyAppName}
+; 自動アップデートが、取得したセットアップの製品名と製品版を照合する（crates/launcher の update）
+VersionInfoVersion={#MyAppNumericVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} Setup
+; 昇格した更新タスクがここの exe を起動し、ui.exe の uiAccess もここでだけ効くので、管理者しか書けない場所に固定する。
+; 旧版は %APPDATA%\KuzuKey に入れていたので、前回の導入先は引き継がない
+DefaultDirName={autopf}\{#MyAppName}
+UsePreviousAppDir=no
+DisableDirPage=yes
 ; "ArchitecturesAllowed=x64compatible" specifies that Setup cannot run
 ; on anything but x64 and Windows 11 on Arm.
 ArchitecturesAllowed=x64compatible
@@ -49,68 +60,99 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 Source: "../build/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey.dll"; Flags: ignoreversion regserver 64bit
 Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey32.dll"; Flags: ignoreversion regserver 32bit
 Source: "../NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe"
-Source: "../target/release/bundle/nsis/KuzuKey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
+; 入れ替える直前にも常駐を止める（準備の後にログオンタスクが launcher を起動すると、exe が使用中になる）
+Source: "../build/launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopResidents
+Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe,launcher.exe"
 Source: "./KuzuKey Startup.xml"; Flags: dontcopy noencryption
+Source: "./KuzuKey Update.xml"; Flags: dontcopy noencryption
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
+
+[Icons]
+; 設定アプリ（build/kuzukey-settings.exe）
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\kuzukey-settings.exe"
 
 [InstallDelete]
 ; 上書きインストールで、辞書を build/ から入れ直す（旧版の辞書だけにあったファイルが残らないように）
 Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsKuzuKeyInstalled
 Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsKuzuKeyInstalled
+; 旧版の昇格した ui が作った WebView2 のデータ（今は利用者の %LOCALAPPDATA% に作る）
+Type: filesandordirs; Name: "{app}\ui.exe.WebView2"; Check: IsKuzuKeyInstalled
+; 手動で入れたら、取得済みの版は捨てる（導入の直後に重ねて適用しない。更新のときは実行中なので残す）
+Type: files; Name: "{app}\Update\kuzukey-setup-*"; Check: not IsUpdateMode
 
 [Run]
-Filename: "icacls"; \
-  Parameters: "{app}\kuzukey.dll /grant ""*S-1-15-2-1:(RX)"""; \
+Filename: "{sys}\icacls.exe"; \
+  Parameters: """{app}\kuzukey.dll"" /grant ""*S-1-15-2-1:(RX)"""; \
   Description: "Grant Permission"; \
   Flags: runhidden postinstall runascurrentuser
-Filename: "icacls"; \
-  Parameters: "{app}\kuzukey32.dll /grant ""*S-1-15-2-1:(RX)"""; \
+Filename: "{sys}\icacls.exe"; \
+  Parameters: """{app}\kuzukey32.dll"" /grant ""*S-1-15-2-1:(RX)"""; \
   Description: "Grant Permission"; \
   Flags: runhidden postinstall runascurrentuser
 
 [UninstallDelete]
 ; 実行時に作られるファイル。settings.json は利用者の設定なので残す
 Type: files; Name: "{app}\launch.vbs"
+Type: files; Name: "{app}\update.vbs"
 Type: filesandordirs; Name: "{app}\ui.exe.WebView2"
+; 自動アップデートの取得物と状態
+Type: filesandordirs; Name: "{app}\Update"
 
 [UninstallRun]
-Filename: "schtasks"; \
+Filename: "{sys}\schtasks.exe"; \
   Parameters: "/Delete /TN ""KuzuKey Startup"" /F"; \
-  Flags: runhidden runascurrentuser
+  Flags: runhidden runascurrentuser; RunOnceId: "DeleteStartupTask"
+Filename: "{sys}\schtasks.exe"; \
+  Parameters: "/Delete /TN ""KuzuKey Update"" /F"; \
+  Flags: runhidden runascurrentuser; RunOnceId: "DeleteUpdateTask"
 
 [Code]
+var
+  // ssPostInstall まで進んだか（自動アップデートの失敗を見分ける）
+  InstallCompleted: Boolean;
+  // 別の場所に入っていた旧版の導入先（無ければ空）
+  OldAppDir: String;
+  // ファイルを入れ替えている間だけ持つ。launcher はこれがある間は起動を待つ
+  SetupMutexHandle: THandle;
+
+function KernelCreateMutex(Attributes: Integer; InitialOwner: BOOL; Name: String): THandle;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function KernelCloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
 // 旧版の KuzuKey が入っているフォルダーだけを InstallDelete の対象にする（導入先に既存の他のフォルダーを選んだ場合を守る）
 function IsKuzuKeyInstalled: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\kuzukey-server.exe'));
 end;
 
+// 導入を進めると同じキーが新しい場所に書き換わるので、始める前に読む
+function PreviousAppDir: String;
+begin
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6C095DB7-0AB3-40A5-A019-F2AD31F8810D}_is1', 'Inno Setup: App Path', Result) then
+    Result := '';
+end;
+
 function InitializeSetup: Boolean;
 begin
-  ExtractTemporaryFile('KuzuKey_0.1.0_x64-setup.exe');
+  OldAppDir := PreviousAppDir;
   Dependency_AddVC2015To2022x64;
   Dependency_AddVC2015To2022x86;
-  Dependency_Add('KuzuKey_0.1.0_x64-setup.exe',
-    '/S',
-    'KuzuKey',
-    '', '', True, False);
 
   Result := True;
 end;
 
-// {app} の中から起動した常駐プロセスだけを止める（ui.exe は他のアプリにもある名前なのでパスで絞る）
-procedure StopKuzuKeyProcesses;
+// 指定のフォルダーから起動した常駐プロセスだけを止める（ui.exe は他のアプリにもある名前なのでパスで絞る）
+procedure StopKuzuKeyProcesses(const AppDir: String);
 var
   Locator, Service, Processes, Process: Variant;
-  AppDir, ExePath: String;
+  ExePath: String;
   I: Integer;
 begin
-  AppDir := ExpandConstant('{app}');
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\cimv2');
-    Processes := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''launcher.exe'' OR Name = ''kuzukey-server.exe'' OR Name = ''ui.exe''');
+    Processes := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''launcher.exe'' OR Name = ''kuzukey-server.exe'' OR Name = ''ui.exe'' OR Name = ''kuzukey-settings.exe''');
     for I := 0 to Processes.Count - 1 do
     begin
       try
@@ -133,6 +175,11 @@ begin
   except
     Log('Failed to enumerate processes: ' + GetExceptionMessage);
   end;
+end;
+
+procedure StopResidents;
+begin
+  StopKuzuKeyProcesses(ExpandConstant('{app}'));
 end;
 
 // 再起動時の削除を予約する。失敗しても後続の処理は止めない
@@ -171,12 +218,43 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppDir: String;
 begin
-  // 既存の他のアプリのフォルダーを導入先に選んだ場合は、そのアプリを止めない
+  AppDir := ExpandConstant('{app}');
+  // 画面では変えられないが、/DIR で利用者が書ける場所を指定されると昇格して起動する exe を差し替えられる
+  if CompareText(AppDir, ExpandConstant('{commonpf64}\{#MyAppName}')) <> 0 then
+  begin
+    Result := '{#MyAppName} は ' + ExpandConstant('{commonpf64}\{#MyAppName}') + ' 以外には導入できません。';
+    Exit;
+  end;
+  if SetupMutexHandle = 0 then
+    SetupMutexHandle := KernelCreateMutex(0, False, 'Global\KuzuKeySetup');
   if IsKuzuKeyInstalled then
-    StopKuzuKeyProcesses;
+    StopKuzuKeyProcesses(AppDir);
+  // 旧版の server がパイプを持ったままだと、新しい server が起動できない
+  if (OldAppDir <> '') and (CompareText(OldAppDir, AppDir) <> 0) and FileExists(OldAppDir + '\kuzukey-server.exe') then
+    StopKuzuKeyProcesses(OldAppDir)
+  else
+    OldAppDir := '';
   DisplaceImeDlls;
   Result := '';
+end;
+
+// 旧版の導入先は利用者が書ける（リンクも置ける）ので、昇格したままでは消さない。
+// 設定・ユーザー辞書・学習は同じフォルダーにあるので、導入したファイルだけを消す
+procedure RemoveOldInstall;
+var
+  ResultCode: Integer;
+  Params: String;
+begin
+  if OldAppDir = '' then
+    Exit;
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ExpandConstant('{app}\remove-old-install.ps1') + '" -Dir "' + OldAppDir + '"';
+  if ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Log('remove-old-install.ps1 exit=' + IntToStr(ResultCode))
+  else
+    Log('remove-old-install.ps1 could not be started');
 end;
 
 function UninstallNeedRestart(): Boolean;
@@ -198,37 +276,68 @@ begin
     end;
   end;
 end;
-procedure UpdateTaskXml();
+
+// launcher の自動アップデートが起動したか
+function IsUpdateMode: Boolean;
+begin
+  Result := CmdLineContains('/KUZUKEYUPDATE');
+end;
+
+// タスク名と XML のファイル名は同じ
+procedure RegisterTask(const TaskName, VbsName: String);
 var
   TaskXmlPath: string;
   TaskXmlContentAnsi: AnsiString;
   TaskXmlContent: String;
-  Dummy: Integer;
+  ResultCode: Integer;
 begin
-  ExtractTemporaryFile('KuzuKey Startup.xml'); // ファイル展開
-  TaskXmlPath := ExpandConstant('{tmp}\KuzuKey Startup.xml');
+  ExtractTemporaryFile(TaskName + '.xml'); // ファイル展開
+  TaskXmlPath := ExpandConstant('{tmp}\') + TaskName + '.xml';
 
   LoadStringFromFile(TaskXmlPath, TaskXmlContentAnsi)
 
   TaskXmlContent := String(TaskXmlContentAnsi);
 
-  StringChange(TaskXmlContent, 'PATH_TO_VBS', ExpandConstant('{app}\launch.vbs'));
+  // 利用者の環境変数で解決先が変わらないように絶対パスを書く
+  StringChange(TaskXmlContent, 'PATH_TO_WSCRIPT', ExpandConstant('{sys}\wscript.exe'));
+  StringChange(TaskXmlContent, 'PATH_TO_VBS', ExpandConstant('{app}\') + VbsName);
   TaskXmlContentAnsi := AnsiString(TaskXmlContent);
   SaveStringToFile(TaskXmlPath, TaskXmlContentAnsi, False);
 
-  ShellExec('', 'schtasks', '/Create /F /TN "KuzuKey Startup" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
-  ShellExec('', 'schtasks', '/Run /TN "KuzuKey Startup"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
+  if not Exec(ExpandConstant('{sys}\schtasks.exe'), '/Create /F /TN "' + TaskName + '" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('Failed to create the task ' + TaskName + ': ' + IntToStr(ResultCode));
+    SuppressibleMsgBox('ログオン時に起動するタスクを登録できませんでした。{#MyAppName} をインストールし直してください。', mbError, MB_OK, IDOK);
+  end;
 end;
 
-procedure CreateVbsFile();
+procedure SchTasks(const Params: String);
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\schtasks.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure RunTasks;
+begin
+  if SetupMutexHandle <> 0 then
+  begin
+    KernelCloseHandle(SetupMutexHandle);
+    SetupMutexHandle := 0;
+  end;
+  SchTasks('/Run /TN "KuzuKey Update"');
+  SchTasks('/Run /TN "KuzuKey Startup"');
+end;
+
+procedure CreateVbsFile(const VbsName, Arguments: String);
 var
   VbsFile: string;
   VbsContent: AnsiString;
 begin
-  VbsFile := ExpandConstant('{app}\launch.vbs');
+  VbsFile := ExpandConstant('{app}\') + VbsName;
   VbsContent :=
     'Set objShell = CreateObject("WScript.Shell")' + #13#10 +
-    'objShell.Run "' + ExpandConstant('{app}\launcher.exe') + '", 0, False' + #13#10;
+    'objShell.Run """' + ExpandConstant('{app}\launcher.exe') + '""' + Arguments + '", 0, False' + #13#10;
 
   if SaveStringToFile(VbsFile, VbsContent, False) then
   begin
@@ -239,26 +348,6 @@ begin
     Log('Failed to create VBS file: ' + VbsFile);
   end;
 end;
-
-procedure UninstallKuzuKey();
-var
-  UninstallString: string;
-  ResultCode: Integer;
-begin
-  Log('Uninstalling the settings app');
-  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\KuzuKey', 'UninstallString', UninstallString) then
-  begin
-    if UninstallString <> '' then
-    begin
-      // NSIS は /S が無いと非表示の画面で待ち続ける
-      Log('Settings app uninstaller: ' + UninstallString);
-      if not Exec(RemoveQuotes(UninstallString), '/S', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-        Log('Failed to run the settings app uninstaller: ' + SysErrorMessage(ResultCode));
-      Log('Settings app uninstaller exit code: ' + IntToStr(ResultCode));
-    end;
-  end;
-end;
-
 
 // 利用者の入力方式の一覧に KuzuKey を足す・外す（ime-tip.ps1 を実行する。失敗しても導入・削除は続ける）。
 // インストーラーは昇格前の利用者（ExecAsOriginalUser）で、アンインストーラーはそれが使えないので起動した利用者で実行する
@@ -284,10 +373,32 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    CreateVbsFile();
-    UpdateTaskXml();
-    UpdateInputMethod('Add');
+    InstallCompleted := True;
+    // 作り直しに失敗しても、利用者が書ける場所を指す昇格タスクを残さない
+    if OldAppDir <> '' then
+    begin
+      SchTasks('/Delete /TN "KuzuKey Startup" /F');
+      SchTasks('/Delete /TN "KuzuKey Update" /F');
+    end;
+    // 新しい DLL の登録が済んでから消す（途中で失敗したときに、登録されたままの旧 DLL を失わない）
+    RemoveOldInstall;
+    CreateVbsFile('launch.vbs', '');
+    CreateVbsFile('update.vbs', ' --update');
+    RegisterTask('KuzuKey Startup', 'launch.vbs');
+    RegisterTask('KuzuKey Update', 'update.vbs');
+    RunTasks;
+    // 更新では、利用者が入力方式の一覧から外した状態を変えない
+    if not IsUpdateMode then
+      UpdateInputMethod('Add');
   end;
+end;
+
+// 自動アップデートが途中で終わったときは、止めた（または終了した）常駐プロセスを起動し直す。
+// 成功したときは ssPostInstall で起動する
+procedure DeinitializeSetup;
+begin
+  if IsUpdateMode and not InstallCompleted then
+    RunTasks;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -301,7 +412,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     UpdateInputMethod('Remove');
-    StopKuzuKeyProcesses;
+    StopKuzuKeyProcesses(ExpandConstant('{app}'));
   end;
 
   if CurUninstallStep = usPostUninstall then
@@ -310,6 +421,5 @@ begin
     DisplaceImeDlls;
     if DirExists(ExpandConstant('{app}')) then
       ScheduleDelete(ExpandConstant('{app}'));
-    UninstallKuzuKey();
   end;
 end;

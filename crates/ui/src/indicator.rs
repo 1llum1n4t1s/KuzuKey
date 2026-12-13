@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Result};
 use tao::{
-    dpi::PhysicalSize,
+    dpi::LogicalSize,
     event_loop::EventLoop,
     platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
     window::{Window, WindowBuilder},
@@ -18,18 +18,21 @@ use shared::AppearanceConfig;
 
 use crate::{appearance, UserEvent};
 
+/// 入力モード表示の窓の一辺（論理 px）。
+pub const INDICATOR_SIZE: f64 = 90.0;
+
 pub fn create_indicator_window(event_loop: &EventLoop<UserEvent>) -> Result<Window> {
     let window = WindowBuilder::new()
         .with_decorations(false)
         .with_title("Indicator")
         .with_focused(false)
-        // .with_visible(false)
+        .with_visible(false)
         .with_undecorated_shadow(false)
         .with_transparent(true)
         .build(&event_loop)
         .context("Failed to create window")?;
 
-    window.set_inner_size(PhysicalSize::new(90.0, 90.0));
+    window.set_inner_size(LogicalSize::new(INDICATOR_SIZE, INDICATOR_SIZE));
 
     let hwnd = window.hwnd() as *mut std::ffi::c_void;
 
@@ -53,9 +56,10 @@ pub fn create_indicator_webview(window: &Window, appearance: &AppearanceConfig) 
         .with_custom_protocol(appearance::FONT_SCHEME.to_string(), appearance::font_protocol)
         .with_initialization_script(&appearance::initialization_script(appearance))
         .with_html(
-            r##"
-        <html>
+            r##"<!DOCTYPE html>
+        <html lang="ja">
             <head>
+                <meta charset="utf-8">
                 <style>
                     @font-face {
                         font-family: "IBM Plex Sans JP";
@@ -88,9 +92,12 @@ pub fn create_indicator_webview(window: &Window, appearance: &AppearanceConfig) 
                     :root[data-theme="light"] { color-scheme: light; }
                     :root[data-theme="dark"] { color-scheme: dark; }
                     body, html {
+                        height: 100%;
+                        overflow: hidden;
                         overscroll-behavior: none;
                     }
                     body {
+                        box-sizing: border-box;
                         margin: 0;
                         padding: 7px;
                         font-family: var(--kz-font);

@@ -1,6 +1,4 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { toast } from "sonner";
+import { useId } from "react";
 import { Keyboard, SquareStack } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -10,28 +8,20 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-
-type KeyConfig = {
-    template: string;
-    custom: boolean;
-    muhenkan: string;
-    henkan: string;
-    ctrl_space: string;
-    shift_space: string;
-};
-
-const DEFAULTS: KeyConfig = {
-    template: "ms-ime",
-    custom: false,
-    muhenkan: "ime-off",
-    henkan: "ime-on",
-    ctrl_space: "none",
-    shift_space: "other-width-space",
-};
+import { LoadState, Page, Section, SettingRow } from "@/components/page";
+import { useConfig, type KeyConfig } from "@/lib/config";
 
 const TEMPLATES = [
     { value: "ms-ime", label: "Microsoft IME" },
     { value: "atok", label: "ATOK" },
+];
+
+// テンプレートで変わるキー（crates/client/src/engine/keymap.rs の map と同じ）
+const TEMPLATE_KEYS = [
+    { action: "半角英数に変換", values: ["Ctrl+T", "Ctrl+@"] },
+    { action: "確定", values: ["なし", "Ctrl+M・Ctrl+N"] },
+    { action: "前の文字を削除", values: ["なし", "Ctrl+H"] },
+    { action: "全文字削除", values: ["なし", "Ctrl+["] },
 ];
 
 const ON_OFF = [
@@ -41,7 +31,9 @@ const ON_OFF = [
     { value: "none", label: "なし" },
 ];
 
-const ASSIGNMENTS: { key: "muhenkan" | "henkan" | "ctrl_space" | "shift_space"; label: string; options: { value: string; label: string }[] }[] = [
+type Assignment = "muhenkan" | "henkan" | "ctrl_space" | "shift_space";
+
+const ASSIGNMENTS: { key: Assignment; label: string; options: { value: string; label: string }[] }[] = [
     { key: "muhenkan", label: "無変換キー", options: ON_OFF },
     { key: "henkan", label: "変換キー", options: ON_OFF },
     {
@@ -64,92 +56,133 @@ const ASSIGNMENTS: { key: "muhenkan" | "henkan" | "ctrl_space" | "shift_space"; 
 ];
 
 export const Keys = () => {
-    const [keys, setKeys] = useState<KeyConfig>(DEFAULTS);
-    const [loaded, setLoaded] = useState(false);
+    const { config, error, reload, save } = useConfig();
+    const id = useId();
 
-    useEffect(() => {
-        invoke<any>("get_config")
-            .then((data) => {
-                setKeys({ ...DEFAULTS, ...data.keys });
-                setLoaded(true);
-            })
-            .catch((error) => console.error("Failed to load config:", error));
-    }, []);
+    const change = (value: Partial<KeyConfig>) =>
+        save((data) => {
+            data.keys = { ...data.keys, ...value };
+        });
 
-    const save = async (change: Partial<KeyConfig>) => {
-        setKeys((current) => ({ ...current, ...change }));
-        try {
-            const data = await invoke<any>("get_config");
-            data.keys = { ...DEFAULTS, ...data.keys, ...change };
-            await invoke("update_config", { newConfig: data });
-        } catch (error) {
-            console.error("Failed to save config:", error);
-            toast("設定を保存できませんでした");
-        }
-    };
+    if (!config) {
+        return (
+            <Page title="キー設定">
+                <LoadState what="設定" error={error} reload={reload} />
+            </Page>
+        );
+    }
+    const keys = config.keys;
 
     return (
-        <div className="space-y-8">
-            <section className="space-y-2">
-                <h1 className="text-sm font-bold text-foreground">キーテンプレート</h1>
-                <div className="flex items-center space-x-4 rounded-xl border bg-card p-4">
-                    <SquareStack />
-                    <div className="flex-1 space-y-1">
-                        <p className="text-sm font-medium leading-none">テンプレート</p>
-                        <p className="text-xs text-muted-foreground">
-                            入力中の編集と変換に使うキーを選びます
-                        </p>
-                    </div>
-                    <Select value={keys.template} disabled={!loaded} onValueChange={(template) => save({ template })}>
-                        <SelectTrigger className="w-64">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {TEMPLATES.map((t) => (
-                                <SelectItem key={t.value} value={t.value}>
-                                    {t.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-            </section>
-            <section className="space-y-2">
-                <h1 className="text-sm font-bold text-foreground">キーの割り当て</h1>
+        <Page title="キー設定" note="変更は、数秒以内に反映されます">
+            <Section title="キーテンプレート">
                 <div className="rounded-xl border bg-card">
-                    <div className="flex items-center space-x-4 p-4">
-                        <Keyboard />
-                        <div className="flex-1 space-y-1">
-                            <p className="text-sm font-medium leading-none">各キーに機能を割り当てる</p>
-                            <p className="text-xs text-muted-foreground">
-                                変更は、数秒以内に反映されます
-                            </p>
-                        </div>
-                        <Switch checked={keys.custom} disabled={!loaded} onCheckedChange={(custom) => save({ custom })} />
-                    </div>
-                    {ASSIGNMENTS.map((assignment) => (
-                        <div key={assignment.key} className="flex items-center justify-between border-t py-3 pl-14 pr-4">
-                            <p className="text-sm">{assignment.label}</p>
-                            <Select
-                                value={keys[assignment.key]}
-                                disabled={!loaded || !keys.custom}
-                                onValueChange={(value) => save({ [assignment.key]: value })}
-                            >
-                                <SelectTrigger className="w-64">
+                    <SettingRow
+                        icon={<SquareStack />}
+                        title="テンプレート"
+                        description="入力中の編集と変換に使うキーを選びます"
+                    >
+                        {(label) => (
+                            <Select value={keys.template} onValueChange={(template) => change({ template })}>
+                                <SelectTrigger {...label} className="w-52">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {assignment.options.map((o) => (
-                                        <SelectItem key={o.value} value={o.value}>
-                                            {o.label}
+                                    {TEMPLATES.map((t) => (
+                                        <SelectItem key={t.value} value={t.value}>
+                                            {t.label}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
-                        </div>
-                    ))}
+                        )}
+                    </SettingRow>
+                    <div className="space-y-2 border-t py-3 pl-14 pr-4 text-xs">
+                        <table className="w-full">
+                            <caption className="pb-1 text-left text-muted-foreground">
+                                テンプレートで変わるキー（入力中）
+                            </caption>
+                            <thead className="text-left text-muted-foreground">
+                                <tr>
+                                    <th className="py-1 font-medium">操作</th>
+                                    {TEMPLATES.map((t) => (
+                                        <th
+                                            key={t.value}
+                                            className={
+                                                "py-1 font-medium " +
+                                                (keys.template === t.value ? "font-bold text-foreground" : "")
+                                            }
+                                        >
+                                            {t.label}
+                                            {keys.template === t.value && "（選択中）"}
+                                        </th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {TEMPLATE_KEYS.map((row) => (
+                                    <tr key={row.action} className="border-t">
+                                        <th scope="row" className="py-1 text-left font-normal">
+                                            {row.action}
+                                        </th>
+                                        {row.values.map((value, index) => (
+                                            <td key={index} className="py-1">
+                                                {value}
+                                            </td>
+                                        ))}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                        <p className="text-muted-foreground">
+                            F6〜F10 と Ctrl+U・I・O・P（ひらがな・カタカナ・全角英数への変換）は共通です
+                        </p>
+                    </div>
                 </div>
-            </section>
-        </div>
+            </Section>
+            <Section title="キーの割り当て">
+                <div className="rounded-xl border bg-card">
+                    <SettingRow
+                        icon={<Keyboard />}
+                        title="各キーに機能を割り当てる"
+                        description={
+                            keys.custom
+                                ? "下のキーに、選んだ機能を割り当てます"
+                                : "オンにすると、無変換・変換・Ctrl + Space・Shift + Space に機能を割り当てられます"
+                        }
+                    >
+                        {(label) => (
+                            <Switch {...label} checked={keys.custom} onCheckedChange={(custom) => change({ custom })} />
+                        )}
+                    </SettingRow>
+                    {keys.custom &&
+                        ASSIGNMENTS.map((assignment) => (
+                            <div
+                                key={assignment.key}
+                                className="flex items-center justify-between border-t py-3 pl-14 pr-4"
+                            >
+                                <p id={`${id}-${assignment.key}`} className="text-sm">
+                                    {assignment.label}
+                                </p>
+                                <Select
+                                    value={keys[assignment.key]}
+                                    onValueChange={(value) => change({ [assignment.key]: value })}
+                                >
+                                    <SelectTrigger aria-labelledby={`${id}-${assignment.key}`} className="w-52">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {assignment.options.map((o) => (
+                                            <SelectItem key={o.value} value={o.value}>
+                                                {o.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        ))}
+                </div>
+            </Section>
+        </Page>
     );
 };

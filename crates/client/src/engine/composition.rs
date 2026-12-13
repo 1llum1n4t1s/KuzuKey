@@ -7,6 +7,7 @@ use crate::{
 };
 
 use super::{
+    candidate_page::index_for_number,
     client_action::{ClientAction, SetSelectionType, SetTextType},
     full_width::{to_fullwidth, to_halfwidth},
     input_mode::InputMode,
@@ -54,6 +55,49 @@ pub struct Composition {
 
     pub state: CompositionState,
     pub tip_composition: Option<ITfComposition>,
+}
+
+/// 候補一覧を開いているときに、現在ページの番号の候補を選んで確定する。
+///
+/// 一覧を開いていないか、番号に候補が無ければ `None`（数字は入力になる）。
+fn number_key(
+    composition: &Composition,
+    number: i8,
+) -> Option<(Vec<ClientAction>, CompositionState)> {
+    let candidates = &composition.candidates;
+    if composition.state != CompositionState::Previewing
+        || composition.text_overridden
+        || candidates.texts.is_empty()
+    {
+        return None;
+    }
+
+    let selection = usize::try_from(composition.selection_index).unwrap_or(0);
+    let index = index_for_number(
+        selection,
+        usize::try_from(number).unwrap_or(0),
+        candidates.texts.len(),
+    )?;
+
+    // 確定は Enter と同じ。残りの読みがあれば、続けて変換する
+    let select = ClientAction::SetSelection(SetSelectionType::Number(index as i32));
+    Some(
+        if candidates
+            .sub_texts
+            .get(index)
+            .is_none_or(|sub_text| sub_text.is_empty())
+        {
+            (
+                vec![select, ClientAction::EndComposition],
+                CompositionState::None,
+            )
+        } else {
+            (
+                vec![select, ClientAction::ShrinkText("".to_string())],
+                CompositionState::Composing,
+            )
+        },
+    )
 }
 
 impl ITfCompositionSink_Impl for TextServiceFactory_Impl {
@@ -269,10 +313,13 @@ impl TextServiceFactory {
                     CompositionState::Composing,
                     vec![ClientAction::ShrinkText(char.to_string())],
                 ),
-                UserAction::Number(number) => (
-                    CompositionState::Composing,
-                    vec![ClientAction::ShrinkText(number.to_string())],
-                ),
+                UserAction::Number(number) => match number_key(&composition, number) {
+                    Some((actions, transition)) => (transition, actions),
+                    None => (
+                        CompositionState::Composing,
+                        vec![ClientAction::ShrinkText(number.to_string())],
+                    ),
+                },
                 UserAction::Backspace => {
                     if composition.preview.chars().count() == 1 {
                         (
@@ -421,7 +468,7 @@ impl TextServiceFactory {
                     overridden = false;
                     // ライブ変換を使わないときは、Space を押すまで候補を出さない
                     if !manual {
-                        ipc_service.show_window()?;
+                        self.candidate_ui_open(&[], 0)?;
                     }
                 }
                 ClientAction::EndComposition => {
@@ -431,7 +478,10 @@ impl TextServiceFactory {
                     } else {
                         String::new()
                     };
+                    // 文書への確定に失敗しても、候補一覧は必ず閉じる
+                    let closed = self.candidate_ui_close();
                     self.end_composition()?;
+                    closed?;
                     let committed_index = selection_index;
                     selection_index = 0;
                     corresponding_count = 0;
@@ -439,7 +489,6 @@ impl TextServiceFactory {
                     suffix.clear();
                     raw_input.clear();
                     raw_hiragana.clear();
-                    ipc_service.hide_window()?;
                     ipc_service.set_candidates(vec![])?;
                     ipc_service.clear_text(committed, committed_index)?;
                 }
@@ -473,10 +522,12 @@ impl TextServiceFactory {
 
                     self.set_text(&text, &sub_text)?;
                     if manual {
-                        ipc_service.hide_window()?;
+                        self.candidate_ui_close()?;
                     } else {
                         ipc_service.set_candidates(candidates.texts.clone())?;
-                        ipc_service.set_selection(selection_index as i32)?;
+                        // 一覧を開いていない間は、ui に選択と番号を出させない
+                        ipc_service.set_selection(-1)?;
+                        self.candidate_ui_update(&candidates.texts, selection_index);
                     }
                 }
                 ClientAction::CancelText => {
@@ -491,7 +542,8 @@ impl TextServiceFactory {
                     suffix.clear();
                     selection_index = 0;
                     overridden = false;
-                    ipc_service.hide_window()?;
+                    self.candidate_ui_close()?;
+                    ipc_service.set_selection(-1)?;
                 }
                 ClientAction::InsertText(text) => {
                     self.start_composition()?;
@@ -537,15 +589,18 @@ impl TextServiceFactory {
 
                     self.set_text(&text, &sub_text)?;
                     if manual {
-                        ipc_service.hide_window()?;
+                        self.candidate_ui_close()?;
                     } else {
                         ipc_service.set_candidates(candidates.texts.clone())?;
-                        ipc_service.set_selection(selection_index as i32)?;
+                        ipc_service.set_selection(-1)?;
+                        self.candidate_ui_update(&candidates.texts, selection_index);
                     }
                 }
                 ClientAction::MoveCursor(_offset) => {
                     // TODO: I'll use azookey-kkc's composingText
                     // self.set_cursor(offset)?;
+                    // 変換中の左右キーは入力中に戻るので、選択の表示を消す
+                    ipc_service.set_selection(-1)?;
                 }
                 ClientAction::SetIMEMode(mode) => {
                     self.start_composition()?;
@@ -601,9 +656,12 @@ impl TextServiceFactory {
                     if manual {
                         // 最初の変換で、隠していた候補ウィンドウを出す
                         ipc_service.set_candidates(texts.clone())?;
-                        ipc_service.show_window()?;
+                        self.candidate_ui_open(&texts, selection_index)?;
                     }
                     ipc_service.set_selection(selection_index as i32)?;
+                    if !manual {
+                        self.candidate_ui_update(&texts, selection_index);
+                    }
                     overridden = false;
                     let sub_text = sub_texts
                         .get(selection_index as usize)
@@ -665,10 +723,11 @@ impl TextServiceFactory {
                     raw_hiragana = hiragana.clone();
 
                     if manual {
-                        ipc_service.hide_window()?;
+                        self.candidate_ui_close()?;
                     } else {
                         ipc_service.set_candidates(candidates.texts.clone())?;
-                        ipc_service.set_selection(selection_index as i32)?;
+                        ipc_service.set_selection(-1)?;
+                        self.candidate_ui_update(&candidates.texts, selection_index);
                     }
                     self.update_pos()?;
 
@@ -685,6 +744,7 @@ impl TextServiceFactory {
 
                     self.set_text(&text, "")?;
                     overridden = true;
+                    ipc_service.set_selection(-1)?;
                 }
             }
         }

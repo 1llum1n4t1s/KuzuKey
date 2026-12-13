@@ -9,6 +9,7 @@ pub mod proto {
         tonic::include_file_descriptor_set!("kuzukey_service_descriptor");
 }
 
+pub mod pipe;
 pub mod user_dictionary;
 
 fn get_config_root() -> PathBuf {
@@ -38,6 +39,9 @@ pub struct AppearanceConfig {
 }
 
 pub const THEMES: [&str; 3] = ["auto", "light", "dark"];
+
+/// 候補ウィンドウの 1 ページの件数。ui の番号表示と client の数字キー選択で共有する。
+pub const CANDIDATE_PAGE_SIZE: usize = 5;
 
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub const MIN_FONT_SIZE: f32 = 8.0;
@@ -165,6 +169,34 @@ impl Default for LearningConfig {
     }
 }
 
+/// 自動アップデート（launcher が行う）。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct UpdateConfig {
+    /// true なら、新しい版を自動で取得し、次のサインイン時に入れ替える。
+    pub auto_update: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        UpdateConfig { auto_update: true }
+    }
+}
+
+/// インストーラーの導入先（`%ProgramFiles%\KuzuKey`。installer/Installer.iss が固定する）。
+/// 自分の exe が別の場所にある設定アプリが、同梱物を読むのに使う。
+pub fn install_dir() -> Option<PathBuf> {
+    // 32bit のプロセスでも 64bit の Program Files を指す
+    let program_files =
+        std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))?;
+    Some(PathBuf::from(program_files).join("KuzuKey"))
+}
+
+/// 設定ファイルのパス。
+pub fn settings_path() -> PathBuf {
+    get_config_root().join(SETTINGS_FILENAME)
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AppConfig {
     pub version: String,
@@ -177,6 +209,8 @@ pub struct AppConfig {
     pub input: InputConfig,
     #[serde(default)]
     pub learning: LearningConfig,
+    #[serde(default)]
+    pub update: UpdateConfig,
 }
 
 impl Default for AppConfig {
@@ -192,24 +226,45 @@ impl Default for AppConfig {
             keys: KeyConfig::default(),
             input: InputConfig::default(),
             learning: LearningConfig::default(),
+            update: UpdateConfig::default(),
         }
     }
 }
 
 impl AppConfig {
     pub fn write(&self) {
-        let config_path = get_config_root().join(SETTINGS_FILENAME);
-        let config_str = serde_json::to_string_pretty(self).unwrap();
-        std::fs::write(config_path, config_str).unwrap();
+        self.try_write().unwrap();
+    }
+
+    /// 設定ファイルに書く。書けないときは、理由を返す（panic しない）。
+    pub fn try_write(&self) -> Result<(), String> {
+        let config_path = settings_path();
+        let config_str = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(get_config_root())
+            .and_then(|()| std::fs::write(&config_path, config_str))
+            .map_err(|error| format!("{} に書き込めません（{error}）", config_path.display()))
     }
 
     pub fn read() -> Self {
-        let config_path = get_config_root().join(SETTINGS_FILENAME);
-        if !config_path.exists() {
-            return AppConfig::default();
-        }
-        let config_str = std::fs::read_to_string(config_path).unwrap();
-        serde_json::from_str(&config_str).unwrap()
+        Self::try_read().unwrap()
+    }
+
+    /// 設定ファイルを読む。無ければ既定値。読めない・壊れているときは、理由を返す（panic しない）。
+    pub fn try_read() -> Result<Self, String> {
+        let config_path = settings_path();
+        let config_str = match std::fs::read_to_string(&config_path) {
+            Ok(config_str) => config_str,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(AppConfig::default())
+            }
+            Err(error) => return Err(format!("{} を読めません（{error}）", config_path.display())),
+        };
+        serde_json::from_str(config_str.trim_start_matches('\u{feff}')).map_err(|error| {
+            format!(
+                "{} の内容が壊れています（{error}）。ファイルを直すか、削除して既定の設定に戻してください",
+                config_path.display()
+            )
+        })
     }
 
     pub fn new() -> Self {
@@ -263,6 +318,7 @@ mod tests {
         assert_eq!(config.input, InputConfig::default());
         assert!(config.input.live_conversion);
         assert!(config.learning.enable);
+        assert!(config.update.auto_update);
         assert!(config.zenzai.enable);
     }
 

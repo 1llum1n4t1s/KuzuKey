@@ -6,6 +6,9 @@ param(
 )
 
 # 0411 = Japanese; the two GUIDs are GUID_TEXT_SERVICE and GUID_PROFILE in crates/client/src/globals.rs
+# The uninstaller runs this elevated: do not autoload modules from the user's own module folders.
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
+
 $tip = '0411:{2B442F5B-53A9-4687-BAC6-1BC6037A4FDD}{DA1A381B-C650-4C35-8E18-372F0F0C9F5D}'
 
 try {

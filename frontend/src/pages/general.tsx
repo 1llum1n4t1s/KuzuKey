@@ -1,41 +1,50 @@
-import { Button } from "@/components/ui/button";
-import { RefreshCcw, ExternalLink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { RefreshCcw, Download } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { LoadState, Page, Section, SettingRow } from "@/components/page";
+import { useConfig } from "@/lib/config";
 
 export const General = () => {
+    const [version, setVersion] = useState<string | null>(null);
+    const { config, error, reload, save } = useConfig();
+
+    useEffect(() => {
+        getVersion()
+            .then((value) => setVersion(`v${value}`))
+            .catch(() => setVersion("版を取得できません"));
+    }, []);
+
     return (
-        <div className="space-y-8">
-            <section className="space-y-2">
-                <h1 className="text-sm font-bold text-foreground">バージョンと更新プログラム</h1>
-                <div className="flex items-center space-x-4 rounded-xl border bg-card p-4">
+        <Page title="全般">
+            <Section title="バージョンと更新プログラム">
+                <div className="flex items-center gap-4 rounded-xl border bg-card p-4">
                     <RefreshCcw />
-                    <div className="flex-1 space-y-1">
-                        <p className="text-sm font-medium leading-none">
-                            v0.1.0-alpha.1
-                        </p>
-                    </div>
-                    <Button  variant="secondary">
-                        <a href="https://github.com/1llum1n4t1s/KuzuKey/releases" className="flex items-center gap-x-2" target="_blank" rel="noopener noreferrer">
-                            <ExternalLink />
-                            更新を確認する
-                        </a>
-                    </Button>
+                    <p className="flex-1 text-sm font-medium leading-none">{version ?? "読み込み中…"}</p>
                 </div>
-            </section>
-            {/* <section className="space-y-2">
-                <h1 className="text-sm font-bold text-foreground">診断とフィードバック</h1>
-                <div className="flex items-center space-x-4 rounded-xl border bg-card p-4">
-                    <FileChartColumn />
-                    <div className="flex-1 space-y-1">
-                        <p className="text-sm font-medium leading-none">
-                            診断データ
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                            診断データを保存し、バグの修正に役立てます
-                        </p>
-                    </div>
-                    <Switch />
-                </div>
-            </section> */}
-        </div>
-    )
-}
+                {config ? (
+                    <SettingRow
+                        className="rounded-xl border bg-card"
+                        icon={<Download />}
+                        title="自動アップデート"
+                        description="新しい版を自動で確かめて取得し、次のサインイン時に入れ替えます"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.update.auto_update}
+                                onCheckedChange={(value) =>
+                                    save((data) => {
+                                        data.update = { ...data.update, auto_update: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                ) : (
+                    <LoadState what="設定" error={error} reload={reload} />
+                )}
+            </Section>
+        </Page>
+    );
+};

@@ -1,0 +1,68 @@
+//! server と ui の名前付きパイプ。サインインしているセッションごとに分ける。
+
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use windows_sys::Win32::Foundation::{GENERIC_READ, HANDLE};
+use windows_sys::Win32::Security::{GetTokenInformation, TokenSessionId};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_OVERLAPPED, FILE_WRITE_DATA, SECURITY_IDENTIFICATION,
+};
+use windows_sys::Win32::System::Pipes::GetNamedPipeServerSessionId;
+
+/// 変換サーバーのパイプの基底名。
+pub const SERVER: &str = "kuzukey_server";
+/// 候補ウィンドウ（ui）のパイプの基底名。
+pub const UI: &str = "kuzukey_ui";
+
+/// `session` のパイプのパス。
+pub fn path(base: &str, session: u32) -> String {
+    format!(r"\\.\pipe\{base}_{session}")
+}
+
+/// このプロセスのセッション。
+pub fn session_id() -> io::Result<u32> {
+    // 現在のトークンの擬似ハンドル（GetCurrentProcessToken）。何も開かないので、AppContainer でも読める
+    let token = -4isize as HANDLE;
+    let mut session = 0u32;
+    let mut size = 0u32;
+    // SAFETY: 出力は自分の変数で、大きさも渡している。
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenSessionId,
+            (&mut session as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+            &mut size,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(session)
+}
+
+/// このセッションのパイプを開く。非同期（overlapped）で使うハンドルを返す。
+/// 別のセッションのプロセスが作ったパイプ（名前の先取り）には、何も送らず `PermissionDenied` を返す。
+pub fn open(base: &str) -> io::Result<File> {
+    let session = session_id()?;
+    let pipe = OpenOptions::new()
+        // server の DACL は AppContainer にパイプの追加作成を許さないので、
+        // GENERIC_WRITE（追加作成の権利を含む）は求めない
+        .access_mode(GENERIC_READ | FILE_WRITE_DATA)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OVERLAPPED)
+        // 相手には、こちらのなりすましを許さない
+        .security_qos_flags(SECURITY_IDENTIFICATION)
+        .open(path(base, session))?;
+    let mut server = 0u32;
+    // SAFETY: ハンドルは pipe が持っている間有効で、出力は自分の変数。
+    if unsafe { GetNamedPipeServerSessionId(pipe.as_raw_handle(), &mut server) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if server != session {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(pipe)
+}

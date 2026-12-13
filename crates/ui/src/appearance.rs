@@ -17,8 +17,6 @@ pub const FONT_SCHEME: &str = "kuzukey";
 pub const FONT_ORIGIN: &str = "http://kuzukey.localhost";
 /// 同梱フォントの CSS 上のファミリー名。
 pub const BUNDLED_FAMILY: &str = "IBM Plex Sans JP";
-/// 候補の文字の大きさが既定のとき、1 文字あたり何物理 px で窓の幅を見積もるか（元の 18 px / 14.4 px）。
-const WIDTH_PER_EM: f32 = 1.25;
 
 /// 配信してよい同梱フォントのファイル名（これ以外は 404 にする）。
 const FONT_FILES: [&str; 2] = ["IBMPlexSansJP-Regular.woff2", "IBMPlexSansJP-Bold.woff2"];
@@ -48,13 +46,6 @@ pub fn parse(json: &[u8]) -> AppearanceConfig {
         .and_then(|value| serde_json::from_value::<AppearanceConfig>(value).ok())
         .unwrap_or_default()
         .sanitized()
-}
-
-/// 候補の最長の文字数から、窓の幅（物理 px）を見積もる。
-pub fn candidate_width(max_chars: u32, font_size: f32) -> u32 {
-    let per_char = font_size * WIDTH_PER_EM;
-    let width = 120.0 + max_chars as f32 * per_char;
-    (width.round() as u32).max(225)
 }
 
 /// ページの作成時に入れる初期値（DOMContentLoaded で `setAppearance` が使う）。
@@ -126,12 +117,6 @@ mod tests {
         let config = parse(r#"{"appearance":{"font_family":"a\"b","font_size":500}}"#.as_bytes());
         assert_eq!(config.font_family, "");
         assert_eq!(config.font_size, shared::MAX_FONT_SIZE);
-    }
-
-    #[test]
-    fn width_grows_with_size_and_has_a_floor() {
-        assert_eq!(candidate_width(0, 14.0), 225);
-        assert!(candidate_width(10, 28.0) > candidate_width(10, 14.0));
     }
 
     #[test]

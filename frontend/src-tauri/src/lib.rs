@@ -2,20 +2,39 @@ mod fonts;
 mod ipc;
 
 use shared::AppConfig;
-use std::{path::PathBuf, sync::Mutex};
+use std::sync::Mutex;
 use tauri::Manager;
 
 #[derive(Debug)]
 pub struct AppState {
-    settings: Mutex<AppConfig>,
+    // 読めなかったときは理由を持ち、get_config のたびに読み直す
+    settings: Mutex<Result<AppConfig, String>>,
     ipc: ipc::IPCService,
+}
+
+/// 設定を読み、無い項目を補って書き戻す。読めないファイルは上書きしない。
+fn load_settings() -> Result<AppConfig, String> {
+    let config = AppConfig::try_read()?;
+    // 書けなくても（読み取り専用など）、表示はできる。保存のときに理由が出る
+    if let Err(error) = config.try_write() {
+        eprintln!("Failed to write the settings: {error}");
+    }
+    Ok(config)
 }
 
 impl AppState {
     fn new() -> Self {
         AppState {
-            settings: Mutex::new(AppConfig::new()),
-            ipc: ipc::IPCService::new().unwrap(),
+            settings: Mutex::new(load_settings()),
+            // server には呼び出しのときに接続するので、動いていなくても失敗しない
+            ipc: ipc::IPCService::new().expect("failed to create the IPC runtime"),
+        }
+    }
+
+    /// 設定を読み直すよう server に知らせる。動いていなければ、次の起動で読まれる。
+    fn notify_server(&self) {
+        if let Err(error) = self.ipc.clone().update_config() {
+            eprintln!("Failed to notify the server: {error}");
         }
     }
 }
@@ -26,18 +45,27 @@ fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
-fn get_config(state: tauri::State<AppState>) -> AppConfig {
-    let config = state.settings.lock().unwrap();
-    config.clone()
+fn get_config(state: tauri::State<AppState>) -> Result<AppConfig, String> {
+    let mut settings = state.settings.lock().unwrap();
+    if settings.is_err() {
+        *settings = load_settings();
+    }
+    settings.clone()
 }
 
+/// 設定を保存して、server に読み直させる。書けなかったときは、持っている設定を変えずに理由を返す。
 #[tauri::command]
-fn update_config(state: tauri::State<AppState>, new_config: AppConfig) {
-    let mut config = state.settings.lock().unwrap();
-    *config = new_config;
-    config.write();
-
-    state.ipc.clone().update_config().unwrap();
+fn update_config(state: tauri::State<AppState>, new_config: AppConfig) -> Result<(), String> {
+    {
+        let mut settings = state.settings.lock().unwrap();
+        // 今のファイルが読めない（壊れている）間は、上書きしない
+        AppConfig::try_read()?;
+        new_config.try_write()?;
+        *settings = Ok(new_config);
+    }
+    // server の応答を待つ間は、ロックを持たない
+    state.notify_server();
+    Ok(())
 }
 
 /// ユーザー辞書を読む。ファイルが無ければ空。
@@ -66,35 +94,39 @@ fn save_user_dictionary(
     }
     let dictionary = dictionary.sanitized();
     shared::user_dictionary::write(&dictionary)?;
-    if let Err(error) = state.ipc.clone().update_config() {
-        eprintln!("Failed to notify the server: {error}");
-    }
+    state.notify_server();
     Ok(dictionary)
 }
 
 /// 学習した入力履歴を消す。server に頼むので、server が動いていなければ失敗する。
 #[tauri::command]
 fn reset_learning(state: tauri::State<AppState>) -> Result<(), String> {
-    state
-        .ipc
-        .clone()
-        .reset_learning()
-        .map_err(|error| format!("入力履歴を消去できませんでした: {error}"))
+    state.ipc.clone().reset_learning().map_err(|error| {
+        eprintln!("Failed to reset learning: {error}");
+        "変換サーバーに依頼できませんでした。Windows にサインインし直してから、もう一度消去してください。"
+            .to_string()
+    })
 }
 
-// Zenzai が使えるか。モデル（zenz.gguf）が `%APPDATA%\KuzuKey`（Inno の導入先で、server が読む場所）にあり、
-// CPU が llama.cpp の前提の命令を持つこと。設定アプリは別のインストーラーで `%LOCALAPPDATA%` に入るので、自分の隣は見ない。
+// Zenzai が使えるか。モデル（zenz.gguf）が Inno の導入先（server が読む場所）にあり、
+// CPU が llama.cpp の前提の命令を持つこと。開発中は別の場所から動くので、自分の隣は見ない。
+/// 使えないときは、画面にそのまま出す理由を返す。
 #[tauri::command]
-fn zenzai_available() -> bool {
-    shared::cpu_supports_zenzai()
-        && std::env::var_os("APPDATA")
-            .map(|appdata| {
-                PathBuf::from(appdata)
-                    .join("KuzuKey")
-                    .join("zenz.gguf")
-                    .is_file()
-            })
-            .unwrap_or(false)
+fn zenzai_available() -> Result<(), String> {
+    if !shared::cpu_supports_zenzai() {
+        return Err(
+            "この PC の CPU は Zenzai に必要な命令（AVX2 など）に対応していないため、使えません"
+                .to_string(),
+        );
+    }
+    let model_exists = shared::install_dir().is_some_and(|dir| dir.join("zenz.gguf").is_file());
+    if !model_exists {
+        return Err(
+            r"モデル（zenz.gguf）が KuzuKey の導入先に無いため、使えません。KuzuKey をインストールし直してください"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 // 選べるフォント（インストール済みのファミリー名）。
@@ -181,7 +213,11 @@ pub fn run() {
                     .state::<AppState>()
                     .settings
                     .lock()
-                    .map(|config| config.appearance.theme.clone())
+                    .ok()
+                    .and_then(|settings| {
+                        let config = settings.as_ref().ok()?;
+                        Some(config.appearance.theme.clone())
+                    })
                     .unwrap_or_default();
                 let dark = match theme.as_str() {
                     "dark" => true,

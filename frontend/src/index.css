@@ -112,9 +112,28 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
+@theme {
+  /* 候補ウィンドウと同じ書体。同梱フォントは src/lib/bundled-font.ts が読み込む */
+  --font-sans: "IBM Plex Sans JP", "Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif;
+}
+
+/* キーボードのフォーカスは、背景と 3:1 以上の実線で示す（レイヤー外に書き、各部品の outline-none より優先させる） */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[role="option"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.toaster[data-sonner-toaster] {
+  font-family: var(--font-sans);
+}
+
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -133,7 +152,6 @@
   --kz-separator: light-dark(rgba(60, 60, 67, 0.14), rgba(84, 84, 88, 0.55));
   --kz-accent: light-dark(#0071E3, #0A6CFF);
   --kz-on-accent: #FFFFFF;
-  --kz-on-accent-secondary: rgba(255, 255, 255, 0.94);
   --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
   color: var(--kz-label);
 }
@@ -146,9 +164,14 @@
   box-sizing: border-box;
   filter: drop-shadow(0 2px 5px var(--kz-shadow));
 }
-.kz-preview-list {
-  width: 225px;
+/* 幅は中身に合わせる。下限は、窓の下限 225px から body の余白 7px x 2 を引いた 211px */
+.kz-preview-candidates {
+  flex: 0 1 auto;
+  min-width: 211px;
   padding: 6px;
+}
+.kz-preview-list {
+  padding: 0;
   margin: 0;
   list-style: none;
   counter-reset: number 0;
@@ -159,6 +182,23 @@
   border-radius: 8px;
   display: flex;
   align-items: center;
+  white-space: nowrap;
+}
+.kz-preview-list li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kz-preview-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px 4px;
+  margin-top: 4px;
+  border-top: 1px solid var(--kz-separator);
+  color: var(--kz-secondary);
+  font-size: 0.89em;
+  font-variant-numeric: tabular-nums;
 }
 .kz-preview-list li::before {
   content: counter(number);
@@ -175,5 +215,5 @@
   color: var(--kz-on-accent);
 }
 .kz-preview-list li[data-selected]::before {
-  color: var(--kz-on-accent-secondary);
+  color: var(--kz-on-accent);
 }

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    engine::{ipc_service, state::IMEState},
+    engine::{composition::CompositionState, ipc_service, state::IMEState},
     globals::{DllModule, GUID_DISPLAY_ATTRIBUTE},
 };
 
@@ -113,6 +113,26 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
         // remove reference to the dll instance
         let mut dll_instance = DllModule::get()?;
         dll_instance.release();
+
+        // 候補の窓はプロセス間で 1 つなので、このインスタンスが出していたときだけ隠す
+        let showing_candidates = {
+            let text_service = self.borrow()?;
+            let composing = text_service.borrow_composition()?.state != CompositionState::None;
+            composing || text_service.candidate_ui.is_some()
+        };
+
+        // 候補一覧を閉じる（以下で self を借りる前に）
+        self.end_candidate_ui_element();
+        if showing_candidates {
+            let ipc_service = IMEState::get()
+                .ok()
+                .and_then(|state| state.ipc_service.clone());
+            if let Some(mut ipc_service) = ipc_service {
+                if let Err(error) = ipc_service.hide_window() {
+                    tracing::warn!("Failed to hide the candidate window: {error:?}");
+                }
+            }
+        }
 
         {
             let text_service = self.borrow()?;

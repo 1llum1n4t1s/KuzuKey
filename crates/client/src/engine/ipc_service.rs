@@ -3,11 +3,28 @@ use hyper_util::rt::TokioIo;
 use shared::proto::{
     kuzukey_service_client::KuzukeyServiceClient, window_service_client::WindowServiceClient,
 };
-use std::{sync::Arc, time::Duration};
-use tokio::{net::windows::named_pipe::ClientOptions, time};
+use std::{os::windows::io::IntoRawHandle, sync::Arc, time::Duration};
+use tokio::{net::windows::named_pipe::NamedPipeClient, time};
 use tonic::transport::Endpoint;
 use tower::service_fn;
 use windows::Win32::Foundation::ERROR_PIPE_BUSY;
+
+/// このセッションのパイプに接続する。
+async fn connect(base: &'static str) -> std::io::Result<TokioIo<NamedPipeClient>> {
+    let pipe = loop {
+        match shared::pipe::open(base) {
+            Ok(pipe) => break pipe,
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
+            Err(e) => return Err(e),
+        }
+
+        time::sleep(Duration::from_millis(50)).await;
+    };
+    // SAFETY: open は overlapped のハンドルを返し、所有権をここで渡す。
+    let client = unsafe { NamedPipeClient::from_raw_handle(pipe.into_raw_handle()) }?;
+
+    Ok(TokioIo::new(client))
+}
 
 // connect to kkc server
 #[derive(Debug, Clone)]
@@ -32,39 +49,13 @@ impl IPCService {
         let runtime = tokio::runtime::Runtime::new()?;
 
         let server_channel = runtime.block_on(
-            Endpoint::try_from("http://[::]:50051")?.connect_with_connector(service_fn(
-                |_| async {
-                    let client = loop {
-                        match ClientOptions::new().open(r"\\.\pipe\kuzukey_server") {
-                            Ok(client) => break client,
-                            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
-                            Err(e) => return Err(e),
-                        }
-
-                        time::sleep(Duration::from_millis(50)).await;
-                    };
-
-                    Ok::<_, std::io::Error>(TokioIo::new(client))
-                },
-            )),
+            Endpoint::try_from("http://[::]:50051")?
+                .connect_with_connector(service_fn(|_| connect(shared::pipe::SERVER))),
         )?;
 
         let ui_channel = runtime.block_on(
-            Endpoint::try_from("http://[::]:50052")?.connect_with_connector(service_fn(
-                |_| async {
-                    let client = loop {
-                        match ClientOptions::new().open(r"\\.\pipe\kuzukey_ui") {
-                            Ok(client) => break client,
-                            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
-                            Err(e) => return Err(e),
-                        }
-
-                        time::sleep(Duration::from_millis(50)).await;
-                    };
-
-                    Ok::<_, std::io::Error>(TokioIo::new(client))
-                },
-            )),
+            Endpoint::try_from("http://[::]:50052")?
+                .connect_with_connector(service_fn(|_| connect(shared::pipe::UI))),
         )?;
 
         let kuzukey_client = KuzukeyServiceClient::new(server_channel);

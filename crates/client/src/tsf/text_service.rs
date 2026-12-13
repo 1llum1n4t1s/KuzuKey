@@ -13,6 +13,8 @@ use anyhow::{Context, Result};
 
 use crate::engine::{composition::Composition, input_mode::InputMode};
 
+use super::candidate_list_ui::ActiveCandidateUi;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UpdatePosState {
     #[default]
@@ -75,6 +77,8 @@ pub struct TextService {
     pub display_attribute_atom: HashMap<GUID, u32>,
     pub mode: InputMode,
     pub this: Option<ITfTextInputProcessor>,
+    /// `BeginUIElement` から `EndUIElement` までの間だけ `Some`
+    pub candidate_ui: Option<ActiveCandidateUi>,
 }
 
 impl TextService {

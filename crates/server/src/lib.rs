@@ -13,10 +13,16 @@ use tokio::{
 };
 use tonic::transport::server::Connected;
 use windows::{
-    core::w,
-    Win32::Security::{
-        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION},
-        PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+    core::{PCWSTR, PWSTR},
+    Win32::{
+        Foundation::{LocalFree, HANDLE, HLOCAL},
+        Security::{
+            Authorization::{
+                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                SDDL_REVISION,
+            },
+            GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_USER,
+        },
     },
 };
 
@@ -71,39 +77,25 @@ impl AsyncWrite for TonicNamedPipeServer {
 }
 
 impl TonicNamedPipeServer {
-    pub fn new(path: &str) -> impl Stream<Item = io::Result<TonicNamedPipeServer>> {
-        // set security attributes to allow ipc from sandboxed processes
-        // see https://nathancorvussolis.blogspot.com/2018/05/windows-ime-security.html
+    /// `base` に自分のセッションの番号を付けた名前でパイプを作る（`shared::pipe`）。
+    pub fn new(base: &str) -> impl Stream<Item = io::Result<TonicNamedPipeServer>> {
+        let setup = shared::pipe::session_id()
+            .and_then(|session| Ok((shared::pipe::path(base, session), security_attributes()?)));
 
-        let name = format!("\\\\.\\pipe\\{}", path);
-
-        let mut security_descriptor = PSECURITY_DESCRIPTOR::default();
-
+        // SAFETY: security_attributes は stream が持ち、パイプを作る呼び出しの間生きている。
         unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                w!("D:(A;;GA;;;AC)(A;;GA;;;RC)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;BU)S:(ML;;NW;;;LW)"),
-                SDDL_REVISION,
-                &mut security_descriptor,
-                None,
-            )
-            .unwrap();
-
-            let mut security_attributes = UnsafeSecurityAttributes(SECURITY_ATTRIBUTES {
-                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: security_descriptor.0,
-                bInheritHandle: false.into(),
-            });
-
             stream! {
+                let (name, mut security_attributes) = setup.inspect_err(report)?;
                 let mut server = ServerOptions::new()
                     .first_pipe_instance(true)
                     .create_with_security_attributes_raw(
                         &name,
                         addr_of_mut!(security_attributes) as *mut c_void
-                    )?;
+                    )
+                    .inspect_err(report)?;
 
                 loop {
-                    server.connect().await?;
+                    server.connect().await.inspect_err(report)?;
 
                     let client = TonicNamedPipeServer {
                         inner: server,
@@ -115,9 +107,68 @@ impl TonicNamedPipeServer {
                         .create_with_security_attributes_raw(
                             &name,
                             addr_of_mut!(security_attributes) as *mut c_void
-                        )?;
+                        )
+                        .inspect_err(report)?;
                 }
             }
         }
+    }
+}
+
+/// パイプを作れない理由を出す。tonic は stream のエラーを捨てて serve を正常終了させる。
+fn report(error: &io::Error) {
+    eprintln!("named pipe: {error}");
+}
+
+/// サンドボックス内のアプリからも接続できる権利の指定。
+/// see https://nathancorvussolis.blogspot.com/2018/05/windows-ime-security.html
+///
+/// 全権は、このプロセスの利用者・SYSTEM・管理者だけに与える。AppContainer と制限トークンには接続に要る権利だけを
+/// 与え（0x12008b = 読み取りと書き込み）、パイプの追加作成（他のアプリの接続の横取り）を許さない。
+fn security_attributes() -> io::Result<UnsafeSecurityAttributes> {
+    let sddl = format!(
+        "D:(A;;GA;;;{})(A;;0x12008b;;;AC)(A;;0x12008b;;;RC)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)",
+        user_sid()?
+    );
+    let sddl: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+    let mut security_descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: sddl は NUL 終端。返る記述子は、パイプを作り続けるのでプロセスの終了まで解放しない。
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION,
+            &mut security_descriptor,
+            None,
+        )?;
+    }
+    Ok(UnsafeSecurityAttributes(SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: security_descriptor.0,
+        bInheritHandle: false.into(),
+    }))
+}
+
+/// このプロセスの利用者の SID（文字列）。
+fn user_sid() -> io::Result<String> {
+    // 現在のトークンの擬似ハンドル（GetCurrentProcessToken）
+    let token = HANDLE(-4isize as _);
+    // TOKEN_USER と SID が入る大きさ。u64 で境界をそろえる
+    let mut buffer = [0u64; 32];
+    let mut size = 0u32;
+    // SAFETY: buffer の大きさを渡し、成功したら先頭は TOKEN_USER。文字列は LocalFree で解放する。
+    unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast()),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut size,
+        )?;
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut text)?;
+        let sid = text.to_string().map_err(io::Error::other);
+        LocalFree(HLOCAL(text.0.cast()));
+        sid
     }
 }

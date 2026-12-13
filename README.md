@@ -23,7 +23,7 @@ azooKey-Windows のコードを引き継ぎながら、次の方針で作り直�
     ├──▶ kuzukey-server.exe   かな漢字変換（engine/rust + Zenzai）、学習、ユーザー辞書
     └──▶ ui.exe               候補ウィンドウ・入力モード表示（WebView2）
 
-launcher.exe   server と ui を起動・監視
+launcher.exe   server と ui を起動・監視（昇格した --update は自動アップデート）
 設定アプリ     Tauri 2。%APPDATA%\KuzuKey\ の設定とユーザー辞書を書き込む
 ```
 
@@ -65,6 +65,8 @@ launcher.exe   server と ui を起動・監視
 
 ビルドしてできる `build\kuzukey-setup.exe` を実行します。インストールした利用者の入力方式の一覧（日本語）に KuzuKey が追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
 
+インストールした KuzuKey は、新しい版を自動で取得し、次のサインイン時に入れ替えます（設定アプリの「全般」で止められます。[docs/settings.md](docs/settings.md#自動アップデート)）。
+
 ## 開発
 
 ### 必要なもの
@@ -90,7 +92,7 @@ cargo make build --release
 
 ### インストーラーを使わずに試す
 
-`build\launcher.exe` を管理者権限で実行すると変換エンジンが起動します。IME は管理者権限で登録します（解除は `/u` を追加します）。
+`build\launcher.exe` を実行すると変換エンジンが起動します（開発ビルドの候補ウィンドウは、管理者権限で実行したときだけ UIAccess を持ちます）。IME は管理者権限で登録します（解除は `/u` を追加します）。
 
 ```
 regsvr32.exe "path\to\build\kuzukey_windows.dll" /s

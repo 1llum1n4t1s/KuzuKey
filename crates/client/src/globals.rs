@@ -31,6 +31,10 @@ pub const GUID_PROFILE: GUID = GUID::from_u128(0xda1a381b_c650_4c35_8e18_372f0f0
 // DisplayAttribute用のGUID
 pub const GUID_DISPLAY_ATTRIBUTE: GUID = GUID::from_u128(0x06db73f8_77a0_46d3_b1f7_5a763143ec89);
 
+// 候補一覧の UIElement の GUID
+pub const GUID_CANDIDATE_LIST_UI_ELEMENT: GUID =
+    GUID::from_u128(0xa0003475_c1b6_4f5a_af3a_332568b700de);
+
 pub const DISPLAY_ATTRIBUTE: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
     crText: TF_DA_COLOR {
         r#type: TF_CT_NONE,

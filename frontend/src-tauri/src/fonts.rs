@@ -1,7 +1,5 @@
 //! 設定アプリのフォント選択のための、システムのフォント一覧と、同梱フォントの読み出し。
 
-use std::path::PathBuf;
-
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::BOOL;
 use windows::Win32::Graphics::DirectWrite::{
@@ -64,16 +62,13 @@ pub fn system_font_families() -> Result<Vec<String>, String> {
     }
 }
 
-/// インストーラーが `%APPDATA%\KuzuKey\fonts` に置いた同梱フォントの中身。
+/// インストーラーが導入先の `fonts` に置いた同梱フォントの中身。
 pub fn bundled_font(name: &str) -> Result<Vec<u8>, String> {
     if !BUNDLED_FONTS.contains(&name) {
         return Err("同梱していないフォントです".to_string());
     }
-    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA がありません")?;
-    let path = PathBuf::from(appdata)
-        .join("KuzuKey")
-        .join("fonts")
-        .join(name);
+    let dir = shared::install_dir().ok_or("KuzuKey の導入先が分かりません")?;
+    let path = dir.join("fonts").join(name);
     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 

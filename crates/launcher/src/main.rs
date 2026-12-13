@@ -1,54 +1,183 @@
+//! launcher.exe は 2 つのログオンタスクが起動する。引数なし（KuzuKey Startup。昇格しない）は server と ui を
+//! 起動する。`--update`（KuzuKey Update。昇格する）は自動アップデートの適用と取得だけを行う。
+
+mod update;
+
 use shared::AppConfig;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::ptr::null;
 use std::thread;
+use std::time::Duration;
+use windows_sys::core::PCWSTR;
+use windows_sys::w;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
+};
+use windows_sys::Win32::System::Com::{
+    CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+};
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, OpenMutexW, WaitForSingleObject, INFINITE, SYNCHRONIZATION_SYNCHRONIZE,
+};
+use windows_sys::Win32::UI::Shell::{
+    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
+    SHELLEXECUTEINFOW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 fn main() -> anyhow::Result<()> {
-    // 設定ファイルが無ければ既定の内容で作る（読み込みは server と設定アプリが行う）
-    let _config = AppConfig::new();
-
-    let server_process = start_process("kuzukey-server.exe", "[server]");
-    let ui_process = start_process("ui.exe", "[ui]");
-
-    if let (Some(mut server), Some(mut ui)) = (server_process, ui_process) {
-        let server_handle = thread::spawn(move || server.wait());
-        let ui_handle = thread::spawn(move || ui.wait());
-
-        let _ = server_handle.join();
-        let _ = ui_handle.join();
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--update")
+    {
+        run_updater();
+    } else {
+        run_resident();
     }
-
     Ok(())
 }
 
-fn start_process(exe: &str, prefix: &str) -> Option<Child> {
-    let mut child = Command::new(exe)
+/// 昇格して動く。利用者が書ける場所へは書かない（設定ファイルは自動アップデートの有効・無効を読むだけ）。
+fn run_updater() {
+    let Some(_instance) = single_instance(w!("Local\\KuzuKeyUpdater")) else {
+        return;
+    };
+    // 手動の導入中に、取得済みのインストーラーを重ねて走らせない
+    wait_for_setup();
+    // 取得済みの版があれば、インストーラーへ引き継いで終了する
+    if update::startup() == update::Startup::Continue {
+        update::run();
+    }
+}
+
+fn run_resident() {
+    // launch.vbs はすぐ終了するので、タスクの IgnoreNew では二重起動を防げない
+    let Some(_instance) = single_instance(w!("Local\\KuzuKeyLauncher")) else {
+        return;
+    };
+    wait_for_setup();
+
+    // 設定ファイルが無ければ既定の内容で作る（読み込みは server と設定アプリが行う）
+    let _config = AppConfig::new();
+
+    let mut server = start_server();
+    let ui = start_ui();
+
+    let _ = server.wait();
+    if let Some(ui) = ui {
+        // SAFETY: ハンドルは ui が持っている間有効。
+        unsafe { WaitForSingleObject(ui.as_raw_handle(), INFINITE) };
+    }
+}
+
+/// このセッションに同じ役割の launcher がいなければ、印（mutex）を返す。
+fn single_instance(name: PCWSTR) -> Option<OwnedHandle> {
+    // SAFETY: name は NUL 終端で、返ったハンドルは OwnedHandle が閉じる。
+    unsafe {
+        let handle = CreateMutexW(null(), 0, name);
+        if handle.is_null() {
+            return None;
+        }
+        let existed = GetLastError() == ERROR_ALREADY_EXISTS;
+        let handle = OwnedHandle::from_raw_handle(handle);
+        (!existed).then_some(handle)
+    }
+}
+
+/// インストーラーがファイルを入れ替えている間は待つ（installer/Installer.iss が持つ mutex）。
+fn wait_for_setup() {
+    loop {
+        // SAFETY: 名前は NUL 終端で、開けたハンドルは閉じる。
+        let installing = unsafe {
+            let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, w!("Global\\KuzuKeySetup"));
+            if handle.is_null() {
+                // 昇格したインストーラーの mutex は開けないことがある
+                GetLastError() == ERROR_ACCESS_DENIED
+            } else {
+                CloseHandle(handle);
+                true
+            }
+        };
+        if !installing {
+            return;
+        }
+        thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// 自分の隣の exe。名前の解決に頼らない。
+fn sibling(exe: &str) -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|launcher| Some(launcher.parent()?.join(exe)))
+        .unwrap_or_else(|| panic!("Failed to locate {exe}"))
+}
+
+fn start_server() -> Child {
+    let mut child = Command::new(sibling("kuzukey-server.exe"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect(&format!("Failed to start {}", exe));
+        .unwrap_or_else(|error| panic!("Failed to start kuzukey-server.exe: {error}"));
 
     let stdout = child.stdout.take().expect("Failed to capture stdout");
     let stdout_reader = BufReader::new(stdout);
-    let prefix_stdout = prefix.to_string();
     thread::spawn(move || {
+        // 読めない行は飛ばして、読み続ける（読むのをやめると、子プロセスが書けなくなる）
         for line in stdout_reader.lines() {
-            if let Ok(line) = line {
-                println!("{}: {}", prefix_stdout, line);
-            }
+            let Ok(line) = line else { continue };
+            println!("[server]: {line}");
         }
     });
 
     let stderr = child.stderr.take().expect("Failed to capture stderr");
     let stderr_reader = BufReader::new(stderr);
-    let prefix_stderr = prefix.to_string();
     thread::spawn(move || {
         for line in stderr_reader.lines() {
-            if let Ok(line) = line {
-                eprintln!("{}: {}", prefix_stderr, line);
-            }
+            let Ok(line) = line else { continue };
+            eprintln!("[server]: {line}");
         }
     });
 
-    Some(child)
+    child
+}
+
+/// ui.exe は ShellExecute で起動する。配信版の ui.exe は uiAccess のマニフェストを持ち、
+/// CreateProcess では起動できない（ERROR_ELEVATION_REQUIRED）。
+fn start_ui() -> Option<OwnedHandle> {
+    let path = sibling("ui.exe");
+    let file = wide(path.as_os_str());
+    let directory = wide(path.parent()?.as_os_str());
+    // SAFETY: 文字列は NUL 終端で呼び出しの間生きている。構造体の残りは 0 でよい。
+    unsafe {
+        // シェル拡張が起動に関わることがあるので、先に COM を初期化する
+        CoInitializeEx(
+            null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        );
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        info.lpFile = file.as_ptr();
+        info.lpDirectory = directory.as_ptr();
+        // コンソールアプリなので、窓を隠して起動する
+        info.nShow = SW_HIDE;
+        if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
+            eprintln!(
+                "Failed to start ui.exe: {}",
+                std::io::Error::last_os_error()
+            );
+            return None;
+        }
+        Some(OwnedHandle::from_raw_handle(info.hProcess))
+    }
+}
+
+fn wide(text: &OsStr) -> Vec<u16> {
+    text.encode_wide().chain(Some(0)).collect()
 }

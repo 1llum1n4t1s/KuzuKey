@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,21 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { LoadState, Page, Section } from "@/components/page";
+import { describeError, enqueue } from "@/lib/config";
 
 type Word = { reading: string; word: string; pos: string; comment: string };
+type Dictionary = { entries: Word[] };
 
 const POS = [
     { value: "noun", label: "名詞" },
@@ -30,29 +43,85 @@ const EMPTY: Word = { reading: "", word: "", pos: "noun", comment: "" };
 
 const same = (a: Word, b: Word) => a.reading === b.reading && a.word === b.word && a.pos === b.pos;
 
+// 「元に戻す」で保存した一覧を、開いているページに知らせる（消した後でページを開き直した場合も）
+const RESTORED = "kuzukey-dictionary-restored";
+type Restored = CustomEvent<{ entries: Word[]; index: number }>;
+
+const offerUndo = (title: string, description: string, word: Word, index: number, duration: number) =>
+    toast(title, {
+        description,
+        duration,
+        classNames: { description: "[overflow-wrap:anywhere]" },
+        action: { label: "元に戻す", onClick: () => restore(word, index) },
+    });
+
+function restore(word: Word, index: number) {
+    enqueue(async () => {
+        try {
+            const current = (await invoke<Dictionary>("get_user_dictionary")).entries;
+            if (current.some((entry) => same(entry, word))) return;
+            const next = [...current];
+            next.splice(index, 0, word);
+            const saved = await invoke<Dictionary>("save_user_dictionary", { dictionary: { entries: next } });
+            window.dispatchEvent(new CustomEvent(RESTORED, { detail: { entries: saved.entries, index } }));
+            toast("元に戻しました");
+        } catch (error) {
+            // 単語を失わないように、内容を示して、もう一度戻せるようにする（自動では消さない）
+            offerUndo(
+                "元に戻せませんでした",
+                `読み「${word.reading}」、語句「${word.word}」。原因: ${describeError(error)}`,
+                word,
+                index,
+                Infinity,
+            );
+        }
+    });
+}
+
 export const UserDictionary = () => {
-    const [entries, setEntries] = useState<Word[]>([]);
-    const [loaded, setLoaded] = useState(false);
+    const [entries, setEntries] = useState<Word[] | null>(null);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [form, setForm] = useState<Word>(EMPTY);
     const [selected, setSelected] = useState<number | null>(null);
+    // 入力途中の内容を破棄してよいか確かめている行
+    const [discardTo, setDiscardTo] = useState<number | null>(null);
     const [filter, setFilter] = useState("");
+    // 保存済みの一覧。続けて操作しても、直前の保存結果を元にする
+    const latest = useRef<Word[]>([]);
+    const undoToasts = useRef<(string | number)[]>([]);
+    const tbody = useRef<HTMLTableSectionElement>(null);
+
+    const show = (next: Word[]) => {
+        latest.current = next;
+        setEntries(next);
+    };
+
+    const reload = useCallback(() => {
+        setLoadError(null);
+        invoke<Dictionary>("get_user_dictionary")
+            .then((dictionary) => show(dictionary.entries))
+            .catch((error) => setLoadError(describeError(error)));
+    }, []);
+
+    useEffect(reload, [reload]);
+
+    // 削除の直後の「元に戻す」は、このページを開いている間だけ出す
+    useEffect(() => () => undoToasts.current.forEach((id) => toast.dismiss(id)), []);
 
     useEffect(() => {
-        invoke<{ entries: Word[] }>("get_user_dictionary")
-            .then((dictionary) => {
-                setEntries(dictionary.entries);
-                setLoaded(true);
-            })
-            .catch((error) => {
-                console.error("Failed to load the user dictionary:", error);
-                toast(typeof error === "string" ? error : "ユーザー辞書を読めませんでした");
-            });
+        const onRestored = (event: Event) => {
+            const { entries, index } = (event as Restored).detail;
+            show(entries);
+            setSelected((value) => (value !== null && value >= index ? value + 1 : value));
+        };
+        window.addEventListener(RESTORED, onRestored);
+        return () => window.removeEventListener(RESTORED, onRestored);
     }, []);
 
     // 一覧の並びは、読みの順
     const rows = useMemo(
         () =>
-            entries
+            (entries ?? [])
                 .map((entry, index) => ({ entry, index }))
                 .filter(
                     ({ entry }) =>
@@ -65,22 +134,28 @@ export const UserDictionary = () => {
         [entries, filter],
     );
 
+    if (entries === null) {
+        return (
+            <Page title="ユーザー辞書">
+                <LoadState what="ユーザー辞書" error={loadError} reload={reload} />
+            </Page>
+        );
+    }
+
     const persist = async (next: Word[]) => {
         try {
-            const saved = await invoke<{ entries: Word[] }>("save_user_dictionary", {
-                dictionary: { entries: next },
-            });
-            setEntries(saved.entries);
-            return saved.entries;
+            const saved = await invoke<Dictionary>("save_user_dictionary", { dictionary: { entries: next } });
+            show(saved.entries);
+            return true;
         } catch (error) {
-            toast(typeof error === "string" ? error : "ユーザー辞書を保存できませんでした");
-            return null;
+            toast("ユーザー辞書を保存できませんでした", { description: describeError(error) });
+            return false;
         }
     };
 
-    const select = (index: number) => {
+    const open = (index: number) => {
         setSelected(index);
-        setForm(entries[index]);
+        setForm(latest.current[index]);
     };
 
     const reset = () => {
@@ -88,51 +163,73 @@ export const UserDictionary = () => {
         setForm(EMPTY);
     };
 
+    const select = (index: number) => {
+        if (index === selected) return;
+        const base = selected === null ? EMPTY : entries[selected];
+        if (same(form, base) && form.comment === base.comment) open(index);
+        else setDiscardTo(index);
+    };
+
     // 入力を確かめて、整えた語を返す（読みのカタカナはひらがなになる）
     const checked = async (): Promise<Word | null> => {
         try {
             return await invoke<Word>("check_user_word", { word: form });
         } catch (error) {
-            toast(typeof error === "string" ? error : "この内容では登録できません");
+            toast("この内容では登録できません", { description: describeError(error) });
             return null;
         }
     };
 
-    const add = async () => {
-        const word = await checked();
-        if (!word) return;
-        if (entries.some((entry) => same(entry, word))) {
-            toast("すでに登録されています");
-            return;
-        }
-        if (await persist([...entries, word])) {
-            toast("登録しました");
-            reset();
-        }
+    // フォームの送信。行を選んでいれば更新、そうでなければ登録
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+        const target = selected === null ? null : entries[selected];
+        enqueue(async () => {
+            const word = await checked();
+            if (!word) return;
+            const current = latest.current;
+            const index = target ? current.findIndex((entry) => same(entry, target)) : -1;
+            if (current.some((entry, i) => i !== index && same(entry, word))) {
+                toast("すでに登録されています");
+                return;
+            }
+            const next = index < 0 ? [...current, word] : current.map((entry, i) => (i === index ? word : entry));
+            if (await persist(next)) {
+                toast(index < 0 ? "登録しました" : "更新しました");
+                reset();
+            }
+        });
     };
 
-    const update = async () => {
-        if (selected === null) return;
-        const word = await checked();
-        if (!word) return;
-        if (entries.some((entry, index) => index !== selected && same(entry, word))) {
-            toast("すでに登録されています");
-            return;
-        }
-        const next = entries.map((entry, index) => (index === selected ? word : entry));
-        if (await persist(next)) {
-            toast("更新しました");
-            reset();
-        }
-    };
-
-    const remove = async () => {
-        if (selected === null) return;
-        if (await persist(entries.filter((_, index) => index !== selected))) {
-            toast("削除しました");
-            reset();
-        }
-    };
+    // `row` は、キーで消したときの表示上の位置。消した後、同じ位置の行にフォーカスを移す
+    const remove = (target: Word, row?: number) =>
+        enqueue(async () => {
+            const current = latest.current;
+            const index = current.findIndex((entry) => same(entry, target));
+            if (index < 0) return;
+            if (!(await persist(current.filter((_, i) => i !== index)))) return;
+            setSelected((value) => {
+                if (value === index) setForm(EMPTY);
+                if (value === null || value === index) return null;
+                return value > index ? value - 1 : value;
+            });
+            const word = [...target.word];
+            undoToasts.current.push(
+                offerUndo(
+                    "削除しました",
+                    word.length > 20 ? `${word.slice(0, 20).join("")}…` : target.word,
+                    target,
+                    index,
+                    10000,
+                ),
+            );
+            if (row !== undefined) {
+                requestAnimationFrame(() => {
+                    const remaining = tbody.current?.querySelectorAll<HTMLElement>("tr[tabindex]");
+                    if (remaining?.length) remaining[Math.min(row, remaining.length - 1)].focus();
+                });
+            }
+        });
 
     const field = (label: string, children: React.ReactNode) => (
         <label className="space-y-1">
@@ -142,31 +239,34 @@ export const UserDictionary = () => {
     );
 
     return (
-        <div className="space-y-6">
-            <section className="space-y-2">
-                <h1 className="text-sm font-bold text-foreground">単語の登録</h1>
-                <div className="space-y-4 rounded-xl border bg-card p-4">
+        <Page title="ユーザー辞書">
+            <Section title="単語の登録">
+                <form
+                    className="space-y-4 rounded-xl border bg-card p-4"
+                    onSubmit={submit}
+                    onKeyDown={(event) => {
+                        // 変換を確定する Enter と、押し続けた Enter では送信しない
+                        if (
+                            event.key === "Enter" &&
+                            (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat)
+                        ) {
+                            event.preventDefault();
+                        }
+                    }}
+                >
                     <div className="grid grid-cols-2 gap-4">
                         {field(
                             "読み（ひらがな）",
-                            <Input
-                                value={form.reading}
-                                disabled={!loaded}
-                                onChange={(e) => setForm({ ...form, reading: e.target.value })}
-                            />,
+                            <Input value={form.reading} onChange={(e) => setForm({ ...form, reading: e.target.value })} />,
                         )}
                         {field(
                             "語句",
-                            <Input
-                                value={form.word}
-                                disabled={!loaded}
-                                onChange={(e) => setForm({ ...form, word: e.target.value })}
-                            />,
+                            <Input value={form.word} onChange={(e) => setForm({ ...form, word: e.target.value })} />,
                         )}
                         {field(
                             "品詞",
                             <Select value={form.pos} onValueChange={(pos) => setForm({ ...form, pos })}>
-                                <SelectTrigger disabled={!loaded}>
+                                <SelectTrigger className="w-full">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -180,25 +280,17 @@ export const UserDictionary = () => {
                         )}
                         {field(
                             "ユーザー コメント",
-                            <Input
-                                value={form.comment}
-                                disabled={!loaded}
-                                onChange={(e) => setForm({ ...form, comment: e.target.value })}
-                            />,
+                            <Input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} />,
                         )}
                     </div>
-                    <div className="flex items-center gap-2">
-                        {selected === null ? (
-                            <Button disabled={!loaded} onClick={add}>
-                                登録
-                            </Button>
-                        ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button type="submit">{selected === null ? "登録" : "更新"}</Button>
+                        {selected !== null && (
                             <>
-                                <Button onClick={update}>更新</Button>
-                                <Button variant="secondary" onClick={remove}>
+                                <Button type="button" variant="secondary" onClick={() => remove(entries[selected])}>
                                     削除
                                 </Button>
-                                <Button variant="ghost" onClick={reset}>
+                                <Button type="button" variant="ghost" onClick={reset}>
                                     選択を解除
                                 </Button>
                             </>
@@ -207,63 +299,85 @@ export const UserDictionary = () => {
                             短縮よみは、読みを入力すると語句に置き換わります
                         </p>
                     </div>
-                </div>
-            </section>
-            <section className="space-y-2">
-                <div className="flex items-center justify-between">
-                    <h1 className="text-sm font-bold text-foreground">単語の一覧（総数: {entries.length} 個）</h1>
-                    <Input
-                        className="w-56"
-                        placeholder="絞り込み"
-                        value={filter}
-                        onChange={(e) => setFilter(e.target.value)}
-                    />
+                </form>
+            </Section>
+            <Section title={`単語の一覧（総数: ${entries.length} 個）`}>
+                <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-muted-foreground">行を選ぶと編集、Delete キーで削除します</p>
+                    <label className="flex flex-none items-center gap-2 text-xs text-muted-foreground">
+                        絞り込み
+                        <Input className="w-44 text-foreground" value={filter} onChange={(e) => setFilter(e.target.value)} />
+                    </label>
                 </div>
                 <div className="max-h-[420px] overflow-auto rounded-xl border bg-card">
-                    <table className="w-full text-sm">
+                    <table className="w-full table-fixed text-sm [overflow-wrap:anywhere]">
                         <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
                             <tr className="border-b">
-                                <th className="px-4 py-2 font-medium">読み</th>
-                                <th className="px-4 py-2 font-medium">語句</th>
-                                <th className="px-4 py-2 font-medium">品詞</th>
-                                <th className="px-4 py-2 font-medium">ユーザー コメント</th>
+                                <th className="px-3 py-2 font-medium">読み</th>
+                                <th className="px-3 py-2 font-medium">語句</th>
+                                <th className="w-24 px-3 py-2 font-medium">品詞</th>
+                                <th className="px-3 py-2 font-medium">ユーザー コメント</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            {rows.map(({ entry, index }) => (
+                        <tbody ref={tbody}>
+                            {rows.map(({ entry, index }, row) => (
                                 <tr
                                     key={`${entry.reading}\u0000${entry.word}\u0000${entry.pos}`}
                                     tabIndex={0}
-                                    aria-selected={selected === index}
+                                    aria-current={selected === index ? "true" : undefined}
                                     className={
-                                        "cursor-pointer border-b last:border-b-0 " +
-                                        (selected === index ? "bg-primary text-primary-foreground" : "hover:bg-accent")
+                                        "cursor-pointer border-b align-top last:border-b-0 focus-visible:-outline-offset-2! " +
+                                        (selected === index
+                                            ? "bg-primary text-primary-foreground focus-visible:outline-primary-foreground!"
+                                            : "hover:bg-accent")
                                     }
                                     onClick={() => select(index)}
                                     onKeyDown={(e) => {
                                         if (e.key === "Enter" || e.key === " ") {
                                             e.preventDefault();
                                             select(index);
+                                        } else if (e.key === "Delete") {
+                                            e.preventDefault();
+                                            // 押し続けで、次々に消さない
+                                            if (!e.repeat) remove(entry, row);
                                         }
                                     }}
                                 >
-                                    <td className="px-4 py-2">{entry.reading}</td>
-                                    <td className="px-4 py-2">{entry.word}</td>
-                                    <td className="px-4 py-2">{posLabel(entry.pos)}</td>
-                                    <td className="px-4 py-2">{entry.comment}</td>
+                                    <td className="px-3 py-2">{entry.reading}</td>
+                                    <td className="px-3 py-2">{entry.word}</td>
+                                    <td className="px-3 py-2">{posLabel(entry.pos)}</td>
+                                    <td className="px-3 py-2">{entry.comment}</td>
                                 </tr>
                             ))}
                             {rows.length === 0 && (
                                 <tr>
                                     <td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">
-                                        {loaded ? "登録されている単語はありません" : "読み込み中…"}
+                                        {entries.length === 0
+                                            ? "登録されている単語はありません"
+                                            : `該当する単語はありません（全 ${entries.length} 語）`}
                                     </td>
                                 </tr>
                             )}
                         </tbody>
                     </table>
                 </div>
-            </section>
-        </div>
+            </Section>
+            <AlertDialog open={discardTo !== null} onOpenChange={(value) => value || setDiscardTo(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>入力中の内容を破棄しますか？</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            まだ保存していない入力内容は消えて、選んだ単語の内容に切り替わります。
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>入力を続ける</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => discardTo !== null && open(discardTo)}>
+                            破棄して切り替える
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </Page>
     );
 };
