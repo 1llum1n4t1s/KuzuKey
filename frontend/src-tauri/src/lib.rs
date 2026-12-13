@@ -1,6 +1,5 @@
 mod ipc;
 
-use serde::{Deserialize, Serialize};
 use shared::AppConfig;
 use std::{path::PathBuf, sync::Mutex};
 
@@ -39,65 +38,19 @@ fn update_config(state: tauri::State<AppState>, new_config: AppConfig) {
     state.ipc.clone().update_config().unwrap();
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
-struct Capability {
-    cpu: bool,
-    cuda: bool,
-    vulkan: bool,
-}
-
-#[tauri::command]
-fn check_capability() -> Capability {
-    // cuda:
-    // cudart64_12.dll
-    // cublas64_12.dll
-
-    // vulkan:
-    // vulkan-1.dllの存在確認
-
-    let mut capability = Capability {
-        cpu: true,
-        cuda: false,
-        vulkan: false,
-    };
-
-    // Check for CUDA availability
-    let cuda_files = ["cudart64_12.dll", "cublas64_12.dll"];
-    let cuda_available = cuda_files.iter().all(|file| {
-        // Check if the file exists in system path or in the current directory
-        std::env::var("PATH")
-            .unwrap_or_default()
-            .split(';')
-            .map(PathBuf::from)
-            .chain(std::iter::once(std::env::current_dir().unwrap_or_default()))
-            .any(|path| path.join(file).exists())
-    });
-    capability.cuda = cuda_available;
-
-    // Check for Vulkan availability
-    let vulkan_file = "vulkan-1.dll";
-    let vulkan_available = std::env::var("PATH")
-        .unwrap_or_default()
-        .split(';')
-        .map(PathBuf::from)
-        .chain(std::iter::once(std::env::current_dir().unwrap_or_default()))
-        .any(|path| path.join(vulkan_file).exists());
-    capability.vulkan = vulkan_available;
-
-    capability
-}
-
-// Zenzai のモデル（zenz.gguf）がインストール先にあるか。無いビルドでは Zenzai は動かない。
+// Zenzai が使えるか。モデル（zenz.gguf）が `%APPDATA%\Kuzukey`（Inno の導入先で、server が読む場所）にあり、
+// CPU が llama.cpp の前提の命令を持つこと。設定アプリは別のインストーラーで `%LOCALAPPDATA%` に入るので、自分の隣は見ない。
 #[tauri::command]
 fn zenzai_available() -> bool {
-    std::env::var_os("APPDATA")
-        .map(|appdata| {
-            PathBuf::from(appdata)
-                .join("Kuzukey")
-                .join("zenz.gguf")
-                .is_file()
-        })
-        .unwrap_or(false)
+    shared::cpu_supports_zenzai()
+        && std::env::var_os("APPDATA")
+            .map(|appdata| {
+                PathBuf::from(appdata)
+                    .join("Kuzukey")
+                    .join("zenz.gguf")
+                    .is_file()
+            })
+            .unwrap_or(false)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -111,7 +64,6 @@ pub fn run() {
             greet,
             get_config,
             update_config,
-            check_capability,
             zenzai_available
         ])
         .run(tauri::generate_context!())

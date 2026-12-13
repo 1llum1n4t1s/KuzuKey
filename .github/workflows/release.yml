@@ -80,9 +80,11 @@ jobs:
       # 依存 crate の build.rs などは、秘密値を渡す step より前に実行しておく。
       - name: 秘密値なしで先にビルド
         run: |
-          cargo build --release
+          cargo build --release --features kuzukey-server/zenzai-cpu
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build -p kuzukey-windows --target=i686-pc-windows-msvc --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo make fetch_zenz
           exit $LASTEXITCODE
 
       - name: Sigilune を導入

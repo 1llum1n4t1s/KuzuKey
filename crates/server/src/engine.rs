@@ -148,21 +148,22 @@ impl Engine {
     }
 
     fn options(&self) -> ConvertRequestOptions {
-        let zenzai_mode = if cfg!(feature = "zenzai") && self.settings.enable {
-            ZenzaiMode::on(
-                self.paths.zenzai_weight_file.clone(),
-                1,
-                true,
-                None,
-                ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode {
-                    profile: Some(self.settings.profile.clone()),
-                    left_side_context: Some(self.context.clone()),
-                    ..Default::default()
-                }),
-            )
-        } else {
-            ZenzaiMode::off()
-        };
+        let zenzai_mode =
+            if cfg!(feature = "zenzai") && self.settings.enable && shared::cpu_supports_zenzai() {
+                ZenzaiMode::on(
+                    self.paths.zenzai_weight_file.clone(),
+                    1,
+                    true,
+                    None,
+                    ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode {
+                        profile: Some(self.settings.profile.clone()),
+                        left_side_context: Some(self.context.clone()),
+                        ..Default::default()
+                    }),
+                )
+            } else {
+                ZenzaiMode::off()
+            };
 
         ConvertRequestOptions::new(
             10,

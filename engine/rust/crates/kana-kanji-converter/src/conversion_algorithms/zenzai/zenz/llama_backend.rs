@@ -9,13 +9,18 @@
 //! - `tokenize` は `llama_tokenize(..., parse_special = false)`、`token_piece` は `lstrip = 0`・`special = false`。
 //!
 //! 元との意図した違い（報告対象）:
+//! - モデル: 上流の llama.cpp は fork 専用の pre-tokenizer（`gpt2-small-japanese-char`）を読めないので、
+//!   読み込みに失敗したときだけ、語彙の扱いを fork と同じにするメタデータの上書きを付けて読み直す（`FORK_VOCAB_OVERRIDES`）。
 //! - `n_seq_max`: 元は既定の 1 のまま sequence 1 も使う（評価用 0 と入力予測用 1）。ここでは 2 にする。
 //! - batch の `n_seq_max` は 1（各トークンが属する sequence は 1 つ）。
 //! - `llama_memory_seq_rm` の結果（部分除去の失敗）は元と同じく捨てる。
 //! - flash attention は `llama_flash_attn_type` の `ENABLED`（元の `flash_attn = true` 相当）。
 
+use std::ffi::CString;
 use std::num::NonZeroU32;
+use std::os::raw::c_char;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::{Arc, OnceLock};
 
 use llama_cpp_2::context::LlamaContext;
@@ -23,6 +28,7 @@ use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
+use llama_cpp_2::model::params::kv_overrides::ParamOverrideValue;
 use llama_cpp_2::model::params::{LlamaModelParams, LlamaSplitMode};
 use llama_cpp_2::token::LlamaToken;
 use llama_cpp_2::{LlamaBackendDeviceType, list_llama_ggml_backend_devices};
@@ -43,6 +49,49 @@ pub struct Model {
     model: LlamaModel,
 }
 
+/// azooKey の fork の llama.cpp だけが知る pre-tokenizer 名（`tokenizer.ggml.pre`）。
+const FORK_PRE_TOKENIZER: &str = "gpt2-small-japanese-char";
+
+/// 上流の llama.cpp に fork の語彙の扱いを読み替えさせる、メタデータの上書き（キー、値）。
+/// Zenz の GGUF は `tokenizer.ggml.pre = "gpt2-small-japanese-char"` で、fork の llama.cpp だけが読める。
+///
+/// fork（`ebfced6c5`）の差分は、`gpt2-small-japanese-char` を GPT-2 と同じ分割にすること、特殊トークンを
+/// `unk = 0`・`pad = 1`・`bos = 2`・`eos = 3` に固定すること（GGUF の値は読まない）、空白と改行を `[UNK]` にすることの 3 つ。
+/// 最後の 1 つは、エンジンが先に空白を U+3000 に、改行を空に置き換える（`preprocess_text`）ので表に出ない。
+/// 上の読み替えで、fork の `llama-tokenize` と同じトークン列になる（zenz-v3-small の 270 行で確認済み）。
+const FORK_VOCAB_OVERRIDES: [(&str, VocabOverride); 5] = [
+    ("tokenizer.ggml.pre", VocabOverride::Str("gpt-2")),
+    ("tokenizer.ggml.unknown_token_id", VocabOverride::Int(0)),
+    ("tokenizer.ggml.padding_token_id", VocabOverride::Int(1)),
+    ("tokenizer.ggml.bos_token_id", VocabOverride::Int(2)),
+    ("tokenizer.ggml.eos_token_id", VocabOverride::Int(3)),
+];
+
+#[derive(Clone, Copy)]
+enum VocabOverride {
+    Str(&'static str),
+    Int(i64),
+}
+
+impl VocabOverride {
+    fn value(self) -> Option<ParamOverrideValue> {
+        match self {
+            Self::Int(value) => Some(ParamOverrideValue::Int(value)),
+            Self::Str(text) => {
+                // llama.cpp の文字列の上書きは 128 バイト（終端の NUL を含む）
+                let mut buffer = [0 as c_char; 128];
+                if text.len() >= buffer.len() {
+                    return None;
+                }
+                for (slot, byte) in buffer.iter_mut().zip(text.bytes()) {
+                    *slot = byte as c_char;
+                }
+                Some(ParamOverrideValue::Str(buffer))
+            }
+        }
+    }
+}
+
 impl Model {
     pub fn load(path: &str, cpu_only: bool) -> Option<Self> {
         let backend = llama_backend()?;
@@ -50,6 +99,27 @@ impl Model {
         if !Path::new(path).exists() {
             return None;
         }
+        // まず元と同じに読む。fork 専用の pre-tokenizer の GGUF（Zenz）は上流では読めないので、
+        // 失敗したときだけ、語彙の扱いを fork と同じに読み替えて読み直す。
+        // 上流が後からこの pre-tokenizer を知って読めた場合も、特殊トークンの ID が fork と違う（GGUF は bos=1・eos=2）ので、読み替えて読み直す。
+        match Self::load_with(backend, path, cpu_only, false) {
+            Some(model) if !model.has_fork_pre_tokenizer() => Some(model),
+            _ => Self::load_with(backend, path, cpu_only, true),
+        }
+    }
+
+    fn has_fork_pre_tokenizer(&self) -> bool {
+        self.model
+            .meta_val_str("tokenizer.ggml.pre")
+            .is_ok_and(|pre| pre == FORK_PRE_TOKENIZER)
+    }
+
+    fn load_with(
+        backend: &LlamaBackend,
+        path: &str,
+        cpu_only: bool,
+        fork_vocab: bool,
+    ) -> Option<Self> {
         let mut params = LlamaModelParams::default().with_use_mmap(true);
         if cpu_only {
             params = params
@@ -60,6 +130,13 @@ impl Model {
                 .into_iter()
                 .find(|device| device.device_type == LlamaBackendDeviceType::Cpu)?;
             params = params.with_devices(&[cpu.index]).ok()?;
+        }
+        let mut params = pin!(params);
+        if fork_vocab {
+            for (key, value) in FORK_VOCAB_OVERRIDES {
+                let key = CString::new(key).ok()?;
+                params.as_mut().append_kv_override(&key, value.value()?);
+            }
         }
         let model = LlamaModel::load_from_file(backend, path, &params).ok()?;
         Some(Self { model })
@@ -189,5 +266,39 @@ impl Context {
     pub fn sequence_position(&self, sequence: i32) -> i32 {
         self.cell
             .with_dependent(|_, context| context.kv_cache_seq_pos_max(sequence))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fork_vocab_overrides_can_be_passed_to_llama() {
+        for (key, value) in FORK_VOCAB_OVERRIDES {
+            assert!(CString::new(key).is_ok(), "{key}");
+            assert!(value.value().is_some(), "{key}");
+        }
+    }
+
+    /// 環境変数 `KUZUKEY_ZENZ_GGUF` に zenz-v3-small の GGUF があるときだけ、実モデルで確かめる。
+    /// 期待値は、fork（azooKey/llama.cpp `10131b2`）の `llama-tokenize --ids --no-bos` の出力。
+    #[test]
+    fn loads_fork_only_pre_tokenizer_with_the_forks_vocab() {
+        let Ok(path) = std::env::var("KUZUKEY_ZENZ_GGUF") else {
+            return;
+        };
+        let model = Model::load(&path, true);
+        assert!(model.is_some(), "モデルを読めない: {path}");
+        let Some(model) = model else { return };
+        assert_eq!((model.bos(), model.eos(), model.vocab_size()), (2, 3, 6000));
+        assert_eq!(
+            model.tokenize("にほんごにゅうりょく", false),
+            Some(vec![243, 583, 285, 398, 243, 1716, 266, 265, 499, 272])
+        );
+        assert_eq!(
+            model.tokenize("東京都\u{3000}渋谷区", false),
+            Some(vec![622, 738, 797, 567, 1949, 1285, 809])
+        );
     }
 }

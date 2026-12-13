@@ -1,25 +1,11 @@
 use shared::AppConfig;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
-use std::{env, thread};
+use std::thread;
 
 fn main() -> anyhow::Result<()> {
-    let config = AppConfig::new();
-
-    let exe_path = env::current_exe()?.parent().unwrap().to_path_buf();
-    let backend_dir = match config.zenzai.backend.as_str() {
-        "cpu" => "llama_cpu",
-        "cuda" => "llama_cuda",
-        "vulkan" => "llama_vulkan",
-        _ => "llama_cpu",
-    };
-
-    let backend_path = exe_path.join(backend_dir);
-    let backend_path_str = backend_path.to_string_lossy();
-
-    let mut new_path = env::var("PATH").unwrap_or_else(|_| String::new());
-    new_path = format!("{};{}", backend_path_str, new_path);
-    env::set_var("PATH", &new_path);
+    // 設定ファイルが無ければ既定の内容で作る（読み込みは server と設定アプリが行う）
+    let _config = AppConfig::new();
 
     let server_process = start_process("kuzukey-server.exe", "[server]");
     let ui_process = start_process("ui.exe", "[ui]");

@@ -18,7 +18,7 @@
 # 機能
 
 - [x] ライブ変換
-- [ ] Zenzaiを使用したニューラルかな漢字変換（変換エンジンを Rust に移したため、現在のバージョンでは無効。対応準備中）
+- [x] Zenzaiを使用したニューラルかな漢字変換（CPU のみ。既定は無効で、設定で有効にします）
 
 - [ ] 学習機能
 - [ ] 辞書登録機能
@@ -32,17 +32,13 @@
 
 ## Zenzai
 
-現在のバージョンでは Zenzai が無効なため、以下の設定は変換に反映されません。
+インストーラーにモデル（zenz-v3-small）を同梱しています。設定アプリの Zenzai のスイッチで有効にします。
 
 ### 変換プロファイル
 設定で変換プロファイルを指定すると、プロファイルに応じた変換候補が表示されます。
 
 ### バックエンド
-以下の3種類のバックエンドをサポートしています。
-
-- **CPU**: 動作が非常に遅いため、非推奨です。
-- **CUDA**: NvidiaのGPU専用。[CUDA Toolkit 12系](https://developer.nvidia.com/cuda-downloads)をインストールする必要があります。
-- **Vulkan**: GPUのドライバーに標準で含まれているため、追加のインストールは不要です。
+CPU だけで動きます。GPU（CUDA・Vulkan）には対応していません。
 
 # コミュニティ
 
@@ -57,6 +53,7 @@
 - [Rust](https://www.rust-lang.org/tools/install)
 - [node.js](https://nodejs.org/en/download/)
 - [inno setup](https://jrsoftware.org/isinfo.php)
+- [CMake](https://cmake.org/download/) と [LLVM](https://releases.llvm.org/)（`libclang`。見つからないときは環境変数 `LIBCLANG_PATH`）: Zenzai の llama.cpp をビルドするため
 - ターゲット `i686-pc-windows-msvc`（`rustup target add i686-pc-windows-msvc`）
 
 ### ビルド

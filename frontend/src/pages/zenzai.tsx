@@ -1,65 +1,17 @@
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Bot, User, Cpu } from "lucide-react";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select"
+import { Bot, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner"
 import { invoke } from '@tauri-apps/api/core';
-import {
-    Tooltip,
-    TooltipContent,
-    TooltipProvider,
-    TooltipTrigger,
-} from "@/components/ui/tooltip"
-
-const ToolTipSelectItem = ({
-    name,
-    value,
-    disabled,
-    tooltip
-}: {
-    name: string;
-    value: string;
-    disabled: boolean;
-    tooltip: string;
-}) => {
-    return (
-        <TooltipProvider>
-            <Tooltip>
-                <TooltipTrigger>
-                    <SelectItem value={value} disabled={disabled}>
-                        {name}
-                    </SelectItem>
-                </TooltipTrigger>
-                {disabled && <TooltipContent side="left">
-                    {tooltip}
-                </TooltipContent>}
-            </Tooltip>
-        </TooltipProvider>
-    )
-}
-
 export const Zenzai = () => {
     const [value, setValue] = useState({
         enable: false,
         profile: "",
-        backend: "",
     });
 
     // zenz.gguf が無いビルドでは Zenzai は動かないので、操作を無効にして理由を示す
     const [available, setAvailable] = useState(true);
-
-    const [capability, setCapability] = useState({
-        cpu: true,
-        cuda: false,
-        vulkan: false,
-    });
 
     // Load config on component mount
     useEffect(() => {
@@ -69,7 +21,6 @@ export const Zenzai = () => {
                 setValue({
                     enable: zenzai.enable,
                     profile: zenzai.profile,
-                    backend: zenzai.backend,
                 });
             })
             .catch(() => {
@@ -78,13 +29,6 @@ export const Zenzai = () => {
 
         invoke<boolean>("zenzai_available").then(setAvailable).catch(() => setAvailable(true));
 
-        invoke("check_capability").then((capability: any) => {
-            setCapability({
-                cpu: capability["cpu"],
-                cuda: capability["cuda"],
-                vulkan: capability["vulkan"],
-            });
-        })
     }, []);
 
     const updateConfig = async (updater: (config: any) => void) => {
@@ -118,20 +62,6 @@ export const Zenzai = () => {
         });
     };
 
-    const handleBackendChange = async (backend: string) => {
-        const data = await updateConfig((data) => {
-            data.zenzai.backend = backend;
-        });
-        
-        if (data) {
-            setValue((prev) => ({ ...prev, backend }));
-            toast("バックエンドが変更されました", {
-                description: "変更を適用するには、PCを再起動してください",
-                duration: 10000,
-            });
-        }
-    };
-
     return (
         <div className="space-y-8">
             <section className="space-y-2">
@@ -161,27 +91,6 @@ export const Zenzai = () => {
                         </div>
                     </div>
                     <Textarea placeholder="例）山田太郎、数学科の学生。" value={value.profile} disabled={!available || !value.enable} onChange={handleProfileChange} />
-                </div>
-                <div className="flex items-center space-x-4 rounded-md border p-4">
-                    <Cpu />
-                    <div className="flex-1 space-y-1">
-                        <p className="text-sm font-medium leading-none">
-                            バックエンド
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                            Zenzaiを利用するバックエンドを選択します
-                        </p>
-                    </div>
-                    <Select disabled={!available || !value.enable} value={value.backend} onValueChange={handleBackendChange}>
-                        <SelectTrigger className="w-48">
-                            <SelectValue placeholder="バックエンドを選択" />
-                        </SelectTrigger>
-                        <SelectContent className="flex flex-col">
-                            <ToolTipSelectItem name="CPU (非推奨)" value="cpu" disabled={!capability.cpu} tooltip="" />
-                            <ToolTipSelectItem name="CUDA (NVIDIA GPU)" value="cuda" disabled={!capability.cuda} tooltip="CUDA Toolkit 12をインストールする必要があります" />
-                            <ToolTipSelectItem name="Vulkan" value="vulkan" disabled={!capability.vulkan} tooltip="お使いのPCはVulkanに対応していません" />
-                        </SelectContent>
-                    </Select>
                 </div>
             </section>
         </div>

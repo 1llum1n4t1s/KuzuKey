@@ -5,15 +5,15 @@ Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## 構成
 
 - `crates/client`: TSF テキストサービス（`kuzukey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
-- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。Zenzai は feature `zenzai` のときだけ有効（既定は無効）。
+- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。Zenzai は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける。`cargo build -p kuzukey-server` だけなら既定で無効）。モデルは exe の隣の `zenz.gguf`（`cargo make fetch_zenz` が固定リビジョン・SHA-256 つきで `target/zenz` に取り、`build/` へ置く）。上流の llama.cpp が読めない GGUF は、`engine/rust` が読み込み時にメタデータを読み替えて読む（ADR-030）。
 - `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`）。
-- `crates/launcher`: server と ui を起動する。バックエンド別の llama DLL を PATH に足す処理は、Zenzai を入れるまで使われない。
+- `crates/launcher`: server と ui を起動する。
 - `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。
 - `frontend`: Tauri 2 製の設定アプリ。`installer`: Inno Setup スクリプト。
 
 ## コマンド
 
-- 全体ビルド: `cargo make build --debug` または `--release`（どちらか必須）。format → x64 → x86 → Tauri → `build/` へ集約（先に `build/` を消す）→ インストーラーの順で動く。cargo-make、Node.js、Inno Setup 6、`rustup target add i686-pc-windows-msvc` が要る（protoc は `crates/shared` が同梱版を使う）。辞書は `engine/` のサブモジュールから `build/` へコピーする。手順の正本は `.github/workflows/actions.yml`。Inno Setup が PATH に無いときは環境変数 `ISCC` か既定の導入先から探す。
+- 全体ビルド: `cargo make build --debug` または `--release`（どちらか必須）。format → x64 → x86 → Tauri → Zenzai のモデル取得（`fetch_zenz`）→ `build/` へ集約（先に `build/` を消す）→ インストーラーの順で動く。cargo-make、Node.js、Inno Setup 6、CMake、LLVM（`libclang`）、`rustup target add i686-pc-windows-msvc` が要る（protoc は `crates/shared` が同梱版を使う）。辞書は `engine/` のサブモジュールから `build/` へコピーする。手順の正本は `.github/workflows/actions.yml`。Inno Setup が PATH に無いときは環境変数 `ISCC` か既定の導入先から探す。
 - Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
 - CI は push と PR で Windows ランナーの全体ビルドを行う。
 - 配信用の署名: 版タグ `v<主>.<副>.<パッチ>` の push で `.github/workflows/release.yml` が動き、Sigilune（Certum SimplySign のクラウド鍵）で署名したインストーラーを作る。環境変数 `KUZUKEY_SIGN=1` のとき `cargo make build --release` が署名する（Tauri は `frontend/src-tauri/tauri.sign.conf.json`、build/ の exe・dll は `sign_binaries`、インストーラーは Inno の `/DSign`）。Secrets（`SIGILUNE_EMAIL`・`SIGILUNE_TOTP_URI`）は版タグだけを許可した Environment `release` に置く。ローカルの通常ビルドは署名しない。

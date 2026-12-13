@@ -10,6 +10,34 @@ Kuzukey は、次のプロジェクトのソースコードを出発点にして
 - [azooKey/AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)（MIT License）: 変換エンジン（Zenzai）
 - [ensan-hcl/azooKey_dictionary_storage](https://github.com/ensan-hcl/azooKey_dictionary_storage)、[ensan-hcl/azooKey_emoji_dictionary_storage](https://github.com/ensan-hcl/azooKey_emoji_dictionary_storage): 辞書データ（サブモジュール）
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ（CC BY-SA 4.0）: `engine/rust/crates/efficient-ngram` が実行ファイルに埋め込んでいます
-- zenz のモデル（[Miwa-Keita](https://huggingface.co/Miwa-Keita)）: 各モデルのライセンスに従います
+- [Miwa-Keita/zenz-v3-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf)（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)）: Zenzai のモデル `zenz.gguf`（`ggml-model-Q5_K_M.gguf`、リビジョン `d48369e`）。変更せずにインストーラーへ同梱しています。上流の llama.cpp が読めるよう、読み込み時にメタデータ（`tokenizer.ggml.pre` など）を読み替えますが、ファイルは書き換えません
+- [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT License, Copyright (c) 2023-2026 The ggml authors。`ggml-cpu/llamafile/sgemm.cpp` は Copyright 2024 Mozilla Foundation、同じ MIT License）: Zenzai の推論。[utilityai/llama-cpp-rs](https://github.com/utilityai/llama-cpp-rs)（`llama-cpp-2`、MIT OR Apache-2.0）経由で静的にリンクしています（CPU のみ）
 
-各ライセンスの条文は、それぞれのリポジトリを参照してください。
+CC BY-SA 4.0 の条文は https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja にあります。その他の条文は、それぞれのリポジトリを参照してください。
+
+## llama.cpp（ggml）の MIT License
+
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+`ggml-cpu/llamafile/sgemm.cpp`（Copyright 2024 Mozilla Foundation）と `llama-cpp-2`（utilityai）も、上と同じ MIT License の条件で使っています（著作権者の表示はそれぞれのソースに従います）。
+

@@ -48,6 +48,7 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 [Files]
 Source: "../build/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey.dll"; Flags: ignoreversion regserver 64bit
 Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey32.dll"; Flags: ignoreversion regserver 32bit
+Source: "../NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe"
 Source: "../target/release/bundle/nsis/Kuzukey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
 Source: "./Kuzukey Startup.xml"; Flags: dontcopy noencryption

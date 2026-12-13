@@ -2,7 +2,7 @@
 
 ## 目的
 
-Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IME です。かな漢字変換には AzooKeyKanaKanjiConverter を Rust に移植したエンジンを使います（ニューラル変換 Zenzai は現在無効）。現在のコードは azooKey-Windows のソースを取り込んだもので、ここから作り直していきます（出典は `NOTICE.md`）。
+Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IME です。かな漢字変換には AzooKeyKanaKanjiConverter を Rust に移植したエンジンを使います（ニューラル変換 Zenzai は CPU 専用で、既定は無効）。現在のコードは azooKey-Windows のソースを取り込んだもので、ここから作り直していきます（出典は `NOTICE.md`）。
 
 ## 構成要素
 
@@ -13,7 +13,7 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 | `engine` | 辞書のコピー元 | AzooKeyKanaKanjiConverter（`6da8174`）の subtree。Swift ソースは移植の比較元。辞書と絵文字辞書はサブモジュール |
 | `engine/rust` | ライブラリ crate と `anco` CLI | 変換エンジンの Rust 移植。ルートとは別の Cargo workspace（ルートの `exclude`）。server が path 依存で使う |
 | `crates/ui` | `ui.exe` | 候補ウィンドウと入力モード表示 |
-| `crates/launcher` | `launcher.exe` | server と ui を起動・監視。設定のバックエンド（cpu/cuda/vulkan）に応じて `llama_*` を PATH に足す処理は、Zenzai を入れるまで使われない |
+| `crates/launcher` | `launcher.exe` | server と ui を起動・監視 |
 | `crates/shared` | ライブラリ | gRPC 定義と設定 `AppConfig` |
 | `frontend` | Tauri 2 アプリ | 設定画面 |
 | `installer` | `kuzukey-setup.exe` | Inno Setup による配布 |
@@ -31,8 +31,8 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 
 - **IME 本体を DLL とプロセスに分ける**: TSF の DLL は全アプリに読み込まれ、32 ビットアプリ用に x86 版も要ります。重い変換エンジンや GPU 依存を別プロセスに置くことで、DLL を軽く保ち、エンジンの異常がアプリを落とさないようにしています。代わりに IPC の契約を 3 プロセスで揃える必要があります。
 - **候補ウィンドウを別プロセス（ui）にする**: 描画を client から切り離し、UIAccess で前面表示するためです。
-- **バックエンドの切り替えは launcher の PATH で行う**: llama の DLL を差し替えるだけでエンジン側のコードを変えずに CPU/CUDA/Vulkan を選べます。切り替えには再起動が要ります。
-- **変換エンジンは Rust 移植版を server から直接呼ぶ**: Swift for Windows への依存をなくすため、`engine/rust` に移植した（ADR-027 で Swift への fallback を外した）。同一性は Swift 版 `anco` の入出力を記録して Rust 版で再生して確かめ、同点候補の順序だけは辞書の出現順に固定する（決定記録は `engine/rust/DECISIONS.md`）。最初のインストーラーは Zenzai を含まない（Rust 側の Zenzai は feature `zenzai` で、実モデルでの確認が済むまで無効）。
+- **Zenzai は CPU だけの静的リンクにする**: llama.cpp を `llama-cpp-2` 経由で server に静的に組み込み、モデル（`zenz.gguf`）をインストーラーに同梱します。GPU（CUDA・Vulkan）は SDK とバイナリの分割が要るので対象外です（ADR-030）。
+- **変換エンジンは Rust 移植版を server から直接呼ぶ**: Swift for Windows への依存をなくすため、`engine/rust` に移植した（ADR-027 で Swift への fallback を外した）。同一性は Swift 版 `anco` の入出力を記録して Rust 版で再生して確かめ、同点候補の順序だけは辞書の出現順に固定する（決定記録は `engine/rust/DECISIONS.md`）。Zenzai は CPU 専用で server に静的に組み込み、モデルをインストーラーに同梱する（ADR-030）。AVX2 などの無い CPU では使えない。
 
 ## 不変条件
 

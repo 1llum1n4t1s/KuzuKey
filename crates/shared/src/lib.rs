@@ -68,3 +68,21 @@ impl AppConfig {
         config
     }
 }
+
+/// Zenzai の llama.cpp が前提にする CPU の命令（`llama-cpp-sys-2` が cmake に渡す既定: SSE4.2・AVX・AVX2・BMI2・FMA・F16C）。
+/// 無い CPU でモデルを読むと不正命令で server が落ちるので、無いときは Zenzai を使わない。
+pub fn cpu_supports_zenzai() -> bool {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        std::is_x86_feature_detected!("sse4.2")
+            && std::is_x86_feature_detected!("avx")
+            && std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("bmi2")
+            && std::is_x86_feature_detected!("fma")
+            && std::is_x86_feature_detected!("f16c")
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        true
+    }
+}

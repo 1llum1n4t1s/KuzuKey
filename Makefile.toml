@@ -8,7 +8,7 @@ args = ["fmt"]
 
 [tasks.build_x64]
 command = "cargo"
-args = ["build", "${@}"]
+args = ["build", "--features", "kuzukey-server/zenzai-cpu", "${@}"]
 
 [tasks.build_x86]
 command = "cargo"
@@ -76,6 +76,30 @@ sigilune sign --skip-signed @files
 exit $LASTEXITCODE
 """
 
+# Zenz model (CC BY-SA 4.0, zenz-v3-small-gguf, Q5_K_M). The revision is pinned and the SHA-256 is checked.
+# Keep script comments ASCII (Windows PowerShell 5.1 reads this file as ANSI).
+[tasks.fetch_zenz]
+description = "Download the Zenz model into target/zenz"
+script_runner = "powershell"
+script_extension = "ps1"
+script = """
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$dir = "target/zenz"
+$file = "$dir/zenz.gguf"
+$sha = "501F605D088F5B988791A00AE19ED46985ED7C48144F364B2F3F1F951C9B2083"
+$url = "https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf/resolve/d48369e21adb9f49903eb7c54be1a1d9723eb805/ggml-model-Q5_K_M.gguf"
+if ((Test-Path $file) -and ((Get-FileHash $file -Algorithm SHA256).Hash -eq $sha)) { exit 0 }
+New-Item -ItemType Directory -Force $dir | Out-Null
+Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$file.part"
+if ((Get-FileHash "$file.part" -Algorithm SHA256).Hash -ne $sha) {
+    Remove-Item "$file.part" -Force
+    Write-Error "SHA-256 of the downloaded Zenz model does not match"
+    exit 1
+}
+Move-Item -Force "$file.part" $file
+"""
+
 [tasks.post_build]
 description = "Copy necessary files"
 script_runner = "powershell"
@@ -103,6 +127,7 @@ cp target/$str/launcher.exe build
 
 cp target/i686-pc-windows-msvc/$str/kuzukey_windows.dll build/x86
 cp installer/ime-tip.ps1 build
+cp target/zenz/zenz.gguf build
 
 $dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
 cp -Recurse -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary build
@@ -121,6 +146,7 @@ dependencies = [
     "build_x64",
     "build_x86",
     "build_tauri",
+    "fetch_zenz",
     "post_build",
     "sign_binaries",
     "build_installer"
