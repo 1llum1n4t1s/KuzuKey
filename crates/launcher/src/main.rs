@@ -21,7 +21,7 @@ fn main() -> anyhow::Result<()> {
     new_path = format!("{};{}", backend_path_str, new_path);
     env::set_var("PATH", &new_path);
 
-    let server_process = start_process("azookey-server.exe", "[server]");
+    let server_process = start_process("kuzukey-server.exe", "[server]");
     let ui_process = start_process("ui.exe", "[ui]");
 
     if let (Some(mut server), Some(mut ui)) = (server_process, ui_process) {

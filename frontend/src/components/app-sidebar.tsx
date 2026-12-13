@@ -34,7 +34,7 @@ const contents = [
 // Footer items.
 const footer = [
     {
-        title: "Azookeyについて",
+        title: "Kuzukeyについて",
         url: "/about",
         icon: Megaphone,
     },

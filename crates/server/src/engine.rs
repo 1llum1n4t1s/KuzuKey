@@ -183,7 +183,7 @@ impl Engine {
             true,
             false,
             TypoCorrectionMode::Automatic,
-            Some(Metadata::new("Azookey for Windows")),
+            Some(Metadata::new("Kuzukey for Windows")),
         )
     }
 

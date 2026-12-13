@@ -1,7 +1,7 @@
 use anyhow::Result;
 use hyper_util::rt::TokioIo;
 use shared::proto::{
-    azookey_service_client::AzookeyServiceClient, window_service_client::WindowServiceClient,
+    kuzukey_service_client::KuzukeyServiceClient, window_service_client::WindowServiceClient,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{net::windows::named_pipe::ClientOptions, time};
@@ -13,7 +13,7 @@ use windows::Win32::Foundation::ERROR_PIPE_BUSY;
 #[derive(Debug, Clone)]
 pub struct IPCService {
     // kkc server client
-    azookey_client: AzookeyServiceClient<tonic::transport::channel::Channel>,
+    kuzukey_client: KuzukeyServiceClient<tonic::transport::channel::Channel>,
     // candidate window server client
     window_client: WindowServiceClient<tonic::transport::channel::Channel>,
     runtime: Arc<tokio::runtime::Runtime>,
@@ -35,7 +35,7 @@ impl IPCService {
             Endpoint::try_from("http://[::]:50051")?.connect_with_connector(service_fn(
                 |_| async {
                     let client = loop {
-                        match ClientOptions::new().open(r"\\.\pipe\azookey_server") {
+                        match ClientOptions::new().open(r"\\.\pipe\kuzukey_server") {
                             Ok(client) => break client,
                             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
                             Err(e) => return Err(e),
@@ -53,7 +53,7 @@ impl IPCService {
             Endpoint::try_from("http://[::]:50052")?.connect_with_connector(service_fn(
                 |_| async {
                     let client = loop {
-                        match ClientOptions::new().open(r"\\.\pipe\azookey_ui") {
+                        match ClientOptions::new().open(r"\\.\pipe\kuzukey_ui") {
                             Ok(client) => break client,
                             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
                             Err(e) => return Err(e),
@@ -67,12 +67,12 @@ impl IPCService {
             )),
         )?;
 
-        let azookey_client = AzookeyServiceClient::new(server_channel);
+        let kuzukey_client = KuzukeyServiceClient::new(server_channel);
         let window_client = WindowServiceClient::new(ui_channel);
-        tracing::debug!("Connected to server: {:?}", azookey_client);
+        tracing::debug!("Connected to server: {:?}", kuzukey_client);
 
         Ok(Self {
-            azookey_client,
+            kuzukey_client,
             window_client,
             runtime: Arc::new(runtime),
         })
@@ -90,7 +90,7 @@ impl IPCService {
         let response = self
             .runtime
             .clone()
-            .block_on(self.azookey_client.append_text(request))?;
+            .block_on(self.kuzukey_client.append_text(request))?;
         let composing_text = response.into_inner().composing_text;
 
         let candidates = if let Some(composing_text) = composing_text {
@@ -125,7 +125,7 @@ impl IPCService {
         let response = self
             .runtime
             .clone()
-            .block_on(self.azookey_client.remove_text(request))?;
+            .block_on(self.kuzukey_client.remove_text(request))?;
         let composing_text = response.into_inner().composing_text;
 
         let candidates = if let Some(composing_text) = composing_text {
@@ -160,7 +160,7 @@ impl IPCService {
         let _response = self
             .runtime
             .clone()
-            .block_on(self.azookey_client.clear_text(request))?;
+            .block_on(self.kuzukey_client.clear_text(request))?;
 
         Ok(())
     }
@@ -171,7 +171,7 @@ impl IPCService {
         let response = self
             .runtime
             .clone()
-            .block_on(self.azookey_client.shrink_text(request))?;
+            .block_on(self.kuzukey_client.shrink_text(request))?;
         let composing_text = response.into_inner().composing_text;
 
         let candidates = if let Some(composing_text) = composing_text {
@@ -205,7 +205,7 @@ impl IPCService {
         let _response = self
             .runtime
             .clone()
-            .block_on(self.azookey_client.set_context(request))?;
+            .block_on(self.kuzukey_client.set_context(request))?;
 
         Ok(())
     }

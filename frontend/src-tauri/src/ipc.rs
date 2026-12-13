@@ -1,6 +1,6 @@
 use anyhow::Result;
 use hyper_util::rt::TokioIo;
-use shared::proto::azookey_service_client::AzookeyServiceClient;
+use shared::proto::kuzukey_service_client::KuzukeyServiceClient;
 use std::{sync::Arc, time::Duration};
 use tokio::{net::windows::named_pipe::ClientOptions, time};
 use tonic::transport::Endpoint;
@@ -11,7 +11,7 @@ use windows::Win32::Foundation::ERROR_PIPE_BUSY;
 #[derive(Debug, Clone)]
 pub struct IPCService {
     // kkc server client
-    azookey_client: AzookeyServiceClient<tonic::transport::channel::Channel>,
+    kuzukey_client: KuzukeyServiceClient<tonic::transport::channel::Channel>,
     runtime: Arc<tokio::runtime::Runtime>,
 }
 
@@ -23,7 +23,7 @@ impl IPCService {
             Endpoint::try_from("http://[::]:50051")?.connect_with_connector(service_fn(
                 |_| async {
                     let client = loop {
-                        match ClientOptions::new().open(r"\\.\pipe\azookey_server") {
+                        match ClientOptions::new().open(r"\\.\pipe\kuzukey_server") {
                             Ok(client) => break client,
                             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
                             Err(e) => return Err(e),
@@ -37,10 +37,10 @@ impl IPCService {
             )),
         )?;
 
-        let azookey_client = AzookeyServiceClient::new(server_channel);
+        let kuzukey_client = KuzukeyServiceClient::new(server_channel);
 
         Ok(Self {
-            azookey_client,
+            kuzukey_client,
             runtime: Arc::new(runtime),
         })
     }
@@ -52,7 +52,7 @@ impl IPCService {
         let request = tonic::Request::new(shared::proto::UpdateConfigRequest {});
         self.runtime
             .clone()
-            .block_on(self.azookey_client.update_config(request))?;
+            .block_on(self.kuzukey_client.update_config(request))?;
 
         Ok(())
     }

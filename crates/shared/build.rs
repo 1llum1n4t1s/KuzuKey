@@ -13,7 +13,7 @@ fn main() {
 
     tonic_build::configure()
         .build_server(true)
-        .file_descriptor_set_path(PathBuf::from(out_dir).join("azookey_service_descriptor.bin"))
+        .file_descriptor_set_path(PathBuf::from(out_dir).join("kuzukey_service_descriptor.bin"))
         .compile_protos(
             &[
                 format!("{}/service.proto", project_dir),

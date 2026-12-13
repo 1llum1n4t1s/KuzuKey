@@ -125,7 +125,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "azookey-server"
+name = "kuzukey-server"
 version = "0.1.0"
 dependencies = [
  "prost",

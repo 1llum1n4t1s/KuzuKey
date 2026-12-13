@@ -93,7 +93,7 @@ fn zenzai_available() -> bool {
     std::env::var_os("APPDATA")
         .map(|appdata| {
             PathBuf::from(appdata)
-                .join("Azookey")
+                .join("Kuzukey")
                 .join("zenz.gguf")
                 .is_file()
         })

@@ -3,9 +3,9 @@
 > [!NOTE]
 > Kuzukey は [fkunn1326/azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows) のソースを出発点にした、Windows 向けの日本語 IME です。名前は葛餅（くずもち）＋ key から。
 > 現在のコードは azooKey-Windows のコピーで、ここから作り直していきます。出典とライセンスは [NOTICE.md](NOTICE.md) を参照してください。
-> 以下は azooKey-Windows の README をそのまま残しています。
+> 以下は azooKey-Windows の README を、Kuzukey の名前に合わせて直したものです。azooKey の作者の許諾により、azooKey の名前は使わずに公開しています。
 
-# azooKey for Windows
+# Kuzukey for Windows
 
 [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)を利用したWindows版IMEです。
 
@@ -13,7 +13,7 @@
 > 現在開発中であるため、安定性や機能に関しては保証できません。使用する際は自己責任でお願いします。
 
 # インストール方法
-[Release](https://github.com/fkunn1326/azooKey-Windows/releases)から`azookey-setup.exe`をダウンロードし、インストーラーを実行してください。
+[Release](https://github.com/1llum1n4t1s/Kuzukey/releases)から`kuzukey-setup.exe`をダウンロードし、インストーラーを実行してください。
 
 # 機能
 
@@ -63,7 +63,7 @@
 
 #### リポジトリのクローン
 ```
-git clone https://github.com/fkunn1326/azookey-Windows --recursive
+git clone https://github.com/1llum1n4t1s/Kuzukey --recursive
 ```
 `--recursive`オプションを付けて、サブモジュールも一緒にクローンしてください。
 
@@ -80,12 +80,12 @@ cargo make build [--debug/--release]
 
 `build`フォルダーが作成され、ビルドされた実行ファイルが格納されます。
 
-`launcher.exe`を管理者権限で実行すると、azookeyの変換エンジンが起動します。
+`launcher.exe`を管理者権限で実行すると、Kuzukeyの変換エンジンが起動します。
 
 また、IMEを登録する際は以下のように`regsvr32.exe`を使用して登録する必要があります。
 ```c
-regsvr32.exe "path/to/build/azookey_windows.dll" /s
-regsvr32.exe "path/to/build/x86/azookey_windows.dll" /s
+regsvr32.exe "path/to/build/kuzukey_windows.dll" /s
+regsvr32.exe "path/to/build/x86/kuzukey_windows.dll" /s
 ```
 逆に登録を解除する場合は`/u`オプションを付けて実行してください。
 

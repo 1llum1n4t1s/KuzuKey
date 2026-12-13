@@ -4,8 +4,8 @@ Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 
 ## 構成
 
-- `crates/client`: TSF テキストサービス（`azookey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
-- `crates/server`: 変換サーバー（`azookey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。Zenzai は feature `zenzai` のときだけ有効（既定は無効）。
+- `crates/client`: TSF テキストサービス（`kuzukey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
+- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。Zenzai は feature `zenzai` のときだけ有効（既定は無効）。
 - `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`）。
 - `crates/launcher`: server と ui を起動する。バックエンド別の llama DLL を PATH に足す処理は、Zenzai を入れるまで使われない。
 - `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。
@@ -20,9 +20,9 @@ Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## 守ること
 
 - client の DLL はエクスプローラーなど全アプリに読み込まれる。`panic!`・`todo!`・`unwrap` の失敗はデスクトップ全体を巻き込むので、client 側ではエラーを戻り値で扱う（経緯は `crates/client/docs/memo.md`）。
-- IPC の契約（`crates/shared/*.proto` と名前付きパイプ名 `azookey_server` / `azookey_ui`）を変えるときは、client・server・ui を同時に合わせる。別々のプロセスとして配布されるため、片側だけの変更は実行時にしか壊れない。
-- 設定ファイルは `%APPDATA%\Azookey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。
-- 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前の変更（Azookey → Kuzukey）は進行中で、識別子・パス・CLSID を変えると既存インストールの登録と設定が引き継がれなくなるので、変えるときは影響をまとめて扱う。
+- IPC の契約（`crates/shared/*.proto` と名前付きパイプ名 `kuzukey_server` / `kuzukey_ui`）を変えるときは、client・server・ui を同時に合わせる。別々のプロセスとして配布されるため、片側だけの変更は実行時にしか壊れない。
+- 設定ファイルは `%APPDATA%\Kuzukey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。
+- 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前は Kuzukey に改めてあり（azooKey の作者の許諾により、azooKey の名前は使わない）、識別子・パス・CLSID・パイプ名を変えると既存インストールの登録と設定が引き継がれなくなるので、変えるときは影響をまとめて扱う。
 - 動作確認で IME を `regsvr32` 登録するのは仮想マシンなど専用環境で行う。
 
 ## engine/ の更新

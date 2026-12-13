@@ -2,15 +2,15 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 #include "CodeDependencies.iss"
 
-#define MyAppName "Azookey"
+#define MyAppName "Kuzukey"
 #define MyAppVersion "0.1.0-alpha.1"
-#define MyAppPublisher "fkunn1326"
-#define MyAppURL "https://github.com/fkunn1326/azooKey-Windows/"
+#define MyAppPublisher "1llum1n4t1s"
+#define MyAppURL "https://github.com/1llum1n4t1s/Kuzukey/"
 
 [Setup]
 ; NOTE: The value of AppId uniquely identifies this application. Do not use the same AppId value in installers for other applications.
 ; (To generate a new GUID, click Tools | Generate GUID inside the IDE.)
-AppId={{80B746D4-D74D-4345-8F81-47E06BCAB515}
+AppId={{6C095DB7-0AB3-40A5-A019-F2AD31F8810D}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 ;AppVerName={#MyAppName} {#MyAppVersion}
@@ -31,77 +31,35 @@ DisableProgramGroupPage=yes
 ; Uncomment the following line to run in non administrative install mode (install for current user only).
 ;PrivilegesRequired=lowest
 OutputDir=../build
-OutputBaseFilename=azookey-setup
+OutputBaseFilename=kuzukey-setup
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
+SetupIconFile=../crates/client/res/kuzukey.ico
 
 [Languages]
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [Files]
-Source: "../build/azookey_windows.dll"; DestDir: "{app}"; DestName: "azookey.dll"; Flags: ignoreversion regserver 64bit
-Source: "../build/x86/azookey_windows.dll"; DestDir: "{app}"; DestName: "azookey32.dll"; Flags: ignoreversion regserver 32bit
-Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "azookey-setup.exe"
-Source: "../target/release/bundle/nsis/Azookey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
-Source: "./Azookey Startup.xml"; Flags: dontcopy noencryption
+Source: "../build/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey.dll"; Flags: ignoreversion regserver 64bit
+Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey32.dll"; Flags: ignoreversion regserver 32bit
+Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe"
+Source: "../target/release/bundle/nsis/Kuzukey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
+Source: "./Kuzukey Startup.xml"; Flags: dontcopy noencryption
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [InstallDelete]
-; 旧版（Swift 製サーバー・Zenzai 同梱）が入れたファイルを上書きインストール時に消す
-; 辞書は build/ から入れ直す（旧版の辞書だけにあったファイルが残らないように）
-Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsAzookeyInstalled
-Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\azookey-server.dll"; Check: IsAzookeyInstalled
-Type: filesandordirs; Name: "{app}\llama_cpu"; Check: IsAzookeyInstalled
-Type: filesandordirs; Name: "{app}\llama_cuda"; Check: IsAzookeyInstalled
-Type: filesandordirs; Name: "{app}\llama_vulkan"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\zenz.gguf"; Check: IsAzookeyInstalled
-; 旧ビルドが Swift ランタイムから build/ へ丸ごとコピーした DLL（名前を明示。ワイルドカードは使わない）
-Type: files; Name: "{app}\BlocksRuntime.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\Foundation.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\FoundationEssentials.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\FoundationInternationalization.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\FoundationNetworking.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\FoundationXML.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\_FoundationICU.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\dispatch.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\concrt140.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\msvcp140.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\msvcp140_1.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\msvcp140_2.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\msvcp140_atomic_wait.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\msvcp140_codecvt_ids.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\vccorlib140.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\vcruntime140.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\vcruntime140_1.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\vcruntime140_threads.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\plutil.exe"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftCRT.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftCore.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftDispatch.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftDistributed.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftObservation.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftRegexBuilder.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftRemoteMirror.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftRuntime.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftSwiftOnoneSupport.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftSynchronization.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swiftWinSDK.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swift_Builtin_float.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swift_Concurrency.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swift_Differentiation.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swift_RegexParser.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swift_StringProcessing.dll"; Check: IsAzookeyInstalled
-Type: files; Name: "{app}\swift_Volatile.dll"; Check: IsAzookeyInstalled
+; 上書きインストールで、辞書を build/ から入れ直す（旧版の辞書だけにあったファイルが残らないように）
+Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsKuzukeyInstalled
+Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsKuzukeyInstalled
 
 [Run]
 Filename: "icacls"; \
-  Parameters: "{app}\azookey.dll /grant ""*S-1-15-2-1:(RX)"""; \
+  Parameters: "{app}\kuzukey.dll /grant ""*S-1-15-2-1:(RX)"""; \
   Description: "Grant Permission"; \
   Flags: runhidden postinstall runascurrentuser
 Filename: "icacls"; \
-  Parameters: "{app}\azookey32.dll /grant ""*S-1-15-2-1:(RX)"""; \
+  Parameters: "{app}\kuzukey32.dll /grant ""*S-1-15-2-1:(RX)"""; \
   Description: "Grant Permission"; \
   Flags: runhidden postinstall runascurrentuser
 
@@ -112,31 +70,31 @@ Type: filesandordirs; Name: "{app}\ui.exe.WebView2"
 
 [UninstallRun]
 Filename: "schtasks"; \
-  Parameters: "/Delete /TN ""Azookey Startup"" /F"; \
+  Parameters: "/Delete /TN ""Kuzukey Startup"" /F"; \
   Flags: runhidden runascurrentuser
 
 [Code]
-// 旧版の Azookey が入っているフォルダーだけを InstallDelete の対象にする（導入先に既存の他のフォルダーを選んだ場合を守る）
-function IsAzookeyInstalled: Boolean;
+// 旧版の Kuzukey が入っているフォルダーだけを InstallDelete の対象にする（導入先に既存の他のフォルダーを選んだ場合を守る）
+function IsKuzukeyInstalled: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{app}\azookey-server.exe')) or FileExists(ExpandConstant('{app}\azookey-server.dll'));
+  Result := FileExists(ExpandConstant('{app}\kuzukey-server.exe'));
 end;
 
 function InitializeSetup: Boolean;
 begin
-  ExtractTemporaryFile('Azookey_0.1.0_x64-setup.exe');
+  ExtractTemporaryFile('Kuzukey_0.1.0_x64-setup.exe');
   Dependency_AddVC2015To2022x64;
   Dependency_AddVC2015To2022x86;
-  Dependency_Add('Azookey_0.1.0_x64-setup.exe',
+  Dependency_Add('Kuzukey_0.1.0_x64-setup.exe',
     '/S',
-    'Azookey',
+    'Kuzukey',
     '', '', True, False);
 
   Result := True;
 end;
 
 // {app} の中から起動した常駐プロセスだけを止める（ui.exe は他のアプリにもある名前なのでパスで絞る）
-procedure StopAzookeyProcesses;
+procedure StopKuzukeyProcesses;
 var
   Locator, Service, Processes, Process: Variant;
   AppDir, ExePath: String;
@@ -146,7 +104,7 @@ begin
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\cimv2');
-    Processes := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''launcher.exe'' OR Name = ''azookey-server.exe'' OR Name = ''ui.exe''');
+    Processes := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''launcher.exe'' OR Name = ''kuzukey-server.exe'' OR Name = ''ui.exe''');
     for I := 0 to Processes.Count - 1 do
     begin
       try
@@ -202,15 +160,15 @@ end;
 
 procedure DisplaceImeDlls;
 begin
-  DisplaceLockedFile(ExpandConstant('{app}\azookey.dll'));
-  DisplaceLockedFile(ExpandConstant('{app}\azookey32.dll'));
+  DisplaceLockedFile(ExpandConstant('{app}\kuzukey.dll'));
+  DisplaceLockedFile(ExpandConstant('{app}\kuzukey32.dll'));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   // 既存の他のアプリのフォルダーを導入先に選んだ場合は、そのアプリを止めない
-  if IsAzookeyInstalled then
-    StopAzookeyProcesses;
+  if IsKuzukeyInstalled then
+    StopKuzukeyProcesses;
   DisplaceImeDlls;
   Result := '';
 end;
@@ -241,8 +199,8 @@ var
   TaskXmlContent: String;
   Dummy: Integer;
 begin
-  ExtractTemporaryFile('Azookey Startup.xml'); // ファイル展開
-  TaskXmlPath := ExpandConstant('{tmp}\Azookey Startup.xml');
+  ExtractTemporaryFile('Kuzukey Startup.xml'); // ファイル展開
+  TaskXmlPath := ExpandConstant('{tmp}\Kuzukey Startup.xml');
 
   LoadStringFromFile(TaskXmlPath, TaskXmlContentAnsi)
 
@@ -252,8 +210,8 @@ begin
   TaskXmlContentAnsi := AnsiString(TaskXmlContent);
   SaveStringToFile(TaskXmlPath, TaskXmlContentAnsi, False);
 
-  ShellExec('', 'schtasks', '/Create /F /TN "Azookey Startup" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
-  ShellExec('', 'schtasks', '/Run /TN "Azookey Startup"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
+  ShellExec('', 'schtasks', '/Create /F /TN "Kuzukey Startup" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
+  ShellExec('', 'schtasks', '/Run /TN "Kuzukey Startup"', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
 end;
 
 procedure CreateVbsFile();
@@ -276,13 +234,13 @@ begin
   end;
 end;
 
-procedure UninstallAzookey();
+procedure UninstallKuzukey();
 var
   UninstallString: string;
   ResultCode: Integer;
 begin
   Log('Uninstalling the settings app');
-  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Azookey', 'UninstallString', UninstallString) then
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Kuzukey', 'UninstallString', UninstallString) then
   begin
     if UninstallString <> '' then
     begin
@@ -314,7 +272,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
-    StopAzookeyProcesses;
+    StopKuzukeyProcesses;
 
   if CurUninstallStep = usPostUninstall then
   begin
@@ -322,6 +280,6 @@ begin
     DisplaceImeDlls;
     if DirExists(ExpandConstant('{app}')) then
       ScheduleDelete(ExpandConstant('{app}'));
-    UninstallAzookey();
+    UninstallKuzukey();
   end;
 end;

@@ -10,15 +10,15 @@ export const About = () => {
                     <ExternalLink />
                     <div className="flex-1 space-y-1">
                         <p className="text-sm font-medium leading-none">
-                            Discord
+                            GitHub
                         </p>
                         <p className="text-xs text-muted-foreground">
-                            Azookey公式Discordサーバーに参加して、最新情報を入手する
+                            Kuzukey のリポジトリで、最新情報の確認や不具合の報告ができます
                         </p>
                     </div>
                     <Button variant="secondary">
-                        <a href="https://discord.com/invite/dY9gHuyZN5" target="_blank" rel="noopener noreferrer">
-                            参加する
+                        <a href="https://github.com/1llum1n4t1s/Kuzukey" target="_blank" rel="noopener noreferrer">
+                            開く
                         </a>
                     </Button>
                 </div>

@@ -3,15 +3,15 @@ use std::path::PathBuf;
 
 #[allow(clippy::result_large_err)]
 pub mod proto {
-    include!(concat!(env!("OUT_DIR"), "/azookey.rs"));
+    include!(concat!(env!("OUT_DIR"), "/kuzukey.rs"));
     include!(concat!(env!("OUT_DIR"), "/window.rs"));
     pub const FILE_DESCRIPTOR_SET: &[u8] =
-        tonic::include_file_descriptor_set!("azookey_service_descriptor");
+        tonic::include_file_descriptor_set!("kuzukey_service_descriptor");
 }
 
 fn get_config_root() -> PathBuf {
     let appdata = PathBuf::from(std::env::var("APPDATA").unwrap());
-    appdata.join("Azookey")
+    appdata.join("Kuzukey")
 }
 
 const SETTINGS_FILENAME: &str = "settings.json";

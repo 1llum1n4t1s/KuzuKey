@@ -21,15 +21,15 @@ use windows::{
 pub const CLSID_PREFIX: &str = "CLSID\\";
 pub const INPROC_SUFFIX: &str = "\\InProcServer32";
 
-pub const SERVICE_NAME: &str = "Azookey";
+pub const SERVICE_NAME: &str = "Kuzukey";
 
-// ffdefe79-2fc2-11ef-b16b-94e70b2c378c
-pub const GUID_TEXT_SERVICE: GUID = GUID::from_u128(0xffdefe79_2fc2_11ef_b16b_94e70b2c378c);
-// ffdefe7a-2fc2-11ef-b16b-94e70b2c378c
-pub const GUID_PROFILE: GUID = GUID::from_u128(0xffdefe7a_2fc2_11ef_b16b_94e70b2c378c);
+// 2b442f5b-53a9-4687-bac6-1bc6037a4fdd
+pub const GUID_TEXT_SERVICE: GUID = GUID::from_u128(0x2b442f5b_53a9_4687_bac6_1bc6037a4fdd);
+// da1a381b-c650-4c35-8e18-372f0f0c9f5d
+pub const GUID_PROFILE: GUID = GUID::from_u128(0xda1a381b_c650_4c35_8e18_372f0f0c9f5d);
 
 // DisplayAttribute用のGUID
-pub const GUID_DISPLAY_ATTRIBUTE: GUID = GUID::from_u128(0xffdefe7b_2fc2_11ef_b16b_94e70b2c378c);
+pub const GUID_DISPLAY_ATTRIBUTE: GUID = GUID::from_u128(0x06db73f8_77a0_46d3_b1f7_5a763143ec89);
 
 pub const DISPLAY_ATTRIBUTE: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
     crText: TF_DA_COLOR {

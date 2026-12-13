@@ -8,15 +8,15 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 
 | 要素 | 成果物 | 責務 |
 | --- | --- | --- |
-| `crates/client` | `azookey_windows.dll`（x64・x86） | TSF テキストサービス。キー入力の処理、未確定文字列の編集、言語バーと入力モード |
-| `crates/server` | `azookey-server.exe` | 変換サーバー。`engine/rust` の変換エンジンを直接呼び、候補を返す |
+| `crates/client` | `kuzukey_windows.dll`（x64・x86） | TSF テキストサービス。キー入力の処理、未確定文字列の編集、言語バーと入力モード |
+| `crates/server` | `kuzukey-server.exe` | 変換サーバー。`engine/rust` の変換エンジンを直接呼び、候補を返す |
 | `engine` | 辞書のコピー元 | AzooKeyKanaKanjiConverter（`6da8174`）の subtree。Swift ソースは移植の比較元。辞書と絵文字辞書はサブモジュール |
 | `engine/rust` | ライブラリ crate と `anco` CLI | 変換エンジンの Rust 移植。ルートとは別の Cargo workspace（ルートの `exclude`）。server が path 依存で使う |
 | `crates/ui` | `ui.exe` | 候補ウィンドウと入力モード表示 |
 | `crates/launcher` | `launcher.exe` | server と ui を起動・監視。設定のバックエンド（cpu/cuda/vulkan）に応じて `llama_*` を PATH に足す処理は、Zenzai を入れるまで使われない |
 | `crates/shared` | ライブラリ | gRPC 定義と設定 `AppConfig` |
 | `frontend` | Tauri 2 アプリ | 設定画面 |
-| `installer` | `azookey-setup.exe` | Inno Setup による配布 |
+| `installer` | `kuzukey-setup.exe` | Inno Setup による配布 |
 
 ## データの流れ
 
@@ -25,7 +25,7 @@ Kuzukey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 3. client は未確定文字列を描画し、候補の表示位置と内容を ui へ送る（`window.proto`）。
 4. 確定時に client がアプリへ文字列を書き込む。
 
-通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\azookey_server`、`\\.\pipe\azookey_ui`）上で行います。設定は `%APPDATA%\Azookey\settings.json` に保存し、各プロセスが `AppConfig` で読みます。
+通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server`、`\\.\pipe\kuzukey_ui`）上で行います。設定は `%APPDATA%\Kuzukey\settings.json` に保存し、各プロセスが `AppConfig` で読みます。
 
 ## 設計判断
 

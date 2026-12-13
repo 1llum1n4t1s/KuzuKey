@@ -2,8 +2,8 @@
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Date>2025-03-28T20:02:06</Date>
-    <Author>fkunn1326</Author>
-    <URI>\Azookey Startup</URI>
+    <Author>1llum1n4t1s</Author>
+    <URI>\Kuzukey Startup</URI>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

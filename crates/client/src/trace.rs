@@ -9,7 +9,7 @@ use crate::extension::StringExt as _;
 use crate::globals::DllModule;
 use crate::tracing_chrome::{ChromeLayerBuilder, EventOrSpan};
 
-const LOG_FOLDER: &str = "D:/azookey-windows/logs";
+const LOG_FOLDER: &str = "D:/Dev/Kuzukey/logs";
 
 pub struct StringVisitor<'a> {
     string: &'a mut String,
@@ -78,7 +78,7 @@ pub fn setup_logger() -> anyhow::Result<()> {
 
     // ignore traces from other crates
     let filter = Targets::new()
-        .with_target("azookey_windows", LevelFilter::DEBUG)
+        .with_target("kuzukey_windows", LevelFilter::DEBUG)
         .with_default(LevelFilter::OFF);
 
     tracing_subscriber::registry()

@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package azookey;
+package kuzukey;
 
 message Suggestion {
   string text = 1;    // The main suggestion text.
@@ -68,7 +68,7 @@ message UpdateConfigResponse {}
 
 
 // Service definition for text editing operations.
-service AzookeyService {
+service KuzukeyService {
   rpc AppendText (AppendTextRequest) returns (AppendTextResponse);
   rpc RemoveText (RemoveTextRequest) returns (RemoveTextResponse);
   rpc ShrinkText (ShrinkTextRequest) returns (ShrinkTextResponse);

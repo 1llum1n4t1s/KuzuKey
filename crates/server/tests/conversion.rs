@@ -2,16 +2,16 @@
 
 use std::path::PathBuf;
 
-use azookey_server::engine::{Engine, EnginePaths};
-use azookey_server::service::MyAzookeyService;
-use shared::proto::azookey_service_server::AzookeyService;
+use kuzukey_server::engine::{Engine, EnginePaths};
+use kuzukey_server::service::MyKuzukeyService;
+use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
     AppendTextRequest, ClearTextRequest, ComposingText, MoveCursorRequest, RemoveTextRequest,
     ShrinkTextRequest,
 };
 use tonic::Request;
 
-fn service() -> MyAzookeyService {
+fn service() -> MyKuzukeyService {
     let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
     let engine = Engine::new(EnginePaths {
@@ -22,10 +22,10 @@ fn service() -> MyAzookeyService {
         settings_file: None,
     })
     .unwrap();
-    MyAzookeyService::new(engine)
+    MyKuzukeyService::new(engine)
 }
 
-async fn append(service: &MyAzookeyService, text: &str) -> ComposingText {
+async fn append(service: &MyKuzukeyService, text: &str) -> ComposingText {
     service
         .append_text(Request::new(AppendTextRequest {
             text_to_append: text.to_string(),
@@ -37,7 +37,7 @@ async fn append(service: &MyAzookeyService, text: &str) -> ComposingText {
         .unwrap()
 }
 
-async fn shrink(service: &MyAzookeyService, offset: i32) -> ComposingText {
+async fn shrink(service: &MyKuzukeyService, offset: i32) -> ComposingText {
     service
         .shrink_text(Request::new(ShrinkTextRequest { offset }))
         .await

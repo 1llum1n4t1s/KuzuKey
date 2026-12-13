@@ -29,5 +29,5 @@ overflow-checks = true
 [profile.release.package.kana-kanji-converter-default-dictionary]
 overflow-checks = true
 
-[profile.release.package.azookey-server]
+[profile.release.package.kuzukey-server]
 overflow-checks = true

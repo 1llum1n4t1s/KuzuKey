@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use shared::proto::azookey_service_server::AzookeyService;
+use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
     AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse, MoveCursorRequest,
     MoveCursorResponse, RemoveTextRequest, RemoveTextResponse, SetContextRequest,
@@ -13,7 +13,7 @@ use tonic::{Request, Response, Status};
 
 use crate::engine::Engine;
 
-pub struct MyAzookeyService {
+pub struct MyKuzukeyService {
     // 編集と候補の計算を同じロックの中で行い、間に別の要求が割り込まないようにする
     engine: Arc<Mutex<Engine>>,
 }
@@ -28,7 +28,7 @@ fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     })
 }
 
-impl MyAzookeyService {
+impl MyKuzukeyService {
     pub fn new(engine: Engine) -> Self {
         Self {
             engine: Arc::new(Mutex::new(engine)),
@@ -48,7 +48,7 @@ impl MyAzookeyService {
 }
 
 #[tonic::async_trait]
-impl AzookeyService for MyAzookeyService {
+impl KuzukeyService for MyKuzukeyService {
     async fn append_text(
         &self,
         request: Request<AppendTextRequest>,
@@ -141,7 +141,7 @@ mod tests {
             settings_file: None,
         })
         .unwrap();
-        let service = MyAzookeyService::new(engine);
+        let service = MyKuzukeyService::new(engine);
         service
             .run(|engine| engine.append_text("ka"))
             .await

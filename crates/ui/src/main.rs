@@ -2,8 +2,8 @@ use std::cmp::max;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use azookey_server::TonicNamedPipeServer;
 use ipc::{WindowAction, WindowController, WindowService};
+use kuzukey_server::TonicNamedPipeServer;
 use shared::proto::window_service_server::WindowServiceServer;
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::platform::windows::{EventLoopBuilderExtWindows, WindowExtWindows};
@@ -60,7 +60,7 @@ async fn main() -> anyhow::Result<()> {
         println!("WindowServer listening");
         Server::builder()
             .add_service(WindowServiceServer::new(grpc_service))
-            .serve_with_incoming(TonicNamedPipeServer::new("azookey_ui"))
+            .serve_with_incoming(TonicNamedPipeServer::new("kuzukey_ui"))
             .await
             .expect("gRPC server failed");
     });

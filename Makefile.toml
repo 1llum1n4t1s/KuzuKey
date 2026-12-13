@@ -12,7 +12,7 @@ args = ["build", "${@}"]
 
 [tasks.build_x86]
 command = "cargo"
-args = ["build", "-p", "azookey-windows", "--target=i686-pc-windows-msvc", "${@}"]
+args = ["build", "-p", "kuzukey-windows", "--target=i686-pc-windows-msvc", "${@}"]
 
 [tasks.build_tauri]
 description = "Build the swift code"
@@ -66,19 +66,19 @@ if (Test-Path build) { Remove-Item -Recurse -Force build }
 mkdir build/x86 -Force
 
 cp target/$str/ui.exe build
-cp target/$str/azookey-server.exe build
-cp target/$str/azookey_windows.dll build
+cp target/$str/kuzukey-server.exe build
+cp target/$str/kuzukey_windows.dll build
 cp target/$str/launcher.exe build
 
 
-cp target/i686-pc-windows-msvc/$str/azookey_windows.dll build/x86
+cp target/i686-pc-windows-msvc/$str/kuzukey_windows.dll build/x86
 
 $dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
 cp -Recurse -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary build
 cp -Recurse -Force $dictRoot/azooKey_dictionary_storage/Dictionary build
 
-icacls build/azookey_windows.dll /grant "*S-1-15-2-1:(RX)"
-icacls build/x86/azookey_windows.dll /grant "*S-1-15-2-1:(RX)"
+icacls build/kuzukey_windows.dll /grant "*S-1-15-2-1:(RX)"
+icacls build/x86/kuzukey_windows.dll /grant "*S-1-15-2-1:(RX)"
 """
 args = ["${@}"]
 
