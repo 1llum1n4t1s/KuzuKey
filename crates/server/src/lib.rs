@@ -1,3 +1,8 @@
+pub mod candidate;
+pub mod engine;
+pub mod service;
+pub mod settings;
+
 use async_stream::stream;
 use futures_core::stream::Stream;
 use std::{ffi::c_void, pin::Pin, ptr::addr_of_mut};
@@ -27,9 +32,7 @@ pub struct TonicNamedPipeServer {
 impl Connected for TonicNamedPipeServer {
     type ConnectInfo = ();
 
-    fn connect_info(&self) -> Self::ConnectInfo {
-        ()
-    }
+    fn connect_info(&self) -> Self::ConnectInfo {}
 }
 
 impl AsyncRead for TonicNamedPipeServer {

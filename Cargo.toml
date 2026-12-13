@@ -9,3 +9,25 @@ members = [
   "crates/launcher",
   "frontend/src-tauri"
 ]
+# engine/ は AzooKeyKanaKanjiConverter の subtree で、中の engine/rust は独自の workspace（edition 2024）を持つ。
+# server からは path 依存で使うだけで、このワークスペースのメンバーにはしない。
+exclude = ["engine"]
+
+# engine の `[profile.release] overflow-checks = true`（Swift は整数オーバーフローで停止するため、
+# release でも検査を残す）は、ルートからのビルドでは読まれない。そのため、engine の crate と server にだけ付ける。
+# ルート全体の `[profile.release]` には付けない（client の DLL まで overflow で panic するため）。
+# 依存 crate だけでは、小さな関数が server 側にインライン化されて効かないので、server にも付ける。
+[profile.release.package.swift-utils]
+overflow-checks = true
+
+[profile.release.package.efficient-ngram]
+overflow-checks = true
+
+[profile.release.package.kana-kanji-converter]
+overflow-checks = true
+
+[profile.release.package.kana-kanji-converter-default-dictionary]
+overflow-checks = true
+
+[profile.release.package.azookey-server]
+overflow-checks = true

@@ -11,6 +11,16 @@ tonic-reflection = "0.12.3"
 shared = { path = "../shared" }
 async-stream = "0.3.6"
 futures-core = "0.3.31"
+serde_json = "1"
+kana-kanji-converter = { path = "../../engine/rust/crates/kana-kanji-converter" }
+kana-kanji-converter-default-dictionary = { path = "../../engine/rust/crates/kana-kanji-converter-default-dictionary" }
+swift-utils = { path = "../../engine/rust/crates/swift-utils" }
+
+[features]
+default = []
+# Zenzai（llama.cpp）は feature の転送だけ。既定は無効で、無効のビルドは常に ZenzaiMode::off()。
+zenzai = ["kana-kanji-converter/zenzai"]
+zenzai-cpu = ["zenzai", "kana-kanji-converter/zenzai-cpu"]
 
 [dependencies.windows]
 version = "0.58.0"

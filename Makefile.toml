@@ -6,15 +6,6 @@ default_to_workspace = false
 command = "cargo"
 args = ["fmt"]
 
-[tasks.build_swift]
-description = "Build the swift code"
-script_runner = "@shell"
-script = """
-cd server-swift
-swift build -c release
-cp .build/release/azookey-server.lib ../
-"""
-
 [tasks.build_x64]
 command = "cargo"
 args = ["build", "${@}"]
@@ -31,9 +22,29 @@ cd frontend
 npm run tauri build
 """
 
+# iscc は PATH に無いことが多い。環境変数 ISCC、PATH の iscc、既定の導入先の順に探す。
 [tasks.build_installer]
-command = "iscc"
-args = ["./installer/Installer.iss"]
+description = "Compile the installer with Inno Setup"
+script_runner = "powershell"
+script_extension = "ps1"
+script = """
+$iscc = $env:ISCC
+if ([string]::IsNullOrEmpty($iscc)) {
+    $found = Get-Command iscc -ErrorAction SilentlyContinue
+    if ($found) { $iscc = $found.Source }
+}
+if ([string]::IsNullOrEmpty($iscc)) {
+    foreach ($dir in @("$env:LOCALAPPDATA\\Programs\\Inno Setup 6", "$([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))\\Inno Setup 6", "$env:ProgramFiles\\Inno Setup 6")) {
+        if (Test-Path "$dir\\ISCC.exe") { $iscc = "$dir\\ISCC.exe"; break }
+    }
+}
+if ([string]::IsNullOrEmpty($iscc)) {
+    Write-Error "ISCC.exe not found. Install Inno Setup 6, add it to PATH, or set the ISCC environment variable."
+    exit 1
+}
+& $iscc ./installer/Installer.iss
+exit $LASTEXITCODE
+"""
 
 [tasks.post_build]
 description = "Copy necessary files"
@@ -48,6 +59,10 @@ if ([string]::IsNullOrEmpty($str)) {
 }
 
 
+$ErrorActionPreference = "Stop"
+
+# build/ is a generated directory; clear it so stale files never get into the installer
+if (Test-Path build) { Remove-Item -Recurse -Force build }
 mkdir build/x86 -Force
 
 cp target/$str/ui.exe build
@@ -58,18 +73,9 @@ cp target/$str/launcher.exe build
 
 cp target/i686-pc-windows-msvc/$str/azookey_windows.dll build/x86
 
-cp server-swift/.build/x86_64-unknown-windows-msvc/release/azookey-server.dll build
-
-cp -Recurse -Force llama_cpu build
-cp -Recurse -Force llama_cuda build
-cp -Recurse -Force llama_vulkan build
-
-cp $env:APPDATA/../Local/Programs/Swift/Runtimes/*/usr/bin/* build
-
-cp -Recurse -Force server-swift/azooKey_emoji_dictionary_storage/EmojiDictionary build
-cp -Recurse -Force server-swift/azooKey_dictionary_storage/Dictionary build
-
-cp zenz.gguf build
+$dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
+cp -Recurse -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary build
+cp -Recurse -Force $dictRoot/azooKey_dictionary_storage/Dictionary build
 
 icacls build/azookey_windows.dll /grant "*S-1-15-2-1:(RX)"
 icacls build/x86/azookey_windows.dll /grant "*S-1-15-2-1:(RX)"
@@ -81,7 +87,6 @@ clear = true
 description = "Run the flow"
 dependencies = [
     "format",
-    "build_swift",
     "build_x64",
     "build_x86",
     "build_tauri",

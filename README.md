@@ -18,7 +18,7 @@
 # 機能
 
 - [x] ライブ変換
-- [x] Zenzaiを使用したニューラルかな漢字変換
+- [ ] Zenzaiを使用したニューラルかな漢字変換（変換エンジンを Rust に移したため、現在のバージョンでは無効。対応準備中）
 
 - [ ] 学習機能
 - [ ] 辞書登録機能
@@ -53,10 +53,9 @@
 ### 開発環境のセットアップ
 
 - [Rust](https://www.rust-lang.org/tools/install)
-- [Swift for Windows](https://www.swift.org/install/windows/) (Swift 6.0以上)
-- [protoc](https://protobuf.dev/installation/) 
 - [node.js](https://nodejs.org/en/download/)
 - [inno setup](https://jrsoftware.org/isinfo.php)
+- ターゲット `i686-pc-windows-msvc`（`rustup target add i686-pc-windows-msvc`）
 
 ### ビルド
 

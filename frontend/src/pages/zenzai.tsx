@@ -52,6 +52,9 @@ export const Zenzai = () => {
         backend: "",
     });
 
+    // zenz.gguf が無いビルドでは Zenzai は動かないので、操作を無効にして理由を示す
+    const [available, setAvailable] = useState(true);
+
     const [capability, setCapability] = useState({
         cpu: true,
         cuda: false,
@@ -72,6 +75,8 @@ export const Zenzai = () => {
             .catch(() => {
                 // Keep default values if config fetch fails
             });
+
+        invoke<boolean>("zenzai_available").then(setAvailable).catch(() => setAvailable(true));
 
         invoke("check_capability").then((capability: any) => {
             setCapability({
@@ -141,7 +146,7 @@ export const Zenzai = () => {
                             Zenzaiを有効にして、変換精度を向上させます
                         </p>
                     </div>
-                    <Switch checked={value.enable} onCheckedChange={handleZenzaiChange} />
+                    <Switch checked={value.enable} disabled={!available} onCheckedChange={handleZenzaiChange} />
                 </div>
                 <div className="space-y-4 rounded-md border p-4">
                     <div className="flex items-center space-x-4 ">
@@ -155,7 +160,7 @@ export const Zenzai = () => {
                             </p>
                         </div>
                     </div>
-                    <Textarea placeholder="例）山田太郎、数学科の学生。" value={value.profile} disabled={!value.enable} onChange={handleProfileChange} />
+                    <Textarea placeholder="例）山田太郎、数学科の学生。" value={value.profile} disabled={!available || !value.enable} onChange={handleProfileChange} />
                 </div>
                 <div className="flex items-center space-x-4 rounded-md border p-4">
                     <Cpu />
@@ -167,7 +172,7 @@ export const Zenzai = () => {
                             Zenzaiを利用するバックエンドを選択します
                         </p>
                     </div>
-                    <Select disabled={!value.enable} value={value.backend} onValueChange={handleBackendChange}>
+                    <Select disabled={!available || !value.enable} value={value.backend} onValueChange={handleBackendChange}>
                         <SelectTrigger className="w-48">
                             <SelectValue placeholder="バックエンドを選択" />
                         </SelectTrigger>

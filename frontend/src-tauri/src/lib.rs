@@ -87,6 +87,14 @@ fn check_capability() -> Capability {
     capability
 }
 
+// Zenzai のモデル（zenz.gguf）がインストール先にあるか。無いビルドでは Zenzai は動かない。
+#[tauri::command]
+fn zenzai_available() -> bool {
+    std::env::var_os("APPDATA")
+        .map(|appdata| PathBuf::from(appdata).join("Azookey").join("zenz.gguf").is_file())
+        .unwrap_or(false)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState::new();
@@ -98,7 +106,8 @@ pub fn run() {
             greet,
             get_config,
             update_config,
-            check_capability
+            check_capability,
+            zenzai_available
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

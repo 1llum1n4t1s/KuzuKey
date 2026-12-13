@@ -5,16 +5,16 @@ Kuzukey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## 構成
 
 - `crates/client`: TSF テキストサービス（`azookey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
-- `crates/server`: 変換サーバー（`azookey-server.exe`）。Swift 製の `server-swift` を FFI で呼ぶ。
+- `crates/server`: 変換サーバー（`azookey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。Zenzai は feature `zenzai` のときだけ有効（既定は無効）。
 - `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`）。
-- `crates/launcher`: バックエンド別の llama DLL を PATH に足して server と ui を起動する。
+- `crates/launcher`: server と ui を起動する。バックエンド別の llama DLL を PATH に足す処理は、Zenzai を入れるまで使われない。
 - `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。
 - `frontend`: Tauri 2 製の設定アプリ。`installer`: Inno Setup スクリプト。
-- `server-swift`: AzooKeyKanaKanjiConverter を包む Swift パッケージ。辞書はサブモジュール。
+- `server-swift`: 旧 Swift 版の変換サーバー。ビルドからは外れている（削除予定）。
 
 ## コマンド
 
-- 全体ビルド: `cargo make build --debug` または `--release`（どちらか必須）。format → Swift → x64 → x86 → Tauri → `build/` へ集約 → インストーラーの順で動く。Swift 6、protoc、Node.js、Inno Setup、`llama_cpu`/`llama_cuda`/`llama_vulkan` と `zenz.gguf` をルートに置く必要がある（CI の `.github/workflows/actions.yml` が取得手順の正本）。
+- 全体ビルド: `cargo make build --debug` または `--release`（どちらか必須）。format → x64 → x86 → Tauri → `build/` へ集約（先に `build/` を消す）→ インストーラーの順で動く。cargo-make、Node.js、Inno Setup 6、`rustup target add i686-pc-windows-msvc` が要る（protoc は `crates/shared` が同梱版を使う）。辞書は `engine/` のサブモジュールから `build/` へコピーする。手順の正本は `.github/workflows/actions.yml`。Inno Setup が PATH に無いときは環境変数 `ISCC` か既定の導入先から探す。
 - Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
 - CI は push と PR で Windows ランナーの全体ビルドを行う。
 

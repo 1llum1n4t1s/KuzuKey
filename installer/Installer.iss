@@ -42,10 +42,58 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 [Files]
 Source: "../build/azookey_windows.dll"; DestDir: "{app}"; DestName: "azookey.dll"; Flags: ignoreversion regserver 64bit
 Source: "../build/x86/azookey_windows.dll"; DestDir: "{app}"; DestName: "azookey32.dll"; Flags: ignoreversion regserver 32bit
-Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "azookey-setup.exe"
 Source: "../target/release/bundle/nsis/Azookey_0.1.0_x64-setup.exe"; Flags: dontcopy noencryption
 Source: "./Azookey Startup.xml"; Flags: dontcopy noencryption
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
+
+[InstallDelete]
+; 旧版（Swift 製サーバー・Zenzai 同梱）が入れたファイルを上書きインストール時に消す
+; 辞書は build/ から入れ直す（旧版の辞書だけにあったファイルが残らないように）
+Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsAzookeyInstalled
+Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\azookey-server.dll"; Check: IsAzookeyInstalled
+Type: filesandordirs; Name: "{app}\llama_cpu"; Check: IsAzookeyInstalled
+Type: filesandordirs; Name: "{app}\llama_cuda"; Check: IsAzookeyInstalled
+Type: filesandordirs; Name: "{app}\llama_vulkan"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\zenz.gguf"; Check: IsAzookeyInstalled
+; 旧ビルドが Swift ランタイムから build/ へ丸ごとコピーした DLL（名前を明示。ワイルドカードは使わない）
+Type: files; Name: "{app}\BlocksRuntime.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\Foundation.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\FoundationEssentials.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\FoundationInternationalization.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\FoundationNetworking.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\FoundationXML.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\_FoundationICU.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\dispatch.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\concrt140.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\msvcp140.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\msvcp140_1.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\msvcp140_2.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\msvcp140_atomic_wait.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\msvcp140_codecvt_ids.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\vccorlib140.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\vcruntime140.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\vcruntime140_1.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\vcruntime140_threads.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\plutil.exe"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftCRT.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftCore.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftDispatch.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftDistributed.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftObservation.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftRegexBuilder.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftRemoteMirror.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftRuntime.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftSwiftOnoneSupport.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftSynchronization.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swiftWinSDK.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swift_Builtin_float.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swift_Concurrency.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swift_Differentiation.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swift_RegexParser.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swift_StringProcessing.dll"; Check: IsAzookeyInstalled
+Type: files; Name: "{app}\swift_Volatile.dll"; Check: IsAzookeyInstalled
 
 [Run]
 Filename: "icacls"; \
@@ -63,6 +111,12 @@ Filename: "schtasks"; \
   Flags: runhidden runascurrentuser
 
 [Code]
+// 旧版の Azookey が入っているフォルダーだけを InstallDelete の対象にする（導入先に既存の他のフォルダーを選んだ場合を守る）
+function IsAzookeyInstalled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\azookey-server.exe')) or FileExists(ExpandConstant('{app}\azookey-server.dll'));
+end;
+
 function InitializeSetup: Boolean;
 begin
   ExtractTemporaryFile('Azookey_0.1.0_x64-setup.exe');
