@@ -132,10 +132,10 @@ pub fn duplicate_winlogon_token(
                 &mut token_info_length,
             )?;
 
-            anyhow::ensure!(
-                token_session_id == session_id,
-                "TokenSessionId does not match the session_id"
-            );
+            // 別のセッション（コンソールと RDP、ユーザーの切り替え）の winlogon も列挙されるので飛ばす
+            if token_session_id != session_id {
+                continue;
+            }
 
             DuplicateTokenEx(
                 token,
@@ -145,10 +145,11 @@ pub fn duplicate_winlogon_token(
                 TokenImpersonation,
                 h_token,
             )?;
+            return Ok(());
         }
     }
 
-    Ok(())
+    anyhow::bail!("winlogon not found in the current session")
 }
 
 pub fn create_uiaccess_token(token_handle: &mut HANDLE) -> Result<()> {

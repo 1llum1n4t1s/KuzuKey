@@ -91,7 +91,12 @@ fn check_capability() -> Capability {
 #[tauri::command]
 fn zenzai_available() -> bool {
     std::env::var_os("APPDATA")
-        .map(|appdata| PathBuf::from(appdata).join("Azookey").join("zenz.gguf").is_file())
+        .map(|appdata| {
+            PathBuf::from(appdata)
+                .join("Azookey")
+                .join("zenz.gguf")
+                .is_file()
+        })
         .unwrap_or(false)
 }
 

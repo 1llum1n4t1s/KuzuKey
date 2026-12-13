@@ -105,6 +105,11 @@ Filename: "icacls"; \
   Description: "Grant Permission"; \
   Flags: runhidden postinstall runascurrentuser
 
+[UninstallDelete]
+; 実行時に作られるファイル。settings.json は利用者の設定なので残す
+Type: files; Name: "{app}\launch.vbs"
+Type: filesandordirs; Name: "{app}\ui.exe.WebView2"
+
 [UninstallRun]
 Filename: "schtasks"; \
   Parameters: "/Delete /TN ""Azookey Startup"" /F"; \
@@ -123,11 +128,91 @@ begin
   Dependency_AddVC2015To2022x64;
   Dependency_AddVC2015To2022x86;
   Dependency_Add('Azookey_0.1.0_x64-setup.exe',
-    '/q',
+    '/S',
     'Azookey',
     '', '', True, False);
 
   Result := True;
+end;
+
+// {app} の中から起動した常駐プロセスだけを止める（ui.exe は他のアプリにもある名前なのでパスで絞る）
+procedure StopAzookeyProcesses;
+var
+  Locator, Service, Processes, Process: Variant;
+  AppDir, ExePath: String;
+  I: Integer;
+begin
+  AppDir := ExpandConstant('{app}');
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\cimv2');
+    Processes := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''launcher.exe'' OR Name = ''azookey-server.exe'' OR Name = ''ui.exe''');
+    for I := 0 to Processes.Count - 1 do
+    begin
+      try
+        Process := Processes.ItemIndex(I);
+        if not VarIsNull(Process.ExecutablePath) then
+        begin
+          ExePath := Process.ExecutablePath;
+          if CompareText(ExtractFileDir(ExePath), AppDir) = 0 then
+          begin
+            Log('Stopping process: ' + ExePath);
+            Process.Terminate();
+          end;
+        end;
+      except
+        Log('Failed to stop a process: ' + GetExceptionMessage);
+      end;
+    end;
+    // 終了と WebView2 の後始末を待つ
+    Sleep(2000);
+  except
+    Log('Failed to enumerate processes: ' + GetExceptionMessage);
+  end;
+end;
+
+// 再起動時の削除を予約する。失敗しても後続の処理は止めない
+procedure ScheduleDelete(const Path: String);
+begin
+  try
+    RestartReplace(Path, '');
+  except
+    Log('Failed to schedule deletion: ' + Path + ': ' + GetExceptionMessage);
+  end;
+end;
+
+// 他のアプリが読み込み中の DLL は消せないが名前は変えられる。退避して再起動時に消す。
+// 元の名前を再起動時の削除に予約しないので、再起動前に入れ直しても新しい DLL は消えない。
+procedure DisplaceLockedFile(const Path: String);
+var
+  OldPath: String;
+  I: Integer;
+begin
+  if not FileExists(Path) or DeleteFile(Path) then
+    Exit;
+  I := 1;
+  while FileExists(Path + '.' + IntToStr(I) + '.old') do
+    I := I + 1;
+  OldPath := Path + '.' + IntToStr(I) + '.old';
+  if RenameFile(Path, OldPath) then
+    ScheduleDelete(OldPath)
+  else
+    Log('Failed to rename a locked file: ' + Path);
+end;
+
+procedure DisplaceImeDlls;
+begin
+  DisplaceLockedFile(ExpandConstant('{app}\azookey.dll'));
+  DisplaceLockedFile(ExpandConstant('{app}\azookey32.dll'));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  // 既存の他のアプリのフォルダーを導入先に選んだ場合は、そのアプリを止めない
+  if IsAzookeyInstalled then
+    StopAzookeyProcesses;
+  DisplaceImeDlls;
+  Result := '';
 end;
 
 function UninstallNeedRestart(): Boolean;
@@ -194,13 +279,18 @@ end;
 procedure UninstallAzookey();
 var
   UninstallString: string;
-  Dummy: Integer;
+  ResultCode: Integer;
 begin
+  Log('Uninstalling the settings app');
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Azookey', 'UninstallString', UninstallString) then
   begin
     if UninstallString <> '' then
     begin
-      ShellExec('', UninstallString, '', '', SW_HIDE, ewWaitUntilTerminated, Dummy);
+      // NSIS は /S が無いと非表示の画面で待ち続ける
+      Log('Settings app uninstaller: ' + UninstallString);
+      if not Exec(RemoveQuotes(UninstallString), '/S', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+        Log('Failed to run the settings app uninstaller: ' + SysErrorMessage(ResultCode));
+      Log('Settings app uninstaller exit code: ' + IntToStr(ResultCode));
     end;
   end;
 end;
@@ -223,8 +313,15 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+    StopAzookeyProcesses;
+
   if CurUninstallStep = usPostUninstall then
   begin
+    // 登録解除の後に行う（先に名前を変えると regsvr32 /u が DLL を見つけられない）
+    DisplaceImeDlls;
+    if DirExists(ExpandConstant('{app}')) then
+      ScheduleDelete(ExpandConstant('{app}'));
     UninstallAzookey();
   end;
 end;

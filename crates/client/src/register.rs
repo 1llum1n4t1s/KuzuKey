@@ -1,6 +1,7 @@
 use windows::{
     core::{w, GUID},
     Win32::{
+        Foundation::ERROR_FILE_NOT_FOUND,
         Globalization::LocaleNameToLCID,
         System::{
             Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
@@ -83,12 +84,12 @@ impl CLSIDMgr {
 
     pub fn unregister() -> anyhow::Result<()> {
         let clsid_key = CLSID_PREFIX.to_owned() + &GUID_TEXT_SERVICE.to_string();
-        let inproc_key = clsid_key.clone() + INPROC_SUFFIX;
 
-        HKEY_CLASSES_ROOT.delete_tree(&clsid_key)?;
-        HKEY_CLASSES_ROOT.delete_tree(&inproc_key)?;
-
-        Ok(())
+        // 親キーの削除で InProcServer32 も消える。アンインストールのやり直しなどで 2 回目に呼ばれても失敗にしない（無いキーは成功とする）
+        match HKEY_CLASSES_ROOT.delete_tree(&clsid_key) {
+            Err(error) if error.code() != ERROR_FILE_NOT_FOUND.to_hresult() => Err(error.into()),
+            _ => Ok(()),
+        }
     }
 }
 

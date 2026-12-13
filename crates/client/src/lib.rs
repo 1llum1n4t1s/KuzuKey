@@ -138,13 +138,11 @@ pub extern "system" fn DllUnregisterServer() -> HRESULT {
     // Called when the DLL is unregistered using regsvr32
     tracing::debug!("DllUnregisterServer");
 
-    let result: anyhow::Result<()> = (|| {
-        ProfileMgr::unregister()?;
-        CLSIDMgr::unregister()?;
-        CategoryMgr::unregister()?;
-
-        Ok(())
-    })();
+    // 途中で失敗しても残りの登録は消し、最初のエラーを返す
+    let profile = ProfileMgr::unregister();
+    let clsid = CLSIDMgr::unregister();
+    let category = CategoryMgr::unregister();
+    let result = profile.and(clsid).and(category);
 
     check_err!(result, SELFREG_E_CLASS)
 }
