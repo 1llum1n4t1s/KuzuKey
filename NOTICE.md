@@ -13,6 +13,7 @@ KuzuKey は、次のプロジェクトのソースコードを出発点にして
 - [Miwa-Keita/zenz-v3-small-gguf](https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf)（[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)）: Zenzai のモデル `zenz.gguf`（`ggml-model-Q5_K_M.gguf`、リビジョン `d48369e`）。変更せずにインストーラーへ同梱しています。上流の llama.cpp が読めるよう、読み込み時にメタデータ（`tokenizer.ggml.pre` など）を読み替えますが、ファイルは書き換えません
 - [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT License, Copyright (c) 2023-2026 The ggml authors。`ggml-cpu/llamafile/sgemm.cpp` は Copyright 2024 Mozilla Foundation、同じ MIT License）: Zenzai の推論。[utilityai/llama-cpp-rs](https://github.com/utilityai/llama-cpp-rs)（`llama-cpp-2`、MIT OR Apache-2.0）経由で静的にリンクしています（CPU のみ）
 - [IBM Plex Sans JP](https://github.com/IBM/plex)（[SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/), Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"）: 候補ウィンドウなどの既定のフォント。`@ibm/plex-sans-jp` 3.0.0 の Regular・Bold の woff2 を変更せずに `fonts` フォルダーへ同梱しています。ライセンス全文は `fonts\OFL.txt` にあります
+- [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（MIT License, Copyright (c) 2020 Microsoft Corporation）: 設定アプリの左の一覧と見出しのアイコン（`@fluentui/svg-icons` 1.1.348 の color 版を変更せずに使用）。条文は `frontend/src/assets/icons/LICENSE.txt` と、設定アプリの「バージョン」にあります
 
 CC BY-SA 4.0 の条文は https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja にあります。その他の条文は、それぞれのリポジトリを参照してください。
 

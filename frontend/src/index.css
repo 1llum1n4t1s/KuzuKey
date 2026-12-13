@@ -28,21 +28,26 @@
   --chart-3: #FF9F0A;
   --chart-4: #AF52DE;
   --chart-5: #FF375F;
-  --sidebar: #F5F5F7;
+  --sidebar: #FFFFFF;
   --sidebar-foreground: #1D1D1F;
   --sidebar-primary: #0071E3;
   --sidebar-primary-foreground: #FFFFFF;
   --sidebar-accent: rgba(60, 60, 67, 0.08);
   --sidebar-accent-foreground: #1D1D1F;
-  --sidebar-border: transparent;
+  --sidebar-border: rgba(0, 0, 0, 0.10);
   --sidebar-ring: #0071E3;
   color-scheme: light;
+}
+
+/* 右端のスクロールバーは細くする */
+html {
+  scrollbar-width: thin;
 }
 
 .dark {
   --background: #1C1C1E;
   --foreground: #F5F5F7;
-  --card: #2C2C2E;
+  --card: #252527;
   --card-foreground: #F5F5F7;
   --popover: #2C2C2E;
   --popover-foreground: #F5F5F7;
@@ -63,13 +68,13 @@
   --chart-3: #FF9F0A;
   --chart-4: #BF5AF2;
   --chart-5: #FF375F;
-  --sidebar: #1C1C1E;
+  --sidebar: #252527;
   --sidebar-foreground: #F5F5F7;
   --sidebar-primary: #0A6CFF;
   --sidebar-primary-foreground: #FFFFFF;
   --sidebar-accent: rgba(235, 235, 245, 0.10);
   --sidebar-accent-foreground: #F5F5F7;
-  --sidebar-border: transparent;
+  --sidebar-border: rgba(255, 255, 255, 0.12);
   --sidebar-ring: #0A6CFF;
   color-scheme: dark;
 }

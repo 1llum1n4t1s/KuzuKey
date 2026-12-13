@@ -13,7 +13,8 @@ KuzuKey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 | `engine` | 辞書のコピー元 | AzooKeyKanaKanjiConverter（`6da8174`）の subtree。Swift ソースは移植の比較元。辞書と絵文字辞書はサブモジュール |
 | `engine/rust` | ライブラリ crate と `anco` CLI | 変換エンジンの Rust 移植。ルートとは別の Cargo workspace（ルートの `exclude`）。server が path 依存で使う |
 | `crates/ui` | `ui.exe` | 候補ウィンドウと入力モード表示 |
-| `crates/launcher` | `launcher.exe` | server と ui を起動・監視。昇格した `--update` は自動アップデート |
+| `crates/launcher` | `launcher.exe` | server と ui を起動・監視。昇格した `--update` は自動アップデート、`--update-now` は設定アプリの「今すぐ更新」 |
+| `crates/update-feed` | ライブラリ | 配信元の最新版の取得と解析。launcher と設定アプリで使う |
 | `crates/shared` | ライブラリ | gRPC 定義と設定 `AppConfig` |
 | `frontend` | Tauri 2 アプリ | 設定画面 |
 | `installer` | `kuzukey-setup.exe` | Inno Setup による配布 |

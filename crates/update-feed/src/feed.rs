@@ -1,6 +1,6 @@
 //! 配信元の `latest.json` と `.sha256` の解析（形は scripts/Publish-R2.ps1 と release.yml）。
 
-use super::version::Version;
+use crate::version::Version;
 use serde::Deserialize;
 
 pub const LATEST_PATH: &str = "latest.json";

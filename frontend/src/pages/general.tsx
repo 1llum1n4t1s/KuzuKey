@@ -27,7 +27,7 @@ export const General = () => {
                         className="rounded-xl border bg-card"
                         icon={<Download />}
                         title="自動アップデート"
-                        description="新しい版を自動で確かめて取得し、次のサインイン時に入れ替えます"
+                        description="新しい版を自動で確かめて取得し、次に管理者がサインインしたときに入れ替えます"
                     >
                         {(label) => (
                             <Switch

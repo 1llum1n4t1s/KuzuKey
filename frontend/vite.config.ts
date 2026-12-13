@@ -24,6 +24,8 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     host: host || false,
+    // 「バージョン」の画面は、リポジトリ直下の LICENSE を読み込んで表示する
+    fs: { allow: [__dirname, path.resolve(__dirname, "../LICENSE")] },
     hmr: host
       ? {
           protocol: "ws",

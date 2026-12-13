@@ -1,24 +1,27 @@
-//! 自動アップデート。
+//! 自動アップデートと、設定アプリの「今すぐ更新」。
 //!
 //! 昇格した更新タスク（`launcher.exe --update`）が動かす。動いている間は 1 日 1 回、配信元の版を確かめて、
 //! 新しければインストーラーを取得・検証しておき、次の起動（サインイン）で静かに実行する。
 //! どの失敗でも panic せず、IME の起動を妨げない。
 
-mod feed;
-mod http;
 mod state;
 mod system;
 mod trust;
-mod version;
 
-use self::feed::Feed;
 use self::state::{Pending, Reason, Stage, State};
-use self::version::Version;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use update_feed::feed::{self, Feed};
+use update_feed::http;
+use update_feed::manual::Outcome;
+use update_feed::version::Version;
+
+// workspace の feature 統合で、配信元の差し替えだけが混ざったビルドを作らせない
+#[cfg(not(feature = "update-test"))]
+const _: () = assert!(!update_feed::TEST_BUILD);
 
 const CURRENT: &str = env!("KUZUKEY_VERSION");
 /// 前回の確認から、次に確認するまで。
@@ -26,6 +29,8 @@ const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 /// 期限が来たかを見る間隔。
 const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const STATE_FILE: &str = "state.json";
+/// インストーラーを起動してから、結果が出ていなくても実行中とみなす時間。
+const APPLY_GRACE_SECS: u64 = 10 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Startup {
@@ -53,18 +58,7 @@ pub fn startup() -> Startup {
     match at_startup(current, display.as_deref(), auto_update(), &state) {
         StartupAction::Nothing => {}
         StartupAction::Conclude { installed } => {
-            if let Some(pending) = state.pending.take() {
-                if installed {
-                    state.record_installed(&pending.version, now());
-                } else {
-                    state.record_failure(
-                        &pending.version,
-                        Reason::Install,
-                        "installer did not finish",
-                        now(),
-                    );
-                }
-            }
+            conclude(&mut state, installed);
             remove_downloads(&dir);
             let _ = state.save(&state_path);
         }
@@ -78,6 +72,41 @@ pub fn startup() -> Startup {
         }
     }
     Startup::Continue
+}
+
+/// 適用していた版の結果を記録して、取得の記録を外す。
+fn conclude(state: &mut State, installed: bool) {
+    if let Some(pending) = state.pending.take() {
+        if installed {
+            state.record_installed(&pending.version, now());
+        } else {
+            state.record_failure(
+                &pending.version,
+                Reason::Install,
+                "installer did not finish",
+                now(),
+            );
+        }
+    }
+}
+
+/// 適用していた版が入ったか。動いている版と、インストーラーが記録した版の両方で確かめる。
+fn is_installed(pending: &str, current: Version, display_version: Option<&str>) -> bool {
+    let version = Version::parse(pending);
+    version == Some(current) && display_version.and_then(Version::numeric_prefix) == version
+}
+
+/// 「今すぐ更新」で前の適用の記録が残っていたときに、入ったかどうかを返す。
+/// `None` は、インストーラーを起動した直後で、まだ結果が出ていない。
+fn settle_applying(
+    pending: &Pending,
+    current: Version,
+    display_version: Option<&str>,
+    now: u64,
+) -> Option<bool> {
+    let installed = is_installed(&pending.version, current, display_version);
+    let running = pending.at <= now && now - pending.at < APPLY_GRACE_SECS;
+    (installed || !running).then_some(installed)
 }
 
 fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> Startup {
@@ -148,6 +177,88 @@ pub fn run() {
     loop {
         check(&dir, current);
         std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// 利用者が設定アプリの「今すぐ更新」を押した。本人の操作なので、自動アップデートの設定・確認の間隔・
+/// 過去の失敗に関わらず、最新版を取得して確かめ、適用する。検証は自動アップデートと同じ。
+pub fn update_now() -> Outcome {
+    let Some(current) = Version::parse(CURRENT) else {
+        return Outcome::Failed;
+    };
+    let Some(dir) = system::update_dir().filter(|dir| std::fs::create_dir_all(dir).is_ok()) else {
+        return Outcome::Failed;
+    };
+    let Some(_lock) = system::lock(&dir) else {
+        return Outcome::Busy;
+    };
+    // 手動の導入中に、重ねて走らせない
+    if crate::setup_running() {
+        return Outcome::Busy;
+    }
+    let base = http::base();
+    let mut latest = Vec::new();
+    if http::get(
+        &base,
+        feed::LATEST_PATH,
+        feed::MAX_LATEST_BYTES,
+        &mut latest,
+    )
+    .is_err()
+    {
+        return Outcome::Network;
+    }
+    let Some(feed) = feed::parse_latest(&latest) else {
+        return Outcome::Network;
+    };
+    if feed.version <= current {
+        return Outcome::UpToDate;
+    }
+    let state_path = dir.join(STATE_FILE);
+    let mut state = State::load(&state_path);
+    // 前の適用の結果は、管理者の更新タスクが動くまで記録されないことがあるので、ここでも確かめる。
+    // 起動した直後で結果が出ていないうちは、重ねて始めない。
+    if let Some(pending) = state
+        .pending
+        .as_ref()
+        .filter(|pending| pending.stage == Stage::Applying)
+    {
+        let display = system::installed_display_version();
+        let Some(installed) = settle_applying(pending, current, display.as_deref(), now()) else {
+            return Outcome::Busy;
+        };
+        conclude(&mut state, installed);
+    }
+    state.last_checked_at = now();
+    state.pending = None;
+    remove_downloads(&dir);
+    let sha256 = match download(&dir, &base, &feed, current) {
+        Ok(sha256) => sha256,
+        Err(Some(reason)) => {
+            state.record_failure(
+                &feed.version.to_string(),
+                reason,
+                "verification failed after download",
+                now(),
+            );
+            let _ = state.save(&state_path);
+            return Outcome::Rejected;
+        }
+        // 前の適用の結果と確認した時刻は、取得できなくても残す
+        Err(None) => {
+            let _ = state.save(&state_path);
+            return Outcome::Network;
+        }
+    };
+    state.pending = Some(Pending {
+        version: feed.version.to_string(),
+        sha256,
+        stage: Stage::Ready,
+        at: now(),
+    });
+    match apply(&dir, &mut state, current, feed.version) {
+        Startup::Exit => Outcome::Started,
+        Startup::Continue => Outcome::Failed,
     }
 }
 
@@ -382,8 +493,7 @@ fn at_startup(
     let version = Version::parse(&pending.version);
     match pending.stage {
         Stage::Applying => StartupAction::Conclude {
-            installed: version == Some(current)
-                && display_version.and_then(Version::numeric_prefix) == version,
+            installed: is_installed(&pending.version, current, display_version),
         },
         Stage::Ready => match version {
             Some(version) if auto_update && version > current && !state.has_failed(version) => {

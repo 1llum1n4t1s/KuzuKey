@@ -1,12 +1,19 @@
 import { useId } from "react";
+import { useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
+import { MENU } from "@/lib/menu";
 import { cn } from "@/lib/utils";
 
 export function Page({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+    const { pathname } = useLocation();
+    const icon = MENU.find((item) => item.url === pathname)?.icon;
     return (
         <div className="space-y-4">
             <header className="space-y-1">
-                <h1 className="text-lg font-bold text-foreground">{title}</h1>
+                <div className="flex items-center gap-2.5">
+                    {icon && <img src={icon} alt="" className="size-6" />}
+                    <h1 className="text-xl font-bold text-foreground">{title}</h1>
+                </div>
                 {note && <p className="text-xs text-muted-foreground">{note}</p>}
             </header>
             {children}

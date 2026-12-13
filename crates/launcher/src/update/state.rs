@@ -1,10 +1,10 @@
 //! 更新の状態（`state.json`）。利用者が書けない Program Files の下に置く。
 
-use super::version::Version;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
+use update_feed::version::Version;
 
 const SCHEMA: u32 = 1;
 const MAX_FAILED: usize = 16;

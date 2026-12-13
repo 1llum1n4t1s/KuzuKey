@@ -1,5 +1,6 @@
 //! launcher.exe は 2 つのログオンタスクが起動する。引数なし（KuzuKey Startup。昇格しない）は server と ui を
 //! 起動する。`--update`（KuzuKey Update。昇格する）は自動アップデートの適用と取得だけを行う。
+//! `--update-now` は設定アプリの「今すぐ更新」が管理者の許可を得て起動し、結果を終了コードで返す。
 
 mod update;
 
@@ -31,13 +32,15 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 fn main() -> anyhow::Result<()> {
-    if std::env::args_os()
+    match std::env::args_os()
         .nth(1)
-        .is_some_and(|arg| arg == "--update")
+        .as_deref()
+        .and_then(OsStr::to_str)
     {
-        run_updater();
-    } else {
-        run_resident();
+        Some("--update") => run_updater(),
+        // 常駐の更新係（--update）とは、置き場のロックで重ならないようにする
+        Some("--update-now") => std::process::exit(update::update_now().code()),
+        _ => run_resident(),
     }
     Ok(())
 }
@@ -94,22 +97,23 @@ fn single_instance(name: PCWSTR) -> Option<OwnedHandle> {
 
 /// インストーラーがファイルを入れ替えている間は待つ（installer/Installer.iss が持つ mutex）。
 fn wait_for_setup() {
-    loop {
-        // SAFETY: 名前は NUL 終端で、開けたハンドルは閉じる。
-        let installing = unsafe {
-            let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, w!("Global\\KuzuKeySetup"));
-            if handle.is_null() {
-                // 昇格したインストーラーの mutex は開けないことがある
-                GetLastError() == ERROR_ACCESS_DENIED
-            } else {
-                CloseHandle(handle);
-                true
-            }
-        };
-        if !installing {
-            return;
-        }
+    while setup_running() {
         thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// インストーラーがファイルを入れ替えている最中か。
+fn setup_running() -> bool {
+    // SAFETY: 名前は NUL 終端で、開けたハンドルは閉じる。
+    unsafe {
+        let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, w!("Global\\KuzuKeySetup"));
+        if handle.is_null() {
+            // 昇格したインストーラーの mutex は開けないことがある
+            GetLastError() == ERROR_ACCESS_DENIED
+        } else {
+            CloseHandle(handle);
+            true
+        }
     }
 }
 

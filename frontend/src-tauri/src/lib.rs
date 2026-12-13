@@ -1,5 +1,6 @@
 mod fonts;
 mod ipc;
+mod update;
 
 use shared::AppConfig;
 use std::sync::Mutex;
@@ -208,6 +209,7 @@ pub fn run() {
         .setup(|app| {
             // 起動直後の色。画面の読み込みが済んだら、画面側が改めて指定する
             if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_title(&format!("KuzuKey v{}", app.package_info().version));
                 // 起動時に読み込み済みの設定を使う（ファイルを読み直さない）
                 let theme = app
                     .state::<AppState>()
@@ -240,6 +242,8 @@ pub fn run() {
             zenzai_available,
             list_fonts,
             bundled_font,
+            update::check_update,
+            update::update_now,
             set_window_theme
         ])
         .run(tauri::generate_context!())

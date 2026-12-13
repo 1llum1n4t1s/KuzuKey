@@ -7,13 +7,13 @@
 //! 呼び出し側は、書き込みと削除を許さないハンドルを開いたまま呼ぶ（検査と実行の間に差し替えさせない）。
 
 use super::state::Reason;
-use super::version::Version;
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use update_feed::version::Version;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Security::Cryptography::{
     szOID_COMMON_NAME, CertCloseStore, CertFindCertificateInStore, CertFreeCertificateContext,

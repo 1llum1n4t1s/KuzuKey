@@ -5,7 +5,7 @@ edition = "2021"
 
 [features]
 # 自動アップデートの試験用（配信元の差し替えと未署名の許可を環境変数で受け付ける）。通常のビルドでは付けない。
-update-test = []
+update-test = ["update-feed/update-test"]
 
 [dependencies]
 anyhow = "1.0"
@@ -13,9 +13,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 shared = { path = "../shared" }
+update-feed = { path = "../update-feed" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
-    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_Security_WinTrust",

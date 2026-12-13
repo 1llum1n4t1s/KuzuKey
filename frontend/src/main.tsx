@@ -22,7 +22,7 @@ watchClose();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <SidebarProvider>
+    <SidebarProvider style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
       <BrowserRouter>
         <AppSidebar />
         <main className="min-w-0 flex-1 p-6">
