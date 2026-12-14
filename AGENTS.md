@@ -1,6 +1,6 @@
 # AGENTS.md
 
-KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を出発点にした Windows 向け日本語 IME です。全体の構成は [DESIGN.md](DESIGN.md)、利用者向けの導入・ビルド手順は [README.md](README.md) を参照してください。
+KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を出発点にした Windows 向け日本語 IME です。全体の構成は [DESIGN.md](DESIGN.md)、利用者向けの導入手順は [README.md](README.md)、ビルド手順は [docs/agents/build-and-release.md](docs/agents/build-and-release.md) を参照してください。
 
 ## 構成
 

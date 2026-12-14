@@ -1,5 +1,33 @@
 # ビルド・依存更新・署名
 
+## 手元でのビルド
+
+```powershell
+git clone https://github.com/1llum1n4t1s/KuzuKey --recursive
+cd KuzuKey
+cargo install --force cargo-make
+cd frontend
+npm install
+cd ..
+cargo make build --release
+```
+
+`--release` を省くとデバッグビルドになる（`--debug` は指定できない）。成果物は `build` フォルダーに集まり、インストーラーは `build\kuzukey-setup.exe`。
+
+## インストーラーを使わずに試す
+
+`build\launcher.exe` を実行すると変換エンジンが起動する（開発ビルドの候補ウィンドウは、管理者権限で実行したときだけ UIAccess を持つ）。IME は管理者権限で登録する（解除は `/u` を追加する）。
+
+```powershell
+regsvr32.exe "path\to\build\kuzukey_windows.dll" /s
+regsvr32.exe "path\to\build\x86\kuzukey_windows.dll" /s
+```
+
+- IME の異常で Windows が固まることがあるため、仮想マシンか専用の PC で確かめる。
+- IME を使用中のアプリ（メモ帳など）を終了しないと、解除できないことがある。
+
+## 順序・道具・CI・署名
+
 - 全体ビルド `cargo make build [--release]`（引数を省くとデバッグビルド）は format → x64 → x86 → Tauri → Zenzai のモデル取得（`fetch_zenz`）・同梱フォントの取得（`fetch_fonts`）→ `build/` へ集約（先に `build/` を消す）→ インストーラーの順で動く。辞書は `engine/` のサブモジュールから `build/` へコピーする。
 - 必要なもの: cargo-make、PowerShell 7（`pwsh`。`Makefile.toml` のスクリプトを実行する）、Node.js 22.22 以降（react-router が要求する）、Inno Setup 7、CMake、LLVM（`libclang`）、`rustup target add i686-pc-windows-msvc`（protoc は `crates/shared` が同梱版を使う）。Inno Setup が PATH に無いときは環境変数 `ISCC` か既定の導入先（7、次に 6）から探す。
 - CI（`actions.yml`・`release.yml`）は、Node.js を `actions/setup-node` の `lts/*` でそろえ、PowerShell 7・CMake・LLVM・Inno Setup を `scripts/Install-BuildTools.ps1` が版と SHA-256 を固定して展開する（導入はしない）。版を上げるときはこのスクリプトの URL と SHA-256 を同時に変える。Rust と cargo-make はランナーと `cargo install` の最新版を使う。インストールされた PC で動く `installer/*.ps1` と `powershell.exe` の呼び出しは、Windows PowerShell 5.1 のまま（配布先に `pwsh` は無い）。
