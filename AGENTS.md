@@ -17,12 +17,13 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 
 - 全体ビルド: `cargo make build --release`（引数を省くとデバッグビルド）。手順の正本は `.github/workflows/actions.yml`。順序・必要なツール・依存更新・署名は [docs/agents/build-and-release.md](docs/agents/build-and-release.md) を読む。
 - Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
-- CI は push と PR で Windows ランナーの全体ビルドと、ルートと `engine/rust` の `cargo test` を行う。
+- CI（`actions.yml`）は PR と手動の起動で、Windows ランナーの全体ビルドと、ルートと `engine/rust` の `cargo test` を行う。プッシュでは動かない（版タグは `release.yml` がビルドして配信する。テストは走らないので、リリース前に手元か手動の CI で確かめる）。
 
 ## 守ること
 
 - 常駐（launcher・server・ui）は昇格させない。配信ビルドの ui.exe だけが uiAccess のマニフェストを持つ（`crates/ui/build.rs`、`KUZUKEY_SIGN=1` のとき）。署名して Program Files に置かないと起動できないので、launcher は ShellExecute で起動する。開発ビルドは UIAccess なしで動く（昇格して起動したときは `uiaccess.rs` が得る）。
 - client の DLL はエクスプローラーなど全アプリに読み込まれる。`panic!`・`todo!`・`unwrap` の失敗はデスクトップ全体を巻き込むので、client 側ではエラーを戻り値で扱う（経緯は `crates/client/docs/memo.md`）。
+- client（全アプリに読み込まれる DLL）は、ほかのプログラムを直接起動しない。AppContainer のアプリでは起動できず、昇格したアプリからは昇格して起動してしまうので、server に頼む（入力モードのアイコンのメニューから設定アプリを開く `OpenSettings`）。パイプはどのアプリからもつながるので、server は起動するパスや引数を受け取らない。
 - IPC の契約（`crates/shared/*.proto` と名前付きパイプ `kuzukey_server_<セッション ID>` / `kuzukey_ui_<セッション ID>`。名前と接続は `shared::pipe`）を変えるときは、client・server・ui を同時に合わせる。別プロセスとして配布されるため、片側だけの変更は実行時にしか壊れない。
 - 設定ファイルは `%APPDATA%\KuzuKey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねる（AppContainer のアプリは settings.json を読めないため。結果は 2 秒使い回し、尋ねられなければファイル、読めなければ既定値）。同じ応答の `skip_context` が true のときは server が左文脈を使わない（Zenzai を使わない）ので、client は文書から読まず `SetContext` も送らない。尋ねられないときや項目の無い応答では送る。server はこの条件が切り替わったら、持っている文脈を空にする。学習（`learning.enable`）とユーザー辞書（`shared::user_dictionary`）は server が読み、client は確定した候補を `ShrinkText`・`ClearText` で server に伝える。
 - このリポジトリのリリースの X 告知は日本語で書く。

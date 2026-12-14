@@ -7,7 +7,7 @@ use shared::AppConfig;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 #[derive(Debug)]
@@ -41,6 +41,33 @@ impl AppState {
         if let Err(error) = self.ipc.clone().update_config() {
             eprintln!("Failed to notify the server: {error}");
         }
+    }
+}
+
+/// 引数で指定されたページ。入力モードのアイコンのメニューから開いたときに、server が指定する
+/// （crates/server の settings_app）。指定が無ければ `None`。
+fn requested_page(mut arguments: impl Iterator<Item = String>) -> Option<&'static str> {
+    arguments
+        .any(|argument| argument == "--page=dictionary")
+        .then_some("/dictionary")
+}
+
+/// 起動時に開くページ。`None` は全般。
+#[tauri::command]
+fn initial_page() -> Option<&'static str> {
+    requested_page(std::env::args())
+}
+
+/// 開いている間にもう一度起動されたときは、今の窓を前に出し、ページの指定があれば画面に移らせる。
+fn show_running_window(app: &tauri::AppHandle, arguments: Vec<String>) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    if let Some(page) = requested_page(arguments.into_iter()) {
+        let _ = window.emit("open-page", page);
     }
 }
 
@@ -330,6 +357,10 @@ pub fn run() {
     let app_state = AppState::new();
 
     tauri::Builder::default()
+        // 2 つ目の起動を終わらせて、1 つ目の窓を使う。プラグインは最初に登録する
+        .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+            show_running_window(app, arguments)
+        }))
         .manage(app_state)
         .setup(|app| {
             // 起動直後の色。画面の読み込みが済んだら、画面側が改めて指定する
@@ -359,6 +390,7 @@ pub fn run() {
         // Rust 側からだけ呼ぶので、capabilities には足さない（画面からのファイル選択は許可しない）
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            initial_page,
             get_config,
             update_config,
             get_user_dictionary,

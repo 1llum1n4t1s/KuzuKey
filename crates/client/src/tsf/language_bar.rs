@@ -1,15 +1,18 @@
+use shared::proto::open_settings_request::Page;
 use windows::{
-    core::{IUnknown, Interface as _, Ref, BOOL, BSTR, GUID, PCWSTR},
+    core::{IUnknown, IUnknownImpl as _, Interface as _, Ref, BOOL, BSTR, GUID, PCWSTR},
     Win32::{
         Foundation::{E_INVALIDARG, POINT, RECT},
         System::Ole::CONNECT_E_CANNOTCONNECT,
         UI::{
             TextServices::{
-                ITfLangBarItemButton_Impl, ITfLangBarItemSink, ITfLangBarItem_Impl, ITfMenu,
-                ITfSource_Impl, TfLBIClick, GUID_LBI_INPUTMODE, TF_LANGBARITEMINFO,
-                TF_LBI_STYLE_BTN_BUTTON,
+                ITfLangBarItemButton, ITfLangBarItemButton_Impl, ITfLangBarItemSink,
+                ITfLangBarItem_Impl, ITfMenu, ITfSource_Impl, TfLBIClick, GUID_LBI_INPUTMODE,
+                TF_LANGBARITEMINFO, TF_LBI_CLK_RIGHT, TF_LBI_STYLE_BTN_BUTTON,
             },
-            WindowsAndMessaging::{LoadImageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR},
+            WindowsAndMessaging::{
+                AllowSetForegroundWindow, LoadImageW, ASFW_ANY, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
+            },
         },
     },
 };
@@ -24,7 +27,10 @@ use crate::{
 
 use anyhow::{Context as _, Result};
 
-use super::factory::TextServiceFactory_Impl;
+use super::{
+    factory::TextServiceFactory_Impl,
+    language_bar_menu::{self, MenuChoice},
+};
 
 const INFO: TF_LANGBARITEMINFO = TF_LANGBARITEMINFO {
     clsidService: GUID_TEXT_SERVICE,
@@ -33,6 +39,38 @@ const INFO: TF_LANGBARITEMINFO = TF_LANGBARITEMINFO {
     ulSort: 0,
     szDescription: [0; 32],
 };
+
+impl TextServiceFactory_Impl {
+    fn switch_input_mode(&self, mode: InputMode) -> Result<()> {
+        if IMEState::get()?.input_mode == mode {
+            return Ok(());
+        }
+
+        let composing = {
+            let text_service = self.borrow()?;
+            let composing = text_service.borrow_composition()?.state != CompositionState::None;
+            composing
+        };
+        let mut actions = vec![ClientAction::SetIMEMode(mode)];
+        // 入力中の文字は先に確定する（候補一覧を閉じて、学習にも伝える）
+        if composing {
+            actions.insert(0, ClientAction::EndComposition);
+        }
+        self.handle_action(&actions, CompositionState::None)
+    }
+}
+
+/// 設定アプリは server に起動してもらう。
+fn open_settings(page: Page) -> Result<()> {
+    let mut ipc_service = IMEState::get()?
+        .ipc_service
+        .clone()
+        .context("ipc_service is None")?;
+    // server が起動した設定アプリの窓を前面に出せるようにする。
+    // 許可できないアプリ（AppContainer など）でも、開くことはできる
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    ipc_service.open_settings(page)
+}
 
 // you need to implement these three interfaces to create a language bar item
 // if not, you will get E_FAIL error in ITfLangBarItemMgr::AddItem
@@ -65,28 +103,28 @@ impl ITfLangBarItem_Impl for TextServiceFactory_Impl {
 
 impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
-    fn OnClick(&self, _click: TfLBIClick, _pt: &POINT, _prcarea: *const RECT) -> Result<()> {
-        let mode = {
-            let ime_mode = &IMEState::get()?.input_mode;
-            match ime_mode {
+    fn OnClick(&self, click: TfLBIClick, pt: &POINT, _prcarea: *const RECT) -> Result<()> {
+        // IMEState はロックなので、メニューや切り替えの前に手放す
+        let current = IMEState::get()?.input_mode.clone();
+
+        if click != TF_LBI_CLK_RIGHT {
+            let toggled = match current {
                 InputMode::Latin => InputMode::Kana,
                 InputMode::Kana => InputMode::Latin,
-            }
-        };
-
-        let composing = {
-            let text_service = self.borrow()?;
-            let composing = text_service.borrow_composition()?.state != CompositionState::None;
-            composing
-        };
-        let mut actions = vec![ClientAction::SetIMEMode(mode)];
-        // 入力中の文字は先に確定する（候補一覧を閉じて、学習にも伝える）
-        if composing {
-            actions.insert(0, ClientAction::EndComposition);
+            };
+            return self.switch_input_mode(toggled);
         }
-        self.handle_action(&actions, CompositionState::None)?;
 
-        Ok(())
+        // メニューを出している間に Deactivate されると、TSF やスレッドマネージャーが自分への参照を手放すので、
+        // 戻ってくるまで持っておく
+        let _keep_alive = self.to_interface::<ITfLangBarItemButton>();
+        match language_bar_menu::show(*pt, &current)? {
+            Some(MenuChoice::Kana) => self.switch_input_mode(InputMode::Kana),
+            Some(MenuChoice::Latin) => self.switch_input_mode(InputMode::Latin),
+            Some(MenuChoice::Dictionary) => open_settings(Page::Dictionary),
+            Some(MenuChoice::Settings) => open_settings(Page::General),
+            None => Ok(()),
+        }
     }
 
     // this method should not be called

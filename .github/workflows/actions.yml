@@ -1,8 +1,9 @@
 name: Rust
 
 on:
-  push:
+  # プッシュでは動かさない（版タグのプッシュは release.yml がビルドする）
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 jobs:

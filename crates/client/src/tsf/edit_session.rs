@@ -1,6 +1,6 @@
 use macros::anyhow;
 use windows::{
-    core::{implement, ComObject},
+    core::{implement, ComObject, GUID},
     Win32::{
         Foundation::RECT,
         System::Variant::VARIANT,
@@ -18,7 +18,13 @@ use std::{cell::Cell, mem::ManuallyDrop, rc::Rc, time::Instant};
 
 use anyhow::Result;
 
-use crate::{engine::state::IMEState, extension::StringExt as _, globals::GUID_DISPLAY_ATTRIBUTE};
+use crate::{
+    engine::state::IMEState,
+    extension::StringExt as _,
+    globals::{
+        GUID_DISPLAY_ATTRIBUTE, GUID_DISPLAY_ATTRIBUTE_CONVERTED, GUID_DISPLAY_ATTRIBUTE_TARGET,
+    },
+};
 
 use super::{factory::TextServiceFactory, thread_bound::ThreadBound};
 
@@ -126,7 +132,9 @@ impl TextServiceFactory {
         )?;
 
         tracing::debug!("Composition started {composition:?}");
-        text_service.borrow_mut_composition()?.tip_composition = composition;
+        let mut current = text_service.borrow_mut_composition()?;
+        current.tip_composition = composition;
+        current.caret = 0;
 
         Ok(())
     }
@@ -181,45 +189,111 @@ impl TextServiceFactory {
 
     #[tracing::instrument]
     pub fn set_text(&self, text: &str, subtext: &str) -> Result<()> {
+        self.write_composition(
+            &[(text, Some(GUID_DISPLAY_ATTRIBUTE)), (subtext, None)],
+            None,
+        )
+    }
+
+    /// 読みを表示し、カーソルを先頭から `caret`（UTF-16 の単位）の位置に置く。
+    #[tracing::instrument]
+    pub fn set_reading(&self, text: &str, caret: i32) -> Result<()> {
+        self.write_composition(&[(text, Some(GUID_DISPLAY_ATTRIBUTE))], Some(caret))
+    }
+
+    /// 文節を並べて表示する。注目文節は太い下線にし、カーソルはその終わりに置く。
+    #[tracing::instrument]
+    pub fn set_clauses(&self, clauses: &[String], focus: usize) -> Result<()> {
+        let spans: Vec<(&str, Option<GUID>)> = clauses
+            .iter()
+            .enumerate()
+            .map(|(index, clause)| {
+                let attribute = if index == focus {
+                    GUID_DISPLAY_ATTRIBUTE_TARGET
+                } else {
+                    GUID_DISPLAY_ATTRIBUTE_CONVERTED
+                };
+                (clause.as_str(), Some(attribute))
+            })
+            .collect();
+        let caret = clauses
+            .iter()
+            .take(focus + 1)
+            .map(|clause| clause.encode_utf16().count() as i32)
+            .sum();
+        self.write_composition(&spans, Some(caret))
+    }
+
+    /// 入力中の文字列を書き換える。`spans` は (文字列, 表示属性)。`caret` が無ければ末尾に置く。
+    fn write_composition(&self, spans: &[(&str, Option<GUID>)], caret: Option<i32>) -> Result<()> {
         let text_service = self.borrow()?;
 
-        if let Some(composition) = text_service.borrow_composition()?.tip_composition.clone() {
+        // if let の条件式で借りると本体の終わりまで返らず、下で書き換えられない
+        let tip = text_service.borrow_composition()?.tip_composition.clone();
+        if let Some(composition) = tip {
             edit_session(
                 text_service.tid,
                 text_service.context()?,
                 TF_ES_READWRITE,
                 Rc::new({
                     // TSF の文字数は UTF-16 の単位
-                    let text_len = text.encode_utf16().count() as i32;
+                    let mut end = 0;
+                    let attributes: Vec<(i32, i32, u32)> = spans
+                        .iter()
+                        .filter_map(|(span, attribute)| {
+                            let start = end;
+                            end += span.encode_utf16().count() as i32;
+                            let atom = text_service.display_attribute_atom.get(&(*attribute)?)?;
+                            (end > start).then_some((start, end, *atom))
+                        })
+                        .collect();
+                    let text: String = spans.iter().map(|(span, _)| *span).collect();
 
                     // unpadded is all you need!
-                    let text = format!("{text}{subtext}").as_str().to_wide_16_unpadded();
+                    let text = text.as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
-                    let display_attribute_atom = text_service.display_attribute_atom.clone();
 
                     move |cookie| unsafe {
                         let range = composition.GetRange()?;
                         range.SetText(cookie, TF_ST_CORRECTION, &text)?;
 
-                        // first, set the display attribute to the "text" part
-                        let text_range = range.Clone()?;
-                        text_range.Collapse(cookie, TF_ANCHOR_START)?;
-                        let mut shifted: i32 = 0;
-                        text_range.ShiftEnd(cookie, text_len, &mut shifted, std::ptr::null())?;
-                        let display_attribute = display_attribute_atom.get(&GUID_DISPLAY_ATTRIBUTE);
-                        if let Some(display_attribute) = display_attribute {
-                            let pvar = VARIANT::from(*display_attribute as i32);
-                            let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                            prop.SetValue(cookie, &text_range, &pvar)?;
+                        let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
+                        // 前の表示の属性（太い下線など）が残らないようにする
+                        if !text.is_empty() {
+                            prop.Clear(cookie, &range)?;
+                        }
+                        for &(start, end, atom) in &attributes {
+                            let span = range.Clone()?;
+                            span.Collapse(cookie, TF_ANCHOR_START)?;
+                            let mut shifted: i32 = 0;
+                            span.ShiftEnd(cookie, end, &mut shifted, std::ptr::null())?;
+                            span.ShiftStart(cookie, start, &mut shifted, std::ptr::null())?;
+                            let pvar = VARIANT::from(atom as i32);
+                            prop.SetValue(cookie, &span, &pvar)?;
                         }
 
-                        range.Collapse(cookie, TF_ANCHOR_END)?;
+                        match caret {
+                            Some(caret) => {
+                                range.Collapse(cookie, TF_ANCHOR_START)?;
+                                let mut moved: i32 = 0;
+                                range.ShiftEnd(cookie, caret, &mut moved, std::ptr::null())?;
+                                range.Collapse(cookie, TF_ANCHOR_END)?;
+                            }
+                            None => range.Collapse(cookie, TF_ANCHOR_END)?,
+                        }
                         set_selection(&context, cookie, range)?;
 
                         Ok(())
                     }
                 }),
             )?;
+            let length = || {
+                spans
+                    .iter()
+                    .map(|(span, _)| span.encode_utf16().count() as i32)
+                    .sum()
+            };
+            text_service.borrow_mut_composition()?.caret = caret.unwrap_or_else(length);
         } else {
             tracing::warn!("Composition is not started");
         }
@@ -231,7 +305,9 @@ impl TextServiceFactory {
     pub fn shift_start(&self, text: &str, subtext: &str) -> Result<()> {
         let text_service = self.borrow()?;
 
-        if let Some(composition) = text_service.borrow_composition()?.tip_composition.clone() {
+        // if let の条件式で借りると本体の終わりまで返らず、下で書き換えられない
+        let tip = text_service.borrow_composition()?.tip_composition.clone();
+        if let Some(composition) = tip {
             edit_session(
                 text_service.tid,
                 text_service.context()?,
@@ -275,6 +351,7 @@ impl TextServiceFactory {
                     }
                 }),
             )?;
+            text_service.borrow_mut_composition()?.caret = subtext.encode_utf16().count() as i32;
         } else {
             tracing::warn!("Composition is not started");
         }

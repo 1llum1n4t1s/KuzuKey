@@ -5,11 +5,11 @@ use anyhow::{Context, Result};
 use windows::{
     core::GUID,
     Win32::{
-        Foundation::{FALSE, HMODULE, MAX_PATH},
+        Foundation::{FALSE, HMODULE, MAX_PATH, TRUE},
         System::LibraryLoader::GetModuleFileNameW,
         UI::TextServices::{
-            TF_ATTR_TARGET_CONVERTED, TF_CT_NONE, TF_DA_COLOR, TF_DA_COLOR_0, TF_DISPLAYATTRIBUTE,
-            TF_LS_SOLID,
+            TF_ATTR_CONVERTED, TF_ATTR_TARGET_CONVERTED, TF_CT_NONE, TF_DA_COLOR, TF_DA_COLOR_0,
+            TF_DISPLAYATTRIBUTE, TF_LS_SOLID,
         },
     },
 };
@@ -26,6 +26,14 @@ pub const GUID_PROFILE: GUID = GUID::from_u128(0xda1a381b_c650_4c35_8e18_372f0f0
 
 // DisplayAttribute用のGUID
 pub const GUID_DISPLAY_ATTRIBUTE: GUID = GUID::from_u128(0x06db73f8_77a0_46d3_b1f7_5a763143ec89);
+
+// 文節変換の注目文節の表示属性
+pub const GUID_DISPLAY_ATTRIBUTE_TARGET: GUID =
+    GUID::from_u128(0x4edf16cd_0bdd_4446_a34d_2749470816a2);
+
+// 文節変換の注目していない文節の表示属性
+pub const GUID_DISPLAY_ATTRIBUTE_CONVERTED: GUID =
+    GUID::from_u128(0x05e63b34_9a0b_461e_986a_4c5f3470a631);
 
 // 候補一覧の UIElement の GUID
 pub const GUID_CANDIDATE_LIST_UI_ELEMENT: GUID =
@@ -47,6 +55,18 @@ pub const DISPLAY_ATTRIBUTE: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
         Anonymous: TF_DA_COLOR_0 { nIndex: 0 },
     },
     bAttr: TF_ATTR_TARGET_CONVERTED,
+};
+
+/// 注目文節は太い下線にする
+pub const DISPLAY_ATTRIBUTE_TARGET: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
+    fBoldLine: TRUE,
+    ..DISPLAY_ATTRIBUTE
+};
+
+/// `bAttr` を見て描くアプリが、注目文節と区別できるようにする
+pub const DISPLAY_ATTRIBUTE_CONVERTED: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
+    bAttr: TF_ATTR_CONVERTED,
+    ..DISPLAY_ATTRIBUTE
 };
 
 // You can use any value for this cookie.

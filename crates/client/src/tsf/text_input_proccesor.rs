@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use crate::{
     engine::{composition::CompositionState, ipc_service, state::IMEState},
-    globals::GUID_DISPLAY_ATTRIBUTE,
+    globals::{
+        GUID_DISPLAY_ATTRIBUTE, GUID_DISPLAY_ATTRIBUTE_CONVERTED, GUID_DISPLAY_ATTRIBUTE_TARGET,
+    },
 };
 
 use super::factory::TextServiceFactory_Impl;
@@ -79,8 +81,14 @@ impl TextServiceFactory_Impl {
             let category_mgr: ITfCategoryMgr =
                 CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
 
-            let atom = category_mgr.RegisterGUID(&GUID_DISPLAY_ATTRIBUTE)?;
-            map.insert(GUID_DISPLAY_ATTRIBUTE, atom);
+            for guid in [
+                GUID_DISPLAY_ATTRIBUTE,
+                GUID_DISPLAY_ATTRIBUTE_TARGET,
+                GUID_DISPLAY_ATTRIBUTE_CONVERTED,
+            ] {
+                let atom = category_mgr.RegisterGUID(&guid)?;
+                map.insert(guid, atom);
+            }
             map
         };
 

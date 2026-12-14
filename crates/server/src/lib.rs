@@ -1,7 +1,9 @@
 pub mod candidate;
+pub mod clauses;
 pub mod engine;
 pub mod service;
 pub mod settings;
+pub mod settings_app;
 pub mod user_words;
 
 use async_stream::stream;

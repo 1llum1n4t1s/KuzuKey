@@ -8,10 +8,10 @@ use crate::{
 
 use super::{
     candidate_page::index_for_number,
-    client_action::{ClientAction, SetSelectionType, SetTextType},
+    client_action::{ClauseEdit, ClientAction, SetSelectionType, SetTextType},
     full_width::{to_fullwidth, to_halfwidth},
     input_mode::InputMode,
-    ipc_service::{Candidates, IPCService},
+    ipc_service::{candidates_from, Candidates, IPCService},
     keymap::{self, Mapped, Modifiers},
     state::IMEState,
     text_util::{to_half_katakana, to_katakana},
@@ -26,6 +26,10 @@ use windows::Win32::{
 };
 
 use anyhow::{Context, Result};
+use shared::proto::edit_clauses_request::Action as ClauseAction;
+
+/// カーソルを読みの末尾へ戻す移動量
+const TO_END: i32 = i32::MAX;
 
 #[derive(Default, Clone, PartialEq, Debug)]
 pub enum CompositionState {
@@ -33,7 +37,8 @@ pub enum CompositionState {
     None,
     Composing,
     Previewing,
-    Selecting,
+    /// 文節変換中
+    Converting,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -52,6 +57,12 @@ pub struct Composition {
     pub manual_conversion: bool,
     /// F6〜F10 で、候補とは別の文字列を表示している（学習しない）
     pub text_overridden: bool,
+    /// カーソルより後の読み。空ならカーソルは末尾
+    pub after_cursor: String,
+    /// 文節変換中に、注目文節の候補を選び始めたか（番号で選べる）
+    pub clause_list_open: bool,
+    /// 入力中の文字のうち、カーソルより前の文字数（UTF-16）
+    pub caret: i32,
 
     pub state: CompositionState,
     pub tip_composition: Option<ITfComposition>,
@@ -100,8 +111,18 @@ fn number_key(
     )
 }
 
+fn set_text_type(key: Function) -> SetTextType {
+    match key {
+        Function::Six => SetTextType::Hiragana,
+        Function::Seven => SetTextType::Katakana,
+        Function::Eight => SetTextType::HalfKatakana,
+        Function::Nine => SetTextType::FullLatin,
+        Function::Ten => SetTextType::HalfLatin,
+    }
+}
+
 /// 変換し直した直後に表示する、確定前の文字列と残り。
-/// ライブ変換を使わないときは、かなのまま表示し、候補は Space まで出さない
+/// ライブ変換を使わないときは、かなのまま表示する（候補は候補ウィンドウに出す）
 fn shown_text(candidates: &Candidates, manual: bool) -> (String, String) {
     if manual {
         (candidates.hiragana.clone(), String::new())
@@ -193,6 +214,37 @@ impl TextServiceFactory {
             None => UserAction::try_from(wparam.0)?,
         };
 
+        // カーソルが読みの途中にあるか
+        let inside = !composition.after_cursor.is_empty();
+        // 読みが 1 文字なら、消すと入力が終わる（表示の文字数は変換で変わるので使わない）
+        let last_one = composition.raw_hiragana.chars().count() == 1;
+        let discard = || {
+            (
+                CompositionState::None,
+                vec![ClientAction::CancelText, ClientAction::EndComposition],
+            )
+        };
+        // 途中の読みは変換できないので、末尾へ戻してから操作する
+        let at_end = |action: ClientAction| {
+            if inside {
+                vec![ClientAction::MoveCursor(TO_END), action]
+            } else {
+                vec![action]
+            }
+        };
+        let first_or_next = |selection: SetSelectionType| {
+            let selection = if inside || composition.manual_conversion {
+                // ライブ変換を使わないときと、読みを表示しているときは、先頭の候補から
+                SetSelectionType::Number(0)
+            } else {
+                selection
+            };
+            (
+                CompositionState::Previewing,
+                at_end(ClientAction::SetSelection(selection)),
+            )
+        };
+
         let (transition, actions) = match composition.state {
             CompositionState::None => match action {
                 UserAction::Input(char) if mode == InputMode::Kana => (
@@ -229,16 +281,24 @@ impl TextServiceFactory {
                     CompositionState::Composing,
                     vec![ClientAction::AppendText(number.to_string())],
                 ),
+                UserAction::Backspace if last_one && !inside => discard(),
                 UserAction::Backspace => {
-                    if composition.preview.chars().count() == 1 {
-                        (
-                            CompositionState::None,
-                            vec![ClientAction::RemoveText, ClientAction::EndComposition],
-                        )
-                    } else {
-                        (CompositionState::Composing, vec![ClientAction::RemoveText])
-                    }
+                    (CompositionState::Composing, vec![ClientAction::RemoveText])
                 }
+                UserAction::Delete if !inside => (CompositionState::Composing, vec![]),
+                UserAction::Delete if last_one => discard(),
+                UserAction::Delete => (
+                    CompositionState::Composing,
+                    vec![ClientAction::MoveCursor(1), ClientAction::RemoveText],
+                ),
+                UserAction::Home => (
+                    CompositionState::Composing,
+                    vec![ClientAction::MoveCursor(i32::MIN)],
+                ),
+                UserAction::End => (
+                    CompositionState::Composing,
+                    vec![ClientAction::MoveCursor(TO_END)],
+                ),
                 UserAction::Enter => {
                     if composition.suffix.is_empty() {
                         (CompositionState::None, vec![ClientAction::EndComposition])
@@ -249,10 +309,7 @@ impl TextServiceFactory {
                         )
                     }
                 }
-                UserAction::Escape => (
-                    CompositionState::None,
-                    vec![ClientAction::CancelText, ClientAction::EndComposition],
-                ),
+                UserAction::Escape => discard(),
                 UserAction::Navigation(direction) => match direction {
                     Navigation::Right => (
                         CompositionState::Composing,
@@ -262,20 +319,8 @@ impl TextServiceFactory {
                         CompositionState::Composing,
                         vec![ClientAction::MoveCursor(-1)],
                     ),
-                    Navigation::Up => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetSelection(SetSelectionType::Up)],
-                    ),
-                    Navigation::Down => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetSelection(
-                            if composition.manual_conversion {
-                                SetSelectionType::Number(0)
-                            } else {
-                                SetSelectionType::Down
-                            },
-                        )],
-                    ),
+                    Navigation::Up => first_or_next(SetSelectionType::Up),
+                    Navigation::Down => first_or_next(SetSelectionType::Down),
                 },
                 UserAction::ToggleInputMode => (
                     CompositionState::None,
@@ -284,39 +329,19 @@ impl TextServiceFactory {
                         ClientAction::SetIMEMode(InputMode::Latin),
                     ],
                 ),
-                UserAction::Space | UserAction::Tab => (
+                UserAction::Tab => first_or_next(SetSelectionType::Down),
+                UserAction::Space => {
+                    let mut actions = vec![ClientAction::EditClauses(ClauseEdit::Start)];
+                    // ライブ変換では変換結果が出ているので、最初の Space で次の候補にする
+                    if !composition.manual_conversion && !inside {
+                        actions.push(ClientAction::EditClauses(ClauseEdit::Next));
+                    }
+                    (CompositionState::Converting, actions)
+                }
+                UserAction::Function(key) => (
                     CompositionState::Previewing,
-                    vec![ClientAction::SetSelection(
-                        if composition.manual_conversion {
-                            // ライブ変換を使わないときは、最初の Space で先頭の候補を出す
-                            SetSelectionType::Number(0)
-                        } else {
-                            SetSelectionType::Down
-                        },
-                    )],
+                    at_end(ClientAction::SetTextWithType(set_text_type(key))),
                 ),
-                UserAction::Function(key) => match key {
-                    Function::Six => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::Hiragana)],
-                    ),
-                    Function::Seven => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::Katakana)],
-                    ),
-                    Function::Eight => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::HalfKatakana)],
-                    ),
-                    Function::Nine => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::FullLatin)],
-                    ),
-                    Function::Ten => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::HalfLatin)],
-                    ),
-                },
                 _ => {
                     return Ok(None);
                 }
@@ -333,16 +358,15 @@ impl TextServiceFactory {
                         vec![ClientAction::ShrinkText(number.to_string())],
                     ),
                 },
+                UserAction::Backspace if last_one => discard(),
                 UserAction::Backspace => {
-                    if composition.preview.chars().count() == 1 {
-                        (
-                            CompositionState::None,
-                            vec![ClientAction::RemoveText, ClientAction::EndComposition],
-                        )
-                    } else {
-                        (CompositionState::Composing, vec![ClientAction::RemoveText])
-                    }
+                    (CompositionState::Composing, vec![ClientAction::RemoveText])
                 }
+                UserAction::Delete | UserAction::End => (CompositionState::Previewing, vec![]),
+                UserAction::Home => (
+                    CompositionState::Composing,
+                    vec![ClientAction::MoveCursor(i32::MIN)],
+                ),
                 UserAction::Enter => {
                     if composition.suffix.is_empty() {
                         (CompositionState::None, vec![ClientAction::EndComposition])
@@ -357,10 +381,7 @@ impl TextServiceFactory {
                 UserAction::Escape if composition.manual_conversion => {
                     (CompositionState::Composing, vec![ClientAction::ShowReading])
                 }
-                UserAction::Escape => (
-                    CompositionState::None,
-                    vec![ClientAction::CancelText, ClientAction::EndComposition],
-                ),
+                UserAction::Escape => discard(),
                 UserAction::Navigation(direction) => match direction {
                     Navigation::Right => (
                         CompositionState::Composing,
@@ -390,34 +411,95 @@ impl TextServiceFactory {
                     CompositionState::Previewing,
                     vec![ClientAction::SetSelection(SetSelectionType::Down)],
                 ),
-                UserAction::Function(key) => match key {
-                    Function::Six => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::Hiragana)],
-                    ),
-                    Function::Seven => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::Katakana)],
-                    ),
-                    Function::Eight => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::HalfKatakana)],
-                    ),
-                    Function::Nine => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::FullLatin)],
-                    ),
-                    Function::Ten => (
-                        CompositionState::Previewing,
-                        vec![ClientAction::SetTextWithType(SetTextType::HalfLatin)],
-                    ),
-                },
+                UserAction::Function(key) => (
+                    CompositionState::Previewing,
+                    vec![ClientAction::SetTextWithType(set_text_type(key))],
+                ),
                 _ => {
                     return Ok(None);
                 }
             },
-            _ => {
-                return Ok(None);
+            CompositionState::Converting => {
+                let edit = |edit: ClauseEdit| {
+                    (
+                        CompositionState::Converting,
+                        vec![ClientAction::EditClauses(edit)],
+                    )
+                };
+                // 文字を打ったら、今の変換を確定して、次の入力を始める
+                let commit_and_type = |text: String| {
+                    (
+                        CompositionState::Composing,
+                        vec![
+                            ClientAction::EndComposition,
+                            ClientAction::StartComposition,
+                            ClientAction::AppendText(text),
+                        ],
+                    )
+                };
+                match action {
+                    UserAction::Navigation(Navigation::Left) if modifiers.shift => {
+                        edit(ClauseEdit::Resize(-1))
+                    }
+                    UserAction::Navigation(Navigation::Right) if modifiers.shift => {
+                        edit(ClauseEdit::Resize(1))
+                    }
+                    UserAction::Navigation(Navigation::Left) => edit(ClauseEdit::Focus(-1)),
+                    UserAction::Navigation(Navigation::Right) => edit(ClauseEdit::Focus(1)),
+                    UserAction::Space
+                    | UserAction::Tab
+                    | UserAction::Navigation(Navigation::Down) => edit(ClauseEdit::Next),
+                    UserAction::Navigation(Navigation::Up) => edit(ClauseEdit::Previous),
+                    UserAction::Number(number) => {
+                        let index = composition
+                            .clause_list_open
+                            .then(|| {
+                                index_for_number(
+                                    usize::try_from(composition.selection_index).unwrap_or(0),
+                                    usize::try_from(number).unwrap_or(0),
+                                    composition.candidates.texts.len(),
+                                )
+                            })
+                            .flatten();
+                        match index {
+                            Some(index) => edit(ClauseEdit::Choose(index as i32)),
+                            None => commit_and_type(number.to_string()),
+                        }
+                    }
+                    UserAction::Input(char) => commit_and_type(char.to_string()),
+                    UserAction::Enter => {
+                        (CompositionState::None, vec![ClientAction::EndComposition])
+                    }
+                    UserAction::Escape => (
+                        CompositionState::Composing,
+                        vec![ClientAction::EditClauses(ClauseEdit::Cancel)],
+                    ),
+                    UserAction::Backspace if last_one => discard(),
+                    UserAction::Backspace => {
+                        (CompositionState::Composing, vec![ClientAction::RemoveText])
+                    }
+                    UserAction::Function(key) => (
+                        CompositionState::Previewing,
+                        vec![
+                            ClientAction::EditClauses(ClauseEdit::Cancel),
+                            ClientAction::SetTextWithType(set_text_type(key)),
+                        ],
+                    ),
+                    UserAction::ToggleInputMode => (
+                        CompositionState::None,
+                        vec![
+                            ClientAction::EndComposition,
+                            ClientAction::SetIMEMode(InputMode::Latin),
+                        ],
+                    ),
+                    // アプリに渡すと、入力中の文字列が壊れる
+                    UserAction::Delete | UserAction::Home | UserAction::End => {
+                        (CompositionState::Converting, vec![])
+                    }
+                    _ => {
+                        return Ok(None);
+                    }
+                }
             }
         };
 
@@ -441,23 +523,50 @@ impl TextServiceFactory {
         Ok(true)
     }
 
-    /// 候補が変わった後の候補ウィンドウの更新。ライブ変換を使わないときは閉じる
+    /// 候補が変わった後の候補ウィンドウの更新
     fn refresh_candidates(
         &self,
         ipc_service: &mut IPCService,
-        manual: bool,
         texts: &[String],
         selection_index: i32,
     ) -> Result<()> {
-        if manual {
-            self.candidate_ui_close()?;
-        } else {
-            ipc_service.set_candidates(texts.to_vec())?;
-            // 一覧を開いていない間は、ui に選択と番号を出させない
-            ipc_service.set_selection(-1)?;
-            self.candidate_ui_update(texts, selection_index);
-        }
+        ipc_service.set_candidates(texts.to_vec())?;
+        // 一覧を開いていない間は、ui に選択と番号を出させない
+        ipc_service.set_selection(-1)?;
+        self.candidate_ui_update(texts, selection_index);
         Ok(())
+    }
+
+    /// 入力中の表示。戻り値は (確定前の文字列, 残り)。
+    ///
+    /// カーソルが読みの途中なら、読みを表示してそこに置き、候補は出さない。
+    /// `reopen` は、閉じた候補ウィンドウを開き直す（途中から末尾へ戻ったとき）。
+    fn show_input(
+        &self,
+        ipc_service: &mut IPCService,
+        candidates: &Candidates,
+        manual: bool,
+        reopen: bool,
+    ) -> Result<(String, String)> {
+        if !candidates.after_cursor.is_empty() {
+            let before = candidates
+                .hiragana
+                .strip_suffix(&candidates.after_cursor)
+                .unwrap_or(&candidates.hiragana);
+            let caret = before.encode_utf16().count() as i32;
+            self.set_reading(&candidates.hiragana, caret)?;
+            self.candidate_ui_close()?;
+            ipc_service.set_selection(-1)?;
+            return Ok((candidates.hiragana.clone(), String::new()));
+        }
+
+        let (text, sub_text) = shown_text(candidates, manual);
+        self.set_text(&text, &sub_text)?;
+        if reopen {
+            self.candidate_ui_open(&candidates.texts, 0)?;
+        }
+        self.refresh_candidates(ipc_service, &candidates.texts, 0)?;
+        Ok((text, sub_text))
     }
 
     #[tracing::instrument]
@@ -483,6 +592,8 @@ impl TextServiceFactory {
         let mut selection_index = composition.selection_index;
         let mut manual = composition.manual_conversion;
         let mut overridden = composition.text_overridden;
+        let mut after_cursor = composition.after_cursor.clone();
+        let mut clause_list_open = composition.clause_list_open;
         let mut ipc_service = IMEState::get()?
             .ipc_service
             .clone()
@@ -491,7 +602,7 @@ impl TextServiceFactory {
 
         // 左文脈は server が使うときだけ、文書から読んで送る
         if !super::settings::get(&mut ipc_service).skip_context {
-            self.update_context(&preview)?;
+            self.update_context()?;
         }
 
         for action in actions {
@@ -501,10 +612,7 @@ impl TextServiceFactory {
                     self.update_pos()?;
                     manual = !super::settings::get(&mut ipc_service).live_conversion;
                     overridden = false;
-                    // ライブ変換を使わないときは、Space を押すまで候補を出さない
-                    if !manual {
-                        self.candidate_ui_open(&[], 0)?;
-                    }
+                    self.candidate_ui_open(&[], 0)?;
                 }
                 ClientAction::EndComposition => {
                     // 入力全体を確定するときだけ、確定した候補を server に伝える（学習に使う）
@@ -524,42 +632,40 @@ impl TextServiceFactory {
                     suffix.clear();
                     raw_input.clear();
                     raw_hiragana.clear();
+                    after_cursor.clear();
+                    clause_list_open = false;
                     ipc_service.set_candidates(vec![])?;
                     ipc_service.clear_text(committed, committed_index)?;
                 }
                 ClientAction::AppendText(text) => {
-                    raw_input.push_str(&text);
-
                     let text = match mode {
                         InputMode::Kana => to_fullwidth(text, false),
                         InputMode::Latin => text.to_string(),
                     };
 
-                    candidates = ipc_service.append_text(text.clone())?;
+                    candidates = ipc_service.append_text(text)?;
                     selection_index = 0;
-
                     corresponding_count =
                         candidates.corresponding_count.first().copied().unwrap_or(0);
-
                     overridden = false;
-                    let (text, sub_text) = shown_text(&candidates, manual);
-                    preview = text.clone();
-                    suffix = sub_text.clone();
-                    raw_hiragana = candidates.hiragana.clone();
+                    clause_list_open = false;
 
-                    self.set_text(&text, &sub_text)?;
-                    self.refresh_candidates(
+                    (preview, suffix) = self.show_input(
                         &mut ipc_service,
+                        &candidates,
                         manual,
-                        &candidates.texts,
-                        selection_index,
+                        !after_cursor.is_empty(),
                     )?;
+                    raw_input = candidates.input.clone();
+                    raw_hiragana = candidates.hiragana.clone();
+                    after_cursor = candidates.after_cursor.clone();
                 }
                 ClientAction::CancelText => {
                     // 入力中の文字を文書へ書き込まずに捨てる（EndComposition が確定する前に空にする）
                     self.set_text("", "")?;
                     preview.clear();
                     suffix.clear();
+                    after_cursor.clear();
                 }
                 ClientAction::ShowReading => {
                     self.set_text(&raw_hiragana, "")?;
@@ -567,8 +673,8 @@ impl TextServiceFactory {
                     suffix.clear();
                     selection_index = 0;
                     overridden = false;
-                    self.candidate_ui_close()?;
                     ipc_service.set_selection(-1)?;
+                    self.candidate_ui_update(&candidates.texts, selection_index);
                 }
                 ClientAction::InsertText(text) => {
                     self.start_composition()?;
@@ -581,34 +687,127 @@ impl TextServiceFactory {
                     selection_index = 0;
                     corresponding_count =
                         candidates.corresponding_count.first().copied().unwrap_or(0);
-
                     overridden = false;
-                    if manual {
-                        raw_input.pop();
-                    } else {
-                        raw_input = raw_input
-                            .chars()
-                            .take(corresponding_count as usize)
-                            .collect();
-                    }
-                    let (text, sub_text) = shown_text(&candidates, manual);
-                    preview = text.clone();
-                    suffix = sub_text.clone();
-                    raw_hiragana = candidates.hiragana.clone();
+                    clause_list_open = false;
 
-                    self.set_text(&text, &sub_text)?;
-                    self.refresh_candidates(
+                    (preview, suffix) = self.show_input(
                         &mut ipc_service,
+                        &candidates,
                         manual,
-                        &candidates.texts,
-                        selection_index,
+                        !after_cursor.is_empty(),
                     )?;
+                    raw_input = candidates.input.clone();
+                    raw_hiragana = candidates.hiragana.clone();
+                    after_cursor = candidates.after_cursor.clone();
                 }
-                ClientAction::MoveCursor(_offset) => {
-                    // TODO: I'll use azookey-kkc's composingText
-                    // self.set_cursor(offset)?;
-                    // 変換中の左右キーは入力中に戻るので、選択の表示を消す
-                    ipc_service.set_selection(-1)?;
+                ClientAction::MoveCursor(offset) => {
+                    // 末尾から右へは動かない。変換中なら、選択の表示だけ消す
+                    if *offset > 0 && after_cursor.is_empty() {
+                        ipc_service.set_selection(-1)?;
+                        continue;
+                    }
+                    candidates = ipc_service.move_cursor(*offset)?;
+                    selection_index = 0;
+                    corresponding_count =
+                        candidates.corresponding_count.first().copied().unwrap_or(0);
+                    overridden = false;
+
+                    (preview, suffix) = self.show_input(
+                        &mut ipc_service,
+                        &candidates,
+                        manual,
+                        !after_cursor.is_empty(),
+                    )?;
+                    raw_input = candidates.input.clone();
+                    raw_hiragana = candidates.hiragana.clone();
+                    after_cursor = candidates.after_cursor.clone();
+                }
+                ClientAction::EditClauses(edit) => {
+                    let (request, value) = match edit {
+                        ClauseEdit::Start => (ClauseAction::Start, 0),
+                        ClauseEdit::Focus(offset) => (ClauseAction::Focus, *offset),
+                        ClauseEdit::Resize(offset) => (ClauseAction::Resize, *offset),
+                        ClauseEdit::Next => {
+                            (ClauseAction::Select, selection_index.saturating_add(1))
+                        }
+                        ClauseEdit::Previous => (ClauseAction::Select, max(0, selection_index - 1)),
+                        ClauseEdit::Choose(index) => (ClauseAction::Select, *index),
+                        ClauseEdit::Cancel => (ClauseAction::Cancel, 0),
+                    };
+                    let response = ipc_service.edit_clauses(request, value)?;
+                    // server が再起動するなどして状態を失うと、応答が空になる。
+                    // Converting のままだとキーが効かないので、表示中の文字列を確定して終える
+                    let lost = response.clauses.is_empty()
+                        && response
+                            .composing_text
+                            .as_ref()
+                            .is_none_or(|text| text.hiragana.is_empty());
+                    if lost && composition.state == CompositionState::Converting {
+                        let closed = self.candidate_ui_close();
+                        self.end_composition()?;
+                        closed?;
+                        selection_index = 0;
+                        corresponding_count = 0;
+                        preview.clear();
+                        suffix.clear();
+                        raw_input.clear();
+                        raw_hiragana.clear();
+                        after_cursor.clear();
+                        clause_list_open = false;
+                        transition = CompositionState::None;
+                        ipc_service.set_candidates(vec![])?;
+                        break;
+                    }
+                    // server はカーソルを末尾へ戻してから分ける
+                    let reopen = !after_cursor.is_empty();
+                    after_cursor.clear();
+                    overridden = false;
+
+                    if *edit == ClauseEdit::Cancel {
+                        candidates = candidates_from(response.composing_text)?;
+                        selection_index = 0;
+                        clause_list_open = false;
+                        corresponding_count =
+                            candidates.corresponding_count.first().copied().unwrap_or(0);
+                        (preview, suffix) =
+                            self.show_input(&mut ipc_service, &candidates, manual, false)?;
+                        raw_input = candidates.input.clone();
+                        raw_hiragana = candidates.hiragana.clone();
+                        continue;
+                    }
+                    if response.clauses.is_empty() {
+                        transition = composition.state.clone();
+                        continue;
+                    }
+
+                    let texts: Vec<String> = response
+                        .clauses
+                        .into_iter()
+                        .map(|clause| clause.text)
+                        .collect();
+                    let focus = usize::try_from(response.focus).unwrap_or(0);
+                    preview = texts.concat();
+                    suffix.clear();
+                    selection_index = response.selection;
+                    corresponding_count = 0;
+                    // 候補を選ぶ操作の後は、番号でも選べる
+                    clause_list_open = matches!(edit, ClauseEdit::Next | ClauseEdit::Previous);
+                    candidates.sub_texts = vec![String::new(); response.candidates.len()];
+                    candidates.corresponding_count = vec![0; response.candidates.len()];
+                    candidates.texts = response.candidates;
+
+                    self.set_clauses(&texts, focus)?;
+                    // カーソルが途中だった間は、候補ウィンドウを閉じている
+                    if reopen {
+                        self.candidate_ui_open(&candidates.texts, selection_index)?;
+                    }
+                    ipc_service.set_candidates(candidates.texts.clone())?;
+                    ipc_service.set_selection(if clause_list_open {
+                        selection_index
+                    } else {
+                        -1
+                    })?;
+                    self.candidate_ui_update(&candidates.texts, selection_index);
                 }
                 ClientAction::SetIMEMode(mode) => {
                     self.start_composition()?;
@@ -634,16 +833,11 @@ impl TextServiceFactory {
                     suffix.clear();
                     raw_input.clear();
                     raw_hiragana.clear();
+                    after_cursor.clear();
+                    clause_list_open = false;
                     ipc_service.clear_text(String::new(), 0)?;
                 }
                 ClientAction::SetSelection(selection) => {
-                    let candidates = {
-                        let text_service = self.borrow()?;
-                        let composition = text_service.borrow_composition()?.clone();
-                        let candidates = composition.candidates.clone();
-                        candidates
-                    };
-
                     let texts = candidates.texts.clone();
                     let sub_texts = candidates.sub_texts.clone();
 
@@ -661,15 +855,8 @@ impl TextServiceFactory {
                     };
                     selection_index = next_index;
 
-                    if manual {
-                        // 最初の変換で、隠していた候補ウィンドウを出す
-                        ipc_service.set_candidates(texts.clone())?;
-                        self.candidate_ui_open(&texts, selection_index)?;
-                    }
                     ipc_service.set_selection(selection_index as i32)?;
-                    if !manual {
-                        self.candidate_ui_update(&texts, selection_index);
-                    }
+                    self.candidate_ui_update(&texts, selection_index);
                     overridden = false;
                     let sub_text = sub_texts
                         .get(selection_index as usize)
@@ -689,13 +876,6 @@ impl TextServiceFactory {
                     self.set_text(&text, &sub_text)?;
                 }
                 ClientAction::ShrinkText(text) => {
-                    // shrink text
-                    raw_input.push_str(&text);
-                    raw_input = raw_input
-                        .chars()
-                        .skip(corresponding_count as usize)
-                        .collect();
-
                     let committed = if overridden {
                         String::new()
                     } else {
@@ -721,14 +901,11 @@ impl TextServiceFactory {
                         candidates.corresponding_count.first().copied().unwrap_or(0);
                     preview = text.clone();
                     suffix = sub_text.clone();
+                    raw_input = candidates.input.clone();
                     raw_hiragana = candidates.hiragana.clone();
+                    after_cursor = candidates.after_cursor.clone();
 
-                    self.refresh_candidates(
-                        &mut ipc_service,
-                        manual,
-                        &candidates.texts,
-                        selection_index,
-                    )?;
+                    self.refresh_candidates(&mut ipc_service, &candidates.texts, selection_index)?;
                     self.update_pos()?;
 
                     transition = CompositionState::Composing;
@@ -738,7 +915,8 @@ impl TextServiceFactory {
                         SetTextType::Hiragana => raw_hiragana.clone(),
                         SetTextType::Katakana => to_katakana(&raw_hiragana),
                         SetTextType::HalfKatakana => to_half_katakana(&raw_hiragana),
-                        SetTextType::FullLatin => to_fullwidth(&raw_input, true),
+                        // server が持つ打鍵は全角の記号なので、半角に戻してから全角にする
+                        SetTextType::FullLatin => to_fullwidth(&to_halfwidth(&raw_input), true),
                         SetTextType::HalfLatin => to_halfwidth(&raw_input),
                     };
 
@@ -757,6 +935,8 @@ impl TextServiceFactory {
         composition.selection_index = selection_index;
         composition.manual_conversion = manual;
         composition.text_overridden = overridden;
+        composition.after_cursor = after_cursor;
+        composition.clause_list_open = clause_list_open;
         composition.raw_input = raw_input.clone();
         composition.raw_hiragana = raw_hiragana.clone();
         composition.candidates = candidates;

@@ -1,14 +1,14 @@
 # KuzuKey
 
-**KuzuKey** は、[AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) を Rust に移植した変換エンジン（ニューラルかな漢字変換 **Zenzai** を含む）を使う、Windows 向けの日本語 IME です。[fkunn1326/azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows) のソースを出発点にしています。
+**KuzuKey** は、[AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) を Rust に移植した変換エンジン（ニューラルかな漢字変換 **Zenzai** を含む）を使う、Windows 向けの日本語 IME です。
 
 > 🍡 名前は葛餅（くずもち）＋ Key から。
 
 このプロジェクトは、azooKey 本家・Microsoft・azooKey-Windows のいずれの公式プロジェクトでもなく、独立して開発しています。azooKey の作者の許諾により、azooKey の名前は使わずに公開しています。
 
-## なぜ作り直すのか
+## 開発の方針
 
-azooKey-Windows のコードを引き継ぎながら、次の方針で作り直しています。
+次の方針で作っています。
 
 - **Swift ランタイムを不要にする**: 変換エンジンを Rust に移植し、変換サーバーから直接呼びます。
 - **IME 本体を軽く保つ**: 全アプリに読み込まれる DLL と、重い変換エンジンや候補ウィンドウを別のプロセスに分け、エンジンの異常がアプリを落とさないようにします。

@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
-    AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse,
-    GetClientConfigRequest, GetClientConfigResponse, MoveCursorRequest, MoveCursorResponse,
-    RemoveTextRequest, RemoveTextResponse, SetContextRequest, SetContextResponse,
-    ShrinkTextRequest, ShrinkTextResponse, UpdateConfigRequest, UpdateConfigResponse,
+    AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse, EditClausesRequest,
+    EditClausesResponse, GetClientConfigRequest, GetClientConfigResponse, MoveCursorRequest,
+    MoveCursorResponse, OpenSettingsRequest, OpenSettingsResponse, RemoveTextRequest,
+    RemoveTextResponse, SetContextRequest, SetContextResponse, ShrinkTextRequest,
+    ShrinkTextResponse, UpdateConfigRequest, UpdateConfigResponse,
 };
 use tonic::{Request, Response, Status};
 
@@ -193,6 +194,29 @@ impl KuzukeyService for MyKuzukeyService {
         })
         .await?;
         Ok(Response::new(UpdateConfigResponse {}))
+    }
+
+    async fn edit_clauses(
+        &self,
+        request: Request<EditClausesRequest>,
+    ) -> Result<Response<EditClausesResponse>, Status> {
+        let request = request.into_inner();
+        let (action, value) = (request.action(), request.value);
+        let response = self
+            .run(move |engine| engine.edit_clauses(action, value))
+            .await?;
+        Ok(Response::new(response))
+    }
+
+    async fn open_settings(
+        &self,
+        request: Request<OpenSettingsRequest>,
+    ) -> Result<Response<OpenSettingsResponse>, Status> {
+        // 知らない番号は、既定の「全般」になる
+        let page = request.into_inner().page();
+        crate::settings_app::open(page)
+            .map_err(|error| Status::internal(format!("opening settings failed: {error}")))?;
+        Ok(Response::new(OpenSettingsResponse {}))
     }
 }
 

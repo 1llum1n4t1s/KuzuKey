@@ -105,7 +105,7 @@ impl TextServiceFactory {
         }
     }
 
-    pub fn update_context(&self, preview: &str) -> Result<()> {
+    pub fn update_context(&self) -> Result<()> {
         let result: Result<()> = (|| unsafe {
             let text_service = self.borrow()?;
 
@@ -117,7 +117,13 @@ impl TextServiceFactory {
                 parent_context.clone(),
                 TF_ES_SYNC | TF_ES_READ,
                 Rc::new({
-                    let preview_count = preview.encode_utf16().count() as i32;
+                    let composition = text_service.borrow_composition()?;
+                    let preview_count = if composition.tip_composition.is_some() {
+                        composition.caret
+                    } else {
+                        0
+                    };
+                    drop(composition);
 
                     move |cookie| {
                         // 2. Get the selection from the parent context.

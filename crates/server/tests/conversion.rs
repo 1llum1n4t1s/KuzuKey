@@ -4,10 +4,11 @@ use std::path::PathBuf;
 
 use kuzukey_server::engine::{Engine, EnginePaths};
 use kuzukey_server::service::MyKuzukeyService;
+use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
-    AppendTextRequest, ClearTextRequest, ComposingText, MoveCursorRequest, RemoveTextRequest,
-    ShrinkTextRequest,
+    AppendTextRequest, ClearTextRequest, ComposingText, EditClausesRequest, EditClausesResponse,
+    MoveCursorRequest, RemoveTextRequest, ShrinkTextRequest,
 };
 use tonic::Request;
 
@@ -53,6 +54,197 @@ async fn shrink(service: &MyKuzukeyService, offset: i32) -> ComposingText {
         .into_inner()
         .composing_text
         .unwrap()
+}
+
+async fn edit(service: &MyKuzukeyService, action: Action, value: i32) -> EditClausesResponse {
+    service
+        .edit_clauses(Request::new(EditClausesRequest {
+            action: action.into(),
+            value,
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+async fn commit(service: &MyKuzukeyService, text: String) {
+    service
+        .clear_text(Request::new(ClearTextRequest {
+            committed_text: text,
+            committed_index: 0,
+        }))
+        .await
+        .unwrap();
+}
+
+fn joined_text(response: &EditClausesResponse) -> String {
+    response.clauses.iter().map(|c| c.text.as_str()).collect()
+}
+
+fn joined_reading(response: &EditClausesResponse) -> String {
+    response
+        .clauses
+        .iter()
+        .map(|c| c.reading.as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn edits_clauses() {
+    let service = service();
+    let hiragana = append(&service, "kyouhaiitenkidesu").await.hiragana;
+
+    let started = edit(&service, Action::Start, 0).await;
+    assert!(started.clauses.len() >= 2, "{:?}", started.clauses);
+    assert_eq!(joined_reading(&started), hiragana);
+    assert_eq!((started.focus, started.selection), (0, 0));
+    assert_eq!(started.candidates.first(), Some(&started.clauses[0].text));
+    assert!(started.candidates.contains(&started.clauses[0].reading));
+    assert!(started.composing_text.is_none());
+
+    let focused = edit(&service, Action::Focus, 1).await;
+    assert_eq!(focused.focus, 1);
+    let selected = edit(&service, Action::Select, 2).await;
+    assert_eq!(selected.selection, 2);
+    assert_eq!(selected.clauses[1].text, selected.candidates[2]);
+    let back = edit(&service, Action::Focus, -1).await;
+    assert_eq!(back.clauses[0].text, started.clauses[0].text);
+    // 文節ごとの選択は、注目を移しても保つ
+    let again = edit(&service, Action::Focus, 1).await;
+    assert_eq!(again.selection, 2);
+    assert_eq!(again.clauses, selected.clauses);
+
+    for value in [1, -1, i32::MAX, i32::MIN, -1] {
+        let resized = edit(&service, Action::Resize, value).await;
+        assert_eq!(resized.focus, 1);
+        assert_eq!(resized.clauses[0], back.clauses[0], "resize {value}");
+        assert_eq!(joined_reading(&resized), hiragana, "resize {value}");
+        assert!(!resized.clauses[1].reading.is_empty());
+    }
+
+    for value in [i32::MAX, i32::MIN] {
+        let focused = edit(&service, Action::Focus, value).await;
+        let last = focused.clauses.len() as i32 - 1;
+        assert_eq!(focused.focus, if value > 0 { last } else { 0 });
+        let selected = edit(&service, Action::Select, value).await;
+        let last = selected.candidates.len() as i32 - 1;
+        assert_eq!(selected.selection, if value > 0 { last } else { 0 });
+    }
+
+    let cancelled = edit(&service, Action::Cancel, 0).await;
+    assert!(cancelled.clauses.is_empty() && cancelled.candidates.is_empty());
+    assert_eq!(cancelled.composing_text.unwrap().hiragana, hiragana);
+    assert!(edit(&service, Action::Focus, 1).await.clauses.is_empty());
+}
+
+#[tokio::test]
+async fn editing_the_reading_discards_the_clauses() {
+    let service = service();
+
+    // 読みが無いときは何も返さない
+    assert!(edit(&service, Action::Start, 0).await.clauses.is_empty());
+
+    // カーソルが途中でも、入力全体を分ける
+    append(&service, "kyouha").await;
+    move_by(&service, -2).await;
+    let started = edit(&service, Action::Start, 0).await;
+    assert_eq!(joined_reading(&started), "きょうは");
+
+    append(&service, "a").await;
+    for action in [Action::Focus, Action::Resize, Action::Select] {
+        assert!(edit(&service, action, 1).await.clauses.is_empty());
+    }
+
+    // 打ちかけの子音があっても分けられる
+    append(&service, "n").await;
+    let started = edit(&service, Action::Start, 0).await;
+    assert_eq!(joined_reading(&started), "きょうはあn");
+
+    commit(&service, joined_text(&started)).await;
+    assert!(edit(&service, Action::Focus, 1).await.clauses.is_empty());
+    assert_eq!(append(&service, "a").await.hiragana, "あ");
+}
+
+/// 学習を一時フォルダーに書くサービス。使い終えたらフォルダーを消す。
+fn learning_service(name: &str) -> (MyKuzukeyService, PathBuf) {
+    let directory = std::env::temp_dir().join(format!("kuzukey-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let settings = directory.join("settings.json");
+    std::fs::write(&settings, r#"{"learning":{"enable":true}}"#).unwrap();
+    (service_with(Some(settings)), directory)
+}
+
+/// 打った読みを、先頭の候補のまま通常の確定をする。確定した文字列を返す。
+async fn commit_first_suggestion(service: &MyKuzukeyService, keys: &str) -> String {
+    let text = append(service, keys).await.suggestions[0].text.clone();
+    commit(service, text.clone()).await;
+    text
+}
+
+#[tokio::test]
+async fn keeps_the_clauses_after_a_normal_commit() {
+    let (service, directory) = learning_service("clause-after-commit");
+    let committed = commit_first_suggestion(&service, "kyouhaiitenkidesu").await;
+
+    append(&service, "kyouhaiitenkidesu").await;
+    let started = edit(&service, Action::Start, 0).await;
+    assert!(started.clauses.len() >= 2, "{:?}", started.clauses);
+    assert_eq!(joined_text(&started), committed);
+    // 区切りを決める変換は、まだ保存していない学習を消さない
+    let cancelled = edit(&service, Action::Cancel, 0).await;
+    assert_eq!(
+        cancelled.composing_text.unwrap().suggestions[0].text,
+        committed
+    );
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[tokio::test]
+async fn learns_the_choices_of_committed_clauses() {
+    let (service, directory) = learning_service("clause-learning");
+
+    append(&service, "kyouhaiitenkidesu").await;
+    let started = edit(&service, Action::Start, 0).await;
+    let first = &started.clauses[0];
+    let katakana: String = first
+        .reading
+        .chars()
+        .map(|c| char::from_u32(u32::from(c) + 0x60).unwrap())
+        .collect();
+    // 区切ったときの文字列でもかなでもない候補を選ぶ
+    let index = started
+        .candidates
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, text)| **text != first.reading && **text != katakana)
+        .map(|(index, _)| index)
+        .unwrap();
+    let selected = edit(&service, Action::Select, index as i32).await;
+    let chosen = selected.clauses[0].text.clone();
+    assert_ne!(chosen, first.text);
+    commit(&service, joined_text(&selected)).await;
+
+    append(&service, "kyouhaiitenkidesu").await;
+    let started = edit(&service, Action::Start, 0).await;
+    assert_eq!(started.clauses[0].text, chosen);
+    // 文節どうしをつないで覚えないので、区切りは変わらない
+    assert_eq!(started.clauses.len(), selected.clauses.len());
+
+    // 通常の確定で文節をつないだ語を覚えても、区切りと文節ごとに選んだ候補は保つ
+    edit(&service, Action::Cancel, 0).await;
+    commit(&service, String::new()).await;
+    let committed = commit_first_suggestion(&service, "kyouhaiitenkidesu").await;
+    assert!(committed.starts_with(&chosen), "{committed}");
+    append(&service, "kyouhaiitenkidesu").await;
+    let started = edit(&service, Action::Start, 0).await;
+    assert_eq!(started.clauses.len(), selected.clauses.len());
+    assert_eq!(started.clauses[0].text, chosen);
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
@@ -183,4 +375,32 @@ async fn edits_at_the_cursor() {
         .composing_text
         .unwrap();
     assert_eq!(composing_text.hiragana, "あう");
+}
+
+async fn move_by(service: &MyKuzukeyService, offset: i32) -> ComposingText {
+    service
+        .move_cursor(Request::new(MoveCursorRequest { offset }))
+        .await
+        .unwrap()
+        .into_inner()
+        .composing_text
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_cursor_inside_the_reading_is_reported_without_suggestions() {
+    let service = service();
+    append(&service, "aiu").await;
+    let composing_text = move_by(&service, -1).await;
+    assert_eq!(composing_text.after_cursor, "う");
+    assert!(composing_text.suggestions.is_empty());
+
+    let composing_text = append(&service, "ka").await;
+    assert_eq!(composing_text.hiragana, "あいかう");
+    assert_eq!(composing_text.after_cursor, "う");
+
+    let composing_text = move_by(&service, i32::MAX).await;
+    assert_eq!(composing_text.after_cursor, "");
+    assert_eq!(composing_text.input, "aikau");
+    assert!(!composing_text.suggestions.is_empty());
 }

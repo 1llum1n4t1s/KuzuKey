@@ -6,6 +6,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, ToUnicode, V
 pub enum UserAction {
     Input(char),
     Backspace,
+    Delete,
+    Home,
+    End,
     Enter,
     Space,
     Tab,
@@ -43,6 +46,9 @@ impl TryFrom<usize> for UserAction {
             0x0D => UserAction::Enter,     // VK_RETURN
             0x20 => UserAction::Space,     // VK_SPACE
             0x1B => UserAction::Escape,    // VK_ESCAPE
+            0x23 => UserAction::End,       // VK_END
+            0x24 => UserAction::Home,      // VK_HOME
+            0x2E => UserAction::Delete,    // VK_DELETE
 
             0x25 => UserAction::Navigation(Navigation::Left), // VK_LEFT
             0x26 => UserAction::Navigation(Navigation::Up),   // VK_UP

@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tonic::transport::Server;
 use uiaccess::prepare_uiaccess_token;
-use utils::{get_candidate_window_position, work_area};
+use utils::{get_candidate_window_position, indicator_position, work_area};
 use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
 };
@@ -354,13 +354,11 @@ async fn main() -> anyhow::Result<()> {
                                 );
                             }
                             state.place(&candidate_window);
-                            // 入力位置の中央に合わせる（窓の幅の半分だけ左へ）
-                            let half = indicator::INDICATOR_SIZE / 2.0
+                            // 入力位置の中央に合わせ、画面の端では内側へ寄せる
+                            let size = indicator::INDICATOR_SIZE
                                 * scale_factor_at(&indicator_window, &caret);
-                            indicator_window.set_outer_position(PhysicalPosition::new(
-                                f64::from(left) - half,
-                                f64::from(bottom),
-                            ));
+                            let (x, y) = indicator_position(&caret, size.round() as i32);
+                            indicator_window.set_outer_position(PhysicalPosition::new(x, y));
                         }
                         WindowAction::SetCandidate { candidates } => {
                             state.count = candidates.len();

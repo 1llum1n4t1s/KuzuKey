@@ -42,6 +42,27 @@ pub struct Candidates {
     pub sub_texts: Vec<String>,
     pub hiragana: String,
     pub corresponding_count: Vec<i32>,
+    /// カーソルより後の読み。空ならカーソルは末尾
+    pub after_cursor: String,
+    /// 打った文字
+    pub input: String,
+}
+
+pub fn candidates_from(
+    composing_text: Option<shared::proto::ComposingText>,
+) -> anyhow::Result<Candidates> {
+    let Some(composing_text) = composing_text else {
+        anyhow::bail!("composing_text is None");
+    };
+    let suggestions = &composing_text.suggestions;
+    Ok(Candidates {
+        texts: suggestions.iter().map(|s| s.text.clone()).collect(),
+        sub_texts: suggestions.iter().map(|s| s.subtext.clone()).collect(),
+        corresponding_count: suggestions.iter().map(|s| s.corresponding_count).collect(),
+        hiragana: composing_text.hiragana,
+        after_cursor: composing_text.after_cursor,
+        input: composing_text.input,
+    })
 }
 
 impl IPCService {
@@ -87,32 +108,7 @@ impl IPCService {
             .runtime
             .clone()
             .block_on(self.kuzukey_client.append_text(request))?;
-        let composing_text = response.into_inner().composing_text;
-
-        let candidates = if let Some(composing_text) = composing_text {
-            Candidates {
-                texts: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.text.clone())
-                    .collect(),
-                sub_texts: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.subtext.clone())
-                    .collect(),
-                hiragana: composing_text.hiragana,
-                corresponding_count: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.corresponding_count)
-                    .collect(),
-            }
-        } else {
-            anyhow::bail!("composing_text is None");
-        };
-
-        Ok(candidates)
+        candidates_from(response.into_inner().composing_text)
     }
 
     /// server から、client が使う設定（ライブ変換を使うか、`keys` の JSON）を受け取る。
@@ -130,6 +126,23 @@ impl IPCService {
         Ok(response.into_inner())
     }
 
+    /// server に設定アプリを開かせる。古い server は知らないので失敗する。
+    pub fn open_settings(
+        &mut self,
+        page: shared::proto::open_settings_request::Page,
+    ) -> anyhow::Result<()> {
+        let request = tonic::Request::new(shared::proto::OpenSettingsRequest { page: page.into() });
+        // 呼び出したアプリの画面を止め続けないよう、待つ時間を区切る
+        self.runtime.clone().block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                self.kuzukey_client.open_settings(request),
+            )
+            .await
+        })??;
+        Ok(())
+    }
+
     #[tracing::instrument]
     pub fn remove_text(&mut self) -> anyhow::Result<Candidates> {
         let request = tonic::Request::new(shared::proto::RemoveTextRequest {});
@@ -137,32 +150,34 @@ impl IPCService {
             .runtime
             .clone()
             .block_on(self.kuzukey_client.remove_text(request))?;
-        let composing_text = response.into_inner().composing_text;
+        candidates_from(response.into_inner().composing_text)
+    }
 
-        let candidates = if let Some(composing_text) = composing_text {
-            Candidates {
-                texts: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.text.clone())
-                    .collect(),
-                sub_texts: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.subtext.clone())
-                    .collect(),
-                hiragana: composing_text.hiragana,
-                corresponding_count: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.corresponding_count)
-                    .collect(),
-            }
-        } else {
-            anyhow::bail!("composing_text is None");
-        };
+    #[tracing::instrument]
+    pub fn move_cursor(&mut self, offset: i32) -> anyhow::Result<Candidates> {
+        let request = tonic::Request::new(shared::proto::MoveCursorRequest { offset });
+        let response = self
+            .runtime
+            .clone()
+            .block_on(self.kuzukey_client.move_cursor(request))?;
+        candidates_from(response.into_inner().composing_text)
+    }
 
-        Ok(candidates)
+    #[tracing::instrument]
+    pub fn edit_clauses(
+        &mut self,
+        action: shared::proto::edit_clauses_request::Action,
+        value: i32,
+    ) -> anyhow::Result<shared::proto::EditClausesResponse> {
+        let request = tonic::Request::new(shared::proto::EditClausesRequest {
+            action: action.into(),
+            value,
+        });
+        let response = self
+            .runtime
+            .clone()
+            .block_on(self.kuzukey_client.edit_clauses(request))?;
+        Ok(response.into_inner())
     }
 
     #[tracing::instrument]
@@ -195,32 +210,7 @@ impl IPCService {
             .runtime
             .clone()
             .block_on(self.kuzukey_client.shrink_text(request))?;
-        let composing_text = response.into_inner().composing_text;
-
-        let candidates = if let Some(composing_text) = composing_text {
-            Candidates {
-                texts: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.text.clone())
-                    .collect(),
-                sub_texts: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.subtext.clone())
-                    .collect(),
-                hiragana: composing_text.hiragana,
-                corresponding_count: composing_text
-                    .suggestions
-                    .iter()
-                    .map(|s| s.corresponding_count)
-                    .collect(),
-            }
-        } else {
-            anyhow::bail!("composing_text is None");
-        };
-
-        Ok(candidates)
+        candidates_from(response.into_inner().composing_text)
     }
 
     pub fn set_context(&mut self, context: String) -> anyhow::Result<()> {

@@ -12,6 +12,10 @@ message Suggestion {
 message ComposingText {
   string hiragana = 1; // The main text content.
   repeated Suggestion suggestions = 2; // List of suggestions for the text.
+  // カーソルより後の読み。空ならカーソルは末尾。末尾でない間は suggestions を返さない
+  string after_cursor = 3;
+  // 打った文字（F9・F10 で使う）
+  string input = 4;
 }
 
 // Request message for AppendText.
@@ -34,7 +38,7 @@ message RemoveTextResponse {
 
 // Request message for MoveCursor.
 message MoveCursorRequest {
-  int32 offset = 1; // The new cursor position.
+  int32 offset = 1; // 今の位置からの移動量（文字の数。範囲の外は端に丸める）
 }
 
 // Request message for ShrinkText.
@@ -90,6 +94,43 @@ message GetClientConfigResponse {
 }
 
 
+// 設定アプリを開く。client（全アプリに読み込まれる DLL）は、AppContainer の中や昇格したアプリでは
+// 自分で起動できないので、server に頼む。パスや引数は受け取らず、ページの番号だけを受け取る。
+message OpenSettingsRequest {
+  enum Page {
+    GENERAL = 0;
+    DICTIONARY = 1;
+  }
+  Page page = 1;
+}
+message OpenSettingsResponse {}
+
+// 文節変換。区切りと文節ごとの候補は server が持ち、client は表示する。
+message Clause {
+  string reading = 1;
+  string text = 2; // 選んでいる文字列
+}
+
+message EditClausesRequest {
+  enum Action {
+    START = 0;  // カーソルを末尾へ戻し、入力全体を文節に分ける
+    FOCUS = 1;  // value（±1）だけ注目文節を移す
+    RESIZE = 2; // value（±1）字だけ注目文節を伸び縮みさせる
+    SELECT = 3; // 注目文節の候補を value の位置にする
+    CANCEL = 4; // 文節変換をやめる
+  }
+  Action action = 1;
+  int32 value = 2;
+}
+
+message EditClausesResponse {
+  repeated Clause clauses = 1;    // CANCEL や、文節の状態が無いときは空
+  int32 focus = 2;
+  repeated string candidates = 3; // 注目文節の候補。0 番目は区切ったときの文字列
+  int32 selection = 4;            // 注目文節で選んでいる位置
+  ComposingText composing_text = 5; // CANCEL のときだけ（入力中の表示に戻すため）
+}
+
 // Service definition for text editing operations.
 service KuzukeyService {
   rpc AppendText (AppendTextRequest) returns (AppendTextResponse);
@@ -100,4 +141,6 @@ service KuzukeyService {
   rpc SetContext (SetContextRequest) returns (SetContextResponse);
   rpc UpdateConfig (UpdateConfigRequest) returns (UpdateConfigResponse);
   rpc GetClientConfig (GetClientConfigRequest) returns (GetClientConfigResponse);
+  rpc OpenSettings (OpenSettingsRequest) returns (OpenSettingsResponse);
+  rpc EditClauses (EditClausesRequest) returns (EditClausesResponse);
 }

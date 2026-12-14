@@ -24,6 +24,26 @@ pub fn get_candidate_window_position(caret: &RECT, size: PhysicalSize<i32>) -> (
     position_in(&work_area(caret), caret, size)
 }
 
+/// 入力位置の中央の下に出す、一辺 `size` の入力モード表示の左上（物理 px）。
+/// 作業領域からはみ出すときは、入力位置の上や内側へ寄せる。
+pub fn indicator_position(caret: &RECT, size: i32) -> (f64, f64) {
+    indicator_position_in(&work_area(caret), caret, size)
+}
+
+fn indicator_position_in(work: &RECT, caret: &RECT, size: i32) -> (f64, f64) {
+    let x = (caret.left - size / 2)
+        .min(work.right - size)
+        .max(work.left);
+    let y = if caret.bottom + size > work.bottom {
+        caret.top - size
+    } else {
+        caret.bottom
+    };
+    let y = y.min(work.bottom - size).max(work.top);
+
+    (x as f64, y as f64)
+}
+
 fn position_in(work: &RECT, caret: &RECT, size: PhysicalSize<i32>) -> (f64, f64) {
     let mut x = caret.left - 15;
     let mut y = caret.bottom;
@@ -34,6 +54,8 @@ fn position_in(work: &RECT, caret: &RECT, size: PhysicalSize<i32>) -> (f64, f64)
     } else {
         y
     };
+    // 上にも入りきらないときは、上端に寄せる
+    y = y.max(work.top);
 
     // If the right of the candidate window is hidden, show it to the left
     x = if x + size.width > work.right {
@@ -70,5 +92,30 @@ mod tests {
         assert_eq!(at(rect(900, 700, 901, 720)), (700.0, 500.0));
         // 左にはみ出すときは左端に寄せる
         assert_eq!(at(rect(5, 80, 6, 100)), (0.0, 100.0));
+        // 上にも下にも入りきらないときは上端に寄せる
+        let tall = PhysicalSize::new(300, 700);
+        assert_eq!(
+            position_in(&work, &rect(100, 400, 101, 420), tall),
+            (85.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn indicator_stays_inside_the_work_area() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // 左端に縦向きのタスクバーがある
+        let work = rect(60, 0, 1000, 800);
+        let at = |caret| indicator_position_in(&work, &caret, 90);
+
+        assert_eq!(at(rect(500, 80, 501, 100)), (455.0, 100.0));
+        assert_eq!(at(rect(70, 80, 71, 100)), (60.0, 100.0));
+        assert_eq!(at(rect(990, 80, 991, 100)), (910.0, 100.0));
+        // 下にはみ出すときは入力位置の上
+        assert_eq!(at(rect(500, 770, 501, 790)), (455.0, 680.0));
     }
 }

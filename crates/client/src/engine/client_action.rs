@@ -18,6 +18,7 @@ pub enum ClientAction {
     SetTextWithType(SetTextType),
 
     MoveCursor(i32),
+    EditClauses(ClauseEdit),
     SetSelection(SetSelectionType),
 
     SetIMEMode(InputMode),
@@ -28,6 +29,22 @@ pub enum SetSelectionType {
     Up,
     Down,
     Number(i32),
+}
+
+/// 文節変換の操作
+#[derive(Debug, PartialEq)]
+pub enum ClauseEdit {
+    /// 入力全体を文節に分けて、変換を始める
+    Start,
+    /// 注目文節を移す（±1）
+    Focus(i32),
+    /// 注目文節を伸び縮みさせる（±1 字）
+    Resize(i32),
+    Next,
+    Previous,
+    Choose(i32),
+    /// 文節変換をやめて、入力中に戻る
+    Cancel,
 }
 
 #[derive(Debug, PartialEq)]

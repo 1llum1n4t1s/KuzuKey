@@ -143,12 +143,15 @@ impl KeyConfig {
 pub struct InputConfig {
     /// true なら、入力しながら変換結果を表示する（ライブ変換）。false なら、かなのまま入力し、Space で変換する。
     pub live_conversion: bool,
+    /// ローマ字立ち直り。true なら、続けて打った「w」を「っ」にせず、そのまま入力する。
+    pub roman_recovery: bool,
 }
 
 impl Default for InputConfig {
     fn default() -> Self {
         InputConfig {
             live_conversion: true,
+            roman_recovery: true,
         }
     }
 }

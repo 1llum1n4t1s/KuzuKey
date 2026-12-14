@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use shared::KeyConfig;
 
-use super::user_action::{Function, UserAction};
+use super::user_action::{Function, Navigation, UserAction};
 
 const VK_SPACE: usize = 0x20;
 const VK_CONVERT: usize = 0x1C;
@@ -96,6 +96,11 @@ pub fn map(
         }
     }
 
+    // 変換中の Shift + Space は前の候補（割り当てた IME のオンオフがあれば、上でそちらを使う）
+    if composing && shift && !ctrl && key == VK_SPACE {
+        return Some(Mapped::Action(UserAction::Navigation(Navigation::Up)));
+    }
+
     if !composing || shift {
         return None;
     }
@@ -167,6 +172,25 @@ mod tests {
         );
         assert_eq!(map(&on, VK_SPACE, SHIFT, false, false), None);
         assert_eq!(map(&on, VK_SPACE, CTRL, false, true), None);
+    }
+
+    #[test]
+    fn shift_space_goes_back_while_composing() {
+        let previous = Some(Mapped::Action(UserAction::Navigation(Navigation::Up)));
+        assert_eq!(
+            map(&KeyConfig::default(), VK_SPACE, SHIFT, true, true),
+            previous
+        );
+        assert_eq!(map(&custom(), VK_SPACE, SHIFT, true, true), previous);
+        // 割り当てた IME のオンオフは、入力中でもそちらを使う
+        let toggle = KeyConfig {
+            shift_space: "ime-toggle".to_string(),
+            ..custom()
+        };
+        assert_eq!(
+            map(&toggle, VK_SPACE, SHIFT, true, true),
+            Some(Mapped::Action(UserAction::ToggleInputMode))
+        );
     }
 
     #[test]

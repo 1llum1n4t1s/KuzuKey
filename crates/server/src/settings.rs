@@ -12,6 +12,8 @@ pub struct ZenzaiSettings {
     pub profile: String,
     /// 入力履歴の学習（`learning.enable`）。設定が無いときは有効。
     pub learning: bool,
+    /// ローマ字立ち直り（`input.roman_recovery`）。設定が無いときは有効。
+    pub roman_recovery: bool,
 }
 
 impl Default for ZenzaiSettings {
@@ -20,6 +22,7 @@ impl Default for ZenzaiSettings {
             enable: false,
             profile: String::new(),
             learning: true,
+            roman_recovery: true,
         }
     }
 }
@@ -45,6 +48,9 @@ impl ZenzaiSettings {
         }
         if let Some(learning) = value["learning"]["enable"].as_bool() {
             self.learning = learning;
+        }
+        if let Some(roman_recovery) = value["input"]["roman_recovery"].as_bool() {
+            self.roman_recovery = roman_recovery;
         }
     }
 
@@ -84,6 +90,7 @@ mod tests {
             enable: true,
             profile: "前の値".to_string(),
             learning: false,
+            roman_recovery: false,
         }
     }
 
@@ -101,6 +108,7 @@ mod tests {
             enable: false,
             profile: "技術者".to_string(),
             learning: false,
+            roman_recovery: false,
         };
         assert_eq!(applied(json), expected);
         assert_eq!(applied(&format!("\u{FEFF}{json}")), expected);
@@ -114,6 +122,16 @@ mod tests {
         settings.apply_json(br#"{"learning":{"enable":false}}"#);
         assert!(!settings.learning);
         assert!(ZenzaiSettings::default().learning);
+    }
+
+    #[test]
+    fn reads_roman_recovery_switch() {
+        let mut settings = current();
+        settings.apply_json(br#"{"input":{"roman_recovery":true}}"#);
+        assert!(settings.roman_recovery);
+        settings.apply_json(br#"{"input":{"roman_recovery":false}}"#);
+        assert!(!settings.roman_recovery);
+        assert!(ZenzaiSettings::default().roman_recovery);
     }
 
     #[test]

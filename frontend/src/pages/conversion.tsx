@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { History, Zap } from "lucide-react";
+import { History, RotateCcw, Zap } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -44,7 +44,7 @@ export const Conversion = () => {
                     <SettingRow
                         icon={<Zap />}
                         title="ライブ変換"
-                        description="入力しながら、変換結果を表示します。オフにすると、かなのまま入力し、Space キーで変換します"
+                        description="入力しながら、変換結果を表示します。オフにすると、かなのまま入力し、Space キーで変換します（候補は入力中も表示します）"
                     >
                         {(label) => (
                             <Switch
@@ -53,6 +53,23 @@ export const Conversion = () => {
                                 onCheckedChange={(value) =>
                                     save((data) => {
                                         data.input = { ...data.input, live_conversion: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<RotateCcw />}
+                        title="ローマ字立ち直り"
+                        description="「w」を続けて打っても「っ」にせず、「www」と入力します。オフにすると「っっw」になります"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.input.roman_recovery}
+                                onCheckedChange={(value) =>
+                                    save((data) => {
+                                        data.input = { ...data.input, roman_recovery: value };
                                     })
                                 }
                             />
