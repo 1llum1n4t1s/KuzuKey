@@ -11,9 +11,13 @@ export default defineConfig(async () => ({
   
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
+
+  // 画面は WebView2（常に新しい版）で開く。Vite の既定の対象（chrome111）は `light-dark()` を
+  // 代わりの変数へ書き換えるので、そのまま使える版を指定する
+  build: { cssTarget: "chrome123" },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -25,7 +29,7 @@ export default defineConfig(async () => ({
     strictPort: true,
     host: host || false,
     // 「バージョン」の画面は、リポジトリ直下の LICENSE を読み込んで表示する
-    fs: { allow: [__dirname, path.resolve(__dirname, "../LICENSE")] },
+    fs: { allow: [import.meta.dirname, path.resolve(import.meta.dirname, "../LICENSE")] },
     hmr: host
       ? {
           protocol: "ws",
