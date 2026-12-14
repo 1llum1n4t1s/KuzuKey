@@ -23,10 +23,22 @@ export function Page({ note, children }: { note?: string; children: React.ReactN
     );
 }
 
-export function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** 見出しのあるまとまり。`actions` は、見出しの右に並べる操作。 */
+export function Section({
+    title,
+    actions,
+    children,
+}: {
+    title: string;
+    actions?: React.ReactNode;
+    children: React.ReactNode;
+}) {
     return (
         <section className="space-y-2">
-            <h2 className="text-sm font-bold text-foreground">{title}</h2>
+            <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-bold text-foreground">{title}</h2>
+                {actions}
+            </div>
             {children}
         </section>
     );

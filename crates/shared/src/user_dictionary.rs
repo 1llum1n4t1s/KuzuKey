@@ -29,7 +29,7 @@ const MAX_COMMENT: usize = 100;
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct UserWord {
-    /// 読み。ひらがな（と長音）。
+    /// 読み。ひらがな（と長音・中黒）。
     pub reading: String,
     /// 語句。
     pub word: String,
@@ -55,7 +55,8 @@ fn to_hiragana(text: &str) -> String {
 }
 
 fn is_reading_char(c: char) -> bool {
-    matches!(c, '\u{3041}'..='\u{3096}' | '\u{30FC}')
+    // 中黒は、ローマ字入力の「/」で打つ
+    matches!(c, '\u{3041}'..='\u{3096}' | '\u{30FB}' | '\u{30FC}')
 }
 
 fn has_control(text: &str) -> bool {
@@ -63,7 +64,7 @@ fn has_control(text: &str) -> bool {
 }
 
 impl UserWord {
-    /// 整えて返す。使えない語（読みがひらがな以外、空、長すぎる、制御文字）は `Err` に理由を返す。
+    /// 整えて返す。使えない語（読みがひらがな・長音・中黒以外、空、長すぎる、制御文字）は `Err` に理由を返す。
     pub fn sanitized(&self) -> Result<UserWord, &'static str> {
         let reading = to_hiragana(self.reading.trim());
         let word = self.word.trim().to_string();
@@ -75,7 +76,7 @@ impl UserWord {
             return Err("語句を入力してください");
         }
         if !reading.chars().all(is_reading_char) {
-            return Err("読みには、ひらがなだけを使えます");
+            return Err("読みに使えるのは、ひらがな、長音（ー）、中黒（・）だけです");
         }
         if reading.chars().count() > MAX_READING {
             return Err("読みが長すぎます");
@@ -170,6 +171,9 @@ mod tests {
     fn katakana_readings_become_hiragana_and_other_scripts_are_rejected() {
         let ok = word("リオン", "リオン", "person").sanitized().unwrap();
         assert_eq!(ok.reading, "りおん");
+        let dotted = word("エフ・えふ", "x", "noun").sanitized().unwrap();
+        assert_eq!(dotted.reading, "えふ・えふ");
+        assert!(word("えふ/えふ", "x", "noun").sanitized().is_err());
         assert!(word("rion", "x", "noun").sanitized().is_err());
         assert!(word("りお ん", "x", "noun").sanitized().is_err());
         assert!(word("", "x", "noun").sanitized().is_err());

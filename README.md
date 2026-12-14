@@ -54,10 +54,8 @@ launcher.exe   server と ui を起動・監視（昇格した --update は自�
 - [x] ユーザー辞書
 - [x] 配色・フォントの変更
 - [x] キー設定（Microsoft IME / ATOK）
-- [ ] 辞書のインポート・エクスポート
-- [ ] いい感じ変換
-- [ ] 個人最適化システム
-- [ ] 予測変換
+- [x] 辞書のインポート・エクスポート
+- [x] 予測変換（変換候補に混ぜて表示）
 
 各機能の使い方は [docs/settings.md](docs/settings.md)、変更点は [CHANGELOG.md](CHANGELOG.md) を参照してください。
 

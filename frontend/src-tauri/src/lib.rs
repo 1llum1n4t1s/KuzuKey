@@ -1,10 +1,14 @@
+mod dictionary_transfer;
 mod fonts;
 mod ipc;
 mod update;
 
 use shared::AppConfig;
+use std::io::Read;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 #[derive(Debug)]
 pub struct AppState {
@@ -92,6 +96,132 @@ fn save_user_dictionary(
     shared::user_dictionary::write(&dictionary)?;
     state.notify_server();
     Ok(dictionary)
+}
+
+fn chosen(path: FilePath) -> Result<(PathBuf, String), String> {
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok((path, name))
+}
+
+fn read_import_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let failed = |e: std::io::Error| format!("ファイルを読めませんでした: {e}");
+    let file = std::fs::File::open(path).map_err(failed)?;
+    let max = dictionary_transfer::MAX_FILE_BYTES;
+    if file.metadata().map_err(failed)?.len() > max {
+        return Err(dictionary_transfer::too_large());
+    }
+    // 調べた後に大きくなっても、上限より先は読まない
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes).map_err(failed)?;
+    Ok(bytes)
+}
+
+/// 取り込むファイルを選んで調べる。辞書は変えない。取り消したら `None`。
+/// ダイアログを開いたまま待つので、`async`（メインスレッドの外）で動かす。
+#[tauri::command]
+async fn read_user_dictionary_import(
+    window: tauri::WebviewWindow,
+) -> Result<Option<dictionary_transfer::ImportPreview>, String> {
+    let picked = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("テキスト", &["txt", "tsv"])
+        .blocking_pick_file();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let (path, name) = chosen(picked)?;
+    let bytes = read_import_file(&path)?;
+    let current = shared::user_dictionary::read()?;
+    dictionary_transfer::preview(name, &bytes, &current.entries).map(Some)
+}
+
+#[derive(serde::Serialize)]
+struct AddResult {
+    dictionary: shared::user_dictionary::UserDictionary,
+    added: usize,
+    already_registered: usize,
+    over_limit: usize,
+}
+
+/// 今の辞書の後ろに語を足して保存する。確かめている間に辞書が変わっていても、上書きしない。
+#[tauri::command]
+fn add_user_dictionary_words(
+    state: tauri::State<AppState>,
+    words: Vec<shared::user_dictionary::UserWord>,
+) -> Result<AddResult, String> {
+    let current = shared::user_dictionary::read()?;
+    let words: Vec<_> = words
+        .iter()
+        .filter_map(|word| word.sanitized().ok())
+        .collect();
+    let merged = dictionary_transfer::merge(&current.entries, &words);
+    let dictionary = shared::user_dictionary::UserDictionary {
+        entries: merged.entries,
+    };
+    if merged.added > 0 {
+        shared::user_dictionary::write(&dictionary)?;
+        state.notify_server();
+    }
+    Ok(AddResult {
+        dictionary,
+        added: merged.added,
+        already_registered: merged.already_registered,
+        over_limit: merged.over_limit,
+    })
+}
+
+#[derive(serde::Serialize)]
+struct ExportResult {
+    file_name: String,
+    count: usize,
+    atok_risky: usize,
+}
+
+/// 保存先を選んで、辞書を `format` の形で書き出す。取り消したら `None`。
+#[tauri::command]
+async fn export_user_dictionary(
+    window: tauri::WebviewWindow,
+    format: dictionary_transfer::Format,
+) -> Result<Option<ExportResult>, String> {
+    use dictionary_transfer::Format;
+
+    let words = shared::user_dictionary::read()?.entries;
+    if words.is_empty() {
+        return Err("書き出す単語がありません".to_string());
+    }
+    let product = match format {
+        Format::MicrosoftIme => "MicrosoftIME",
+        Format::Google => "Google",
+        Format::Atok => "ATOK",
+    };
+    let picked = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("テキスト", &["txt"])
+        .set_file_name(format!("KuzuKey_ユーザー辞書_{product}.txt"))
+        .blocking_save_file();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let (path, file_name) = chosen(picked)?;
+    std::fs::write(&path, dictionary_transfer::generate(format, &words))
+        .map_err(|e| e.to_string())?;
+    Ok(Some(ExportResult {
+        file_name,
+        count: words.len(),
+        atok_risky: if format == Format::Atok {
+            dictionary_transfer::atok_risky(&words)
+        } else {
+            0
+        },
+    }))
 }
 
 /// 学習した入力履歴を消す。server に頼むので、server が動いていなければ失敗する。
@@ -226,12 +356,17 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
+        // Rust 側からだけ呼ぶので、capabilities には足さない（画面からのファイル選択は許可しない）
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_config,
             update_config,
             get_user_dictionary,
             check_user_word,
             save_user_dictionary,
+            read_user_dictionary_import,
+            add_user_dictionary_words,
+            export_user_dictionary,
             reset_learning,
             zenzai_available,
             list_fonts,

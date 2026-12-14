@@ -15,6 +15,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Card, LoadState, Page, Section } from "@/components/page";
+import { DictionaryTransfer } from "@/components/dictionary-transfer";
 import { describeError, enqueue } from "@/lib/config";
 
 type Word = { reading: string; word: string; pos: string; comment: string };
@@ -250,7 +251,7 @@ export const UserDictionary = () => {
                     >
                         <div className="grid grid-cols-2 gap-4">
                             {field(
-                                "読み（ひらがな）",
+                                "読み（ひらがな。中黒「・」も可）",
                                 <Input value={form.reading} onChange={(e) => setForm({ ...form, reading: e.target.value })} />,
                             )}
                             {field(
@@ -290,7 +291,10 @@ export const UserDictionary = () => {
                     </form>
                 </Card>
             </Section>
-            <Section title={`単語の一覧（総数: ${entries.length} 個）`}>
+            <Section
+                title={`単語の一覧（総数: ${entries.length} 個）`}
+                actions={<DictionaryTransfer count={entries.length} onImported={show} />}
+            >
                 <div className="flex items-center justify-between gap-3">
                     <p className="text-xs text-muted-foreground">行を選ぶと編集、Delete キーで削除します</p>
                     <label className="flex flex-none items-center gap-2 text-xs text-muted-foreground">

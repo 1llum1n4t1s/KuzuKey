@@ -12,6 +12,10 @@ use shared::proto::{
 use tonic::Request;
 
 fn service() -> MyKuzukeyService {
+    service_with(None)
+}
+
+fn service_with(settings_file: Option<PathBuf>) -> MyKuzukeyService {
     let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
     let engine = Engine::new(EnginePaths {
@@ -19,7 +23,7 @@ fn service() -> MyKuzukeyService {
         emoji_dictionary_file: storage
             .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
         zenzai_weight_file: PathBuf::new(),
-        settings_file: None,
+        settings_file,
     })
     .unwrap();
     MyKuzukeyService::new(engine)
@@ -82,6 +86,50 @@ async fn converts_typed_romaji() {
     texts.sort_unstable();
     texts.dedup();
     assert_eq!(texts.len(), total);
+}
+
+#[tokio::test]
+async fn user_words_with_a_middle_dot_in_the_reading_are_suggested() {
+    let directory =
+        std::env::temp_dir().join(format!("kuzukey-server-test-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("user_dictionary.json"),
+        r#"{"entries":[
+            {"reading":"えふ・えふ","word":"中黒の試験語","pos":"noun"},
+            {"reading":"さん・ば","word":"中黒の短縮語","pos":"short-reading"}
+        ]}"#,
+    )
+    .unwrap();
+    let service = service_with(Some(directory.join("settings.json")));
+
+    // client はローマ字入力の「/」を「・」にしてから、1 打鍵ずつ送る
+    for (keys, hiragana, word) in [
+        ("efu・efu", "えふ・えふ", "中黒の試験語"),
+        ("san・ba", "さん・ば", "中黒の短縮語"),
+    ] {
+        let mut composing_text = ComposingText::default();
+        for key in keys.chars() {
+            composing_text = append(&service, &key.to_string()).await;
+        }
+        assert_eq!(composing_text.hiragana, hiragana);
+        let found = composing_text
+            .suggestions
+            .iter()
+            .find(|s| s.text == word)
+            .unwrap_or_else(|| panic!("{word} is not suggested"));
+        assert_eq!(
+            (found.corresponding_count, found.subtext.as_str()),
+            (keys.chars().count() as i32, "")
+        );
+        service
+            .clear_text(Request::new(ClearTextRequest::default()))
+            .await
+            .unwrap();
+    }
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
