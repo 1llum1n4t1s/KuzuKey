@@ -4,18 +4,18 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-anyhow = "1.0.95"
+anyhow = "1.0.105"
 tao = "0.38"
 wry = "0.58"
-tokio = { version = "1.42.0", features = ["full"] }
-tonic = "0.12.3"
+tokio = { version = "1.54.2", features = ["full"] }
+tonic = "0.14.10"
 shared = { path = "../shared" }
 kuzukey-server = { path = "../server" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 [dependencies.windows]
-version = "0.58.0"
+version = "0.101.0"
 features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",

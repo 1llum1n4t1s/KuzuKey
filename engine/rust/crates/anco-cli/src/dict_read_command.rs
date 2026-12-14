@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fancy_regex::Regex;
+use fancy_regex::{Expr, Regex};
 use kana_kanji_converter::dictionary_management::data_structure::DictionaryBuilder;
 use kana_kanji_converter::dictionary_management::data_structure::Louds;
 use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
@@ -106,10 +106,26 @@ fn translate_pattern(pattern: &str) -> Result<String, CliError> {
     Ok(out)
 }
 
+/// 下限が上限より大きい繰り返しを探す
+fn reversed_repeat(expr: &Expr) -> Option<(usize, usize)> {
+    match expr {
+        Expr::Repeat { lo, hi, .. } if lo > hi => Some((*lo, *hi)),
+        _ => expr.children_iter().find_map(reversed_repeat),
+    }
+}
+
 /// `wholeMatch(of:)` に当たる、全体に一致する正規表現
 fn whole_match_regex(pattern: &str) -> Result<Regex, CliError> {
     let pattern = translate_pattern(pattern)?;
     let pattern = pattern.as_str();
+    // fancy-regex 0.19 以降は上下限が逆の `{2,1}` を受け付けるので、ここで誤りにする。
+    if let Ok(tree) = Expr::parse_tree(pattern)
+        && let Some((lo, hi)) = reversed_repeat(&tree.expr)
+    {
+        return Err(CliError::Failure(format!(
+            "range lower bound '{lo}' must be less than or equal to upper bound '{hi}'"
+        )));
+    }
     // 末尾に改行を足す形は、`(?x)` の後ろの `#` コメントが閉じ括弧を飲むときのため。
     let candidates = [
         format!("\\A(?:{pattern})\\z"),

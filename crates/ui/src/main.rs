@@ -377,7 +377,7 @@ async fn main() -> anyhow::Result<()> {
                             unsafe {
                                 let _ = SetWindowPos(
                                     HWND(candidate_window.hwnd() as *mut std::ffi::c_void),
-                                    HWND_TOPMOST,
+                                    Some(HWND_TOPMOST),
                                     0,
                                     0,
                                     0,
@@ -387,7 +387,7 @@ async fn main() -> anyhow::Result<()> {
 
                                 let _ = SetWindowPos(
                                     HWND(indicator_hwnd as *mut std::ffi::c_void),
-                                    HWND_TOPMOST,
+                                    Some(HWND_TOPMOST),
                                     0,
                                     0,
                                     0,

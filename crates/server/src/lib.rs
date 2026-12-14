@@ -168,7 +168,7 @@ fn user_sid() -> io::Result<String> {
         let mut text = PWSTR::null();
         ConvertSidToStringSidW(user.User.Sid, &mut text)?;
         let sid = text.to_string().map_err(io::Error::other);
-        LocalFree(HLOCAL(text.0.cast()));
+        LocalFree(Some(HLOCAL(text.0.cast())));
         sid
     }
 }

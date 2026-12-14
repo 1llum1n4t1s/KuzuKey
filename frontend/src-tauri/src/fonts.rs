@@ -1,7 +1,6 @@
 //! 設定アプリのフォント選択のための、システムのフォント一覧と、同梱フォントの読み出し。
 
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::BOOL;
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteLocalizedStrings,
     DWRITE_FACTORY_TYPE_SHARED,

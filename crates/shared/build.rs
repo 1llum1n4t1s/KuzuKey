@@ -11,7 +11,7 @@ fn main() {
         env::set_var("PROTOC", protoc);
     }
 
-    tonic_build::configure()
+    tonic_prost_build::configure()
         .build_server(true)
         .file_descriptor_set_path(PathBuf::from(out_dir).join("kuzukey_service_descriptor.bin"))
         .compile_protos(

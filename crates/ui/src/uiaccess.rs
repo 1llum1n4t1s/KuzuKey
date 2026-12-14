@@ -5,9 +5,9 @@ use std::{ffi::c_void, ptr::addr_of_mut};
 
 use anyhow::Result;
 use windows::{
-    core::PWSTR,
+    core::{BOOL, PWSTR},
     Win32::{
-        Foundation::{CloseHandle, BOOL, HANDLE, INVALID_HANDLE_VALUE},
+        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
         Security::{
             DuplicateTokenEx, GetTokenInformation, LookupPrivilegeValueW, PrivilegeCheck,
             SecurityAnonymous, SecurityImpersonation, SetTokenInformation, TokenImpersonation,
@@ -176,7 +176,7 @@ pub fn create_uiaccess_token(token_handle: &mut HANDLE) -> Result<()> {
         let mut system_token_handle = HANDLE::default();
         duplicate_winlogon_token(session_id, TOKEN_IMPERSONATE, &mut system_token_handle)?;
 
-        SetThreadToken(None, system_token_handle)?;
+        SetThreadToken(None, Some(system_token_handle))?;
         DuplicateTokenEx(
             token_self,
             TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
@@ -215,9 +215,9 @@ pub fn prepare_uiaccess_token() -> Result<()> {
     unsafe {
         GetStartupInfoW(&mut startup_info);
         CreateProcessAsUserW(
-            token_handle,
+            Some(token_handle),
             None,
-            PWSTR(GetCommandLineW().as_ptr() as *mut u16),
+            Some(PWSTR(GetCommandLineW().as_ptr() as *mut u16)),
             None,
             None,
             false,
