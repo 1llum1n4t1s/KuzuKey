@@ -109,7 +109,8 @@ const PAGE: &str = r##"                <style>
                         font-size: calc(var(--kz-size) * 0.83);
                         font-variant-numeric: tabular-nums;
                         margin: 0 0.75rem 0 0;
-                        width: 0.75rem;
+                        /* 文字を大きくしたときに、番号が後ろの余白にはみ出して候補に付かないようにする */
+                        width: max(0.75rem, 1ch);
                         flex: none;
                     }
                     /* 番号で選べないときは出さない。列の幅は保ち、文字の位置をずらさない */

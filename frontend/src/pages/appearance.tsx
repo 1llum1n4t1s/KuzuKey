@@ -131,7 +131,6 @@ export const Appearance = () => {
             <Section title="表示の設定">
                 <Card className="divide-y">
                     <SettingRow
-                        className="py-3"
                         icon={<SunMoon />}
                         title="配色"
                         description="候補ウィンドウ、入力モード表示、この設定アプリに使います"
@@ -147,7 +146,6 @@ export const Appearance = () => {
                         )}
                     </SettingRow>
                     <SettingRow
-                        className="py-3"
                         icon={<Type />}
                         title="フォント"
                         description="候補と入力モード表示の書体です"
@@ -164,7 +162,6 @@ export const Appearance = () => {
                         )}
                     </SettingRow>
                     <SettingRow
-                        className="py-3"
                         icon={<ALargeSmall />}
                         title="文字の大きさ"
                         description={`候補の文字（${MIN_SIZE}〜${MAX_SIZE}、既定は ${DEFAULT_SIZE}）`}

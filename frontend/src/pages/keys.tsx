@@ -79,7 +79,7 @@ export const Keys = () => {
                         {(label) => (
                             <OptionSelect
                                 {...label}
-                                className="w-52"
+                                className="w-56"
                                 value={keys.template}
                                 options={TEMPLATES}
                                 onValueChange={(template) => change({ template })}
@@ -152,7 +152,7 @@ export const Keys = () => {
                                 </p>
                                 <OptionSelect
                                     aria-labelledby={`${id}-${assignment.key}`}
-                                    className="w-52"
+                                    className="w-56"
                                     value={keys[assignment.key]}
                                     options={assignment.options}
                                     onValueChange={(value) => change({ [assignment.key]: value })}

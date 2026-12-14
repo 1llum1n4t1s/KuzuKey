@@ -41,8 +41,8 @@
   color-scheme: light;
 }
 
-/* 右端のスクロールバーは細くする */
-html {
+/* スクロールバーは、ページも一覧や選択欄の中も細くする（scrollbar-width は継承されない） */
+* {
   scrollbar-width: thin;
 }
 
@@ -61,7 +61,7 @@ html {
   --muted-foreground: rgba(235, 235, 245, 0.60);
   --accent: rgba(235, 235, 245, 0.10);
   --accent-foreground: #F5F5F7;
-  --destructive: #FF453A;
+  --destructive: #FF544A;
   --border: rgba(255, 255, 255, 0.12);
   --input: rgba(255, 255, 255, 0.18);
   --ring: #0A6CFF;
@@ -145,6 +145,8 @@ html {
   body {
     @apply bg-background text-foreground;
     -webkit-font-smoothing: antialiased;
+    /* 日本語は文節で折り返し、語の途中や末尾の 1 文字だけの行を避ける（html の lang="ja" が要る） */
+    word-break: auto-phrase;
   }
 }
 
@@ -207,7 +209,7 @@ html {
   font-size: 0.83em;
   font-variant-numeric: tabular-nums;
   margin: 0 0.75rem 0 0;
-  width: 0.75rem;
+  width: max(0.75rem, 1ch);
 }
 .kz-preview-list li[data-selected] {
   background-color: var(--kz-accent);
