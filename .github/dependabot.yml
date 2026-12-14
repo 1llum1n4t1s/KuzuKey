@@ -27,6 +27,10 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Asia/Tokyo"
+    # third_party/llama-cpp-sys-2 は llama.cpp に zenz-v3.5 を移植した写し。版は移植し直すときに手で上げる
+    ignore:
+      - dependency-name: "llama-cpp-2"
+      - dependency-name: "llama-cpp-sys-2"
     groups:
       tauri:
         patterns: ["tauri*", "wry", "tao", "webview2-com*"]

@@ -12,7 +12,12 @@ members = [
 ]
 # engine/ は AzooKeyKanaKanjiConverter の subtree で、中の engine/rust は独自の workspace（edition 2024）を持つ。
 # server からは path 依存で使うだけで、このワークスペースのメンバーにはしない。
-exclude = ["engine"]
+exclude = ["engine", "third_party"]
+
+# zenz-v3.5 (arch zenz-hc4) を読めるように移植した llama.cpp を使う。詳しくは third_party/llama-cpp-sys-2/KUZUKEY.md。
+# llama-cpp-2 の版を上げると、この差し替えは警告だけで外れる。上げるときは移植し直す。
+[patch.crates-io]
+llama-cpp-sys-2 = { path = "third_party/llama-cpp-sys-2" }
 
 # engine の `[profile.release] overflow-checks = true`（Swift は整数オーバーフローで停止するため、
 # release でも検査を残す）は、ルートからのビルドでは読まれない。そのため、engine の crate と server にだけ付ける。

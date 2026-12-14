@@ -78,7 +78,7 @@ sigilune sign --skip-signed @files
 exit $LASTEXITCODE
 """
 
-# Zenz model (CC BY-SA 4.0, zenz-v3-small-gguf, Q5_K_M). The revision is pinned and the SHA-256 is checked.
+# Zenz model (CC BY-SA 4.0, zenz-v3.5-xsmall-gguf, Q8_0). The revision is pinned and the SHA-256 is checked.
 [tasks.fetch_zenz]
 description = "Download the Zenz model into target/zenz"
 script_runner = "pwsh"
@@ -89,8 +89,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $dir = "target/zenz"
 $file = "$dir/zenz.gguf"
-$sha = "501F605D088F5B988791A00AE19ED46985ED7C48144F364B2F3F1F951C9B2083"
-$url = "https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf/resolve/d48369e21adb9f49903eb7c54be1a1d9723eb805/ggml-model-Q5_K_M.gguf"
+$sha = "47267B1158EF284D6B1229AFD96C66AC6E1C520C41F73219792C49C9381DF64B"
+$url = "https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf/resolve/3f1dd14ab8e172e9be09ed02b9772678b9b5705a/ggml-model-Q8_0.gguf"
 if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $sha)) { exit 0 }
 New-Item -ItemType Directory -Force $dir | Out-Null
 Invoke-WebRequest -Uri $url -OutFile "$file.part"

@@ -1,4 +1,4 @@
-//! 実モデル（zenz-v3-small の GGUF）で Zenzai を通す。環境変数 `KUZUKEY_ZENZ_GGUF` があるときだけ動く。
+//! 実モデル（同梱モデル zenz-v3.5-xsmall の GGUF）で Zenzai を通す。環境変数 `KUZUKEY_ZENZ_GGUF` があるときだけ動く。
 //! `cargo test -p kuzukey-server --features zenzai-cpu --test zenzai` のように feature を付ける。
 
 #![cfg(feature = "zenzai")]
@@ -64,4 +64,16 @@ fn zenzai_changes_conversion_with_the_real_model() {
     }
     // モデルが本当に使われていれば、候補の並びが Zenzai なしと変わる
     assert!(differs);
+
+    // 1 打鍵ずつ打っても、途中の読みで選んだ表記（「いいて」）に固定されない（ADR-032）
+    on.clear_text();
+    let mut typed = None;
+    for key in "kyouhaiitenki".chars() {
+        typed = on
+            .append_text(&key.to_string())
+            .suggestions
+            .first()
+            .cloned();
+    }
+    assert_eq!(typed.map(|s| s.text).as_deref(), Some("今日はいい天気"));
 }

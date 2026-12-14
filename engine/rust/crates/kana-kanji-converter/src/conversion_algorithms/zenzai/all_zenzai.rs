@@ -224,15 +224,17 @@ impl ZenzaiCache {
     fn get_replaceable_constraint(&self, new_input_data: &ComposingText) -> PrefixConstraint {
         if let Some(satisfying_candidate) = &self.satisfying_candidate {
             let mut current = characters(&new_input_data.convert_target().to_katakana());
-            let mut constraint: Vec<u8> = Vec::new();
+            let mut words: Vec<&str> = Vec::new();
             for item in &satisfying_candidate.data {
                 let ruby = characters(&item.ruby);
                 if has_prefix(&current, &ruby) {
-                    constraint.extend(item.word.bytes());
+                    words.push(&item.word);
                     current.drain(..ruby.len().min(current.len()));
                 }
             }
-            PrefixConstraint::from_bytes(constraint)
+            // 最後の語は打ち途中の読みで選んだ表記のことがあるので、引き継がない（ADR-032）
+            words.pop();
+            PrefixConstraint::from_bytes(words.concat().into_bytes())
         } else if has_prefix(
             &characters(new_input_data.convert_target()),
             &characters(self.input_data.convert_target()),

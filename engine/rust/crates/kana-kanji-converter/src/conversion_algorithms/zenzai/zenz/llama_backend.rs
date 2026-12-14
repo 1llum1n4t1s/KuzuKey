@@ -58,7 +58,7 @@ const FORK_PRE_TOKENIZER: &str = "gpt2-small-japanese-char";
 /// fork（`ebfced6c5`）の差分は、`gpt2-small-japanese-char` を GPT-2 と同じ分割にすること、特殊トークンを
 /// `unk = 0`・`pad = 1`・`bos = 2`・`eos = 3` に固定すること（GGUF の値は読まない）、空白と改行を `[UNK]` にすることの 3 つ。
 /// 最後の 1 つは、エンジンが先に空白を U+3000 に、改行を空に置き換える（`preprocess_text`）ので表に出ない。
-/// 上の読み替えで、fork の `llama-tokenize` と同じトークン列になる（zenz-v3-small の 270 行で確認済み）。
+/// 上の読み替えで、fork の `llama-tokenize` と同じトークン列になる（zenz-v3-small の 270 行で確認済み。zenz-v3.5 の GGUF も同じ読み替えで読む）。
 const FORK_VOCAB_OVERRIDES: [(&str, VocabOverride); 5] = [
     ("tokenizer.ggml.pre", VocabOverride::Str("gpt-2")),
     ("tokenizer.ggml.unknown_token_id", VocabOverride::Int(0)),
@@ -281,7 +281,7 @@ mod tests {
         }
     }
 
-    /// 環境変数 `KUZUKEY_ZENZ_GGUF` に zenz-v3-small の GGUF があるときだけ、実モデルで確かめる。
+    /// 環境変数 `KUZUKEY_ZENZ_GGUF` に同梱モデル（zenz-v3.5-xsmall）の GGUF があるときだけ、実モデルで確かめる。
     /// 期待値は、fork（azooKey/llama.cpp `10131b2`）の `llama-tokenize --ids --no-bos` の出力。
     #[test]
     fn loads_fork_only_pre_tokenizer_with_the_forks_vocab() {
