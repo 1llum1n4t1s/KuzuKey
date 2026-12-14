@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "frontend"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "encoding_rs",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "kuzukey-server"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-stream",
  "futures-core",
@@ -2156,7 +2156,7 @@ dependencies = [
 
 [[package]]
 name = "kuzukey-windows"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2333,7 +2333,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "macros"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -3607,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "prost",
  "protoc-bin-vendored",
@@ -4650,7 +4650,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "kuzukey-server",
@@ -4693,7 +4693,7 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "update-feed"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",

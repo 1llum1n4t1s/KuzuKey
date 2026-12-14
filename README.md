@@ -46,7 +46,7 @@ launcher.exe   server と ui を起動・監視（昇格した --update は自�
 
 ## 現在のステータス
 
-🚧 開発中です。安定性や機能は保証できないため、自己責任で使ってください。インストーラーは [kuzukey-setup-1.0.0.exe](https://kuzukey.kagayoi.com/1.0.0/kuzukey-setup-1.0.0.exe) からダウンロードできます（[ソースからビルド](#開発)もできます）。
+🚧 開発中です。安定性や機能は保証できないため、自己責任で使ってください。インストーラーは [kuzukey-setup-1.0.1.exe](https://kuzukey.kagayoi.com/1.0.1/kuzukey-setup-1.0.1.exe) からダウンロードできます（[ソースからビルド](#開発)もできます）。
 
 - [x] ライブ変換
 - [x] Zenzai を使ったニューラルかな漢字変換（CPU のみ。既定は無効）
