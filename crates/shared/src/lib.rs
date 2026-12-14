@@ -120,7 +120,11 @@ impl KeyConfig {
                 *value = fallback.to_string();
             }
         };
-        keep(&mut self.template, &["ms-ime", "atok"], &default.template);
+        keep(
+            &mut self.template,
+            &["ms-ime", "atok", "macos"],
+            &default.template,
+        );
         keep(&mut self.muhenkan, ON_OFF, &default.muhenkan);
         keep(&mut self.henkan, ON_OFF, &default.henkan);
         keep(
@@ -145,6 +149,22 @@ pub struct InputConfig {
     pub live_conversion: bool,
     /// ローマ字立ち直り。true なら、続けて打った「w」を「っ」にせず、そのまま入力する。
     pub roman_recovery: bool,
+    /// 打ち間違いの補正。true なら、読みにアルファベットが残ったとき、直した読みの変換も候補に出す。
+    pub typo_correction: bool,
+    /// アプリで最初に使う入力モード。"latin"（半角英数）か "kana"（ひらがな）。
+    pub initial_mode: String,
+    /// アプリごとの、最初の入力モード。`initial_mode` より優先する。
+    pub app_modes: Vec<AppMode>,
+}
+
+/// 1 つのアプリの、最初の入力モード。
+#[derive(Debug, Default, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct AppMode {
+    /// exe の名前（`code.exe` など）。大文字と小文字は区別しない。
+    pub app: String,
+    /// "latin" か "kana"。
+    pub mode: String,
 }
 
 impl Default for InputConfig {
@@ -152,6 +172,9 @@ impl Default for InputConfig {
         InputConfig {
             live_conversion: true,
             roman_recovery: true,
+            typo_correction: true,
+            initial_mode: "latin".to_string(),
+            app_modes: Vec::new(),
         }
     }
 }

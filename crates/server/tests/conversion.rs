@@ -61,6 +61,7 @@ async fn edit(service: &MyKuzukeyService, action: Action, value: i32) -> EditCla
         .edit_clauses(Request::new(EditClausesRequest {
             action: action.into(),
             value,
+            text: String::new(),
         }))
         .await
         .unwrap()
@@ -403,4 +404,134 @@ async fn the_cursor_inside_the_reading_is_reported_without_suggestions() {
     assert_eq!(composing_text.after_cursor, "");
     assert_eq!(composing_text.input, "aikau");
     assert!(!composing_text.suggestions.is_empty());
+}
+
+#[tokio::test]
+async fn replaces_and_commits_the_first_clause() {
+    let service = service();
+    let hiragana = append(&service, "kyouhaiitenkidesu").await.hiragana;
+    let started = edit(&service, Action::Start, 0).await;
+    let count = started.clauses.len();
+    assert!(count >= 2, "{:?}", started.clauses);
+    // 打った文字は、文節ごとに切り分けて返す
+    let inputs: String = started.clauses.iter().map(|c| c.input.as_str()).collect();
+    assert_eq!(inputs, "kyouhaiitenkidesu");
+
+    // 1 つずつの移動は、端の先が反対の端
+    assert_eq!(
+        edit(&service, Action::Focus, -1).await.focus,
+        count as i32 - 1
+    );
+    assert_eq!(edit(&service, Action::Focus, 1).await.focus, 0);
+
+    let replaced = service
+        .edit_clauses(Request::new(EditClausesRequest {
+            action: Action::SetText.into(),
+            value: 0,
+            text: "テスト".to_string(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(replaced.clauses[0].text, "テスト");
+    assert_eq!(replaced.clauses[1..], started.clauses[1..]);
+
+    let rest = edit(&service, Action::CommitFirst, 0).await;
+    assert_eq!(rest.clauses.len(), count - 1);
+    assert_eq!(rest.focus, 0);
+    assert_eq!(
+        format!("{}{}", started.clauses[0].reading, joined_reading(&rest)),
+        hiragana
+    );
+    let cancelled = edit(&service, Action::Cancel, 0).await;
+    assert_eq!(
+        cancelled.composing_text.unwrap().hiragana,
+        joined_reading(&rest)
+    );
+}
+
+async fn edit_text(service: &MyKuzukeyService, action: Action, text: &str) -> EditClausesResponse {
+    service
+        .edit_clauses(Request::new(EditClausesRequest {
+            action: action.into(),
+            value: 0,
+            text: text.to_string(),
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+/// 変換を取り消したときの読み（server が持っている変換対象）。
+async fn cancelled_reading(service: &MyKuzukeyService) -> String {
+    edit(service, Action::Cancel, 0)
+        .await
+        .composing_text
+        .unwrap()
+        .hiragana
+}
+
+#[tokio::test]
+async fn deletes_and_inserts_inside_clauses() {
+    let service = service();
+    append(&service, "kyouhaiitenkidesu").await;
+    let started = edit(&service, Action::Start, 0).await;
+    assert!(started.clauses.len() >= 2, "{:?}", started.clauses);
+    let tail: Vec<_> = started.clauses[1..].to_vec();
+    let first = started.clauses[0].reading.clone();
+    let rest: String = tail.iter().map(|c| c.reading.as_str()).collect();
+    edit_text(&service, Action::SetText, &first).await;
+
+    // 後ろの文節は変換したまま、注目文節の末尾だけが変わる
+    let deleted = edit(&service, Action::DeleteChar, 0).await;
+    let mut shorter = first.clone();
+    shorter.pop();
+    assert_eq!(deleted.clauses[0].text, shorter);
+    assert_eq!(deleted.clauses[0].reading, shorter);
+    assert_eq!(deleted.clauses[1..], tail);
+    assert!(deleted.candidates.len() > 1, "{:?}", deleted.candidates);
+
+    let pending = edit_text(&service, Action::Insert, "k").await;
+    assert_eq!(pending.clauses[0].text, format!("{shorter}k"));
+    let inserted = edit_text(&service, Action::Insert, "a").await;
+    assert_eq!(inserted.clauses[0].text, format!("{shorter}か"));
+    assert_eq!(inserted.clauses[0].reading, format!("{shorter}か"));
+    assert_eq!(inserted.clauses[1..], tail);
+    assert_eq!(
+        cancelled_reading(&service).await,
+        format!("{shorter}か{rest}")
+    );
+}
+
+#[tokio::test]
+async fn deletes_a_clause() {
+    let service = service();
+    append(&service, "kyouhaiitenkidesu").await;
+    let started = edit(&service, Action::Start, 0).await;
+    let count = started.clauses.len();
+    assert!(count >= 2, "{:?}", started.clauses);
+    edit(&service, Action::Focus, 1).await;
+
+    let deleted = edit(&service, Action::DeleteClause, 0).await;
+    assert_eq!(deleted.clauses.len(), count - 1);
+    let expected: String = started
+        .clauses
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != 1)
+        .map(|(_, c)| c.reading.as_str())
+        .collect();
+    assert_eq!(joined_reading(&deleted), expected);
+    assert_eq!(cancelled_reading(&service).await, expected);
+
+    edit(&service, Action::Start, 0).await;
+    let mut last = edit(&service, Action::DeleteClause, 0).await;
+    while !last.clauses.is_empty() {
+        last = edit(&service, Action::DeleteClause, 0).await;
+    }
+    // 全部消した応答は、状態が無いときの空の応答と区別できる
+    assert!(last.composing_text.is_some());
+    let lost = edit(&service, Action::DeleteClause, 0).await;
+    assert!(lost.clauses.is_empty() && lost.composing_text.is_none());
+    assert_eq!(append(&service, "a").await.hiragana, "あ");
 }

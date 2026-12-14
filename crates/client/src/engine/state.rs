@@ -6,6 +6,8 @@ use super::{input_mode::InputMode, ipc_service::IPCService};
 pub struct IMEState {
     pub ipc_service: Option<IPCService>,
     pub input_mode: InputMode,
+    /// このプロセスの最初の入力モードを設定どおりにした
+    pub initial_mode_applied: bool,
 }
 
 pub static IME_STATE: LazyLock<Mutex<IMEState>> = LazyLock::new(|| {
@@ -13,6 +15,7 @@ pub static IME_STATE: LazyLock<Mutex<IMEState>> = LazyLock::new(|| {
     Mutex::new(IMEState {
         ipc_service: None,
         input_mode: InputMode::default(),
+        initial_mode_applied: false,
     })
 });
 

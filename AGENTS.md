@@ -5,7 +5,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## 構成
 
 - `crates/client`: TSF テキストサービス（`kuzukey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
-- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。Zenzai は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける。`cargo build -p kuzukey-server` だけなら無効）。モデルは exe の隣の `zenz.gguf`（`cargo make fetch_zenz` が固定リビジョン・SHA-256 つきで取得）。上流の llama.cpp が読めない GGUF は `engine/rust` が読み込み時にメタデータを読み替える（ADR-030）。
+- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。Zenzai は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける。`cargo build -p kuzukey-server` だけなら無効）。モデルは exe の隣の `zenz.gguf`（`cargo make fetch_zenz` が固定リビジョン・SHA-256 つきで取得）。上流の llama.cpp が読めない GGUF は `engine/rust` が読み込み時にメタデータを読み替える（ADR-030）。モデルの構造（`zenz-hc4`）は `third_party/llama-cpp-sys-2`（crate の写しに移植したもの。`[patch.crates-io]`）で読む。`llama-cpp-2` を上げる前に `third_party/llama-cpp-sys-2/KUZUKEY.md` を読む（ADR-031）。
 - `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`。tao + wry の WebView2）。フォントは exe の隣の `fonts`（`cargo make fetch_fonts` が固定版・SHA-256 つきで取得）を独自スキーム `kuzukey://` で渡し、設定の `appearance` は候補を出すたびに読み直す。2 つのページに共通の書体・外枠・テーマ反映は `src/base.css`・`src/appearance.js`、配色（`--kz-*`）は `src/palette.css` に置く。`palette.css` は設定アプリの「外観」の見本も読む。
 - `crates/launcher`: 引数なしはログオンタスク「KuzuKey Startup」（昇格しない）が起動し、server と ui を起動する。`--update` は昇格タスクが起動する自動アップデート専用。`--update-now` は設定アプリの「今すぐ更新」が UAC で起動する。変える前に [docs/agents/auto-update.md](docs/agents/auto-update.md) を読む（R2 配信の形もここ）。
 - `crates/update-feed`: 配信元の最新版の取得と解析。launcher の自動アップデートと、設定アプリの「アップデート確認」「今すぐ更新」が使う。client からは依存しない。
@@ -21,11 +21,12 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 
 ## 守ること
 
+- C ランタイムは `.cargo/config.toml` で静的にリンクする（インストーラーは Visual C++ 再頒布パッケージを入れない）。C++ の部品を足すときも静的ランタイムでそろえる。
 - 常駐（launcher・server・ui）は昇格させない。配信ビルドの ui.exe だけが uiAccess のマニフェストを持つ（`crates/ui/build.rs`、`KUZUKEY_SIGN=1` のとき）。署名して Program Files に置かないと起動できないので、launcher は ShellExecute で起動する。開発ビルドは UIAccess なしで動く（昇格して起動したときは `uiaccess.rs` が得る）。
 - client の DLL はエクスプローラーなど全アプリに読み込まれる。`panic!`・`todo!`・`unwrap` の失敗はデスクトップ全体を巻き込むので、client 側ではエラーを戻り値で扱う（経緯は `crates/client/docs/memo.md`）。
 - client（全アプリに読み込まれる DLL）は、ほかのプログラムを直接起動しない。AppContainer のアプリでは起動できず、昇格したアプリからは昇格して起動してしまうので、server に頼む（入力モードのアイコンのメニューから設定アプリを開く `OpenSettings`）。パイプはどのアプリからもつながるので、server は起動するパスや引数を受け取らない。
 - IPC の契約（`crates/shared/*.proto` と名前付きパイプ `kuzukey_server_<セッション ID>` / `kuzukey_ui_<セッション ID>`。名前と接続は `shared::pipe`）を変えるときは、client・server・ui を同時に合わせる。別プロセスとして配布されるため、片側だけの変更は実行時にしか壊れない。
-- 設定ファイルは `%APPDATA%\KuzuKey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねる（AppContainer のアプリは settings.json を読めないため。結果は 2 秒使い回し、尋ねられなければファイル、読めなければ既定値）。同じ応答の `skip_context` が true のときは server が左文脈を使わない（Zenzai を使わない）ので、client は文書から読まず `SetContext` も送らない。尋ねられないときや項目の無い応答では送る。server はこの条件が切り替わったら、持っている文脈を空にする。学習（`learning.enable`）とユーザー辞書（`shared::user_dictionary`）は server が読み、client は確定した候補を `ShrinkText`・`ClearText` で server に伝える。
+- 設定ファイルは `%APPDATA%\KuzuKey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねる（AppContainer のアプリは settings.json を読めないため。結果は 2 秒使い回し、尋ねられなければファイル、読めなければ既定値）。同じ応答の `skip_context` が true のときは server が前後の文章を使わない（Zenzai を使わない）ので、client は文書から読まず `SetContext` も送らない。尋ねられないときや項目の無い応答では送る。server はこの条件が切り替わったら、持っている文脈を空にする。学習（`learning.enable`）とユーザー辞書（`shared::user_dictionary`）は server が読み、client は確定した候補を `ShrinkText`・`ClearText` で server に伝える。アプリごとの最初の入力モード（`input.initial_mode`・`input.app_modes`）は、client が `GetClientConfig` に exe 名を渡して server に判定させ、プロセスで最初の有効化のときだけ使う。打ち間違いの補正（`input.typo_correction`、`crates/server/src/typo.rs`）は server だけが持つ。
 - このリポジトリのリリースの X 告知は日本語で書く。
 - 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前は KuzuKey に改めてあり（azooKey の作者の許諾により azooKey の名前は使わない）、識別子・パス・CLSID・パイプ名を変えると既存インストールの登録と設定が引き継がれないので、変えるときは影響をまとめて扱う。
 - 動作確認で IME を `regsvr32` 登録するのは仮想マシンなど専用環境で行う。

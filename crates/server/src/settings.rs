@@ -14,6 +14,8 @@ pub struct ZenzaiSettings {
     pub learning: bool,
     /// ローマ字立ち直り（`input.roman_recovery`）。設定が無いときは有効。
     pub roman_recovery: bool,
+    /// 打ち間違いの補正（`input.typo_correction`）。設定が無いときは有効。
+    pub typo_correction: bool,
 }
 
 impl Default for ZenzaiSettings {
@@ -23,6 +25,7 @@ impl Default for ZenzaiSettings {
             profile: String::new(),
             learning: true,
             roman_recovery: true,
+            typo_correction: true,
         }
     }
 }
@@ -52,6 +55,9 @@ impl ZenzaiSettings {
         if let Some(roman_recovery) = value["input"]["roman_recovery"].as_bool() {
             self.roman_recovery = roman_recovery;
         }
+        if let Some(typo_correction) = value["input"]["typo_correction"].as_bool() {
+            self.typo_correction = typo_correction;
+        }
     }
 
     pub fn load(&mut self, path: &Path) {
@@ -62,19 +68,52 @@ impl ZenzaiSettings {
     }
 }
 
-/// client が使う設定（ライブ変換を使うか、`keys` の JSON）。読めなければ既定値（使う、空）。
-pub fn client_settings(path: Option<&Path>) -> (bool, String) {
+/// client が使う設定。
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClientSettings {
+    pub live_conversion: bool,
+    /// `keys` の JSON
+    pub keys_json: String,
+    /// このアプリの最初の入力モードが「ひらがな」
+    pub start_in_kana: bool,
+}
+
+impl Default for ClientSettings {
+    fn default() -> Self {
+        Self {
+            live_conversion: true,
+            keys_json: String::new(),
+            start_in_kana: false,
+        }
+    }
+}
+
+/// `app`（exe の名前）で読み込まれた client が使う設定。読めなければ既定値。
+pub fn client_settings(path: Option<&Path>, app: &str) -> ClientSettings {
     let Some(bytes) = path.and_then(|path| std::fs::read(path).ok()) else {
-        return (true, String::new());
+        return ClientSettings::default();
     };
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-        return (true, String::new());
+        return ClientSettings::default();
     };
-    (
-        value["input"]["live_conversion"].as_bool().unwrap_or(true),
-        value.get("keys").map(Value::to_string).unwrap_or_default(),
-    )
+    let input = &value["input"];
+    let app = app.to_lowercase();
+    let mode = input["app_modes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|rule| {
+            rule["app"]
+                .as_str()
+                .is_some_and(|name| !app.is_empty() && name.to_lowercase() == app)
+        })
+        .map_or(&input["initial_mode"], |rule| &rule["mode"]);
+    ClientSettings {
+        live_conversion: input["live_conversion"].as_bool().unwrap_or(true),
+        keys_json: value.get("keys").map(Value::to_string).unwrap_or_default(),
+        start_in_kana: mode.as_str() == Some("kana"),
+    }
 }
 
 pub fn default_settings_path() -> Option<PathBuf> {
@@ -91,6 +130,7 @@ mod tests {
             profile: "前の値".to_string(),
             learning: false,
             roman_recovery: false,
+            typo_correction: true,
         }
     }
 
@@ -109,6 +149,7 @@ mod tests {
             profile: "技術者".to_string(),
             learning: false,
             roman_recovery: false,
+            typo_correction: true,
         };
         assert_eq!(applied(json), expected);
         assert_eq!(applied(&format!("\u{FEFF}{json}")), expected);

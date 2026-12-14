@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { History, RotateCcw, Zap } from "lucide-react";
+import { History, RotateCcw, SpellCheck, Zap } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -14,6 +14,7 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { AppModes } from "@/components/app-modes";
 import { Card, LoadState, Page, Section, SettingRow, SubRow } from "@/components/page";
 import { describeError, useConfig } from "@/lib/config";
 
@@ -75,7 +76,27 @@ export const Conversion = () => {
                             />
                         )}
                     </SettingRow>
+                    <SettingRow
+                        icon={<SpellCheck />}
+                        title="打ち間違いの補正"
+                        description="ローマ字の打ち間違いでアルファベットが残ったとき、直した読みの変換も候補に出します"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.input.typo_correction}
+                                onCheckedChange={(value) =>
+                                    save((data) => {
+                                        data.input = { ...data.input, typo_correction: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
                 </Card>
+            </Section>
+            <Section title="入力モード">
+                <AppModes input={config.input} save={save} />
             </Section>
             <Section title="学習">
                 <Card>

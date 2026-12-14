@@ -182,7 +182,10 @@ impl TextServiceFactory {
             tracing::warn!("Composition is not started");
         }
 
-        text_service.borrow_mut_composition()?.tip_composition = None;
+        let mut current = text_service.borrow_mut_composition()?;
+        current.tip_composition = None;
+        // 次の入力で読めなかったときに、この入力の後ろの文章を使わない
+        current.following.clear();
 
         Ok(())
     }
@@ -192,23 +195,44 @@ impl TextServiceFactory {
         self.write_composition(
             &[(text, Some(GUID_DISPLAY_ATTRIBUTE)), (subtext, None)],
             None,
+            "",
+        )
+    }
+
+    /// `committed` の分を確定して、残りを `text` と `subtext` にする。`set_clauses_after` と同じく
+    /// 1 回の書き換えで行う。
+    #[tracing::instrument]
+    pub fn set_text_after(&self, committed: &str, text: &str, subtext: &str) -> Result<()> {
+        self.write_composition(
+            &[(text, Some(GUID_DISPLAY_ATTRIBUTE)), (subtext, None)],
+            None,
+            committed,
         )
     }
 
     /// 読みを表示し、カーソルを先頭から `caret`（UTF-16 の単位）の位置に置く。
     #[tracing::instrument]
     pub fn set_reading(&self, text: &str, caret: i32) -> Result<()> {
-        self.write_composition(&[(text, Some(GUID_DISPLAY_ATTRIBUTE))], Some(caret))
+        self.write_composition(&[(text, Some(GUID_DISPLAY_ATTRIBUTE))], Some(caret), "")
     }
 
     /// 文節を並べて表示する。注目文節は太い下線にし、カーソルはその終わりに置く。
+    /// `committed` は、今の文字列の先頭から確定して外す分（無ければ空）。同じキーの中で開始位置を
+    /// ずらした後にもう一度書き換えると、確定した文字列が消えるアプリがある（RichEdit）ので、
+    /// 1 回の書き換えで行う。
     #[tracing::instrument]
-    pub fn set_clauses(&self, clauses: &[String], focus: usize) -> Result<()> {
+    pub fn set_clauses(
+        &self,
+        clauses: &[String],
+        focus: usize,
+        highlight: bool,
+        committed: &str,
+    ) -> Result<()> {
         let spans: Vec<(&str, Option<GUID>)> = clauses
             .iter()
             .enumerate()
             .map(|(index, clause)| {
-                let attribute = if index == focus {
+                let attribute = if highlight && index == focus {
                     GUID_DISPLAY_ATTRIBUTE_TARGET
                 } else {
                     GUID_DISPLAY_ATTRIBUTE_CONVERTED
@@ -221,11 +245,16 @@ impl TextServiceFactory {
             .take(focus + 1)
             .map(|clause| clause.encode_utf16().count() as i32)
             .sum();
-        self.write_composition(&spans, Some(caret))
+        self.write_composition(&spans, Some(caret), committed)
     }
 
     /// 入力中の文字列を書き換える。`spans` は (文字列, 表示属性)。`caret` が無ければ末尾に置く。
-    fn write_composition(&self, spans: &[(&str, Option<GUID>)], caret: Option<i32>) -> Result<()> {
+    fn write_composition(
+        &self,
+        spans: &[(&str, Option<GUID>)],
+        caret: Option<i32>,
+        committed: &str,
+    ) -> Result<()> {
         let text_service = self.borrow()?;
 
         // if let の条件式で借りると本体の終わりまで返らず、下で書き換えられない
@@ -248,19 +277,34 @@ impl TextServiceFactory {
                         })
                         .collect();
                     let text: String = spans.iter().map(|(span, _)| *span).collect();
+                    let committed_len = committed.encode_utf16().count() as i32;
+                    let text = format!("{committed}{text}");
 
                     // unpadded is all you need!
                     let text = text.as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
 
                     move |cookie| unsafe {
-                        let range = composition.GetRange()?;
+                        let mut range = composition.GetRange()?;
                         range.SetText(cookie, TF_ST_CORRECTION, &text)?;
 
                         let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
                         // 前の表示の属性（太い下線など）が残らないようにする
                         if !text.is_empty() {
                             prop.Clear(cookie, &range)?;
+                        }
+                        if committed_len > 0 {
+                            let start = range.Clone()?;
+                            start.Collapse(cookie, TF_ANCHOR_START)?;
+                            let mut shifted: i32 = 0;
+                            start.ShiftStart(
+                                cookie,
+                                committed_len,
+                                &mut shifted,
+                                std::ptr::null(),
+                            )?;
+                            composition.ShiftStart(cookie, &start)?;
+                            range = composition.GetRange()?;
                         }
                         for &(start, end, atom) in &attributes {
                             let span = range.Clone()?;
@@ -301,8 +345,9 @@ impl TextServiceFactory {
         Ok(())
     }
 
+    /// `committed` の分を入力中の文字列から外して確定し、残りを `text` と `subtext` に書き換える。
     #[tracing::instrument]
-    pub fn shift_start(&self, text: &str, subtext: &str) -> Result<()> {
+    pub fn shift_start(&self, committed: &str, text: &str, subtext: &str) -> Result<()> {
         let text_service = self.borrow()?;
 
         // if let の条件式で借りると本体の終わりまで返らず、下で書き換えられない
@@ -313,8 +358,9 @@ impl TextServiceFactory {
                 text_service.context()?,
                 TF_ES_READWRITE,
                 Rc::new({
+                    let committed_len = committed.encode_utf16().count() as i32;
                     let text_len = text.encode_utf16().count() as i32;
-                    let subtext = subtext.to_wide_16_unpadded();
+                    let shown = format!("{text}{subtext}").as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
                     let display_attribute_atom = text_service.display_attribute_atom.clone();
 
@@ -328,20 +374,24 @@ impl TextServiceFactory {
                         prop.Clear(cookie, &range)?;
 
                         range.Collapse(cookie, TF_ANCHOR_START)?;
-                        range.ShiftStart(cookie, text_len, &mut shifted, std::ptr::null())?;
+                        range.ShiftStart(cookie, committed_len, &mut shifted, std::ptr::null())?;
 
                         composition.ShiftStart(cookie, &range)?;
 
-                        // then, set the display attribute
+                        // then, write the rest and set the display attribute on `text`
                         let range = composition.GetRange()?;
 
-                        range.SetText(cookie, TF_ST_CORRECTION, &subtext)?;
+                        range.SetText(cookie, TF_ST_CORRECTION, &shown)?;
 
                         let display_attribute = display_attribute_atom.get(&GUID_DISPLAY_ATTRIBUTE);
-                        if let Some(display_attribute) = display_attribute {
+                        if let Some(display_attribute) = display_attribute.filter(|_| text_len > 0)
+                        {
+                            let span = range.Clone()?;
+                            span.Collapse(cookie, TF_ANCHOR_START)?;
+                            span.ShiftEnd(cookie, text_len, &mut shifted, std::ptr::null())?;
                             let pvar = VARIANT::from(*display_attribute as i32);
                             let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                            prop.SetValue(cookie, &range, &pvar)?;
+                            prop.SetValue(cookie, &span, &pvar)?;
                         }
 
                         range.Collapse(cookie, TF_ANCHOR_END)?;
@@ -351,7 +401,8 @@ impl TextServiceFactory {
                     }
                 }),
             )?;
-            text_service.borrow_mut_composition()?.caret = subtext.encode_utf16().count() as i32;
+            text_service.borrow_mut_composition()?.caret =
+                (text.encode_utf16().count() + subtext.encode_utf16().count()) as i32;
         } else {
             tracing::warn!("Composition is not started");
         }

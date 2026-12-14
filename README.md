@@ -4,7 +4,7 @@
 
 > 🍡 名前は葛餅（くずもち）＋ Key から。
 
-このプロジェクトは、azooKey 本家・Microsoft・azooKey-Windows のいずれの公式プロジェクトでもなく、独立して開発しています。azooKey の作者の許諾により、azooKey の名前は使わずに公開しています。
+このプロジェクトは、azooKey 本家・Microsoft・azooKey-Windows のいずれの公式プロジェクトでもなく、独立して開発しています。
 
 ## 開発の方針
 
@@ -53,7 +53,7 @@ launcher.exe   server と ui を起動・監視（昇格した --update は自�
 - [x] 学習機能
 - [x] ユーザー辞書
 - [x] 配色・フォントの変更
-- [x] キー設定（Microsoft IME / ATOK）
+- [x] キー設定（Microsoft IME / ATOK / macOS）
 - [x] 辞書のインポート・エクスポート
 - [x] 予測変換（変換候補に混ぜて表示）
 
@@ -108,7 +108,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - [azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows) — MIT
 - [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) — MIT
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
-- Zenzai モデル [zenz-v3-small](https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
+- Zenzai モデル [zenz-v3.5-xsmall](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
 - [IBM Plex Sans JP](https://github.com/IBM/plex) — SIL OFL 1.1
 
@@ -117,7 +117,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 変換は PC の中で行います。KuzuKey は、キー入力・変換履歴・テレメトリを外部に送信しません。
 
 - 設定・ユーザー辞書・入力履歴は `%APPDATA%\KuzuKey\` に保存します。入力履歴の学習は設定アプリでオフにでき、内容も消去できます。
-- インストール時に Visual C++ ランタイムや WebView2 ランタイムが無い場合は、Microsoft からダウンロードします。
+- インストーラーは追加のファイルをダウンロードしません。
 - 画面表示に使う Microsoft Edge WebView2 の動作は、Microsoft の定めに従います。
 
 ## 謝辞

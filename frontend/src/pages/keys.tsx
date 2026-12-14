@@ -8,14 +8,19 @@ import { useConfig, type KeyConfig } from "@/lib/config";
 const TEMPLATES = [
     { value: "ms-ime", label: "Microsoft IME" },
     { value: "atok", label: "ATOK" },
+    { value: "macos", label: "macOS" },
 ];
 
 // テンプレートで変わるキー（crates/client/src/engine/keymap.rs の map と同じ）
 const TEMPLATE_KEYS = [
-    { action: "半角英数に変換", values: ["Ctrl+T", "Ctrl+@"] },
-    { action: "確定", values: ["なし", "Ctrl+M・Ctrl+N"] },
-    { action: "前の文字を削除", values: ["なし", "Ctrl+H"] },
-    { action: "全文字削除", values: ["なし", "Ctrl+["] },
+    { action: "ひらがな・カタカナに変換", values: ["Ctrl+U・I", "Ctrl+U・I", "Ctrl+J・K"] },
+    { action: "半角英数に変換", values: ["Ctrl+T", "Ctrl+@", "Ctrl+:"] },
+    { action: "確定", values: ["Ctrl+M", "Ctrl+M", "なし"] },
+    { action: "先頭の文節を確定", values: ["Ctrl+N・Ctrl+↓", "Ctrl+N・↓", "なし"] },
+    { action: "前の文字を削除", values: ["Ctrl+H", "Ctrl+H", "Ctrl+H"] },
+    { action: "全文字削除", values: ["なし", "Ctrl+[", "なし"] },
+    { action: "文節の長さ（変換中）", values: ["Shift+←→・Ctrl+K・L", "←→", "Shift+←→・Ctrl+I・O"] },
+    { action: "Esc（変換中）", values: ["読みに戻す", "全文字削除", "読みに戻す"] },
 ];
 
 const ON_OFF = [
@@ -89,7 +94,7 @@ export const Keys = () => {
                     <SubRow className="space-y-2 text-xs">
                         <table className="w-full">
                             <caption className="pb-1 text-left text-muted-foreground">
-                                テンプレートで変わるキー（入力中）
+                                テンプレートで変わるキー
                             </caption>
                             <thead className="text-left text-muted-foreground">
                                 <tr>
@@ -124,7 +129,7 @@ export const Keys = () => {
                             </tbody>
                         </table>
                         <p className="text-muted-foreground">
-                            F6〜F10 と Ctrl+U・I・O・P（ひらがな・カタカナ・全角英数への変換）は共通です
+                            F6〜F10 の文字種の変換と、無変換キーは共通です
                         </p>
                     </SubRow>
                 </Card>

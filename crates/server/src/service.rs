@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
     AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse, EditClausesRequest,
@@ -157,25 +158,31 @@ impl KuzukeyService for MyKuzukeyService {
         &self,
         request: Request<SetContextRequest>,
     ) -> Result<Response<SetContextResponse>, Status> {
-        let context = request.into_inner().context;
-        self.run(move |engine| engine.set_context(&context)).await?;
+        let SetContextRequest {
+            context,
+            right_context,
+        } = request.into_inner();
+        self.run(move |engine| engine.set_context(&context, &right_context))
+            .await?;
         Ok(Response::new(SetContextResponse {}))
     }
 
     async fn get_client_config(
         &self,
-        _: Request<GetClientConfigRequest>,
+        request: Request<GetClientConfigRequest>,
     ) -> Result<Response<GetClientConfigResponse>, Status> {
         let settings_file = self.settings_file.clone();
-        let (live_conversion, keys_json) = tokio::task::spawn_blocking(move || {
-            crate::settings::client_settings(settings_file.as_deref())
+        let app = request.into_inner().app;
+        let settings = tokio::task::spawn_blocking(move || {
+            crate::settings::client_settings(settings_file.as_deref(), &app)
         })
         .await
         .map_err(|error| Status::internal(format!("reading settings failed: {error}")))?;
         Ok(Response::new(GetClientConfigResponse {
-            live_conversion,
-            keys_json,
+            live_conversion: settings.live_conversion,
+            keys_json: settings.keys_json,
             skip_context: self.skip_context.load(Ordering::Relaxed),
+            start_in_kana: settings.start_in_kana,
         }))
     }
 
@@ -202,9 +209,20 @@ impl KuzukeyService for MyKuzukeyService {
     ) -> Result<Response<EditClausesResponse>, Status> {
         let request = request.into_inner();
         let (action, value) = (request.action(), request.value);
-        let response = self
-            .run(move |engine| engine.edit_clauses(action, value))
+        let text = request.text;
+        let (response, save) = self
+            .run(move |engine| {
+                let response = match action {
+                    Action::SetText => engine.set_clause_text(&text),
+                    Action::Insert => engine.insert_into_clause(&text),
+                    _ => engine.edit_clauses(action, value),
+                };
+                (response, engine.request_save())
+            })
             .await?;
+        if save {
+            self.save_learning_later();
+        }
         Ok(Response::new(response))
     }
 
@@ -243,7 +261,7 @@ mod tests {
 
     async fn skip_context(service: &MyKuzukeyService) -> bool {
         service
-            .get_client_config(Request::new(GetClientConfigRequest {}))
+            .get_client_config(Request::new(GetClientConfigRequest::default()))
             .await
             .unwrap()
             .into_inner()
@@ -269,7 +287,7 @@ mod tests {
 
         for enable in [true, false] {
             service
-                .run(|engine| engine.set_context("前の文書"))
+                .run(|engine| engine.set_context("前の文書", ""))
                 .await
                 .unwrap();
             write(enable);

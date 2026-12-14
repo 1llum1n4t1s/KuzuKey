@@ -8,8 +8,8 @@ use windows::{
     core::{IUnknown, Interface},
     Win32::UI::TextServices::{
         ITfCompartmentMgr, ITfContext, ITfDocumentMgr, GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT,
-        TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_SYNC, TF_HALTCOND, TF_HF_OBJECT,
-        TF_SELECTION, TF_TF_MOVESTART, TS_SS_TRANSITORY,
+        TF_ANCHOR_END, TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_SYNC, TF_HALTCOND,
+        TF_HF_OBJECT, TF_SELECTION, TF_TF_MOVESTART, TS_SS_TRANSITORY,
     },
 };
 
@@ -112,16 +112,17 @@ impl TextServiceFactory {
             let context = text_service.context::<ITfContext>()?;
             let parent_context = self.to_parent_context_if_exists(Some(context))?;
 
-            let preceding_text = edit_session::<String>(
+            let surrounding = edit_session::<(String, String)>(
                 text_service.tid,
                 parent_context.clone(),
                 TF_ES_SYNC | TF_ES_READ,
                 Rc::new({
                     let composition = text_service.borrow_composition()?;
-                    let preview_count = if composition.tip_composition.is_some() {
-                        composition.caret
+                    // 入力中は選択が入力中の文字列の中にあるので、後ろの文は始めるときに読んだものを使う
+                    let (preview_count, following) = if composition.tip_composition.is_some() {
+                        (composition.caret, Some(composition.following.clone()))
                     } else {
-                        0
+                        (0, None)
                     };
                     drop(composition);
 
@@ -140,12 +141,42 @@ impl TextServiceFactory {
                         let selected = ManuallyDrop::take(&mut pselection[0].range);
 
                         if pfetched == 0 {
-                            return Ok(String::new());
+                            return Ok(Default::default());
                         }
 
                         let range = match selected {
                             Some(range) => range.Clone()?,
-                            None => return Ok(String::new()),
+                            None => return Ok(Default::default()),
+                        };
+
+                        let following = match &following {
+                            Some(following) => following.clone(),
+                            // 読めないアプリでも、前の文は使う
+                            None => (|| -> windows::core::Result<String> {
+                                let following_range = range.Clone()?;
+                                following_range.Collapse(cookie, TF_ANCHOR_END)?;
+                                let mut shifted = 0;
+                                following_range.ShiftEnd(
+                                    cookie,
+                                    30,
+                                    &mut shifted,
+                                    &TF_HALTCOND {
+                                        pHaltRange: ManuallyDrop::new(None),
+                                        aHaltPos: TF_ANCHOR_START,
+                                        dwFlags: TF_HF_OBJECT,
+                                    },
+                                )?;
+                                let mut text = [0u16; 64];
+                                let mut length = 0;
+                                following_range.GetText(
+                                    cookie,
+                                    TF_TF_MOVESTART,
+                                    &mut text,
+                                    &mut length,
+                                )?;
+                                Ok(String::from_utf16_lossy(&text[..length as usize]))
+                            })()
+                            .unwrap_or_default(),
                         };
 
                         let mut preceding_range_shifted = 0;
@@ -181,20 +212,22 @@ impl TextServiceFactory {
                             &mut pcch,
                         )?;
 
-                        Ok(String::from_utf16_lossy(&pchtext[..pcch as usize]))
+                        let preceding = String::from_utf16_lossy(&pchtext[..pcch as usize]);
+                        Ok((preceding, following))
                     }
                 }),
             )?;
 
-            let Some(preceding_text) = preceding_text else {
+            let Some((preceding_text, following_text)) = surrounding else {
                 return Ok(());
             };
+            text_service.borrow_mut_composition()?.following = following_text.clone();
 
             let Some(mut ipc_service) = IMEState::get()?.ipc_service.clone() else {
                 return Ok(());
             };
 
-            ipc_service.set_context(preceding_text)?;
+            ipc_service.set_context(preceding_text, following_text)?;
 
             Ok(())
         })();

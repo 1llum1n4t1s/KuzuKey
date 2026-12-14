@@ -72,7 +72,7 @@ function VersionCard() {
                         <dt className="text-muted-foreground">バージョン</dt>
                         <dd className="tabular-nums select-text">{version}</dd>
                         <dt className="text-muted-foreground">Zenzai モデル</dt>
-                        <dd className="select-text">zenz-v3-small</dd>
+                        <dd className="select-text">zenz-v3.5-xsmall</dd>
                     </dl>
                     <Button variant="secondary" className="aria-disabled:opacity-50" onClick={checkUpdate} aria-disabled={busy}>
                         {check.state === "checking" ? "確認中…" : "アップデート確認"}
@@ -152,7 +152,7 @@ export const About = () => {
                     <h2 className="text-sm font-bold text-foreground">ライセンス</h2>
                     <pre className="font-mono text-[11px] leading-4 whitespace-pre-wrap select-text">{license}</pre>
                     <p>
-                        Zenzai のモデル: <Link href="https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf">Miwa-Keita/zenz-v3-small-gguf</Link>（
+                        Zenzai のモデル: <Link href="https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf">Miwa-Keita/zenz-v3.5-xsmall-gguf</Link>（
                         <Link href="https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja">CC BY-SA 4.0</Link>）。ku-nlp の{" "}
                         <Link href="https://huggingface.co/ku-nlp/gpt2-small-japanese-char">gpt2-small-japanese-char</Link>（CC BY-SA 4.0）のトークナイザーデータも使っています。
                     </p>

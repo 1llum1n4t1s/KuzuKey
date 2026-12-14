@@ -23,6 +23,10 @@ pub struct ClientConfig {
     pub keys: KeyConfig,
     /// server が左文脈を使わないので、送らなくてよい
     pub skip_context: bool,
+    /// このアプリの最初の入力モードが「ひらがな」
+    pub start_in_kana: bool,
+    /// server から受け取った（false は、尋ねられなかったときの代わりの値）
+    pub from_server: bool,
 }
 
 static CACHE: Mutex<Option<(Instant, ClientConfig)>> = Mutex::new(None);
@@ -42,6 +46,8 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
             live_conversion: response.live_conversion,
             keys: keymap::parse_keys_json(&response.keys_json),
             skip_context: response.skip_context,
+            start_in_kana: response.start_in_kana,
+            from_server: true,
         },
         Err(error) => {
             tracing::warn!("Failed to get the config from the server: {error}");
@@ -50,6 +56,8 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
                 keys: keymap::load(),
                 // server が文脈を使うか分からないときは送る
                 skip_context: false,
+                start_in_kana: false,
+                from_server: false,
             }
         }
     };
@@ -57,6 +65,14 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
         *cache = Some((Instant::now(), config.clone()));
     }
     config
+}
+
+/// この DLL を読み込んだアプリの exe 名。分からなければ空。
+pub fn app_name() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .unwrap_or_default()
 }
 
 /// ライブ変換（入力しながら変換結果を表示する）を使うか。既定は使う。

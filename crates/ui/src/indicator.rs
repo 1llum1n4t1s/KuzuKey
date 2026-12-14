@@ -55,7 +55,7 @@ pub fn create_indicator_webview(window: &Window, appearance: &AppearanceConfig) 
         .with_transparent(true)
         .with_custom_protocol(
             appearance::FONT_SCHEME.to_string(),
-            appearance::font_protocol,
+            appearance::asset_protocol,
         )
         .with_initialization_script(&appearance::initialization_script(appearance))
         .with_html(html())

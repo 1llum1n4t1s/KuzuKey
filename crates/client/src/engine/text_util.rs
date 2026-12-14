@@ -2,7 +2,10 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use super::full_width::to_halfwidth;
+use super::{
+    client_action::SetTextType,
+    full_width::{to_fullwidth, to_halfwidth},
+};
 
 #[allow(dead_code)]
 static KANA_MAP: LazyLock<HashMap<&'static str, (&'static str, &'static str)>> =
@@ -147,4 +150,125 @@ pub fn to_half_katakana(s: &str) -> String {
     }
 
     result
+}
+
+/// F6〜F10 で表示する文字列。`shown` は、直前の F キーで表示している文字列。
+///
+/// F9・F10 は、続けて押すと打ったとおり → 大文字 → 先頭だけ大文字 → 小文字の順に切り替える。
+/// `progressive`（Microsoft IME）では、続けて押すと、F6 は先頭から 1 字ずつカタカナに、
+/// F7・F8 は末尾から 1 字ずつひらがなに戻す。
+pub fn form_text(
+    kind: SetTextType,
+    reading: &str,
+    input: &str,
+    shown: Option<&str>,
+    progressive: bool,
+) -> String {
+    let chars: Vec<char> = reading.chars().collect();
+    let count = chars.len();
+    let split = |at: usize| {
+        let (head, tail) = chars.split_at(at.min(count));
+        (
+            head.iter().collect::<String>(),
+            tail.iter().collect::<String>(),
+        )
+    };
+    // `mix(k)` は k 字だけ切り替えた文字列。`shown` がそのどれかなら、もう 1 字進める
+    let step = |first: String, mix: &dyn Fn(usize) -> String| {
+        let Some(shown) = shown.filter(|_| progressive) else {
+            return first;
+        };
+        match (0..count).rev().find(|&k| mix(k) == shown) {
+            Some(k) if mix(k + 1) != shown => mix(k + 1),
+            _ => first,
+        }
+    };
+    match kind {
+        SetTextType::Hiragana => step(reading.to_string(), &|k| {
+            let (head, tail) = split(k);
+            to_katakana(&head) + &tail
+        }),
+        SetTextType::Katakana => step(to_katakana(reading), &|k| {
+            let (head, tail) = split(count.saturating_sub(k));
+            to_katakana(&head) + &tail
+        }),
+        SetTextType::HalfKatakana => step(to_half_katakana(reading), &|k| {
+            let (head, tail) = split(count.saturating_sub(k));
+            to_half_katakana(&head) + &tail
+        }),
+        // server が持つ打鍵は全角の記号なので、半角に戻してから全角にする
+        SetTextType::FullLatin => next_case(&to_halfwidth(input), shown, full_latin),
+        SetTextType::HalfLatin => next_case(&to_halfwidth(input), shown, str::to_string),
+    }
+}
+
+/// 全角英数。`to_fullwidth` が変えない大文字と数字も全角にする。
+fn full_latin(text: &str) -> String {
+    to_fullwidth(text, true)
+        .chars()
+        .map(|c| match c {
+            'A'..='Z' | '0'..='9' => char::from_u32(u32::from(c) + 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
+fn next_case(typed: &str, shown: Option<&str>, width: impl Fn(&str) -> String) -> String {
+    let lower = typed.to_ascii_lowercase();
+    let upper = typed.to_ascii_uppercase();
+    let mut rest = lower.chars();
+    let capitalized: String = rest
+        .next()
+        .map(|first| first.to_ascii_uppercase())
+        .into_iter()
+        .chain(rest)
+        .collect();
+    let is = |text: &str| shown == Some(width(text).as_str());
+    let next = if is(typed) && typed != upper || is(&lower) {
+        &upper
+    } else if is(&upper) && upper != capitalized {
+        &capitalized
+    } else if is(&upper) || is(&capitalized) {
+        &lower
+    } else {
+        typed
+    };
+    width(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(kind: SetTextType, times: usize, progressive: bool) -> Vec<String> {
+        let mut shown: Option<String> = None;
+        (0..times)
+            .map(|_| {
+                let text = form_text(kind, "てんき", "tenki", shown.as_deref(), progressive);
+                shown = Some(text.clone());
+                text
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repeating_a_function_key_cycles_the_form() {
+        assert_eq!(
+            press(SetTextType::HalfLatin, 5, false),
+            ["tenki", "TENKI", "Tenki", "tenki", "TENKI"]
+        );
+        assert_eq!(
+            press(SetTextType::FullLatin, 2, false),
+            ["ｔｅｎｋｉ", "ＴＥＮＫＩ"]
+        );
+        assert_eq!(
+            press(SetTextType::Katakana, 5, true),
+            ["テンキ", "テンき", "テんき", "てんき", "テンキ"]
+        );
+        assert_eq!(
+            press(SetTextType::Hiragana, 5, true),
+            ["てんき", "テんき", "テンき", "テンキ", "てんき"]
+        );
+        assert_eq!(press(SetTextType::Katakana, 2, false), ["テンキ", "テンキ"]);
+    }
 }

@@ -17,7 +17,13 @@ export type AppConfig = {
     zenzai: { enable: boolean; profile: string; backend: string };
     appearance: { font_family: string; font_size: number; theme: string };
     keys: KeyConfig;
-    input: { live_conversion: boolean; roman_recovery: boolean };
+    input: {
+        live_conversion: boolean;
+        roman_recovery: boolean;
+        typo_correction: boolean;
+        initial_mode: string;
+        app_modes: { app: string; mode: string }[];
+    };
     learning: { enable: boolean };
     update: { auto_update: boolean };
 };

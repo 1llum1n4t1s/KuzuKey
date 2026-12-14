@@ -10,9 +10,9 @@ use kana_kanji_converter::converter_api::{
 };
 use kana_kanji_converter::dictionary_management::learning_memory::LearningConfig;
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
-use kana_kanji_converter::input_management::composing_text::ComposingText;
+use kana_kanji_converter::input_management::composing_text::{ComposingCount, ComposingText};
 use kana_kanji_converter::input_management::input_piece::InputPiece;
-use kana_kanji_converter::input_management::InputStyle;
+use kana_kanji_converter::input_management::{InputElement, InputStyle};
 use kana_kanji_converter_default_dictionary::{
     converter_with_dictionary_directory, text_replacer_with_emoji_dictionary_file,
 };
@@ -22,10 +22,30 @@ use swift_utils::string_utils::StringUtils;
 use swift_utils::{characters, Character};
 
 use crate::candidate::{construct_candidate_string, shrink_count, wire_count};
-use crate::clauses::{divide, reads_as, split_clauses, Choice, ClauseConversion, Unit};
+use crate::clauses::{divide, joined, reads_as, split_clauses, Choice, ClauseConversion, Unit};
 use crate::settings::ZenzaiSettings;
+use crate::typo;
 
 /// server が起動時に読むファイルの場所。
+/// 打ち間違いの補正で、変換して比べる読みの数の上限。
+const CORRECTION_LIMIT: usize = 24;
+/// 補正した読みを採る、1 文字あたりの辞書の点数の下限。
+const MINIMUM_VALUE_PER_CHARACTER: f32 = -3.5;
+
+/// ローマ字をかなにする。
+fn kana(keys: &str) -> String {
+    let mut composing_text = ComposingText::default();
+    composing_text.insert_str_at_cursor_position(keys, &InputStyle::Roman2Kana);
+    composing_text.convert_target().to_string()
+}
+
+#[derive(Clone)]
+struct Correction {
+    text: String,
+    reading: String,
+    candidate: Candidate,
+}
+
 #[derive(Clone, Debug)]
 pub struct EnginePaths {
     pub dictionary_directory: PathBuf,
@@ -52,11 +72,16 @@ pub struct Engine {
     converter: KanaKanjiConverter,
     composing_text: ComposingText,
     context: String,
+    right_context: String,
     settings: ZenzaiSettings,
     text_replacer: TextReplacer,
     paths: EnginePaths,
     /// 直前に返した候補の (表示した文字列, `corresponding_count`, 候補)。確定した候補の学習と `ShrinkText` に使う
     last_candidates: Vec<(String, i32, Candidate)>,
+    /// 直前に調べた打鍵と、その打ち間違いの補正
+    correction: Option<(String, Option<Correction>)>,
+    /// 補正した候補を先頭に出しているときの、直した読み
+    corrected_reading: Option<String>,
     /// 文節変換の状態。入力が変わったら捨てる
     clauses: Option<ClauseConversion>,
     /// まだファイルに書いていない学習があるか
@@ -97,12 +122,15 @@ impl Engine {
             converter: converter_with_dictionary_directory(&paths.dictionary_directory, true),
             composing_text: ComposingText::default(),
             context: String::new(),
+            right_context: String::new(),
             settings: ZenzaiSettings::default(),
             text_replacer: text_replacer_with_emoji_dictionary_file(
                 paths.emoji_dictionary_file.clone(),
             ),
             paths,
             last_candidates: Vec::new(),
+            correction: None,
+            corrected_reading: None,
             clauses: None,
             learning_unsaved: false,
             save_requested: false,
@@ -165,6 +193,8 @@ impl Engine {
     pub fn clear_text(&mut self) {
         self.composing_text = ComposingText::default();
         self.last_candidates.clear();
+        self.correction = None;
+        self.corrected_reading = None;
         self.clauses = None;
     }
 
@@ -249,7 +279,7 @@ impl Engine {
     /// 文節変換の開始と操作。文節の状態が無いときの操作は、空の応答を返す。
     pub fn edit_clauses(&mut self, action: Action, value: i32) -> proto::EditClausesResponse {
         match action {
-            Action::Start => self.clauses = self.start_clauses(),
+            Action::Start => self.clauses = self.start_clauses(value != 0),
             Action::Cancel => {
                 self.clauses = None;
                 return proto::EditClausesResponse {
@@ -257,7 +287,14 @@ impl Engine {
                     ..Default::default()
                 };
             }
-            Action::Focus | Action::Resize | Action::Select => {}
+            Action::Focus
+            | Action::Resize
+            | Action::Select
+            | Action::SetText
+            | Action::CommitFirst
+            | Action::DeleteChar
+            | Action::DeleteClause
+            | Action::Insert => {}
         }
         let Some(mut clauses) = self.clauses.take() else {
             return proto::EditClausesResponse::default();
@@ -266,11 +303,18 @@ impl Engine {
         let offset = isize::try_from(value).unwrap_or(0);
         match action {
             Action::Focus => {
-                clauses.focus = clauses
-                    .focus
-                    .saturating_add_signed(offset)
-                    .min(clauses.units.len().saturating_sub(1));
+                let count = clauses.units.len();
+                // 1 つずつ移るときは、端の先は反対の端。それより大きな値は端まで
+                clauses.focus = if value.unsigned_abs() == 1 && count > 0 {
+                    (clauses.focus + count).saturating_add_signed(offset) % count
+                } else {
+                    clauses
+                        .focus
+                        .saturating_add_signed(offset)
+                        .min(count.saturating_sub(1))
+                };
             }
+            Action::CommitFirst => self.commit_first_clause(&mut clauses),
             Action::Resize => self.resize_clause(&mut clauses, offset),
             Action::Select => {
                 if let Some(unit) = clauses.units.get_mut(clauses.focus) {
@@ -279,38 +323,289 @@ impl Engine {
                         .min(unit.choices.len().saturating_sub(1));
                 }
             }
-            Action::Start | Action::Cancel => {}
+            Action::DeleteChar => self.delete_clause_char(&mut clauses),
+            Action::DeleteClause => self.delete_clause(&mut clauses),
+            Action::Start | Action::Cancel | Action::SetText | Action::Insert => {}
         }
 
+        // 全部消したときは、文節の状態を残さない。空の `composing_text` を付けて、
+        // 状態が無いときの空の応答と区別する
+        if clauses.units.is_empty() {
+            return proto::EditClausesResponse {
+                composing_text: Some(proto::ComposingText::default()),
+                ..Default::default()
+            };
+        }
+        self.clause_response(clauses)
+    }
+
+    /// 注目文節の表示の末尾の 1 字を消す。読みの末尾と同じ字なら、読みからも消す。
+    fn delete_clause_char(&mut self, clauses: &mut ClauseConversion) {
+        let Some(unit) = clauses.units.get_mut(clauses.focus) else {
+            return;
+        };
+        let mut text = characters(unit.chosen().map_or(&unit.reading, |choice| &choice.text));
+        let removed = text.pop();
+        if text.is_empty() {
+            self.delete_clause(clauses);
+            return;
+        }
+        let text: String = text.iter().map(ToString::to_string).collect();
+        let mut reading = characters(&unit.reading);
+        // 読みは 1 字残す（候補を並べ直せるように）
+        let trimmed = reading.len() > 1 && reading.last() == removed.as_ref();
+        let focus = clauses.focus;
+        let end = reading_end(clauses, focus);
+        let before = readings(clauses);
+        if let Some(unit) = clauses.units.get_mut(focus) {
+            if trimmed {
+                reading.pop();
+                unit.reading = reading.iter().map(ToString::to_string).collect();
+            }
+            self.rechoose(unit, &text);
+        }
+        if trimmed {
+            self.delete_reading(clauses, &before, end, 1);
+        }
+    }
+
+    /// 注目文節の末尾に `text` を打ち足す（Microsoft IME の Esc・Backspace の後の入力）。
+    /// 後ろの文節は変換したまま残す。文節の状態が無ければ空の応答。
+    pub fn insert_into_clause(&mut self, text: &str) -> proto::EditClausesResponse {
+        let Some(mut clauses) = self.clauses.take() else {
+            return proto::EditClausesResponse::default();
+        };
+        let focus = clauses.focus;
+        let Some((mut shown, old)) = clauses.units.get(focus).map(|unit| {
+            let shown = unit.chosen().map_or(&unit.reading, |choice| &choice.text);
+            (characters(shown), characters(&unit.reading))
+        }) else {
+            self.clauses = Some(clauses);
+            return proto::EditClausesResponse::default();
+        };
+        let end = reading_end(&clauses, focus);
+        let readings = readings(&clauses);
+        let total = characters(&readings).len();
+        // 打ち間違いを直した読みで区切ったときは、直した読みに置き換える
+        if self.composing_text.convert_target() != readings {
+            self.composing_text = ComposingText::default();
+            self.composing_text
+                .insert_str_at_cursor_position(&readings, &InputStyle::Direct);
+        }
+        let after = isize::try_from(total.saturating_sub(end)).unwrap_or(0);
+        self.composing_text
+            .move_cursor_from_cursor_position(isize::MAX);
+        self.composing_text.move_cursor_from_cursor_position(-after);
+        let style = self.style_for(text);
+        self.composing_text
+            .insert_str_at_cursor_position(text, &style);
+        self.composing_text
+            .move_cursor_from_cursor_position(isize::MAX);
+        self.last_candidates.clear();
+        self.correction = None;
+        self.corrected_reading = None;
+
+        let target = characters(self.composing_text.convert_target());
+        let new_end = (end + target.len()).saturating_sub(total);
+        let start = end.saturating_sub(old.len());
+        let new = target.get(start..new_end).unwrap_or_default();
+        // ローマ字がかなになると、末尾の字が置き換わる
+        let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        shown.truncate(shown.len().saturating_sub(old.len() - same));
+        shown.extend(new.iter().skip(same).cloned());
+        if let Some(unit) = clauses.units.get_mut(focus) {
+            unit.reading = new.iter().map(ToString::to_string).collect();
+            let shown: String = shown.iter().map(ToString::to_string).collect();
+            self.rechoose(unit, &shown);
+        }
+        self.clause_response(clauses)
+    }
+
+    /// 注目文節を、読みごと消す。
+    fn delete_clause(&mut self, clauses: &mut ClauseConversion) {
+        if clauses.focus >= clauses.units.len() {
+            return;
+        }
+        let end = reading_end(clauses, clauses.focus);
+        let before = readings(clauses);
+        let removed = clauses.units.remove(clauses.focus);
+        clauses.focus = clauses.focus.min(clauses.units.len().saturating_sub(1));
+        self.delete_reading(clauses, &before, end, characters(&removed.reading).len());
+    }
+
+    /// 変換対象の、`end` 字目までの `count` 字を消す。`before` は消す前の読み全体、
+    /// `clauses` は消した後の文節。
+    fn delete_reading(
+        &mut self,
+        clauses: &ClauseConversion,
+        before: &str,
+        end: usize,
+        count: usize,
+    ) {
+        let total = characters(before).len();
+        if self.composing_text.convert_target() == before && end <= total {
+            let after = isize::try_from(total - end).unwrap_or(0);
+            self.composing_text.move_cursor_from_cursor_position(-after);
+            self.composing_text
+                .delete_backward_from_cursor_position(isize::try_from(count).unwrap_or(0));
+            self.composing_text.move_cursor_from_cursor_position(after);
+        } else {
+            // 打ち間違いを直した読みで区切ったときは、直した読みに置き換える
+            self.composing_text = ComposingText::default();
+            self.composing_text
+                .insert_str_at_cursor_position(&readings(clauses), &InputStyle::Direct);
+        }
+        self.last_candidates.clear();
+        self.correction = None;
+        self.corrected_reading = None;
+    }
+
+    /// 注目文節の文字列を `text` にする（F6〜F10・無変換）。文節の状態が無ければ空の応答。
+    pub fn set_clause_text(&mut self, text: &str) -> proto::EditClausesResponse {
+        let Some(mut clauses) = self.clauses.take() else {
+            return proto::EditClausesResponse::default();
+        };
+        if let Some(unit) = clauses.units.get_mut(clauses.focus) {
+            self.choose_text(unit, text);
+        }
+        self.clause_response(clauses)
+    }
+
+    /// 文節の候補を並べたうえで、`text` を選ぶ（無ければ候補の末尾に足す）。
+    fn choose_text(&mut self, unit: &mut Unit, text: &str) {
+        self.list_choices(unit);
+        unit.push(Choice {
+            text: text.to_string(),
+            candidate: None,
+        });
+        if let Some(index) = unit.choices.iter().position(|c| c.text == text) {
+            unit.selected = index;
+        }
+    }
+
+    /// 読みを書き換えた文節の候補を作り直して、`text` を選ぶ。0 番目は読みの変換のままなので、
+    /// 続けて Space を押せば変換できる。
+    fn rechoose(&mut self, unit: &mut Unit, text: &str) {
+        unit.choices.clear();
+        unit.selected = 0;
+        unit.listed = false;
+        self.choose_text(unit, text);
+    }
+
+    fn clause_response(&mut self, mut clauses: ClauseConversion) -> proto::EditClausesResponse {
         if let Some(unit) = clauses.units.get_mut(clauses.focus) {
             self.list_choices(unit);
         }
-        let response = clauses.response();
+        let mut response = clauses.response();
+        // 打った文字を、文節の読みの長さで順に切り分ける
+        let input = self.composing_text.input();
+        let (mut start, mut surface) = (0, 0);
+        let count = response.clauses.len();
+        for (index, clause) in response.clauses.iter_mut().enumerate() {
+            surface += characters(&clause.reading).len();
+            let end = if index + 1 == count {
+                input.len()
+            } else {
+                input_boundary(input, surface).max(start)
+            };
+            let keys = input.get(start..end).map(typed_keys).unwrap_or_default();
+            clause.input = if keys.is_empty() {
+                clause.reading.clone()
+            } else {
+                keys
+            };
+            start = end;
+        }
         self.clauses = Some(clauses);
         response
     }
 
+    /// 先頭の文節を学習して取り除く。文節が 1 つのときは何もしない（client が全体を確定する）。
+    fn commit_first_clause(&mut self, clauses: &mut ClauseConversion) {
+        if clauses.units.len() < 2 {
+            return;
+        }
+        let Some(first) = clauses.units.first() else {
+            return;
+        };
+        // 打ち間違いを直した読みで区切ったときは、打った文字と対応しないので確定しない
+        if !self
+            .composing_text
+            .convert_target()
+            .starts_with(&first.reading)
+        {
+            return;
+        }
+        let length = characters(&first.reading).len();
+        if let Some(candidate) = first.chosen().and_then(|choice| choice.candidate.as_ref()) {
+            if self.learning_enabled() {
+                self.converter.stop_composition();
+                self.converter.update_learning_data(candidate);
+                self.learning_unsaved = true;
+            }
+        }
+        self.composing_text
+            .prefix_complete(&completed_count(&self.composing_text, length));
+        self.last_candidates.clear();
+        self.correction = None;
+        self.corrected_reading = None;
+        clauses.units.remove(0);
+        clauses.focus = 0;
+    }
+
     /// 入力全体を文節に分ける。読みが空なら None。
-    fn start_clauses(&mut self) -> Option<ClauseConversion> {
+    /// `keep_shown`（ライブ変換）では、いま表示している先頭の候補で区切り、表示を変えない。
+    fn start_clauses(&mut self, keep_shown: bool) -> Option<ClauseConversion> {
+        // 打ち間違いを直した候補を先頭に出しているときは、直した読みで区切る
+        let corrected = self
+            .corrected_reading
+            .clone()
+            .filter(|_| self.composing_text.is_at_end_index());
+        // カーソルが途中の間は、変換した候補を表示していない
+        let shown = ((keep_shown || corrected.is_some()) && self.composing_text.is_at_end_index())
+            .then(|| self.last_candidates.first())
+            .flatten()
+            .map(|(_, _, candidate)| candidate.clone());
         self.composing_text
             .move_cursor_from_cursor_position(isize::MAX);
-        let reading = self.composing_text.convert_target().to_string();
+        let reading = corrected.unwrap_or_else(|| self.composing_text.convert_target().to_string());
         if reading.is_empty() {
             return None;
         }
-        let options = self.options();
-        let result = self
-            .converter
-            .request_candidates(&self.composing_text, &options);
-        // 予測候補を避けて、読みの全体と一致する候補で区切る
-        let found = result
-            .main_results
-            .iter()
-            .find(|candidate| reads_as(candidate, &reading));
-        Some(ClauseConversion {
-            units: self.divide_reading(&characters(&reading), found),
-            focus: 0,
-        })
+        let length = characters(&reading).len();
+        // 表示は、候補の語のうち読みに収まるものと、残りのかな（`construct_candidate_string`）
+        let shown = shown.map(|mut candidate| {
+            let mut rest = length;
+            let fitting = candidate.data.iter().take_while(|element| {
+                let left = rest.checked_sub(characters(&element.ruby).len());
+                rest = left.unwrap_or(0);
+                left.is_some()
+            });
+            candidate.data = fitting.cloned().collect();
+            candidate
+        });
+        let complete = shown
+            .clone()
+            .filter(|candidate| reads_as(candidate, &reading));
+        let found = complete.or_else(|| {
+            let options = self.options();
+            // 予測候補を避けて、読みの全体と一致する候補で区切る
+            self.converter
+                .request_candidates(&self.composing_text, &options)
+                .main_results
+                .into_iter()
+                .find(|candidate| reads_as(candidate, &reading))
+        });
+        let reading = characters(&reading);
+        let mut units = self.divide_reading(&reading, found.as_ref());
+        // 学習の記憶を使わない区切りが表示と違う文字列になるなら、表示している候補で区切る
+        if let Some(shown) = shown {
+            let kept = divide(&reading, Some(&shown));
+            if joined(&units) != joined(&kept) {
+                units = kept;
+            }
+        }
+        Some(ClauseConversion { units, focus: 0 })
     }
 
     /// `reading` 全体を文節に分ける。`learned` は、学習を反映した読み全体の候補。
@@ -502,8 +797,13 @@ impl Engine {
         self.convert()
     }
 
-    /// カーソルより左の文章のうち、最後の段落を文脈にする。
-    pub fn set_context(&mut self, context: &str) {
+    /// カーソルより左の文章のうち最後の段落と、右の文章のうち最初の段落を文脈にする。
+    pub fn set_context(&mut self, context: &str, right_context: &str) {
+        self.right_context = right_context
+            .split(['\r', '\n'])
+            .next()
+            .unwrap_or_default()
+            .to_string();
         self.context = context
             .split('\r')
             .rfind(|s| !s.is_empty())
@@ -516,9 +816,11 @@ impl Engine {
         if let Some(path) = &self.paths.settings_file {
             self.settings.load(path);
         }
+        self.correction = None;
         // 切り替わる前の文脈は、別の文書のものかもしれないので使わない
         if self.uses_context() != used_context {
             self.context.clear();
+            self.right_context.clear();
         }
         self.load_user_dictionary();
     }
@@ -576,6 +878,8 @@ impl Engine {
                 ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode {
                     profile: Some(self.settings.profile.clone()),
                     left_side_context: Some(self.context.clone()),
+                    right_side_context: Some(self.right_context.clone())
+                        .filter(|context| !context.is_empty()),
                     ..Default::default()
                 }),
             )
@@ -613,17 +917,9 @@ impl Engine {
 
     fn convert(&mut self) -> proto::ComposingText {
         let hiragana = self.composing_text.convert_target().to_string();
-        let input = self
-            .composing_text
-            .input()
-            .iter()
-            .filter_map(|element| match &element.piece {
-                InputPiece::Character(character) => Some(character.as_str()),
-                InputPiece::Key { input, .. } => Some(input.as_str()),
-                InputPiece::CompositionSeparator => None,
-            })
-            .collect();
+        let input = typed_keys(&self.composing_text.input());
         // カーソルが途中の間は、変換しない（候補はカーソルより後を扱えない）
+        self.corrected_reading = None;
         if !self.composing_text.is_at_end_index() {
             self.last_candidates.clear();
             let cursor = self.composing_text.convert_target_cursor_position();
@@ -667,11 +963,234 @@ impl Engine {
             });
         }
 
+        if self.settings.typo_correction {
+            self.add_correction(&input, &hiragana, &mut suggestions);
+        }
+
         proto::ComposingText {
             hiragana,
             suggestions,
             after_cursor: String::new(),
             input,
+        }
+    }
+
+    /// 打ち間違いを直した候補を足す。打ったとおりの候補にアルファベットが残るときは先頭に、
+    /// そうでなければ 2 番目に置く。打ったとおりの候補はそのまま残る。
+    fn add_correction(
+        &mut self,
+        keys: &str,
+        reading: &str,
+        suggestions: &mut Vec<proto::Suggestion>,
+    ) {
+        if self
+            .correction
+            .as_ref()
+            .is_none_or(|(seen, _)| seen != keys)
+        {
+            let found = self.correct(keys, reading);
+            self.correction = Some((keys.to_string(), found));
+        }
+        let Some(correction) = self
+            .correction
+            .as_ref()
+            .and_then(|(_, found)| found.clone())
+        else {
+            return;
+        };
+        if suggestions.iter().any(|s| s.text == correction.text) {
+            return;
+        }
+        let first = suggestions.first().is_none_or(|s| {
+            let shown = format!("{}{}", s.text, s.subtext);
+            typo::body(&shown).chars().any(|c| c.is_ascii_lowercase())
+        });
+        let at = usize::from(!first).min(suggestions.len());
+        // 打ちかけのローマ字は、候補に含めず残りとして扱う
+        let pending = reading
+            .strip_prefix(typo::body(reading))
+            .unwrap_or_default();
+        let length = self
+            .composing_text
+            .input()
+            .len()
+            .saturating_sub(pending.len());
+        let wire = i32::try_from(length).unwrap_or(i32::MAX);
+        let mut candidate = correction.candidate;
+        candidate.composing_count =
+            ComposingCount::InputCount(isize::try_from(length).unwrap_or(isize::MAX));
+        self.last_candidates.insert(
+            at.min(self.last_candidates.len()),
+            (correction.text.clone(), wire, candidate),
+        );
+        suggestions.insert(
+            at,
+            proto::Suggestion {
+                text: correction.text,
+                subtext: pending.to_string(),
+                corresponding_count: wire,
+            },
+        );
+        if first {
+            self.corrected_reading = Some(correction.reading);
+        }
+    }
+
+    /// 打ち間違いの疑いがあれば、直した読みのうち、いちばん自然に変換できるものを返す。
+    fn correct(&mut self, keys: &str, reading: &str) -> Option<Correction> {
+        if !typo::is_suspicious(keys, reading) {
+            return None;
+        }
+        // アルファベットが残ると分かる打鍵まで
+        let stuck = (1..=keys.len()).find(|&end| {
+            keys.get(..end)
+                .is_some_and(|head| typo::is_suspicious(head, &kana(head)))
+        })?;
+        let pending = reading
+            .strip_prefix(typo::body(reading))
+            .unwrap_or_default();
+        let mut readings: Vec<String> = Vec::new();
+        for variant in typo::variants(keys, stuck) {
+            let mut kana = kana(&variant);
+            // 打ち終わりの「n」は「ん」（「すみませn」）
+            if pending.is_empty() && kana.ends_with('n') {
+                kana.pop();
+                kana.push('ん');
+            }
+            let fixed = typo::body(&kana);
+            if kana.strip_prefix(fixed) == Some(pending)
+                && !fixed.is_empty()
+                && !fixed.chars().any(|c| c.is_ascii_alphabetic())
+                && !readings.contains(&kana)
+            {
+                readings.push(kana);
+                if readings.len() == CORRECTION_LIMIT {
+                    break;
+                }
+            }
+        }
+
+        let mut options = self.options();
+        options.require_japanese_prediction = PredictionMode::Disabled;
+        options.n_best = 1;
+        let mut plain = options.clone();
+        plain.zenzai_mode = ZenzaiMode::off();
+        let mut best: Option<(String, Candidate)> = None;
+        for kana in readings {
+            // 打ちかけのアルファベットは含めずに変換する
+            let Some(candidate) = self.convert_whole(typo::body(&kana), &plain) else {
+                continue;
+            };
+            if best
+                .as_ref()
+                .is_none_or(|(_, other)| candidate.value > other.value)
+            {
+                best = Some((kana, candidate));
+            }
+        }
+        // 辞書の点数が読みの長さに比べて低いものは、直せていないとみなす（英単語など）
+        let (kana, mut candidate) = best.filter(|(kana, candidate)| {
+            let length = u16::try_from(characters(typo::body(kana)).len()).unwrap_or(u16::MAX);
+            candidate.value >= MINIMUM_VALUE_PER_CHARACTER * f32::from(length)
+        })?;
+        // 表示する文字列は、ほかの候補と同じ設定（Zenzai）で変換する
+        let fixed = typo::body(&kana);
+        if self.uses_context() {
+            candidate = self.convert_whole(fixed, &options).unwrap_or(candidate);
+        }
+        Some(Correction {
+            text: construct_candidate_string(&candidate, fixed),
+            reading: kana,
+            candidate,
+        })
+    }
+
+    /// `reading` を別のセッションで変換し、全体を読む候補を返す。
+    fn convert_whole(
+        &mut self,
+        reading: &str,
+        options: &ConvertRequestOptions,
+    ) -> Option<Candidate> {
+        self.convert_apart(reading, options)
+            .into_iter()
+            .find(|candidate| reads_as(candidate, reading))
+    }
+}
+/// `index` 番目の文節の読みが、変換対象の何字目で終わるか。
+fn reading_end(clauses: &ClauseConversion, index: usize) -> usize {
+    clauses
+        .units
+        .iter()
+        .take(index + 1)
+        .map(|unit| characters(&unit.reading).len())
+        .sum()
+}
+
+/// 文節の読みをつないだもの。
+fn readings(clauses: &ClauseConversion) -> String {
+    clauses
+        .units
+        .iter()
+        .map(|unit| unit.reading.as_str())
+        .collect()
+}
+
+/// 打った文字をつないだもの。
+fn typed_keys(input: &[InputElement]) -> String {
+    input
+        .iter()
+        .filter_map(|element| match &element.piece {
+            InputPiece::Character(character) => Some(character.as_str()),
+            InputPiece::Key { input, .. } => Some(input.as_str()),
+            InputPiece::CompositionSeparator => None,
+        })
+        .collect()
+}
+
+/// 読みの先頭 `surface` 文字を打った入力の数。末尾の単独の n のように、後の打鍵で
+/// かなが決まる文字は、前の文節の分に入れる。
+fn input_boundary(input: &[InputElement], surface: usize) -> usize {
+    (0..=input.len())
+        .rev()
+        .find(|&end| {
+            let target = ComposingText::get_convert_target(input.iter().take(end));
+            characters(&target).len() <= surface
+        })
+        .unwrap_or(0)
+}
+
+/// 読みの先頭 `surface` 文字を取り除く指定。打鍵の切れ目で分けられるときは打鍵の数で指定し、
+/// 残りの打鍵（F9・F10 の英字になる）を残す。
+fn completed_count(composing_text: &ComposingText, surface: usize) -> ComposingCount {
+    let input = composing_text.input();
+    let end = input_boundary(input, surface);
+    let rest = ComposingText::get_convert_target(input.iter().skip(end));
+    let expected: String = characters(composing_text.convert_target())
+        .iter()
+        .skip(surface)
+        .map(ToString::to_string)
+        .collect();
+    if rest == expected {
+        ComposingCount::InputCount(isize::try_from(end).unwrap_or(isize::MAX))
+    } else {
+        ComposingCount::SurfaceCount(isize::try_from(surface).unwrap_or(isize::MAX))
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_typed_keys_across_a_single_n() {
+        for (keys, first, rest) in [("honwo", "hon", "wo"), ("honnwo", "honn", "wo")] {
+            let mut composing_text = ComposingText::default();
+            composing_text.insert_str_at_cursor_position(keys, &InputStyle::Roman2Kana);
+            let end = input_boundary(composing_text.input(), 2);
+            assert_eq!(typed_keys(&composing_text.input()[..end]), first);
+            composing_text.prefix_complete(&completed_count(&composing_text, 2));
+            assert_eq!(composing_text.convert_target(), "を");
+            assert_eq!(typed_keys(composing_text.input()), rest);
         }
     }
 }

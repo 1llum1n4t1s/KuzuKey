@@ -18,7 +18,9 @@ pub const FONT_ORIGIN: &str = "http://kuzukey.localhost";
 /// 同梱フォントの CSS 上のファミリー名。
 pub const BUNDLED_FAMILY: &str = "IBM Plex Sans JP";
 
-/// 配信してよい同梱フォントのファイル名（これ以外は 404 にする）。
+/// 候補ウィンドウの下端に出すアプリのアイコン。
+const APP_ICON: &[u8] = include_bytes!("../../../frontend/src-tauri/icons/64x64.png");
+/// 配信してよい同梱フォントのファイル名（アイコンとこれら以外は 404 にする）。
 const FONT_FILES: [&str; 2] = ["IBMPlexSansJP-Regular.woff2", "IBMPlexSansJP-Bold.woff2"];
 
 /// 候補ウィンドウと入力モード表示に共通の頭。各ページは、続けて固有の `<style>`・`<script>` を書き、`</head>` を閉じる。
@@ -72,12 +74,19 @@ fn json(config: &AppearanceConfig) -> String {
     serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme }).to_string()
 }
 
-/// 同梱フォントの配信。`kuzukey://` 経由で、`fonts` フォルダーの許可したファイルだけを返す。
-pub fn font_protocol(
+/// 同梱物の配信。`kuzukey://` 経由で、アプリのアイコンと、`fonts` フォルダーの許可したファイルだけを返す。
+pub fn asset_protocol(
     _id: wry::WebViewId,
     request: Request<Vec<u8>>,
 ) -> Response<Cow<'static, [u8]>> {
     let name = request.uri().path().trim_start_matches('/');
+    if name == "icon.png" {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Cow::Borrowed(APP_ICON))
+            .unwrap_or_else(|_| Response::new(Cow::Borrowed(APP_ICON)));
+    }
     let name = name.strip_prefix("fonts/").unwrap_or(name);
     let bytes = FONT_FILES
         .contains(&name)
@@ -164,7 +173,7 @@ mod tests {
             "/ui.exe",
             "/fonts/",
         ] {
-            let response = font_protocol(id, request(path));
+            let response = asset_protocol(id, request(path));
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         }
     }

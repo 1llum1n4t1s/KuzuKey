@@ -113,7 +113,9 @@ impl IPCService {
 
     /// server から、client が使う設定（ライブ変換を使うか、`keys` の JSON）を受け取る。
     pub fn get_client_config(&mut self) -> anyhow::Result<shared::proto::GetClientConfigResponse> {
-        let request = tonic::Request::new(shared::proto::GetClientConfigRequest {});
+        let request = tonic::Request::new(shared::proto::GetClientConfigRequest {
+            app: super::settings::app_name(),
+        });
         // 全アプリのキー入力を止めないよう、待つのは短い時間だけにする（切れたら設定ファイルを読む）
         // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
         let response = self.runtime.clone().block_on(async {
@@ -168,10 +170,12 @@ impl IPCService {
         &mut self,
         action: shared::proto::edit_clauses_request::Action,
         value: i32,
+        text: String,
     ) -> anyhow::Result<shared::proto::EditClausesResponse> {
         let request = tonic::Request::new(shared::proto::EditClausesRequest {
             action: action.into(),
             value,
+            text,
         });
         let response = self
             .runtime
@@ -213,8 +217,11 @@ impl IPCService {
         candidates_from(response.into_inner().composing_text)
     }
 
-    pub fn set_context(&mut self, context: String) -> anyhow::Result<()> {
-        let request = tonic::Request::new(shared::proto::SetContextRequest { context });
+    pub fn set_context(&mut self, context: String, right_context: String) -> anyhow::Result<()> {
+        let request = tonic::Request::new(shared::proto::SetContextRequest {
+            context,
+            right_context,
+        });
         let _response = self
             .runtime
             .clone()

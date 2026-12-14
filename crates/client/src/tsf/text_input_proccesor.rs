@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use crate::{
-    engine::{composition::CompositionState, ipc_service, state::IMEState},
+    engine::{
+        composition::CompositionState, input_mode::InputMode, ipc_service, settings,
+        state::IMEState,
+    },
     globals::{
         GUID_DISPLAY_ATTRIBUTE, GUID_DISPLAY_ATTRIBUTE_CONVERTED, GUID_DISPLAY_ATTRIBUTE_TARGET,
     },
@@ -28,7 +31,17 @@ impl TextServiceFactory_Impl {
         // initialize ipc_service
         if let Ok(mut ipc_service) = ipc_service::IPCService::new() {
             ipc_service.append_text("".to_string())?;
-            IMEState::get()?.ipc_service = Some(ipc_service);
+            let config = settings::get(&mut ipc_service);
+            let mut state = IMEState::get()?;
+            state.ipc_service = Some(ipc_service);
+            // アプリ（プロセス）で最初の 1 回だけ。以後は利用者が切り替えたモードを保つ
+            // server に尋ねられなかったときは、次の有効化でもう一度尋ねる
+            if !state.initial_mode_applied && config.from_server {
+                state.initial_mode_applied = true;
+                if config.start_in_kana {
+                    state.input_mode = InputMode::Kana;
+                }
+            }
         } else {
             // Activate() should not return an error
             // if Activate() returns an error, the icon of the previously activated TextService will be displayed, which may confuse the user

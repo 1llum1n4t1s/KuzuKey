@@ -53,11 +53,7 @@ pub(crate) struct ClauseConversion {
 impl ClauseConversion {
     /// 各文節の選んでいる文字列をつないだもの。
     pub fn text(&self) -> String {
-        self.units
-            .iter()
-            .filter_map(Unit::chosen)
-            .map(|choice| choice.text.as_str())
-            .collect()
+        joined(&self.units)
     }
 
     pub fn response(&self) -> proto::EditClausesResponse {
@@ -72,6 +68,8 @@ impl ClauseConversion {
                         .chosen()
                         .map(|choice| choice.text.clone())
                         .unwrap_or_default(),
+                    // 打った文字は Engine が埋める
+                    input: String::new(),
                 })
                 .collect(),
             focus: i32::try_from(self.focus).unwrap_or(i32::MAX),
@@ -96,6 +94,15 @@ pub(crate) fn reads_as(candidate: &Candidate, reading: &str) -> bool {
         .map(|element| element.ruby.as_str())
         .collect();
     ruby == reading.to_katakana()
+}
+
+/// 各文節の選んでいる文字列をつないだもの。
+pub(crate) fn joined(units: &[Unit]) -> String {
+    units
+        .iter()
+        .filter_map(Unit::chosen)
+        .map(|choice| choice.text.as_str())
+        .collect()
 }
 
 /// 語の列を、エンジンと同じ区切りで文節に分ける。返すのは (読みの文字数, 文字列, 語)。

@@ -71,7 +71,10 @@ message ClearTextRequest {
 message ClearTextResponse {}
 
 message SetContextRequest {
+  // カーソルより左の文章
   string context = 1;
+  // カーソル（入力中の文字列があれば、その終わり）より右の文章
+  string right_context = 2;
 }
 
 message SetContextResponse {}
@@ -83,14 +86,19 @@ message UpdateConfigRequest {
 message UpdateConfigResponse {}
 
 // client が使う設定を、server に尋ねる。AppContainer のアプリは settings.json を読めないため。
-message GetClientConfigRequest {}
+message GetClientConfigRequest {
+  // client が読み込まれたアプリの exe 名（「アプリごとの入力モード」に使う。分からなければ空）
+  string app = 1;
+}
 message GetClientConfigResponse {
   bool live_conversion = 1;
   // settings.json の `keys`（JSON の文字列。設定が無ければ空）
   string keys_json = 2;
-  // server が左文脈を使わないので、SetContext を送らなくてよい。
+  // server が前後の文章を使わないので、SetContext を送らなくてよい。
   // false は送る（この項目を知らない server の応答も false になる）
   bool skip_context = 3;
+  // このアプリの最初の入力モードを「ひらがな」にする
+  bool start_in_kana = 4;
 }
 
 
@@ -109,18 +117,26 @@ message OpenSettingsResponse {}
 message Clause {
   string reading = 1;
   string text = 2; // 選んでいる文字列
+  // 打った文字（F9・F10 で使う）
+  string input = 3;
 }
 
 message EditClausesRequest {
   enum Action {
-    START = 0;  // カーソルを末尾へ戻し、入力全体を文節に分ける
+    START = 0;  // カーソルを末尾へ戻し、入力全体を文節に分ける（value が 1 なら、表示中の先頭の候補のまま分ける）
     FOCUS = 1;  // value（±1）だけ注目文節を移す
     RESIZE = 2; // value（±1）字だけ注目文節を伸び縮みさせる
     SELECT = 3; // 注目文節の候補を value の位置にする
     CANCEL = 4; // 文節変換をやめる
+    SET_TEXT = 5; // 注目文節の文字列を text にする（F6〜F10・無変換）
+    COMMIT_FIRST = 6; // 先頭の文節を確定して、残りの文節変換を続ける
+    DELETE_CHAR = 7;  // 注目文節の末尾の 1 字を消す
+    DELETE_CLAUSE = 8; // 注目文節を消す
+    INSERT = 9;       // 注目文節の末尾に text を打ち足す
   }
   Action action = 1;
   int32 value = 2;
+  string text = 3; // SET_TEXT のときだけ
 }
 
 message EditClausesResponse {

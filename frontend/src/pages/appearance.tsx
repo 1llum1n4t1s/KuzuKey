@@ -4,6 +4,7 @@ import { Type, ALargeSmall, SunMoon } from "lucide-react";
 import { useTheme, type Theme } from "@/components/theme-provider";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/option-select";
+import appIcon from "../../src-tauri/icons/64x64.png";
 import { Card, LoadState, Page, Section, SettingRow } from "@/components/page";
 import { BUNDLED_FAMILY } from "@/lib/bundled-font";
 import { useFlushOnClose } from "@/lib/close";
@@ -109,14 +110,7 @@ export const Appearance = () => {
                             ))}
                         </ol>
                         <div className="kz-preview-footer">
-                            <svg width="20" height="14" viewBox="0 0 22 16" fill="none">
-                                <path
-                                    d="M3.5 8C4.59202 9.04403 7.54398 10.3978 13.5068 9.93754M1.25349 5.39919C2.77722 0.413397 8.08911 0.79692 10.9673 1.24436C14.2687 1.71311 20.8969 3.82675 20.9985 8.53129C21.1255 14.412 13.1894 15.3069 10.0784 14.9233C6.96748 14.5398 -0.46071 13.0696 1.25349 5.39919Z"
-                                    stroke="currentColor"
-                                    strokeWidth="1.5"
-                                    strokeLinecap="round"
-                                />
-                            </svg>
+                            <img src={appIcon} alt="" width="16" height="16" />
                             <span>3/12</span>
                         </div>
                     </div>

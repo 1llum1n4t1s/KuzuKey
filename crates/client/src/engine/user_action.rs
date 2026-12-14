@@ -18,6 +18,16 @@ pub enum UserAction {
     Function(Function),
     Number(i8),
     ToggleInputMode,
+    /// 入力中の読みを、全角カタカナ → 半角カタカナ → ひらがなの順に切り替える（無変換キー）
+    CycleKana,
+    /// 変換中は文節を ±1 字伸び縮みさせ、入力中はカーソルを移す
+    Resize(i32),
+    /// 先頭の文節だけを確定する
+    CommitClause,
+    /// 変換を取り消して読みに戻す
+    Revert,
+    /// PageUp（false）・PageDown（true）。入力中はアプリに渡さない
+    Paging(bool),
 }
 
 #[derive(Debug, PartialEq)]
@@ -41,14 +51,16 @@ impl TryFrom<usize> for UserAction {
     type Error = anyhow::Error;
     fn try_from(key_code: usize) -> Result<UserAction> {
         let action = match key_code {
-            0x08 => UserAction::Backspace, // VK_BACK
-            0x09 => UserAction::Tab,       // VK_TAB
-            0x0D => UserAction::Enter,     // VK_RETURN
-            0x20 => UserAction::Space,     // VK_SPACE
-            0x1B => UserAction::Escape,    // VK_ESCAPE
-            0x23 => UserAction::End,       // VK_END
-            0x24 => UserAction::Home,      // VK_HOME
-            0x2E => UserAction::Delete,    // VK_DELETE
+            0x08 => UserAction::Backspace,     // VK_BACK
+            0x09 => UserAction::Tab,           // VK_TAB
+            0x0D => UserAction::Enter,         // VK_RETURN
+            0x20 => UserAction::Space,         // VK_SPACE
+            0x1B => UserAction::Escape,        // VK_ESCAPE
+            0x21 => UserAction::Paging(false), // VK_PRIOR
+            0x22 => UserAction::Paging(true),  // VK_NEXT
+            0x23 => UserAction::End,           // VK_END
+            0x24 => UserAction::Home,          // VK_HOME
+            0x2E => UserAction::Delete,        // VK_DELETE
 
             0x25 => UserAction::Navigation(Navigation::Left), // VK_LEFT
             0x26 => UserAction::Navigation(Navigation::Up),   // VK_UP
