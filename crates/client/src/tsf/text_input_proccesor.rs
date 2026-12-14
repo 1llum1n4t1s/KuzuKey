@@ -2,34 +2,27 @@ use std::collections::HashMap;
 
 use crate::{
     engine::{composition::CompositionState, ipc_service, state::IMEState},
-    globals::{DllModule, GUID_DISPLAY_ATTRIBUTE},
+    globals::GUID_DISPLAY_ATTRIBUTE,
 };
 
 use super::factory::TextServiceFactory_Impl;
 use windows::{
-    core::{Interface as _, Ref},
+    core::{IUnknownImpl as _, Interface as _, Ref},
     Win32::{
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         UI::TextServices::{
             CLSID_TF_CategoryMgr, ITfCategoryMgr, ITfKeyEventSink, ITfKeystrokeMgr,
-            ITfLangBarItemButton, ITfLangBarItemMgr, ITfSource, ITfTextInputProcessorEx_Impl,
-            ITfTextInputProcessor_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
+            ITfLangBarItemButton, ITfLangBarItemMgr, ITfSource, ITfTextInputProcessor,
+            ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl, ITfThreadMgr,
+            ITfThreadMgrEventSink,
         },
     },
 };
 
 use anyhow::{Context, Result};
 
-impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
-    #[macros::anyhow]
-    #[tracing::instrument]
-    fn Activate(&self, ptim: Ref<ITfThreadMgr>, tid: u32) -> Result<()> {
-        tracing::debug!("Activated with tid: {tid}");
-
-        // add reference to the dll instance to prevent it from being unloaded
-        let mut dll_instance = DllModule::get()?;
-        dll_instance.add_ref();
-
+impl TextServiceFactory_Impl {
+    fn activate(&self, ptim: Ref<ITfThreadMgr>, tid: u32) -> Result<()> {
         // initialize ipc_service
         if let Ok(mut ipc_service) = ipc_service::IPCService::new() {
             ipc_service.append_text("".to_string())?;
@@ -43,6 +36,7 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
 
         let mut text_service = self.borrow_mut()?;
 
+        text_service.this = Some(self.to_interface::<ITfTextInputProcessor>());
         text_service.tid = tid;
         let thread_mgr = ptim.as_ref().context("Thread manager is null")?;
         text_service.thread_mgr = Some(thread_mgr.clone());
@@ -65,16 +59,17 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
                 &ITfThreadMgrEventSink::IID,
                 &text_service.this::<ITfThreadMgrEventSink>()?,
             )?;
-            IMEState::get()?
-                .cookies
-                .insert(ITfThreadMgrEventSink::IID, cookie);
+            text_service.thread_mgr_sink_cookie = Some(cookie);
         };
 
         // initialize text layout sink
         tracing::debug!("AdviseTextLayoutSink");
         let doc_mgr = unsafe { thread_mgr.GetFocus() };
         if let Ok(doc_mgr) = doc_mgr {
-            text_service.advise_text_layout_sink(doc_mgr)?;
+            // フォーカスが移れば登録し直すので、context が無いなどで失敗しても続ける
+            if let Err(error) = text_service.advise_text_layout_sink(doc_mgr) {
+                tracing::warn!("Failed to advise the text layout sink: {error:?}");
+            }
         }
 
         // initialize display attribute
@@ -104,21 +99,22 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
         Ok(())
     }
 
-    #[macros::anyhow]
-    #[tracing::instrument]
-    fn Deactivate(&self) -> Result<()> {
-        tracing::debug!("Deactivated");
-
-        // remove reference to the dll instance
-        let mut dll_instance = DllModule::get()?;
-        dll_instance.release();
+    /// `Activate` で登録したものを外す。途中で失敗した `Activate` からも呼ぶので、
+    /// 登録が無いものがあってもよく、1 つが失敗しても残りを続ける。
+    fn release(&self) {
+        // 自分への参照を手放して循環を切る。以下の後片付けは `this` を使わない
+        match self.borrow_mut() {
+            Ok(mut text_service) => text_service.this = None,
+            Err(error) => tracing::warn!("Failed to release the self reference: {error:?}"),
+        }
 
         // 候補の窓はプロセス間で 1 つなので、このインスタンスが出していたときだけ隠す
-        let showing_candidates = {
-            let text_service = self.borrow()?;
-            let composing = text_service.borrow_composition()?.state != CompositionState::None;
+        let showing_candidates = self.borrow().is_ok_and(|text_service| {
+            let composing = text_service
+                .borrow_composition()
+                .is_ok_and(|composition| composition.state != CompositionState::None);
             composing || text_service.candidate_ui.is_some()
-        };
+        });
 
         // 候補一覧を閉じる（以下で self を借りる前に）
         self.end_candidate_ui_element();
@@ -127,55 +123,97 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
                 .ok()
                 .and_then(|state| state.ipc_service.clone());
             if let Some(mut ipc_service) = ipc_service {
-                if let Err(error) = ipc_service.hide_window() {
-                    tracing::warn!("Failed to hide the candidate window: {error:?}");
-                }
+                warn_on_error("hide the candidate window", ipc_service.hide_window());
             }
         }
 
-        {
-            let text_service = self.borrow()?;
-            let thread_mgr = text_service.thread_mgr()?;
+        warn_on_error("end the composition", self.end_composition());
 
-            // end composition
-            self.end_composition()?;
-
-            // remove key event sink
+        let registered = self.borrow().ok().and_then(|text_service| {
+            let thread_mgr = text_service.thread_mgr.clone()?;
+            Some((thread_mgr, text_service.tid))
+        });
+        if let Some((thread_mgr, tid)) = &registered {
             tracing::debug!("UnadviseKeyEventSink");
-            unsafe {
+            warn_on_error(
+                "unadvise the key event sink",
                 thread_mgr
-                    .cast::<ITfKeystrokeMgr>()?
-                    .UnadviseKeyEventSink(text_service.tid)?;
-            };
+                    .cast::<ITfKeystrokeMgr>()
+                    .and_then(|manager| unsafe { manager.UnadviseKeyEventSink(*tid) }),
+            );
 
             tracing::debug!("Remove langbar");
-            unsafe {
+            warn_on_error(
+                "remove the language bar item",
                 thread_mgr
-                    .cast::<ITfLangBarItemMgr>()?
-                    .RemoveItem(&text_service.this::<ITfLangBarItemButton>()?)
-            }?;
+                    .cast::<ITfLangBarItemMgr>()
+                    .and_then(|manager| unsafe {
+                        manager.RemoveItem(&self.to_interface::<ITfLangBarItemButton>())
+                    }),
+            );
         }
 
-        let mut text_service = self.borrow_mut()?;
-        let thread_mgr = text_service.thread_mgr()?;
-
-        // remove thread manager event sink
-        tracing::debug!("UnadviseThreadMgrEventSink");
-        unsafe {
-            if let Some(cookie) = IMEState::get()?.cookies.remove(&ITfThreadMgrEventSink::IID) {
-                thread_mgr.cast::<ITfSource>()?.UnadviseSink(cookie)?;
+        let mut text_service = match self.borrow_mut() {
+            Ok(text_service) => text_service,
+            Err(error) => {
+                tracing::warn!("Failed to release the sinks: {error:?}");
+                return;
             }
         };
 
+        // remove thread manager event sink
+        tracing::debug!("UnadviseThreadMgrEventSink");
+        if let Some(cookie) = text_service.thread_mgr_sink_cookie.take() {
+            if let Some((thread_mgr, _)) = &registered {
+                warn_on_error(
+                    "unadvise the thread manager event sink",
+                    thread_mgr
+                        .cast::<ITfSource>()
+                        .and_then(|source| unsafe { source.UnadviseSink(cookie) }),
+                );
+            }
+        }
+
         // remove text layout sink
         tracing::debug!("UnadviseTextLayoutSink");
-        text_service.unadvise_text_layout_sink()?;
+        warn_on_error(
+            "unadvise the text layout sink",
+            text_service.unadvise_text_layout_sink(),
+        );
 
         // clear display attribute
         text_service.display_attribute_atom.clear();
 
         text_service.tid = 0;
         text_service.thread_mgr = None;
+    }
+}
+
+fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::result::Result<(), E>) {
+    if let Err(error) = result {
+        tracing::warn!("Failed to {action}: {error:?}");
+    }
+}
+
+impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
+    #[macros::anyhow]
+    fn Activate(&self, ptim: Ref<ITfThreadMgr>, tid: u32) -> Result<()> {
+        tracing::debug!("Activated with tid: {tid}");
+
+        let result = self.activate(ptim, tid);
+        if result.is_err() {
+            // Deactivate が呼ばれなくても、登録した sink が残らず解放できるようにする
+            self.release();
+        }
+
+        result
+    }
+
+    #[macros::anyhow]
+    fn Deactivate(&self) -> Result<()> {
+        tracing::debug!("Deactivated");
+
+        self.release();
 
         tracing::debug!("Deactivate success");
 

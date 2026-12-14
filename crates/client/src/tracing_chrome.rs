@@ -11,11 +11,10 @@ use tracing_subscriber::{
 
 use serde_json::Value as JsonValue;
 use std::{
-    fmt::Write as _,
     fs::File,
     io::{Seek, Write},
     marker::PhantomData,
-    sync::{mpsc::Sender, Arc, Mutex},
+    sync::{Arc, Mutex},
 };
 
 type NameFn<S> = Box<dyn Fn(&EventOrSpan<'_, '_, S>) -> String + Send + Sync>;
@@ -128,21 +127,6 @@ where
         self
     }
 
-    /// Supply an arbitrary writer to which to write trace contents.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// # use tracing_chrome::ChromeLayerBuilder;
-    /// # use tracing_subscriber::prelude::*;
-    /// let (layer, guard) = ChromeLayerBuilder::new().writer(std::io::sink()).build();
-    /// # tracing_subscriber::registry().with(layer).init();
-    /// ```
-    // pub fn writer<W: Write + Send + 'static>(mut self, writer: W) -> Self {
-    //     self.out_writer = Some();
-    //     self
-    // }
-
     /// Include arguments in each trace entry.
     ///
     /// Defaults to `false`.
@@ -170,25 +154,10 @@ where
         self
     }
 
-    pub fn build(self) -> (ChromeLayer<S>, Sender<bool>) {
+    pub fn build(self) -> ChromeLayer<S> {
         let writer = self.out_writer.unwrap();
-        let writer_rc = Mutex::new(Arc::new(writer.try_clone().unwrap()));
 
-        let (sender, receiver) = std::sync::mpsc::channel();
-
-        std::thread::spawn(move || {
-            while let Ok(_) = receiver.recv() {
-                let writer = writer_rc.lock().unwrap();
-                let trace = ChromeTrace::new();
-                trace
-                    .write_entries(&mut writer.try_clone().unwrap())
-                    .unwrap();
-
-                break;
-            }
-        });
-
-        let layer = ChromeLayer {
+        ChromeLayer {
             writer: Mutex::new(writer),
             trace: ChromeTrace::new(),
             start: std::time::Instant::now(),
@@ -197,9 +166,7 @@ where
             include_args: self.include_args,
             include_locations: self.include_locations,
             _inner: PhantomData,
-        };
-
-        (layer, sender)
+        }
     }
 }
 
@@ -401,19 +368,6 @@ impl<'a> Visit for JsonVisitor<'a> {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         self.object
             .insert(field.name().to_owned(), format!("{value:?}").into());
-    }
-}
-
-pub struct StringVisitor<'a> {
-    string: &'a mut String,
-}
-
-impl<'a> Visit for StringVisitor<'a> {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        // do nothing
-        if field.name() == "message" {
-            write!(self.string, "{:?}", value).unwrap();
-        }
     }
 }
 

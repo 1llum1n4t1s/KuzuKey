@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use update_feed::{feed, http, manual::Outcome, version::Version};
+use update_feed::{http, manual::Outcome, version::Version};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
 use windows::Win32::System::Com::{
@@ -21,16 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 fn newer_version(current: &str) -> Result<Option<String>, String> {
     let current = Version::parse(current)
         .ok_or_else(|| format!("このアプリの版（{current}）を読めません"))?;
-    let base = http::base();
-    let mut latest = Vec::new();
-    http::get(
-        &base,
-        feed::LATEST_PATH,
-        feed::MAX_LATEST_BYTES,
-        &mut latest,
-    )
-    .map_err(fetch_failure)?;
-    let latest = feed::parse_latest(&latest)
+    let latest = http::latest(&http::base())
+        .map_err(fetch_failure)?
         .ok_or_else(|| "配信元の版の情報を読めませんでした".to_string())?;
     Ok((latest.version > current).then(|| latest.version.to_string()))
 }

@@ -1,6 +1,7 @@
 //! gRPC のサービス。変換は時間がかかるので、`spawn_blocking` の中で行う。
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -23,6 +24,8 @@ pub struct MyKuzukeyService {
     engine: Arc<Mutex<Engine>>,
     // client に渡す設定は、変換や学習の保存を待たずに読む（engine のロックを取らない）
     settings_file: Option<PathBuf>,
+    // engine が左文脈を使わないか。推論中でも client に答えられるよう、ロックの外に持つ
+    skip_context: Arc<AtomicBool>,
 }
 
 /// エンジンが panic して poison になっていたら、入力中の状態を捨てて使い続ける。
@@ -39,6 +42,7 @@ impl MyKuzukeyService {
     pub fn new(engine: Engine) -> Self {
         Self {
             settings_file: engine.settings_file(),
+            skip_context: Arc::new(AtomicBool::new(!engine.uses_context())),
             engine: Arc::new(Mutex::new(engine)),
         }
     }
@@ -170,6 +174,7 @@ impl KuzukeyService for MyKuzukeyService {
         Ok(Response::new(GetClientConfigResponse {
             live_conversion,
             keys_json,
+            skip_context: self.skip_context.load(Ordering::Relaxed),
         }))
     }
 
@@ -178,8 +183,10 @@ impl KuzukeyService for MyKuzukeyService {
         request: Request<UpdateConfigRequest>,
     ) -> Result<Response<UpdateConfigResponse>, Status> {
         let reset_learning = request.into_inner().reset_learning;
+        let skip_context = Arc::clone(&self.skip_context);
         self.run(move |engine| {
             engine.load_config();
+            skip_context.store(!engine.uses_context(), Ordering::Relaxed);
             if reset_learning {
                 engine.reset_learning();
             }
@@ -196,8 +203,7 @@ mod tests {
     use super::*;
     use crate::engine::EnginePaths;
 
-    #[tokio::test]
-    async fn recovers_from_a_panic_in_the_engine() {
+    fn service(settings_file: Option<PathBuf>) -> MyKuzukeyService {
         let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
         let engine = Engine::new(EnginePaths {
@@ -205,10 +211,62 @@ mod tests {
             emoji_dictionary_file: storage
                 .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
             zenzai_weight_file: PathBuf::new(),
-            settings_file: None,
+            settings_file,
         })
         .unwrap();
-        let service = MyKuzukeyService::new(engine);
+        MyKuzukeyService::new(engine)
+    }
+
+    async fn skip_context(service: &MyKuzukeyService) -> bool {
+        service
+            .get_client_config(Request::new(GetClientConfigRequest {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .skip_context
+    }
+
+    // Zenzai を含むビルド（`--features zenzai-cpu`）では切り替えを、含まないビルドでは常に送らないことを確かめる
+    #[tokio::test]
+    async fn skips_context_unless_zenzai_is_used() {
+        let directory =
+            std::env::temp_dir().join(format!("kuzukey-context-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let settings = directory.join("settings.json");
+        let write = |enable: bool| {
+            let json = format!(r#"{{"zenzai":{{"enable":{enable}}}}}"#);
+            std::fs::write(&settings, json).unwrap();
+        };
+        let zenzai = cfg!(feature = "zenzai") && shared::cpu_supports_zenzai();
+
+        write(false);
+        let service = service(Some(settings.clone()));
+        assert!(skip_context(&service).await);
+
+        for enable in [true, false] {
+            service
+                .run(|engine| engine.set_context("前の文書"))
+                .await
+                .unwrap();
+            write(enable);
+            service
+                .update_config(Request::new(UpdateConfigRequest::default()))
+                .await
+                .unwrap();
+            assert_eq!(skip_context(&service).await, !(zenzai && enable));
+            let context = service
+                .run(|engine| engine.context().to_string())
+                .await
+                .unwrap();
+            assert_eq!(context, if zenzai { "" } else { "前の文書" });
+        }
+
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn recovers_from_a_panic_in_the_engine() {
+        let service = service(None);
         service
             .run(|engine| engine.append_text("ka"))
             .await

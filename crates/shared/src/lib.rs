@@ -5,16 +5,14 @@ use std::path::PathBuf;
 pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/kuzukey.rs"));
     include!(concat!(env!("OUT_DIR"), "/window.rs"));
-    pub const FILE_DESCRIPTOR_SET: &[u8] =
-        tonic::include_file_descriptor_set!("kuzukey_service_descriptor");
 }
 
 pub mod pipe;
 pub mod user_dictionary;
 
-fn get_config_root() -> PathBuf {
-    let appdata = PathBuf::from(std::env::var("APPDATA").unwrap());
-    appdata.join("KuzuKey")
+/// 利用者データのフォルダー（`%APPDATA%\KuzuKey`）。`APPDATA` が無ければ `None`。
+pub fn data_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("KuzuKey"))
 }
 
 const SETTINGS_FILENAME: &str = "settings.json";
@@ -192,9 +190,9 @@ pub fn install_dir() -> Option<PathBuf> {
     Some(PathBuf::from(program_files).join("KuzuKey"))
 }
 
-/// 設定ファイルのパス。
-pub fn settings_path() -> PathBuf {
-    get_config_root().join(SETTINGS_FILENAME)
+/// 設定ファイルのパス。`APPDATA` が無ければ `None`。
+pub fn settings_path() -> Option<PathBuf> {
+    data_dir().map(|directory| directory.join(SETTINGS_FILENAME))
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -234,16 +232,19 @@ impl Default for AppConfig {
 impl AppConfig {
     /// 設定ファイルに書く。書けないときは、理由を返す（panic しない）。
     pub fn try_write(&self) -> Result<(), String> {
-        let config_path = settings_path();
+        let directory = data_dir().ok_or("APPDATA が見つかりません")?;
+        let config_path = directory.join(SETTINGS_FILENAME);
         let config_str = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
-        std::fs::create_dir_all(get_config_root())
+        std::fs::create_dir_all(&directory)
             .and_then(|()| std::fs::write(&config_path, config_str))
             .map_err(|error| format!("{} に書き込めません（{error}）", config_path.display()))
     }
 
     /// 設定ファイルを読む。無ければ既定値。読めない・壊れているときは、理由を返す（panic しない）。
     pub fn try_read() -> Result<Self, String> {
-        let config_path = settings_path();
+        let Some(config_path) = settings_path() else {
+            return Ok(AppConfig::default());
+        };
         let config_str = match std::fs::read_to_string(&config_path) {
             Ok(config_str) => config_str,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

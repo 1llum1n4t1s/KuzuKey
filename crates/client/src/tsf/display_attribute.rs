@@ -4,9 +4,12 @@ use std::sync::{
 };
 use windows::{
     core::{implement, BSTR, GUID},
-    Win32::UI::TextServices::{
-        IEnumTfDisplayAttributeInfo, IEnumTfDisplayAttributeInfo_Impl, ITfDisplayAttributeInfo,
-        ITfDisplayAttributeInfo_Impl, ITfDisplayAttributeProvider_Impl, TF_DISPLAYATTRIBUTE,
+    Win32::{
+        Foundation::{E_INVALIDARG, S_FALSE},
+        UI::TextServices::{
+            IEnumTfDisplayAttributeInfo, IEnumTfDisplayAttributeInfo_Impl, ITfDisplayAttributeInfo,
+            ITfDisplayAttributeInfo_Impl, ITfDisplayAttributeProvider_Impl, TF_DISPLAYATTRIBUTE,
+        },
     },
 };
 
@@ -137,33 +140,40 @@ impl IEnumTfDisplayAttributeInfo_Impl for EnumDisplayAttributeInfo_Impl {
         Ok(clone.into())
     }
 
-    #[macros::anyhow]
+    // `Next` と `Skip` は足りないときに S_FALSE を返すので、`macros::anyhow` を通さない
     fn Next(
         &self,
         ulcount: u32,
         rginfo: *mut Option<ITfDisplayAttributeInfo>,
         pcfetched: *mut u32,
-    ) -> Result<()> {
-        unsafe {
-            if ulcount == 0 {
-                return Ok(());
+    ) -> windows::core::Result<()> {
+        if rginfo.is_null() {
+            return Err(E_INVALIDARG.into());
+        }
+
+        let mut fetched = 0;
+        let mut index = self.index.load(Relaxed);
+
+        while fetched < ulcount {
+            let Some(attribute) = self.attributes.get(index).cloned() else {
+                break;
+            };
+            // SAFETY: 呼び出し側の配列は `ulcount` 個ぶんある。中身は未初期化なので drop せずに書く
+            unsafe {
+                rginfo.add(fetched as usize).write(Some(attribute.into()));
             }
+            fetched += 1;
+            index += 1;
+        }
 
-            let mut fetched = 0;
-            let mut index = self.index.load(Relaxed);
+        self.index.store(index, Relaxed);
+        if !pcfetched.is_null() {
+            // SAFETY: NULL でないことを確かめた
+            unsafe { pcfetched.write(fetched) };
+        }
 
-            while fetched < ulcount && index < self.attributes.len() {
-                let attribute = match self.attributes.get(index).cloned() {
-                    Some(attr) => attr,
-                    None => anyhow::bail!("Display attribute not found"),
-                };
-                *rginfo = Some(attribute.into());
-                fetched += 1;
-                index += 1;
-            }
-
-            self.index.store(index, Relaxed);
-            *pcfetched = fetched;
+        if fetched < ulcount {
+            return Err(S_FALSE.into());
         }
         Ok(())
     }
@@ -174,10 +184,14 @@ impl IEnumTfDisplayAttributeInfo_Impl for EnumDisplayAttributeInfo_Impl {
         Ok(())
     }
 
-    #[macros::anyhow]
-    fn Skip(&self, ulcount: u32) -> Result<()> {
-        let index = self.index.load(Relaxed) + ulcount as usize;
-        self.index.store(index, Relaxed);
+    fn Skip(&self, ulcount: u32) -> windows::core::Result<()> {
+        let index = self.index.load(Relaxed);
+        let remaining = self.attributes.len().saturating_sub(index);
+        let skipped = remaining.min(ulcount as usize);
+        self.index.store(index + skipped, Relaxed);
+        if skipped < ulcount as usize {
+            return Err(S_FALSE.into());
+        }
         Ok(())
     }
 }

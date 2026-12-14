@@ -31,7 +31,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-fn main() -> anyhow::Result<()> {
+fn main() {
     match std::env::args_os()
         .nth(1)
         .as_deref()
@@ -42,7 +42,6 @@ fn main() -> anyhow::Result<()> {
         Some("--update-now") => std::process::exit(update::update_now().code()),
         _ => run_resident(),
     }
-    Ok(())
 }
 
 /// 昇格して動く。利用者が書ける場所へは書かない（設定ファイルは自動アップデートの有効・無効を読むだけ）。

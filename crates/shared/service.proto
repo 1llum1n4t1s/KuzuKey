@@ -84,6 +84,9 @@ message GetClientConfigResponse {
   bool live_conversion = 1;
   // settings.json の `keys`（JSON の文字列。設定が無ければ空）
   string keys_json = 2;
+  // server が左文脈を使わないので、SetContext を送らなくてよい。
+  // false は送る（この項目を知らない server の応答も false になる）
+  bool skip_context = 3;
 }
 
 

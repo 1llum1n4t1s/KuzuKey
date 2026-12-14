@@ -8,7 +8,6 @@ edition = "2021"
 update-test = ["update-feed/update-test"]
 
 [dependencies]
-anyhow = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

@@ -197,18 +197,7 @@ pub fn update_now() -> Outcome {
         return Outcome::Busy;
     }
     let base = http::base();
-    let mut latest = Vec::new();
-    if http::get(
-        &base,
-        feed::LATEST_PATH,
-        feed::MAX_LATEST_BYTES,
-        &mut latest,
-    )
-    .is_err()
-    {
-        return Outcome::Network;
-    }
-    let Some(feed) = feed::parse_latest(&latest) else {
+    let Ok(Some(feed)) = http::latest(&base) else {
         return Outcome::Network;
     };
     if feed.version <= current {
@@ -276,18 +265,7 @@ fn check(dir: &Path, current: Version) {
     }
 
     let base = http::base();
-    let mut latest = Vec::new();
-    if http::get(
-        &base,
-        feed::LATEST_PATH,
-        feed::MAX_LATEST_BYTES,
-        &mut latest,
-    )
-    .is_err()
-    {
-        return;
-    }
-    let Some(feed) = feed::parse_latest(&latest) else {
+    let Ok(Some(feed)) = http::latest(&base) else {
         return;
     };
     state.last_checked_at = now();
@@ -428,7 +406,7 @@ fn now() -> u64 {
 }
 
 fn auto_update() -> bool {
-    let text = std::fs::read_to_string(shared::settings_path()).ok();
+    let text = shared::settings_path().and_then(|path| std::fs::read_to_string(path).ok());
     auto_update_enabled(text.as_deref())
 }
 

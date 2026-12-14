@@ -11,7 +11,7 @@ use super::{
     client_action::{ClientAction, SetSelectionType, SetTextType},
     full_width::{to_fullwidth, to_halfwidth},
     input_mode::InputMode,
-    ipc_service::Candidates,
+    ipc_service::{Candidates, IPCService},
     keymap::{self, Mapped, Modifiers},
     state::IMEState,
     text_util::{to_half_katakana, to_katakana},
@@ -98,6 +98,19 @@ fn number_key(
             )
         },
     )
+}
+
+/// 変換し直した直後に表示する、確定前の文字列と残り。
+/// ライブ変換を使わないときは、かなのまま表示し、候補は Space まで出さない
+fn shown_text(candidates: &Candidates, manual: bool) -> (String, String) {
+    if manual {
+        (candidates.hiragana.clone(), String::new())
+    } else {
+        (
+            candidates.texts.first().cloned().unwrap_or_default(),
+            candidates.sub_texts.first().cloned().unwrap_or_default(),
+        )
+    }
 }
 
 impl ITfCompositionSink_Impl for TextServiceFactory_Impl {
@@ -428,6 +441,25 @@ impl TextServiceFactory {
         Ok(true)
     }
 
+    /// 候補が変わった後の候補ウィンドウの更新。ライブ変換を使わないときは閉じる
+    fn refresh_candidates(
+        &self,
+        ipc_service: &mut IPCService,
+        manual: bool,
+        texts: &[String],
+        selection_index: i32,
+    ) -> Result<()> {
+        if manual {
+            self.candidate_ui_close()?;
+        } else {
+            ipc_service.set_candidates(texts.to_vec())?;
+            // 一覧を開いていない間は、ui に選択と番号を出させない
+            ipc_service.set_selection(-1)?;
+            self.candidate_ui_update(texts, selection_index);
+        }
+        Ok(())
+    }
+
     #[tracing::instrument]
     pub fn handle_action(
         &self,
@@ -457,7 +489,10 @@ impl TextServiceFactory {
             .context("ipc_service is None")?;
         let mut transition = transition;
 
-        self.update_context(&preview)?;
+        // 左文脈は server が使うときだけ、文書から読んで送る
+        if !super::settings::get(&mut ipc_service).skip_context {
+            self.update_context(&preview)?;
+        }
 
         for action in actions {
             match action {
@@ -502,33 +537,23 @@ impl TextServiceFactory {
 
                     candidates = ipc_service.append_text(text.clone())?;
                     selection_index = 0;
-                    let text = candidates.texts.first().cloned().unwrap_or_default();
-                    let sub_text = candidates.sub_texts.first().cloned().unwrap_or_default();
-                    let hiragana = candidates.hiragana.clone();
 
                     corresponding_count =
                         candidates.corresponding_count.first().copied().unwrap_or(0);
 
                     overridden = false;
-                    // ライブ変換を使わないときは、かなのまま表示し、候補は Space まで出さない
-                    let (text, sub_text) = if manual {
-                        (hiragana.clone(), String::new())
-                    } else {
-                        (text, sub_text)
-                    };
+                    let (text, sub_text) = shown_text(&candidates, manual);
                     preview = text.clone();
                     suffix = sub_text.clone();
-                    raw_hiragana = hiragana.clone();
+                    raw_hiragana = candidates.hiragana.clone();
 
                     self.set_text(&text, &sub_text)?;
-                    if manual {
-                        self.candidate_ui_close()?;
-                    } else {
-                        ipc_service.set_candidates(candidates.texts.clone())?;
-                        // 一覧を開いていない間は、ui に選択と番号を出させない
-                        ipc_service.set_selection(-1)?;
-                        self.candidate_ui_update(&candidates.texts, selection_index);
-                    }
+                    self.refresh_candidates(
+                        &mut ipc_service,
+                        manual,
+                        &candidates.texts,
+                        selection_index,
+                    )?;
                 }
                 ClientAction::CancelText => {
                     // 入力中の文字を文書へ書き込まずに捨てる（EndComposition が確定する前に空にする）
@@ -554,47 +579,30 @@ impl TextServiceFactory {
                     candidates = ipc_service.remove_text()?;
                     // 候補が変わるので、選択は先頭に戻す
                     selection_index = 0;
-                    let empty = "".to_string();
-                    let text = candidates
-                        .texts
-                        .get(selection_index as usize)
-                        .cloned()
-                        .unwrap_or(empty.clone());
-                    let sub_text = candidates
-                        .sub_texts
-                        .get(selection_index as usize)
-                        .cloned()
-                        .unwrap_or(empty.clone());
-                    let hiragana = candidates.hiragana.clone();
-                    corresponding_count = candidates
-                        .corresponding_count
-                        .get(selection_index as usize)
-                        .cloned()
-                        .unwrap_or(0);
+                    corresponding_count =
+                        candidates.corresponding_count.first().copied().unwrap_or(0);
 
                     overridden = false;
-                    let (text, sub_text) = if manual {
+                    if manual {
                         raw_input.pop();
-                        (hiragana.clone(), String::new())
                     } else {
                         raw_input = raw_input
                             .chars()
                             .take(corresponding_count as usize)
                             .collect();
-                        (text, sub_text)
-                    };
+                    }
+                    let (text, sub_text) = shown_text(&candidates, manual);
                     preview = text.clone();
                     suffix = sub_text.clone();
-                    raw_hiragana = hiragana.clone();
+                    raw_hiragana = candidates.hiragana.clone();
 
                     self.set_text(&text, &sub_text)?;
-                    if manual {
-                        self.candidate_ui_close()?;
-                    } else {
-                        ipc_service.set_candidates(candidates.texts.clone())?;
-                        ipc_service.set_selection(-1)?;
-                        self.candidate_ui_update(&candidates.texts, selection_index);
-                    }
+                    self.refresh_candidates(
+                        &mut ipc_service,
+                        manual,
+                        &candidates.texts,
+                        selection_index,
+                    )?;
                 }
                 ClientAction::MoveCursor(_offset) => {
                     // TODO: I'll use azookey-kkc's composingText
@@ -706,29 +714,21 @@ impl TextServiceFactory {
                     candidates = ipc_service.append_text(text)?;
                     selection_index = 0;
 
-                    let text = candidates.texts.first().cloned().unwrap_or_default();
-                    let sub_text = candidates.sub_texts.first().cloned().unwrap_or_default();
-                    let hiragana = candidates.hiragana.clone();
-                    let (text, sub_text) = if manual {
-                        (hiragana.clone(), String::new())
-                    } else {
-                        (text, sub_text)
-                    };
+                    let (text, sub_text) = shown_text(&candidates, manual);
                     self.shift_start(&preview, &text)?;
 
                     corresponding_count =
                         candidates.corresponding_count.first().copied().unwrap_or(0);
                     preview = text.clone();
                     suffix = sub_text.clone();
-                    raw_hiragana = hiragana.clone();
+                    raw_hiragana = candidates.hiragana.clone();
 
-                    if manual {
-                        self.candidate_ui_close()?;
-                    } else {
-                        ipc_service.set_candidates(candidates.texts.clone())?;
-                        ipc_service.set_selection(-1)?;
-                        self.candidate_ui_update(&candidates.texts, selection_index);
-                    }
+                    self.refresh_candidates(
+                        &mut ipc_service,
+                        manual,
+                        &candidates.texts,
+                        selection_index,
+                    )?;
                     self.update_pos()?;
 
                     transition = CompositionState::Composing;

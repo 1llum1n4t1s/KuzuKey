@@ -72,8 +72,7 @@ pub fn client_settings(path: Option<&Path>) -> (bool, String) {
 }
 
 pub fn default_settings_path() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
+    shared::settings_path()
 }
 
 #[cfg(test)]

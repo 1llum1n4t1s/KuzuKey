@@ -1042,15 +1042,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fern"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4316185f709b23713e41e3195f90edef7fb00c3ed4adc79769cf09cc762a3b29"
-dependencies = [
- "log",
-]
-
-[[package]]
 name = "field-offset"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1156,7 +1147,6 @@ dependencies = [
  "shared",
  "tauri",
  "tauri-build",
- "tauri-plugin-fs",
  "tauri-plugin-opener",
  "tokio",
  "tonic",
@@ -2149,7 +2139,6 @@ dependencies = [
  "swift-utils",
  "tokio",
  "tonic",
- "tonic-reflection",
  "windows 0.101.0",
 ]
 
@@ -2160,9 +2149,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "embed-resource",
- "fern",
  "hyper-util",
- "log",
  "macros",
  "serde",
  "serde_json",
@@ -2181,7 +2168,6 @@ dependencies = [
 name = "launcher"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "serde",
  "serde_json",
  "sha2",
@@ -2338,7 +2324,6 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "macros"
 version = "0.1.0"
 dependencies = [
- "proc-macro2",
  "quote",
  "syn 3.0.10",
 ]
@@ -2652,7 +2637,6 @@ checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags",
  "block2",
- "libc",
  "objc2",
  "objc2-core-foundation",
 ]
@@ -3982,30 +3966,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-fs"
-version = "2.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a1649dc7e9429b2f32164fb6614abff8bc10ed8802fa186cef72df4276eed20"
-dependencies = [
- "anyhow",
- "dunce",
- "glob",
- "log",
- "objc2-foundation",
- "percent-encoding",
- "schemars",
- "serde",
- "serde_json",
- "serde_repr",
- "tauri",
- "tauri-plugin",
- "tauri-utils",
- "thiserror 2.0.21",
- "toml",
- "url",
-]
-
-[[package]]
 name = "tauri-plugin-opener"
 version = "2.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4423,20 +4383,6 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "tonic-build",
-]
-
-[[package]]
-name = "tonic-reflection"
-version = "0.14.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71f2f25ce56a36028d3938067ddc9959564de50e31c099dbbd6b9631c6eb7157"
-dependencies = [
- "prost",
- "prost-types",
- "tokio",
- "tokio-stream",
- "tonic",
- "tonic-prost",
 ]
 
 [[package]]

@@ -46,7 +46,12 @@ pub struct Candidates {
 
 impl IPCService {
     pub fn new() -> Result<Self> {
-        let runtime = tokio::runtime::Runtime::new()?;
+        // この DLL は全アプリに読み込まれるので、ワーカーは 1 つにする。
+        // current_thread にすると、server の再起動後の最初の呼び出しが失敗する
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
 
         let server_channel = runtime.block_on(
             Endpoint::try_from("http://[::]:50051")?
@@ -111,18 +116,18 @@ impl IPCService {
     }
 
     /// server から、client が使う設定（ライブ変換を使うか、`keys` の JSON）を受け取る。
-    pub fn get_client_config(&mut self) -> anyhow::Result<(bool, String)> {
+    pub fn get_client_config(&mut self) -> anyhow::Result<shared::proto::GetClientConfigResponse> {
         let request = tonic::Request::new(shared::proto::GetClientConfigRequest {});
         // 全アプリのキー入力を止めないよう、待つのは短い時間だけにする（切れたら設定ファイルを読む）
-        let response = self
-            .runtime
-            .clone()
-            .block_on(tokio::time::timeout(
+        // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
+        let response = self.runtime.clone().block_on(async {
+            tokio::time::timeout(
                 Duration::from_millis(300),
                 self.kuzukey_client.get_client_config(request),
-            ))??
-            .into_inner();
-        Ok((response.live_conversion, response.keys_json))
+            )
+            .await
+        })??;
+        Ok(response.into_inner())
     }
 
     #[tracing::instrument]

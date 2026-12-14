@@ -76,8 +76,13 @@ pub struct TextService {
     pub update_pos_state: UpdatePosState,
     pub display_attribute_atom: HashMap<GUID, u32>,
     pub mode: InputMode,
+    /// 自分への参照。循環するので `Activate` から `Deactivate` までの間だけ持つ
     pub this: Option<ITfTextInputProcessor>,
-    /// `BeginUIElement` から `EndUIElement` までの間だけ `Some`
+    // sink の登録はスレッドごとの TIP のものなので、プロセス共有の `IMEState` には置かない
+    pub thread_mgr_sink_cookie: Option<u32>,
+    /// text layout sink を登録した context と cookie
+    pub layout_sink: Option<(ITfContext, u32)>,
+    ///`BeginUIElement` から `EndUIElement` までの間だけ `Some`
     pub candidate_ui: Option<ActiveCandidateUi>,
 }
 
@@ -99,11 +104,11 @@ impl TextService {
         Ok(context.cast()?)
     }
 
-    pub fn borrow_composition(&self) -> Result<Ref<Composition>> {
+    pub fn borrow_composition(&self) -> Result<Ref<'_, Composition>> {
         Ok(self.composition.try_borrow()?)
     }
 
-    pub fn borrow_mut_composition(&self) -> Result<RefMut<Composition>> {
+    pub fn borrow_mut_composition(&self) -> Result<RefMut<'_, Composition>> {
         Ok(self.composition.try_borrow_mut()?)
     }
 }

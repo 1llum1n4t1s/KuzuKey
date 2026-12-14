@@ -35,7 +35,7 @@ fn extract_ok_type(return_type: &ReturnType) -> Result<&Type, TokenStream> {
 /// If the function returns `anyhow::Result<OkType>`, it will be converted to `windows::core::Result<OkType>`.
 ///
 ///
-/// ```rust
+/// ```text
 /// #[macros::anyhow]
 /// fn some_func() -> anyhow::Result<Sometype> {
 ///     Ok(Sometype)
@@ -59,6 +59,8 @@ pub fn anyhow(_: TokenStream, input: TokenStream) -> TokenStream {
     let input_fn = parse_macro_input!(input as ItemFn);
 
     // get the function name, inputs, and body
+    let fn_attrs = &input_fn.attrs;
+    let fn_vis = &input_fn.vis;
     let fn_name = &input_fn.sig.ident;
     let fn_inputs = &input_fn.sig.inputs;
     let fn_body = &input_fn.block;
@@ -82,7 +84,8 @@ pub fn anyhow(_: TokenStream, input: TokenStream) -> TokenStream {
 
     // generate the new function
     let generated = quote! {
-        fn #fn_name(#fn_inputs) -> windows::core::Result<#output> {
+        #(#fn_attrs)*
+        #fn_vis fn #fn_name(#fn_inputs) -> windows::core::Result<#output> {
             let result: Result<#output> = (|| #fn_body)();
 
             match result {

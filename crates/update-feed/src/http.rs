@@ -1,5 +1,6 @@
 //! WinHTTP で配信元から取得する。
 
+use crate::feed::{parse_latest, Feed, LATEST_PATH, MAX_LATEST_BYTES};
 use std::ffi::c_void;
 use std::io::{self, Write};
 use std::ptr::{null, null_mut};
@@ -110,6 +111,13 @@ fn set_u32(handle: &Handle, option: u32, value: u32) -> io::Result<()> {
             std::mem::size_of::<u32>() as u32,
         )
     })
+}
+
+/// 配信元の最新版の情報を取得して読む。`Ok(None)` は、取得できたが読めない内容。
+pub fn latest(base: &Base) -> io::Result<Option<Feed>> {
+    let mut body = Vec::new();
+    get(base, LATEST_PATH, MAX_LATEST_BYTES, &mut body)?;
+    Ok(parse_latest(&body))
 }
 
 /// `path` を GET して `sink` に書く。200 以外と、`limit` バイトを超える本体は失敗にする。

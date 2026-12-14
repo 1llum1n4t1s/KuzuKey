@@ -4,7 +4,6 @@ use kuzukey_server::settings::default_settings_path;
 use kuzukey_server::TonicNamedPipeServer;
 use shared::proto::kuzukey_service_server::KuzukeyServiceServer;
 use tonic::transport::Server;
-use tonic_reflection::server::Builder as ReflectionBuilder;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,11 +28,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     Server::builder()
         .add_service(KuzukeyServiceServer::new(service))
-        .add_service(
-            ReflectionBuilder::configure()
-                .register_encoded_file_descriptor_set(shared::proto::FILE_DESCRIPTOR_SET)
-                .build_v1()?,
-        )
         .serve_with_incoming(TonicNamedPipeServer::new(shared::pipe::SERVER))
         .await?;
 

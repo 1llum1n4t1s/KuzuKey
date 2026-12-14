@@ -3,9 +3,16 @@ mod extension;
 mod globals;
 mod macros;
 mod register;
+// ログは debug ビルドだけで出す
+#[cfg(debug_assertions)]
 mod trace;
+#[cfg(debug_assertions)]
 mod tracing_chrome;
 mod tsf;
+
+// ログだけが使う依存。release で未使用の依存として警告させない
+#[cfg(not(debug_assertions))]
+use {chrono as _, tracing_subscriber as _};
 
 use std::{ffi::c_void, sync::Mutex};
 
@@ -15,7 +22,7 @@ use tsf::factory::TextServiceFactory;
 use windows::{
     core::{IUnknown, Interface as _, GUID, HRESULT},
     Win32::{
-        Foundation::{CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_UNEXPECTED, HMODULE, S_FALSE, S_OK},
+        Foundation::{CLASS_E_CLASSNOTAVAILABLE, E_UNEXPECTED, HMODULE, S_FALSE},
         System::{
             Com::IClassFactory,
             Ole::SELFREG_E_CLASS,
@@ -43,6 +50,7 @@ pub extern "system" fn DllMain(
         })();
 
         // use unwrap only in this function
+        #[cfg(debug_assertions)]
         std::thread::spawn(|| {
             trace::setup_logger().unwrap();
         });
@@ -54,13 +62,7 @@ pub extern "system" fn DllMain(
         tracing::debug!("DLL_PROCESS_DETACH");
 
         let result: anyhow::Result<()> = (|| {
-            let mut dll_instance = DllModule::get()?;
-            dll_instance.hinst = None;
-            // send a signal to the tracing writer thread to exit
-            if let Some(sender) = dll_instance.sender.take() {
-                sender.send(true).unwrap();
-            }
-
+            DllModule::get()?.hinst = None;
             Ok(())
         })();
 
@@ -149,24 +151,6 @@ pub extern "system" fn DllUnregisterServer() -> HRESULT {
 
 #[no_mangle]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
-    // let result: anyhow::Result<HRESULT> = (|| {
-    //     let dll_instance = DllModule::get()?;
-    //     if dll_instance.can_unload() {
-    //         Ok(S_OK)
-    //     } else {
-    //         Ok(S_FALSE)
-    //     }
-    // })();
-
-    // if let Ok(hr) = result {
-    //     hr
-    // } else {
-    //     E_FAIL
-    // }
-
-    // For now, always return S_FALSE
-    // This is a temporary solution until I implement the can_unload logic
-    // I need to check if all the COM objects are released
-
+    // COM オブジェクトがすべて解放されたかは数えていないので、DLL は外させない
     S_FALSE
 }

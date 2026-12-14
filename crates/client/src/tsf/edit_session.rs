@@ -7,15 +7,16 @@ use windows::{
         UI::TextServices::{
             ITfComposition, ITfCompositionSink, ITfContext, ITfContextComposition, ITfEditSession,
             ITfEditSession_Impl, ITfInsertAtSelection, ITfRange, GUID_PROP_ATTRIBUTE, TF_AE_NONE,
-            TF_ANCHOR_END, TF_ANCHOR_START, TF_ES_READWRITE, TF_IAS_QUERYONLY, TF_SELECTION,
-            TF_SELECTIONSTYLE, TF_ST_CORRECTION, TF_TF_MOVESTART,
+            TF_ANCHOR_END, TF_ANCHOR_START, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_ES_READWRITE,
+            TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TF_ST_CORRECTION,
+            TF_S_ASYNC, TF_TF_MOVESTART,
         },
     },
 };
 
 use std::{cell::Cell, mem::ManuallyDrop, rc::Rc, time::Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::{engine::state::IMEState, extension::StringExt as _, globals::GUID_DISPLAY_ATTRIBUTE};
 
@@ -32,9 +33,11 @@ struct EditState<T> {
 }
 
 // edit action will be performed within this function
+// 戻り値を使うなら `TF_ES_SYNC` を渡す。非同期に回った session の結果は受け取れない
 pub fn edit_session<T: 'static>(
     client_id: u32,
     context: ITfContext,
+    flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS,
     callback: Rc<dyn Fn(u32) -> anyhow::Result<T>>,
 ) -> Result<Option<T>> {
     let object = ComObject::new(EditSession {
@@ -45,12 +48,35 @@ pub fn edit_session<T: 'static>(
     });
     let session: ITfEditSession = object.to_interface();
 
-    let result = unsafe { context.RequestEditSession(client_id, &session, TF_ES_READWRITE) };
-
-    match result {
-        Ok(_) => Ok(object.state.get()?.result.take()),
-        Err(e) => Err(anyhow::Error::new(e)),
+    // 要求が通っても、同期にできなかった・中で失敗したことは phrSession にだけ返る
+    let session_result = unsafe { context.RequestEditSession(client_id, &session, flags) }?;
+    if session_result == TF_S_ASYNC {
+        tracing::debug!("Edit session was queued");
+    } else if session_result.is_err() {
+        tracing::warn!("Edit session failed: {session_result:?}");
     }
+
+    Ok(object.state.get()?.result.take())
+}
+
+/// # Safety
+/// `cookie` は、`context` への書き込みロックを持つ edit session のものであること。
+unsafe fn set_selection(
+    context: &ITfContext,
+    cookie: u32,
+    range: ITfRange,
+) -> windows::core::Result<()> {
+    let mut selection = TF_SELECTION {
+        range: ManuallyDrop::new(Some(range)),
+        style: TF_SELECTIONSTYLE {
+            ase: TF_AE_NONE,
+            fInterimChar: false.into(),
+        },
+    };
+    let result = context.SetSelection(cookie, std::slice::from_ref(&selection));
+    // SetSelection の range は [in] なので、参照は呼び出し側が解放する
+    ManuallyDrop::drop(&mut selection.range);
+    result
 }
 
 impl<T: 'static> ITfEditSession_Impl for EditSession_Impl<T> {
@@ -68,7 +94,7 @@ impl TextServiceFactory {
     pub fn start_composition(&self) -> Result<()> {
         tracing::debug!("start_composition");
 
-        let text_service = self.borrow_mut()?;
+        let text_service = self.borrow()?;
         let context = text_service.context()?;
         let context_composition = text_service.context::<ITfContextComposition>()?;
         let sink = text_service.this::<ITfCompositionSink>()?;
@@ -87,6 +113,7 @@ impl TextServiceFactory {
         let composition = edit_session::<ITfComposition>(
             text_service.tid,
             context,
+            TF_ES_SYNC | TF_ES_READWRITE,
             Rc::new({
                 move |cookie| unsafe {
                     let range = insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])?;
@@ -113,6 +140,7 @@ impl TextServiceFactory {
             edit_session(
                 text_service.tid,
                 text_service.context()?,
+                TF_ES_READWRITE,
                 Rc::new({
                     let context = text_service.context::<ITfContext>()?;
 
@@ -135,15 +163,7 @@ impl TextServiceFactory {
 
                         // shift the start of the composition
                         range.Collapse(cookie, TF_ANCHOR_END)?;
-                        let selection = TF_SELECTION {
-                            range: ManuallyDrop::new(Some(range.clone())),
-                            style: TF_SELECTIONSTYLE {
-                                ase: TF_AE_NONE,
-                                fInterimChar: false.into(),
-                            },
-                        };
-
-                        context.SetSelection(cookie, &[selection])?;
+                        set_selection(&context, cookie, range)?;
 
                         composition.EndComposition(cookie)?;
                         Ok(())
@@ -167,8 +187,10 @@ impl TextServiceFactory {
             edit_session(
                 text_service.tid,
                 text_service.context()?,
+                TF_ES_READWRITE,
                 Rc::new({
-                    let text_len = text.chars().count() as i32;
+                    // TSF の文字数は UTF-16 の単位
+                    let text_len = text.encode_utf16().count() as i32;
 
                     // unpadded is all you need!
                     let text = format!("{text}{subtext}").as_str().to_wide_16_unpadded();
@@ -192,15 +214,7 @@ impl TextServiceFactory {
                         }
 
                         range.Collapse(cookie, TF_ANCHOR_END)?;
-                        let selection = TF_SELECTION {
-                            range: ManuallyDrop::new(Some(range.clone())),
-                            style: TF_SELECTIONSTYLE {
-                                ase: TF_AE_NONE,
-                                fInterimChar: false.into(),
-                            },
-                        };
-
-                        context.SetSelection(cookie, &[selection])?;
+                        set_selection(&context, cookie, range)?;
 
                         Ok(())
                     }
@@ -221,8 +235,9 @@ impl TextServiceFactory {
             edit_session(
                 text_service.tid,
                 text_service.context()?,
+                TF_ES_READWRITE,
                 Rc::new({
-                    let text_len = text.chars().count() as i32;
+                    let text_len = text.encode_utf16().count() as i32;
                     let subtext = subtext.to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
                     let display_attribute_atom = text_service.display_attribute_atom.clone();
@@ -254,15 +269,7 @@ impl TextServiceFactory {
                         }
 
                         range.Collapse(cookie, TF_ANCHOR_END)?;
-                        let selection = TF_SELECTION {
-                            range: ManuallyDrop::new(Some(range)),
-                            style: TF_SELECTIONSTYLE {
-                                ase: TF_AE_NONE,
-                                fInterimChar: false.into(),
-                            },
-                        };
-
-                        context.SetSelection(cookie, &[selection])?;
+                        set_selection(&context, cookie, range)?;
 
                         Ok(())
                     }
@@ -310,6 +317,7 @@ impl TextServiceFactory {
                 edit_session(
                     tid,
                     context.clone(),
+                    TF_ES_READWRITE,
                     Rc::new({
                         let context = context.clone();
 

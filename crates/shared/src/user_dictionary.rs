@@ -2,6 +2,7 @@
 //!
 //! 設定アプリが書き、server が読む。server は読むだけで、壊れていたら今の辞書を保つ。
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -103,12 +104,10 @@ impl UserDictionary {
     /// 使えない語を除き、同じ（読み, 語句, 品詞）の重複を 1 つにして、上限までにする。
     pub fn sanitized(self) -> Self {
         let mut entries: Vec<UserWord> = Vec::new();
+        let mut seen = HashSet::new();
         for word in self.entries {
             let Ok(word) = word.sanitized() else { continue };
-            if entries
-                .iter()
-                .any(|e| e.reading == word.reading && e.word == word.word && e.pos == word.pos)
-            {
+            if !seen.insert((word.reading.clone(), word.word.clone(), word.pos.clone())) {
                 continue;
             }
             entries.push(word);
@@ -129,7 +128,7 @@ impl UserDictionary {
 }
 
 pub fn path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|appdata| PathBuf::from(appdata).join("KuzuKey").join(FILENAME))
+    crate::data_dir().map(|directory| directory.join(FILENAME))
 }
 
 /// 設定アプリ用。ファイルが無ければ空の辞書。壊れていれば `Err`。

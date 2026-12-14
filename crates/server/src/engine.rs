@@ -10,7 +10,7 @@ use kana_kanji_converter::converter_api::{
 };
 use kana_kanji_converter::dictionary_management::learning_memory::LearningConfig;
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
-use kana_kanji_converter::input_management::composing_text::{ComposingCount, ComposingText};
+use kana_kanji_converter::input_management::composing_text::ComposingText;
 use kana_kanji_converter::input_management::InputStyle;
 use kana_kanji_converter_default_dictionary::{
     converter_with_dictionary_directory, text_replacer_with_emoji_dictionary_file,
@@ -50,9 +50,7 @@ pub struct Engine {
     settings: ZenzaiSettings,
     text_replacer: TextReplacer,
     paths: EnginePaths,
-    /// 直前に返した候補の (`corresponding_count`, エンジンの件数)
-    candidate_counts: Vec<(i32, ComposingCount)>,
-    /// 直前に返した候補の (表示した文字列, `corresponding_count`, 候補)。確定した候補を学習するのに使う
+    /// 直前に返した候補の (表示した文字列, `corresponding_count`, 候補)。確定した候補の学習と `ShrinkText` に使う
     last_candidates: Vec<(String, i32, Candidate)>,
     /// まだファイルに書いていない学習があるか
     learning_unsaved: bool,
@@ -94,7 +92,6 @@ impl Engine {
                 paths.emoji_dictionary_file.clone(),
             ),
             paths,
-            candidate_counts: Vec::new(),
             last_candidates: Vec::new(),
             learning_unsaved: false,
             save_requested: false,
@@ -130,7 +127,6 @@ impl Engine {
 
     pub fn clear_text(&mut self) {
         self.composing_text = ComposingText::default();
-        self.candidate_counts.clear();
         self.last_candidates.clear();
     }
 
@@ -231,7 +227,9 @@ impl Engine {
     ) -> proto::ComposingText {
         self.learn(committed_text, Some(offset), index);
         let count = shrink_count(
-            &self.candidate_counts,
+            self.last_candidates
+                .iter()
+                .map(|(_, wire, candidate)| (*wire, &candidate.composing_count)),
             offset,
             self.composing_text.input().len(),
         );
@@ -249,10 +247,25 @@ impl Engine {
     }
 
     pub fn load_config(&mut self) {
+        let used_context = self.uses_context();
         if let Some(path) = &self.paths.settings_file {
             self.settings.load(path);
         }
+        // 切り替わる前の文脈は、別の文書のものかもしれないので使わない
+        if self.uses_context() != used_context {
+            self.context.clear();
+        }
         self.load_user_dictionary();
+    }
+
+    /// 左文脈を使うか（Zenzai で変換するか）。
+    pub fn uses_context(&self) -> bool {
+        cfg!(feature = "zenzai") && self.settings.enable && shared::cpu_supports_zenzai()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn context(&self) -> &str {
+        &self.context
     }
 
     /// ユーザー辞書を読み直す。ファイルが無ければ空、壊れていれば今の辞書のまま。
@@ -289,22 +302,21 @@ impl Engine {
     }
 
     fn options(&self) -> ConvertRequestOptions {
-        let zenzai_mode =
-            if cfg!(feature = "zenzai") && self.settings.enable && shared::cpu_supports_zenzai() {
-                ZenzaiMode::on(
-                    self.paths.zenzai_weight_file.clone(),
-                    1,
-                    true,
-                    None,
-                    ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode {
-                        profile: Some(self.settings.profile.clone()),
-                        left_side_context: Some(self.context.clone()),
-                        ..Default::default()
-                    }),
-                )
-            } else {
-                ZenzaiMode::off()
-            };
+        let zenzai_mode = if self.uses_context() {
+            ZenzaiMode::on(
+                self.paths.zenzai_weight_file.clone(),
+                1,
+                true,
+                None,
+                ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode {
+                    profile: Some(self.settings.profile.clone()),
+                    left_side_context: Some(self.context.clone()),
+                    ..Default::default()
+                }),
+            )
+        } else {
+            ZenzaiMode::off()
+        };
 
         ConvertRequestOptions::new(
             10,
@@ -342,7 +354,6 @@ impl Engine {
             .request_candidates(&self.composing_text, &options);
 
         let mut suggestions: Vec<proto::Suggestion> = Vec::new();
-        self.candidate_counts.clear();
         self.last_candidates.clear();
 
         for candidate in &result.main_results {
@@ -356,8 +367,6 @@ impl Engine {
             after.prefix_complete(&candidate.composing_count);
             let corresponding_count = wire_count(&self.composing_text, &after);
 
-            self.candidate_counts
-                .push((corresponding_count, candidate.composing_count.clone()));
             self.last_candidates
                 .push((text.clone(), corresponding_count, candidate.clone()));
             suggestions.push(proto::Suggestion {

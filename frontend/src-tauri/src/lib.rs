@@ -41,11 +41,6 @@ impl AppState {
 }
 
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
-
-#[tauri::command]
 fn get_config(state: tauri::State<AppState>) -> Result<AppConfig, String> {
     let mut settings = state.settings.lock().unwrap();
     if settings.is_err() {
@@ -232,7 +227,6 @@ pub fn run() {
         })
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            greet,
             get_config,
             update_config,
             get_user_dictionary,

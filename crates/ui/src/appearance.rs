@@ -36,18 +36,13 @@ pub const PAGE_HEAD: &str = concat!(
     "</script>\n",
 );
 
-fn settings_path() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
-}
-
 fn fonts_dir() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("fonts"))
 }
 
 /// 設定ファイルの `appearance` を読む。ファイルが無い・壊れている・項目が欠けているときは既定値で補う（書き戻さない）。
 pub fn load() -> AppearanceConfig {
-    settings_path()
+    shared::settings_path()
         .and_then(|path| std::fs::read(path).ok())
         .map(|bytes| parse(&bytes))
         .unwrap_or_default()

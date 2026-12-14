@@ -37,12 +37,12 @@ pub fn wire_count(before: &ComposingText, after: &ComposingText) -> i32 {
 ///
 /// 直前に返した候補のうち `corresponding_count` が一致する最初のものの件数を使う。
 /// 一致しなければ、offset を打鍵数の範囲に収めて打鍵数として扱う。
-pub fn shrink_count(
-    candidates: &[(i32, ComposingCount)],
+pub fn shrink_count<'a>(
+    candidates: impl IntoIterator<Item = (i32, &'a ComposingCount)>,
     offset: i32,
     input_length: usize,
 ) -> ComposingCount {
-    if let Some((_, count)) = candidates.iter().find(|(wire, _)| *wire == offset) {
+    if let Some((_, count)) = candidates.into_iter().find(|(wire, _)| *wire == offset) {
         return count.clone();
     }
 
@@ -155,7 +155,7 @@ mod tests {
             (4, ComposingCount::InputCount(4)),
         ];
         assert!(matches!(
-            shrink_count(&candidates, 4, 6),
+            shrink_count(candidates.iter().map(|(wire, count)| (*wire, count)), 4, 6),
             ComposingCount::SurfaceCount(3)
         ));
     }
@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn shrink_offset_without_a_candidate_is_clamped_to_the_input() {
         for (offset, expected) in [(-1, 0), (0, 0), (3, 3), (6, 6), (200, 6), (i32::MAX, 6)] {
-            let count = shrink_count(&[], offset, 6);
+            let count = shrink_count([], offset, 6);
             assert!(
                 matches!(count, ComposingCount::InputCount(n) if n == expected),
                 "offset {offset}: {count:?}"

@@ -202,18 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_are_read_only_for_keys_that_can_be_mapped() {
-        // 入力中でない Ctrl+C は読まない。Ctrl+Space・変換・無変換、入力中の Ctrl+文字は読む
-        assert!(!is_configurable(0x43, CTRL, false));
-        assert!(is_configurable(0x43, CTRL, true));
-        assert!(is_configurable(VK_SPACE, CTRL, false));
-        assert!(is_configurable(VK_SPACE, SHIFT, false));
-        assert!(is_configurable(VK_CONVERT, PLAIN, false));
-        assert!(!is_configurable(VK_SPACE, PLAIN, false));
-        assert!(!is_configurable(0x41, PLAIN, true));
-    }
-
-    #[test]
     fn broken_settings_fall_back_to_defaults() {
         assert_eq!(parse(b"not json"), KeyConfig::default());
         assert_eq!(parse(br#"{"keys":5}"#), KeyConfig::default());

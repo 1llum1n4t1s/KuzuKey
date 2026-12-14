@@ -74,7 +74,16 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
             }
         };
 
-        let actions = vec![ClientAction::SetIMEMode(mode)];
+        let composing = {
+            let text_service = self.borrow()?;
+            let composing = text_service.borrow_composition()?.state != CompositionState::None;
+            composing
+        };
+        let mut actions = vec![ClientAction::SetIMEMode(mode)];
+        // 入力中の文字は先に確定する（候補一覧を閉じて、学習にも伝える）
+        if composing {
+            actions.insert(0, ClientAction::EndComposition);
+        }
         self.handle_action(&actions, CompositionState::None)?;
 
         Ok(())

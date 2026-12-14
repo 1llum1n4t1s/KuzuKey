@@ -172,7 +172,6 @@ async fn main() -> anyhow::Result<()> {
     let mut applied_appearance = appearance::load();
     let candidate_webview_builder = candidate::create_candidate_webview(&applied_appearance)?;
     let candidate_webview = candidate_webview_builder
-        .with_devtools(true)
         .with_ipc_handler(move |message| {
             if let Ok(message) = serde_json::from_str::<serde_json::Value>(message.body()) {
                 if let Some(type_value) = message.get("type") {
@@ -203,54 +202,9 @@ async fn main() -> anyhow::Result<()> {
     let proxy_clone = event_loop_proxy.clone();
     tokio::spawn(async move {
         while let Some(action) = rx.recv().await {
-            match action {
-                WindowAction::Show => {
-                    proxy_clone
-                        .send_event(UserEvent::WindowAction(WindowAction::Show))
-                        .unwrap();
-                }
-                WindowAction::Hide => {
-                    proxy_clone
-                        .send_event(UserEvent::WindowAction(WindowAction::Hide))
-                        .unwrap();
-                }
-                WindowAction::SetPosition {
-                    top,
-                    left,
-                    bottom,
-                    right,
-                } => {
-                    proxy_clone
-                        .send_event(UserEvent::WindowAction(WindowAction::SetPosition {
-                            top,
-                            left,
-                            bottom,
-                            right,
-                        }))
-                        .unwrap();
-                }
-                WindowAction::SetCandidate { candidates } => {
-                    proxy_clone
-                        .send_event(UserEvent::WindowAction(WindowAction::SetCandidate {
-                            candidates,
-                        }))
-                        .unwrap();
-                }
-                WindowAction::SetSelection { index } => {
-                    proxy_clone
-                        .send_event(UserEvent::WindowAction(WindowAction::SetSelection {
-                            index,
-                        }))
-                        .unwrap();
-                }
-                WindowAction::SetInputMode(input_method) => {
-                    proxy_clone
-                        .send_event(UserEvent::WindowAction(WindowAction::SetInputMode(
-                            input_method,
-                        )))
-                        .unwrap();
-                }
-            }
+            proxy_clone
+                .send_event(UserEvent::WindowAction(action))
+                .unwrap();
         }
     });
 
@@ -301,8 +255,12 @@ async fn main() -> anyhow::Result<()> {
                     ));
                 }
                 UserEvent::UpdateInputMethod(input_method) => {
+                    // パイプから届いた文字列なので、JS の文字列リテラルにして渡す
+                    let text = serde_json::to_string(&input_method)
+                        .context("Failed to serialize input method")
+                        .unwrap();
                     indicator_webview
-                        .evaluate_script(&format!("updateInputMethod(\"{}\")", input_method))
+                        .evaluate_script(&format!("updateInputMethod({text})"))
                         .unwrap();
                 }
                 UserEvent::Resize { width, height, seq } => {

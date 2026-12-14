@@ -18,8 +18,6 @@ use windows::{
 
 use anyhow::Result;
 
-use crate::globals::DllModule;
-
 use super::{text_service::TextService, thread_bound::ThreadBound};
 
 #[derive(Default)]
@@ -85,15 +83,8 @@ impl IClassFactory_Impl for TextServiceFactory_Impl {
         Ok(())
     }
 
-    #[macros::anyhow]
-    fn LockServer(&self, flock: BOOL) -> Result<()> {
-        let mut dll_instance = DllModule::get()?;
-        if flock.into() {
-            dll_instance.add_ref();
-        } else {
-            dll_instance.release();
-        }
-
+    // DllCanUnloadNow が常に S_FALSE を返すので、ロックの数は数えない
+    fn LockServer(&self, _flock: BOOL) -> windows::core::Result<()> {
         Ok(())
     }
 }
@@ -102,17 +93,17 @@ impl TextServiceFactory {
     pub fn create<I: Interface>() -> Result<I> {
         let factory = ComObject::new(Self::default());
 
+        // 自分への参照 (`this`) は Activate で持ち、Deactivate で手放す。ここで持つと解放されない
         let this: ITfTextInputProcessor = factory.to_interface();
-        factory.borrow_mut()?.this = Some(this.clone());
 
         Ok(this.cast::<I>()?)
     }
 
-    pub fn borrow_mut(&self) -> Result<RefMut<TextService>> {
+    pub fn borrow_mut(&self) -> Result<RefMut<'_, TextService>> {
         Ok(self.text_service.get()?.try_borrow_mut()?)
     }
 
-    pub fn borrow(&self) -> Result<Ref<TextService>> {
+    pub fn borrow(&self) -> Result<Ref<'_, TextService>> {
         Ok(self.text_service.get()?.try_borrow()?)
     }
 }

@@ -7,7 +7,6 @@ resolver = "2"
 [dependencies]
 tokio = { version = "1.54.2", features = ["full"] }
 tonic = "0.14.10"
-tonic-reflection = "0.14.10"
 shared = { path = "../shared" }
 async-stream = "0.3.6"
 futures-core = "0.3.34"

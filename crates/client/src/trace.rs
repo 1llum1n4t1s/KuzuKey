@@ -6,7 +6,6 @@ use tracing_subscriber::{layer::SubscriberExt as _, util::SubscriberInitExt};
 use windows::{core::PCWSTR, Win32::System::Diagnostics::Debug::OutputDebugStringW};
 
 use crate::extension::StringExt as _;
-use crate::globals::DllModule;
 use crate::tracing_chrome::{ChromeLayerBuilder, EventOrSpan};
 
 const LOG_FOLDER: &str = "D:/Dev/Kuzukey/logs";
@@ -25,10 +24,6 @@ impl<'a> Visit for StringVisitor<'a> {
 }
 
 pub fn setup_logger() -> anyhow::Result<()> {
-    #[cfg(not(debug_assertions))]
-    {
-        return Ok(());
-    }
     let timestamp = chrono::Local::now().format("%Y-%m-%d-%H.%M.%S");
     let path = format!("{}/{}.json", LOG_FOLDER, timestamp);
 
@@ -72,10 +67,6 @@ pub fn setup_logger() -> anyhow::Result<()> {
             EventOrSpan::Span(span) => span.metadata().name().to_string(),
         }));
 
-    let (chrome_layer, sender) = builder.build();
-
-    DllModule::get()?.sender = Some(sender);
-
     // ignore traces from other crates
     let filter = Targets::new()
         .with_target("kuzukey_windows", LevelFilter::DEBUG)
@@ -83,7 +74,7 @@ pub fn setup_logger() -> anyhow::Result<()> {
 
     tracing_subscriber::registry()
         .with(filter)
-        .with(chrome_layer)
+        .with(builder.build())
         .init();
 
     Ok(())

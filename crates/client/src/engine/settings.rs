@@ -21,6 +21,8 @@ const CACHE_LIFETIME: Duration = Duration::from_secs(2);
 pub struct ClientConfig {
     pub live_conversion: bool,
     pub keys: KeyConfig,
+    /// server が左文脈を使わないので、送らなくてよい
+    pub skip_context: bool,
 }
 
 static CACHE: Mutex<Option<(Instant, ClientConfig)>> = Mutex::new(None);
@@ -36,15 +38,18 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
     }
 
     let config = match ipc_service.get_client_config() {
-        Ok((live_conversion, keys_json)) => ClientConfig {
-            live_conversion,
-            keys: keymap::parse_keys_json(&keys_json),
+        Ok(response) => ClientConfig {
+            live_conversion: response.live_conversion,
+            keys: keymap::parse_keys_json(&response.keys_json),
+            skip_context: response.skip_context,
         },
         Err(error) => {
             tracing::warn!("Failed to get the config from the server: {error}");
             ClientConfig {
                 live_conversion: live_conversion(),
                 keys: keymap::load(),
+                // server が文脈を使うか分からないときは送る
+                skip_context: false,
             }
         }
     };

@@ -8,8 +8,8 @@ use windows::{
     core::{IUnknown, Interface},
     Win32::UI::TextServices::{
         ITfCompartmentMgr, ITfContext, ITfDocumentMgr, GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT,
-        TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_HALTCOND, TF_HF_OBJECT, TF_SELECTION,
-        TF_TF_MOVESTART, TS_SS_TRANSITORY,
+        TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_SYNC, TF_HALTCOND, TF_HF_OBJECT,
+        TF_SELECTION, TF_TF_MOVESTART, TS_SS_TRANSITORY,
     },
 };
 
@@ -115,8 +115,9 @@ impl TextServiceFactory {
             let preceding_text = edit_session::<String>(
                 text_service.tid,
                 parent_context.clone(),
+                TF_ES_SYNC | TF_ES_READ,
                 Rc::new({
-                    let preview_count = preview.chars().count() as i32;
+                    let preview_count = preview.encode_utf16().count() as i32;
 
                     move |cookie| {
                         // 2. Get the selection from the parent context.
@@ -129,11 +130,14 @@ impl TextServiceFactory {
                             &mut pfetched,
                         )?;
 
+                        // [out] の range の参照はこちらが持つので、取り出して drop で解放する
+                        let selected = ManuallyDrop::take(&mut pselection[0].range);
+
                         if pfetched == 0 {
                             return Ok(String::new());
                         }
 
-                        let range = match pselection[0].range.as_ref() {
+                        let range = match selected {
                             Some(range) => range.Clone()?,
                             None => return Ok(String::new()),
                         };

@@ -30,7 +30,7 @@ impl StringExt for &str {
     fn to_wide(&self) -> Vec<u8> {
         self.encode_utf16()
             .flat_map(|c| c.to_le_bytes())
-            .chain(Some(0))
+            .chain([0, 0])
             .collect()
     }
 }
