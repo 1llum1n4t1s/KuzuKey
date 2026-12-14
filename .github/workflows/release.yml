@@ -82,15 +82,21 @@ jobs:
 
       # 復元だけ行う。版タグの run が読めるのは main の run が作ったキャッシュで、作るのは actions.yml の build job。
       # リリース前 7 日以内に main で actions.yml を動かしていないと、ここは空振りして llama.cpp からビルドする。
-      - name: Rust のキャッシュを復元
-        # Swatinem/rust-cache@v2.9.3
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Rust の版を調べる
+        id: rust
+        run: '"version=$((rustc --version) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
+
+      - name: ビルドのキャッシュを復元
+        # actions/cache@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          shared-key: windows-build
-          key: llama-${{ hashFiles('third_party/**') }}
-          cache-workspace-crates: true
-          cache-bin: false
-          save-if: false
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-
 
       # 以降の step の pwsh・cmake・libclang・ISCC・cargo-make をここで固定版にする（秘密値は渡さない）。
       - name: ビルドツールを用意
@@ -133,8 +139,11 @@ jobs:
           SIGILUNE_TOTP_URI: ${{ secrets.SIGILUNE_TOTP_URI }}
         run: |
           try {
-            cargo make build --release
-            if ($LASTEXITCODE -ne 0) { throw "cargo make build が失敗しました (exit $LASTEXITCODE)" }
+            # コンパイルは先の step で済んでいる。Makefile.toml の build の後半（集約・署名・インストーラー）だけを行う。
+            foreach ($task in 'post_build', 'sign_binaries', 'build_installer') {
+              cargo make $task --release
+              if ($LASTEXITCODE -ne 0) { throw "cargo make $task が失敗しました (exit $LASTEXITCODE)" }
+            }
           } finally {
             # ランナー上の Certum セッションを残さない。
             sigilune logout | Out-Null

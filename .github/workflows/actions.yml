@@ -12,10 +12,12 @@ jobs:
   build:
     runs-on: windows-latest
 
+    # この job が保存したキャッシュは署名つきの配信に使うので、action は release.yml と同じく SHA で固定する。
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         submodules: recursive
+        persist-credentials: false
 
     # path 依存の llama.cpp は、更新時刻が新しいとキャッシュがあっても作り直される。中身の違いはキャッシュの key で分ける。
     - name: Fix llama.cpp timestamps
@@ -24,21 +26,30 @@ jobs:
         $old = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
         @(Get-Item -LiteralPath third_party) + @(Get-ChildItem -LiteralPath third_party -Recurse -Force) | ForEach-Object { $_.LastWriteTimeUtc = $old }
 
-    - name: Cache Rust
-      uses: Swatinem/rust-cache@v2
+    # rust-cache は workspace の中にある path 依存（llama.cpp）の成果物を保存しないので、target をそのまま保存する。
+    - name: Rust version
+      id: rust
+      shell: pwsh
+      run: '"version=$((rustc --version) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
+
+    - name: Restore build cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        shared-key: windows-build
-        key: llama-${{ hashFiles('third_party/**') }}
-        cache-workspace-crates: true
-        cache-bin: false
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          target
+        key: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
+        restore-keys: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-
 
     - name: Install build tools
       shell: pwsh
       run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools')
 
     - name: Set up Node.js
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: lts/*
         check-latest: true
@@ -54,8 +65,19 @@ jobs:
     - name: Build
       run: cargo make build --release
 
+    - name: Save build cache
+      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          target
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
     - name: Upload Setup Artifact
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: kuzukey-setup
         path: build/kuzukey-setup.exe
@@ -65,12 +87,13 @@ jobs:
     runs-on: windows-latest
 
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         submodules: recursive
+        persist-credentials: false
 
     - name: Cache Rust
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: windows-test
         workspaces: |
@@ -79,12 +102,9 @@ jobs:
         cache-bin: false
         save-if: ${{ github.ref == 'refs/heads/main' }}
 
-    - name: Install build tools
-      shell: pwsh
-      run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools')
-
+    # テストは llama.cpp を含まないので、build job の道具（cmake・libclang・Inno Setup など）は要らない。
     - name: Set up Node.js
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: lts/*
         check-latest: true
