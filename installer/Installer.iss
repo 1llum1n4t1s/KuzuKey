@@ -52,6 +52,10 @@ SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
 SetupIconFile=../crates/client/res/kuzukey.ico
+; 各ページ右上の絵（設定アプリと同じアイコン）
+WizardSmallImageFile=../frontend/src-tauri/icons/128x128@2x.png
+; 完了画面の左の絵。枠（164:314）いっぱいに引き伸ばされるので、icon/kuzukey.png を同じ比率の透明な余白で囲んだもの
+WizardImageFile=wizard-image.png
 ; 配信用のビルドだけ、セットアップ本体とアンインストーラーに署名する（ISCC /DSign /Ssigilune=...）
 #ifdef Sign
 SignTool=sigilune
