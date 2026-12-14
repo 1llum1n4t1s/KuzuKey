@@ -19,7 +19,8 @@
 AppId={{6C095DB7-0AB3-40A5-A019-F2AD31F8810D}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-;AppVerName={#MyAppName} {#MyAppVersion}
+; アプリ一覧の表示名。Inno Setup 7 は既定から「バージョン」を省くので、6 と同じ形を指定する
+AppVerName={cm:NameAndVersion,{#MyAppName},{#MyAppVersion}}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}

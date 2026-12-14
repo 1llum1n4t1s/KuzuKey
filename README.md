@@ -72,8 +72,9 @@ launcher.exe   server と ui を起動・監視（昇格した --update は自�
 ### 必要なもの
 
 - [Rust](https://www.rust-lang.org/tools/install) とターゲット `i686-pc-windows-msvc`（`rustup target add i686-pc-windows-msvc`）
+- [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)（`pwsh`）: `cargo make` のスクリプトを実行するため
 - [Node.js 22.22 以降](https://nodejs.org/en/download/)
-- [Inno Setup 6.7 以降](https://jrsoftware.org/isinfo.php)
+- [Inno Setup 7](https://jrsoftware.org/isdl.php)（6.7 以降でもコンパイルできます）
 - [CMake](https://cmake.org/download/) と [LLVM](https://releases.llvm.org/)（`libclang`。見つからないときは環境変数 `LIBCLANG_PATH`）: Zenzai の llama.cpp をビルドするため
 
 ### ビルド

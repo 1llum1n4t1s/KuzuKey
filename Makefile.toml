@@ -18,7 +18,8 @@ args = ["build", "-p", "kuzukey-windows", "--target=i686-pc-windows-msvc", "${@}
 # sign_binaries で、インストーラーは Inno の SignTool で署名する。ローカルの通常ビルドは署名しない。
 [tasks.build_tauri]
 description = "Build the settings app (Tauri)"
-script_runner = "powershell"
+script_runner = "pwsh"
+script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 script_extension = "ps1"
 script = """
 $ErrorActionPreference = "Stop"
@@ -28,10 +29,11 @@ npm run tauri build -- --no-bundle
 exit $LASTEXITCODE
 """
 
-# iscc は PATH に無いことが多い。環境変数 ISCC、PATH の iscc、既定の導入先の順に探す。
+# iscc は PATH に無いことが多い。環境変数 ISCC、PATH の iscc、既定の導入先（Inno Setup 7、次に 6）の順に探す。
 [tasks.build_installer]
 description = "Compile the installer with Inno Setup"
-script_runner = "powershell"
+script_runner = "pwsh"
+script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 script_extension = "ps1"
 script = """
 $iscc = $env:ISCC
@@ -40,17 +42,21 @@ if ([string]::IsNullOrEmpty($iscc)) {
     if ($found) { $iscc = $found.Source }
 }
 if ([string]::IsNullOrEmpty($iscc)) {
-    foreach ($dir in @("$env:LOCALAPPDATA\\Programs\\Inno Setup 6", "$([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))\\Inno Setup 6", "$env:ProgramFiles\\Inno Setup 6")) {
+    $x86 = ${env:ProgramFiles(x86)}
+    foreach ($dir in @(
+        "$env:ProgramFiles\\Inno Setup 7", "$env:LOCALAPPDATA\\Programs\\Inno Setup 7",
+        "$x86\\Inno Setup 7", "$env:LOCALAPPDATA\\Programs\\Inno Setup 7 (32-bit)",
+        "$env:LOCALAPPDATA\\Programs\\Inno Setup 6", "$x86\\Inno Setup 6", "$env:ProgramFiles\\Inno Setup 6"
+    )) {
         if (Test-Path "$dir\\ISCC.exe") { $iscc = "$dir\\ISCC.exe"; break }
     }
 }
 if ([string]::IsNullOrEmpty($iscc)) {
-    Write-Error "ISCC.exe not found. Install Inno Setup 6, add it to PATH, or set the ISCC environment variable."
+    Write-Error "ISCC.exe not found. Install Inno Setup 7, add it to PATH, or set the ISCC environment variable."
     exit 1
 }
 if ($env:KUZUKEY_SIGN -eq "1") {
-    # Inno signs the setup and the uninstaller with Sigilune (see Sign in Installer.iss). Keep script comments ASCII:
-    # Windows PowerShell 5.1 reads this file as ANSI and a multibyte comment can swallow the line break.
+    # Inno signs the setup and the uninstaller with Sigilune (see Sign in Installer.iss).
     & $iscc /DSign '/Ssigilune=sigilune sign --skip-signed $f' ./installer/Installer.iss
 } else {
     & $iscc ./installer/Installer.iss
@@ -60,7 +66,8 @@ exit $LASTEXITCODE
 
 [tasks.sign_binaries]
 description = "Sign the binaries that go into the installer (only when KUZUKEY_SIGN=1)"
-script_runner = "powershell"
+script_runner = "pwsh"
+script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 script_extension = "ps1"
 script = """
 if ($env:KUZUKEY_SIGN -ne "1") { Write-Output "KUZUKEY_SIGN is not set; skip signing"; exit 0 }
@@ -72,10 +79,10 @@ exit $LASTEXITCODE
 """
 
 # Zenz model (CC BY-SA 4.0, zenz-v3-small-gguf, Q5_K_M). The revision is pinned and the SHA-256 is checked.
-# Keep script comments ASCII (Windows PowerShell 5.1 reads this file as ANSI).
 [tasks.fetch_zenz]
 description = "Download the Zenz model into target/zenz"
-script_runner = "powershell"
+script_runner = "pwsh"
+script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 script_extension = "ps1"
 script = """
 $ErrorActionPreference = "Stop"
@@ -84,19 +91,10 @@ $dir = "target/zenz"
 $file = "$dir/zenz.gguf"
 $sha = "501F605D088F5B988791A00AE19ED46985ED7C48144F364B2F3F1F951C9B2083"
 $url = "https://huggingface.co/Miwa-Keita/zenz-v3-small-gguf/resolve/d48369e21adb9f49903eb7c54be1a1d9723eb805/ggml-model-Q5_K_M.gguf"
-# Use .NET directly: Get-FileHash is not found when the runner overrides PSModulePath.
-function Get-Sha256Hex($path) {
-    $full = (Resolve-Path $path).Path
-    $stream = [System.IO.File]::OpenRead($full)
-    try {
-        $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($stream)
-        return ([System.BitConverter]::ToString($hash) -replace "-", "")
-    } finally { $stream.Dispose() }
-}
-if ((Test-Path $file) -and ((Get-Sha256Hex $file) -eq $sha)) { exit 0 }
+if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $sha)) { exit 0 }
 New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$file.part"
-if ((Get-Sha256Hex "$file.part") -ne $sha) {
+Invoke-WebRequest -Uri $url -OutFile "$file.part"
+if ((Get-FileHash "$file.part").Hash -ne $sha) {
     Remove-Item "$file.part" -Force
     Write-Error "SHA-256 of the downloaded Zenz model does not match"
     exit 1
@@ -105,10 +103,10 @@ Move-Item -Force "$file.part" $file
 """
 
 # IBM Plex Sans JP (SIL OFL 1.1, @ibm/plex-sans-jp 3.0.0). Files are pinned by npm version and SHA-256.
-# Keep script comments ASCII (Windows PowerShell 5.1 reads this file as ANSI).
 [tasks.fetch_fonts]
 description = "Download the bundled IBM Plex Sans JP font files into target/fonts"
-script_runner = "powershell"
+script_runner = "pwsh"
+script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 script_extension = "ps1"
 script = """
 $ErrorActionPreference = "Stop"
@@ -121,21 +119,12 @@ $files = @(
     @("IBMPlexSansJP-Bold.woff2", "fonts/complete/woff2/hinted/IBMPlexSansJP-Bold.woff2", "38336FBB169AE1B7B6CA2539332E1D59C9BE222227659D23F8EB70ECDA60337D"),
     @("OFL.txt", "LICENSE.txt", "7E6B2818EDBD8F6A01AE80641CC8F16A51080D08FB4E532BE3A0B6F74ADB07DA")
 )
-# Use .NET directly: Get-FileHash is not found when the runner overrides PSModulePath.
-function Get-Sha256Hex($path) {
-    $full = (Resolve-Path $path).Path
-    $stream = [System.IO.File]::OpenRead($full)
-    try {
-        $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($stream)
-        return ([System.BitConverter]::ToString($hash) -replace "-", "")
-    } finally { $stream.Dispose() }
-}
 New-Item -ItemType Directory -Force $dir | Out-Null
 foreach ($f in $files) {
     $file = "$dir/$($f[0])"
-    if ((Test-Path $file) -and ((Get-Sha256Hex $file) -eq $f[2])) { continue }
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/$($f[1])" -OutFile "$file.part"
-    if ((Get-Sha256Hex "$file.part") -ne $f[2]) {
+    if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $f[2])) { continue }
+    Invoke-WebRequest -Uri "$base/$($f[1])" -OutFile "$file.part"
+    if ((Get-FileHash "$file.part").Hash -ne $f[2]) {
         Remove-Item "$file.part" -Force
         Write-Error "SHA-256 of the downloaded font $($f[0]) does not match"
         exit 1
@@ -146,7 +135,8 @@ foreach ($f in $files) {
 
 [tasks.post_build]
 description = "Copy necessary files"
-script_runner = "powershell"
+script_runner = "pwsh"
+script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 script_extension = "ps1"
 script  = """
 $str=$args[0]

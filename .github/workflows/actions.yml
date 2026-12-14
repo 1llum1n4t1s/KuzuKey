@@ -17,6 +17,16 @@ jobs:
     - name: Cache Rust
       uses: Swatinem/rust-cache@v2
 
+    - name: Install build tools
+      shell: pwsh
+      run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools')
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: lts/*
+        check-latest: true
+
     - name: Add x86 target
       run: rustup target add i686-pc-windows-msvc
 

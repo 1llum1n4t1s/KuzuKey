@@ -74,6 +74,17 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # 以降の step の pwsh・cmake・libclang・ISCC をここで最新の固定版にする（秘密値は渡さない）。
+      - name: ビルドツールを用意
+        run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools')
+
+      - name: Node.js を用意
+        # actions/setup-node@v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: lts/*
+          check-latest: true
+
       - name: Add x86 target
         run: rustup target add i686-pc-windows-msvc
 
