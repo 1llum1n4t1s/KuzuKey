@@ -1,0 +1,52 @@
+# 分野の定義。分野を増やすには [[domain]] と [[domain.group]] を足す。
+# カテゴリ名は実在するもの（`lexicon-builder tree` で確かめる）。
+# 同じ記事は、先に書いた group だけに数える。
+
+[[domain]]
+name = "architecture"
+
+[[domain.group]]
+name = "general"
+roots = ["建築"]
+depth = 0
+
+[[domain.group]]
+name = "terms"
+roots = ["建築用語", "建築構造", "建築材料", "建築施工", "建築意匠", "建築設計", "建築計画", "建築様式"]
+depth = 2
+exclude = [
+    "建築物", "建築家", "各国", "の建築$", "企業", "メーカー", "業$", "作品", "題材", "職業",
+    "学校", "博物館", "美術館", "団体", "組織", "事務所", "遺産", "デザイナー", "作家", "構造家",
+]
+
+[[domain]]
+name = "game"
+
+[[domain.group]]
+name = "works"
+roots = ["コンピュータゲームソフト"]
+depth = 3
+exclude = ["人物", "開発者", "一覧"]
+
+[[domain.group]]
+name = "companies"
+roots = ["コンピュータゲーム関連企業"]
+depth = 3
+exclude = ["人物", "マスコット", "一覧"]
+
+[[domain.group]]
+name = "people"
+roots = ["コンピュータゲーム関連の人物", "ゲームクリエイター"]
+depth = 3
+exclude = ["作品", "一覧"]
+
+[[domain.group]]
+name = "terms"
+roots = ["コンピュータゲーム用語", "コンピュータゲームのジャンル", "ゲーム用語一覧"]
+depth = 2
+exclude = ["キャラクター", "作品", "ソフト", "シリーズ", "人物", "企業", "一覧$"]
+
+[[domain.group]]
+name = "general"
+roots = ["コンピュータゲーム", "コンピュータゲーム文化", "ゲーム開発"]
+depth = 0
