@@ -58,17 +58,24 @@ $installer = Start-Process -FilePath $innoSetup -Wait -PassThru -ArgumentList @(
 )
 if ($installer.ExitCode -ne 0) { throw "Inno Setup の展開に失敗しました (exit $($installer.ExitCode))" }
 
+# cargo-make 0.37.24（cargo install でのビルドは約4分かかるので、公式の配布物を使う）
+$cargoMakeZip = Get-Verified 'https://github.com/sagiegurari/cargo-make/releases/download/0.37.24/cargo-make-v0.37.24-x86_64-pc-windows-msvc.zip' `
+    'F7C757C7E147023AC86D80B134E5A59E0ED8FF032E39BE3464CC4AAD1E5E0F33'
+$cargoMakeDir = (New-Item -ItemType Directory -Force (Join-Path $Destination 'cargo-make')).FullName
+& $tar -xf $cargoMakeZip -C $cargoMakeDir
+
 $variables = [ordered]@{
-    ISCC          = Join-Path $innoDir 'ISCC.exe'
+    ISCC         = Join-Path $innoDir 'ISCC.exe'
     LIBCLANG_PATH = Join-Path $llvmDir 'bin'
     CLANG_PATH    = Join-Path $llvmDir 'bin\clang.exe'
 }
-$paths = @($pwshDir, (Join-Path $cmakeDir 'bin'))
+$paths = @($pwshDir, (Join-Path $cmakeDir 'bin'), $cargoMakeDir)
 
 & (Join-Path $pwshDir 'pwsh.exe') -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion)"'
 & (Join-Path $cmakeDir 'bin\cmake.exe') --version | Select-Object -First 1
 & $variables.CLANG_PATH --version | Select-Object -First 1
 "Inno Setup $(& $variables.ISCC --version)"
+& (Join-Path $cargoMakeDir 'cargo-make.exe') make --version
 
 foreach ($name in $variables.Keys) {
     "$name=$($variables[$name])"

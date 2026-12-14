@@ -6,6 +6,8 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+# ビルドとテストは、待ち時間を短くするため別の job で並列に動かす。
+# キャッシュは main の run だけが保存する（PR の分で容量を使い切らない。release.yml は build の分を復元する）。
 jobs:
   build:
     runs-on: windows-latest
@@ -15,8 +17,21 @@ jobs:
       with:
         submodules: recursive
 
+    # path 依存の llama.cpp は、更新時刻が新しいとキャッシュがあっても作り直される。中身の違いはキャッシュの key で分ける。
+    - name: Fix llama.cpp timestamps
+      shell: pwsh
+      run: |
+        $old = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        @(Get-Item -LiteralPath third_party) + @(Get-ChildItem -LiteralPath third_party -Recurse -Force) | ForEach-Object { $_.LastWriteTimeUtc = $old }
+
     - name: Cache Rust
       uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: windows-build
+        key: llama-${{ hashFiles('third_party/**') }}
+        cache-workspace-crates: true
+        cache-bin: false
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
     - name: Install build tools
       shell: pwsh
@@ -31,9 +46,6 @@ jobs:
     - name: Add x86 target
       run: rustup target add i686-pc-windows-msvc
 
-    - name: Install cargo-make
-      run: cargo install --force cargo-make
-
     - name: Install node dependencies
       run: |
         cd frontend
@@ -42,17 +54,54 @@ jobs:
     - name: Build
       run: cargo make build --release
 
-    # テストはビルドの後に置く（設定アプリの crate は frontend の成果物が要る）
-    - name: Test
-      run: cargo test --locked
-
-    - name: Test engine
-      working-directory: engine/rust
-      run: cargo test --locked
-
     - name: Upload Setup Artifact
       uses: actions/upload-artifact@v7
       with:
         name: kuzukey-setup
         path: build/kuzukey-setup.exe
         if-no-files-found: error
+
+  test:
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    - name: Cache Rust
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: windows-test
+        workspaces: |
+          . -> target
+          engine/rust -> target
+        cache-bin: false
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Install build tools
+      shell: pwsh
+      run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools')
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: lts/*
+        check-latest: true
+
+    # 設定アプリの crate は frontend の成果物が要る
+    - name: Build frontend
+      run: |
+        cd frontend
+        npm ci
+        npm run build
+
+    - name: Test
+      run: cargo test --locked
+
+    # 辞書を使う golden テストは、最適化なしだと実行に6分かかる。overflow-checks は profile の指定のまま残る。
+    - name: Test engine
+      working-directory: engine/rust
+      env:
+        CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+      run: cargo test --locked

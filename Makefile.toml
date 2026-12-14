@@ -6,9 +6,10 @@ default_to_workspace = false
 command = "cargo"
 args = ["fmt"]
 
+# 設定アプリは build_tauri が別の feature でビルドするので、ここでは外す（二重にコンパイルしない）。
 [tasks.build_x64]
 command = "cargo"
-args = ["build", "--features", "kuzukey-server/zenzai-cpu", "${@}"]
+args = ["build", "--workspace", "--exclude", "frontend", "--features", "kuzukey-server/zenzai-cpu", "${@}"]
 
 [tasks.build_x86]
 command = "cargo"
