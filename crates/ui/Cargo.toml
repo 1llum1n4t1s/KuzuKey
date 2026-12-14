@@ -8,7 +8,7 @@ anyhow = "1.0.95"
 tao = "0.38"
 wry = "0.58"
 tokio = { version = "1.42.0", features = ["full"] }
-tonic = "0.12.3"
+tonic = "0.14.9"
 shared = { path = "../shared" }
 kuzukey-server = { path = "../server" }
 serde = { version = "1.0", features = ["derive"] }

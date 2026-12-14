@@ -15,7 +15,7 @@ chrono = "0.4.39"
 windows-core = "0.58.0"
 shared = { path = "../shared" }
 macros = { path = "../macros" }
-tonic = "0.12.3"
+tonic = "0.14.9"
 tokio = { version = "1.42.0", features = ["rt-multi-thread"] }
 tower = "0.5.1"
 hyper-util = { version = "0.1.9", features = ["tokio"] }
