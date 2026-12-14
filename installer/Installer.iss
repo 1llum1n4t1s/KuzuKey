@@ -8,11 +8,6 @@
 ; 版リソースには数値の版だけを入れられる（"0.1.0-alpha.1" は "0.1.0"）
 #define MyAppNumericVersion Copy(MyAppVersion, 1, Pos("-", MyAppVersion + "-") - 1)
 
-; VC++ 再頒布は固定版ではなく常に最新版（aka.ms）を取る
-#define Dependency_Evergreen
-; CodeDependencies.iss は [Code] で終わるので、直後にセクションを始める（間に ; のコメントを置けない）
-#include "CodeDependencies.iss"
-
 [Setup]
 ; NOTE: The value of AppId uniquely identifies this application. Do not use the same AppId value in installers for other applications.
 ; (To generate a new GUID, click Tools | Generate GUID inside the IDE.)
@@ -145,14 +140,6 @@ end;
 function InitializeSetup: Boolean;
 begin
   OldAppDir := PreviousAppDir;
-  // VC++ 再頒布は x64 と x86 の両方を入れる。ARM64 の Windows でも x64 版を入れる（本体が x64 のため）
-  Dependency_ForceX64 := True;
-  Dependency_AddVC14;
-  Dependency_ForceX64 := False;
-  Dependency_ForceX86 := True;
-  Dependency_AddVC14;
-  Dependency_ForceX86 := False;
-
   Result := True;
 end;
 

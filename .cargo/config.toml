@@ -1,0 +1,12 @@
+# Visual C++ 再頒布パッケージが無くても動くように、C ランタイムを静的にリンクする。
+# engine/rust と frontend/src-tauri も、親フォルダーのこの設定を読む。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# llama.cpp（C++）も同じランタイムにそろえる。片方だけだとリンクできない。
+[env]
+LLAMA_STATIC_CRT = "1"
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
