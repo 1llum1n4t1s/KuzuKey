@@ -1,8 +1,9 @@
 use macros::anyhow;
 use windows::{
-    core::{implement, AsImpl, VARIANT},
+    core::{implement, ComObject},
     Win32::{
         Foundation::RECT,
+        System::Variant::VARIANT,
         UI::TextServices::{
             ITfComposition, ITfCompositionSink, ITfContext, ITfContextComposition, ITfEditSession,
             ITfEditSession_Impl, ITfInsertAtSelection, ITfRange, GUID_PROP_ATTRIBUTE, TF_AE_NONE,
@@ -18,44 +19,46 @@ use anyhow::{Context, Result};
 
 use crate::{engine::state::IMEState, extension::StringExt as _, globals::GUID_DISPLAY_ATTRIBUTE};
 
-use super::factory::TextServiceFactory;
+use super::{factory::TextServiceFactory, thread_bound::ThreadBound};
 
-#[implement(ITfEditSession)]
-struct EditSession<'a, T> {
+#[implement(ITfEditSession, Agile = false)]
+struct EditSession<T: 'static> {
+    state: ThreadBound<EditState<T>>,
+}
+
+struct EditState<T> {
     callback: Rc<dyn Fn(u32) -> anyhow::Result<T>>,
-    pub result: Cell<Option<T>>,
-    phantom: std::marker::PhantomData<&'a T>,
+    result: Cell<Option<T>>,
 }
 
 // edit action will be performed within this function
-pub fn edit_session<T>(
+pub fn edit_session<T: 'static>(
     client_id: u32,
     context: ITfContext,
     callback: Rc<dyn Fn(u32) -> anyhow::Result<T>>,
 ) -> Result<Option<T>> {
-    let session: ITfEditSession = EditSession {
-        callback,
-        result: Cell::new(None),
-        phantom: std::marker::PhantomData,
-    }
-    .into();
+    let object = ComObject::new(EditSession {
+        state: ThreadBound::new(EditState {
+            callback,
+            result: Cell::new(None),
+        }),
+    });
+    let session: ITfEditSession = object.to_interface();
 
     let result = unsafe { context.RequestEditSession(client_id, &session, TF_ES_READWRITE) };
 
     match result {
-        Ok(_) => {
-            let session = unsafe { session.as_impl() };
-            Ok(session.result.take())
-        }
+        Ok(_) => Ok(object.state.get()?.result.take()),
         Err(e) => Err(anyhow::Error::new(e)),
     }
 }
 
-impl<'a, T> ITfEditSession_Impl for EditSession_Impl<'a, T> {
+impl<T: 'static> ITfEditSession_Impl for EditSession_Impl<T> {
     #[anyhow]
     fn DoEditSession(&self, cookie: u32) -> Result<()> {
-        let result = (self.callback)(cookie)?;
-        self.result.set(Some(result));
+        let state = self.state.get()?;
+        let result = (state.callback)(cookie)?;
+        state.result.set(Some(result));
         Ok(())
     }
 }

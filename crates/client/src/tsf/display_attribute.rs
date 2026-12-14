@@ -1,6 +1,6 @@
-use std::{
-    cell::Cell,
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+use std::sync::{
+    atomic::{AtomicUsize, Ordering::Relaxed},
+    Mutex, MutexGuard, PoisonError,
 };
 use windows::{
     core::{implement, BSTR, GUID},
@@ -40,11 +40,10 @@ impl ITfDisplayAttributeProvider_Impl for TextServiceFactory_Impl {
     }
 }
 
-#[derive(Clone)]
-#[implement(ITfDisplayAttributeInfo)]
+#[implement(ITfDisplayAttributeInfo, Agile = false)]
 pub struct DisplayAttributeInfo {
     pub guid: GUID,
-    attribute: Cell<TF_DISPLAYATTRIBUTE>,
+    attribute: Mutex<TF_DISPLAYATTRIBUTE>,
     attribute_backup: TF_DISPLAYATTRIBUTE,
 }
 
@@ -52,8 +51,25 @@ impl DisplayAttributeInfo {
     pub fn new(guid: GUID, attribute: TF_DISPLAYATTRIBUTE) -> Self {
         DisplayAttributeInfo {
             guid,
-            attribute: Cell::new(attribute),
+            attribute: Mutex::new(attribute),
             attribute_backup: attribute,
+        }
+    }
+
+    fn attribute(&self) -> MutexGuard<'_, TF_DISPLAYATTRIBUTE> {
+        // 値をコピーするだけなので、poison されていても中身はそのまま使える
+        self.attribute
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Clone for DisplayAttributeInfo {
+    fn clone(&self) -> Self {
+        DisplayAttributeInfo {
+            guid: self.guid,
+            attribute: Mutex::new(*self.attribute()),
+            attribute_backup: self.attribute_backup,
         }
     }
 }
@@ -62,7 +78,7 @@ impl ITfDisplayAttributeInfo_Impl for DisplayAttributeInfo_Impl {
     #[macros::anyhow]
     fn GetAttributeInfo(&self, pda: *mut TF_DISPLAYATTRIBUTE) -> Result<()> {
         unsafe {
-            *pda = self.attribute.get();
+            *pda = *self.attribute();
         }
         Ok(())
     }
@@ -74,7 +90,7 @@ impl ITfDisplayAttributeInfo_Impl for DisplayAttributeInfo_Impl {
 
     #[macros::anyhow]
     fn Reset(&self) -> Result<()> {
-        self.attribute.set(self.attribute_backup);
+        *self.attribute() = self.attribute_backup;
         Ok(())
     }
 
@@ -86,13 +102,13 @@ impl ITfDisplayAttributeInfo_Impl for DisplayAttributeInfo_Impl {
     #[macros::anyhow]
     fn SetAttributeInfo(&self, pda: *const TF_DISPLAYATTRIBUTE) -> Result<()> {
         unsafe {
-            self.attribute.set(*pda);
+            *self.attribute() = *pda;
         }
         Ok(())
     }
 }
 
-#[implement(IEnumTfDisplayAttributeInfo)]
+#[implement(IEnumTfDisplayAttributeInfo, Agile = false)]
 pub struct EnumDisplayAttributeInfo {
     pub attributes: Vec<DisplayAttributeInfo>,
     index: AtomicUsize,

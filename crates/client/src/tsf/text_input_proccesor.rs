@@ -7,9 +7,8 @@ use crate::{
 
 use super::factory::TextServiceFactory_Impl;
 use windows::{
-    core::Interface as _,
+    core::{Interface as _, Ref},
     Win32::{
-        Foundation::BOOL,
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
         UI::TextServices::{
             CLSID_TF_CategoryMgr, ITfCategoryMgr, ITfKeyEventSink, ITfKeystrokeMgr,
@@ -24,7 +23,7 @@ use anyhow::{Context, Result};
 impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     #[tracing::instrument]
-    fn Activate(&self, ptim: Option<&ITfThreadMgr>, tid: u32) -> Result<()> {
+    fn Activate(&self, ptim: Ref<ITfThreadMgr>, tid: u32) -> Result<()> {
         tracing::debug!("Activated with tid: {tid}");
 
         // add reference to the dll instance to prevent it from being unloaded
@@ -45,7 +44,7 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
         let mut text_service = self.borrow_mut()?;
 
         text_service.tid = tid;
-        let thread_mgr = ptim.context("Thread manager is null")?;
+        let thread_mgr = ptim.as_ref().context("Thread manager is null")?;
         text_service.thread_mgr = Some(thread_mgr.clone());
 
         // initialize key event sink
@@ -55,7 +54,7 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
             thread_mgr.cast::<ITfKeystrokeMgr>()?.AdviseKeyEventSink(
                 tid,
                 &text_service.this::<ITfKeyEventSink>()?,
-                BOOL::from(true),
+                true,
             )?;
         };
 
@@ -186,7 +185,7 @@ impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
 
 impl ITfTextInputProcessorEx_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
-    fn ActivateEx(&self, ptim: Option<&ITfThreadMgr>, tid: u32, _dwflags: u32) -> Result<()> {
+    fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, _dwflags: u32) -> Result<()> {
         // called when the text service is activated
         // if this function is implemented, the Activate() function won't be called
         // so we need to call the Activate function manually

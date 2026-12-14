@@ -8,4 +8,5 @@ pub(super) mod surrounded_text;
 pub(super) mod text_input_proccesor;
 pub(super) mod text_layout_sink;
 pub(super) mod text_service;
+mod thread_bound;
 pub(super) mod thread_mgr_event_sink;

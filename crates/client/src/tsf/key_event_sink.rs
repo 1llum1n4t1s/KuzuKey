@@ -1,7 +1,7 @@
 use windows::{
-    core::GUID,
+    core::{Ref, BOOL, GUID},
     Win32::{
-        Foundation::{BOOL, LPARAM, WPARAM},
+        Foundation::{LPARAM, WPARAM},
         UI::TextServices::{ITfContext, ITfKeyEventSink_Impl},
     },
 };
@@ -14,42 +14,32 @@ use super::factory::TextServiceFactory_Impl;
 impl ITfKeyEventSink_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     #[tracing::instrument]
-    fn OnTestKeyDown(
-        &self,
-        pic: Option<&ITfContext>,
-        wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         // this function checks if the key event will be handled by "OnKeyUp" function
         // so we need to return TRUE if we want to handle the key event
-        let result = self.process_key(pic, wparam)?.is_some();
+        let result = self.process_key(pic.as_ref(), wparam)?.is_some();
 
         Ok(result.into())
     }
 
     #[macros::anyhow]
     #[tracing::instrument]
-    fn OnKeyDown(&self, pic: Option<&ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         // this function is called when a key is pressed
         // we can handle key events here
-        let result = self.handle_key(pic, wparam)?;
+        let result = self.handle_key(pic.as_ref(), wparam)?;
 
         Ok(result.into())
     }
 
     #[macros::anyhow]
-    fn OnTestKeyUp(
-        &self,
-        _pic: Option<&ITfContext>,
-        _wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> Result<BOOL> {
+    fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         // same as OnTestKeyDown
         Ok(false.into())
     }
 
     #[macros::anyhow]
-    fn OnKeyUp(&self, _pic: Option<&ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnKeyUp(&self, _pic: Ref<ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         // this function is called when a key is released
         // but we handle key events in OnKeyDown function
         // so just return S_OK
@@ -57,7 +47,7 @@ impl ITfKeyEventSink_Impl for TextServiceFactory_Impl {
     }
 
     #[macros::anyhow]
-    fn OnPreservedKey(&self, _pic: Option<&ITfContext>, _rguid: *const GUID) -> Result<BOOL> {
+    fn OnPreservedKey(&self, _pic: Ref<ITfContext>, _rguid: *const GUID) -> Result<BOOL> {
         // this function is actually not used
         Ok(true.into())
     }

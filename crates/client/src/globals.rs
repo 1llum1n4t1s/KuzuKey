@@ -91,7 +91,10 @@ impl DllModule {
 
             let mut buffer: [u16; MAX_PATH as usize] = [0; MAX_PATH as usize];
             let length = unsafe {
-                GetModuleFileNameW(dll_instance.context("Dll instance not found")?, &mut buffer)
+                GetModuleFileNameW(
+                    Some(dll_instance.context("Dll instance not found")?),
+                    &mut buffer,
+                )
             };
 
             String::from_utf16_lossy(&buffer[..length as usize])

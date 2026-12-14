@@ -1,7 +1,7 @@
 use windows::{
-    core::{IUnknown, Interface as _, BSTR, GUID, PCWSTR},
+    core::{IUnknown, Interface as _, Ref, BOOL, BSTR, GUID, PCWSTR},
     Win32::{
-        Foundation::{BOOL, E_INVALIDARG, POINT, RECT},
+        Foundation::{E_INVALIDARG, POINT, RECT},
         System::Ole::CONNECT_E_CANNOTCONNECT,
         UI::{
             TextServices::{
@@ -82,7 +82,7 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
 
     // this method should not be called
     #[macros::anyhow]
-    fn InitMenu(&self, _pmenu: Option<&ITfMenu>) -> Result<()> {
+    fn InitMenu(&self, _pmenu: Ref<ITfMenu>) -> Result<()> {
         Ok(())
     }
 
@@ -118,7 +118,7 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
 
         unsafe {
             let handle = LoadImageW(
-                dll_module.hinst.context("Dll instance not found")?,
+                Some(dll_module.hinst.context("Dll instance not found")?.into()),
                 PCWSTR(icon_id as *mut u16),
                 IMAGE_ICON,
                 0,
@@ -138,7 +138,7 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
 
 impl ITfSource_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
-    fn AdviseSink(&self, riid: *const GUID, punk: Option<&IUnknown>) -> Result<u32> {
+    fn AdviseSink(&self, riid: *const GUID, punk: Ref<IUnknown>) -> Result<u32> {
         let riid = unsafe { *riid };
 
         if riid != ITfLangBarItemSink::IID {
@@ -147,7 +147,7 @@ impl ITfSource_Impl for TextServiceFactory_Impl {
             )));
         }
 
-        if punk.is_none() {
+        if punk.is_null() {
             return Err(anyhow::Error::new(windows_core::Error::from_hresult(
                 E_INVALIDARG,
             )));

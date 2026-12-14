@@ -1,5 +1,5 @@
 use windows::{
-    core::Interface as _,
+    core::{Interface as _, Ref},
     Win32::UI::TextServices::{
         ITfContext, ITfContextView, ITfDocumentMgr, ITfSource, ITfTextLayoutSink,
         ITfTextLayoutSink_Impl, TfLayoutCode,
@@ -18,9 +18,9 @@ impl ITfTextLayoutSink_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn OnLayoutChange(
         &self,
-        _pic: Option<&ITfContext>,
+        _pic: Ref<ITfContext>,
         _lcode: TfLayoutCode,
-        _pview: Option<&ITfContextView>,
+        _pview: Ref<ITfContextView>,
     ) -> Result<()> {
         let should_skip = match self.borrow_mut() {
             Ok(mut text_service) => text_service

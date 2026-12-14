@@ -8,9 +8,9 @@ use std::cell::{RefCell, RefMut};
 use anyhow::Result;
 use shared::CANDIDATE_PAGE_SIZE;
 use windows::{
-    core::{implement, ComObject, Interface as _, BSTR, GUID},
+    core::{implement, ComObject, Interface as _, BOOL, BSTR, GUID},
     Win32::{
-        Foundation::{BOOL, E_FAIL, E_INVALIDARG, E_NOTIMPL, TRUE},
+        Foundation::{E_FAIL, E_INVALIDARG, E_NOTIMPL, TRUE},
         UI::TextServices::{
             ITfCandidateListUIElement, ITfCandidateListUIElement_Impl, ITfDocumentMgr,
             ITfUIElement, ITfUIElementMgr, ITfUIElement_Impl, TF_CLUIE_COUNT, TF_CLUIE_CURRENTPAGE,
@@ -28,7 +28,7 @@ use crate::{
     globals::GUID_CANDIDATE_LIST_UI_ELEMENT,
 };
 
-use super::factory::TextServiceFactory;
+use super::{factory::TextServiceFactory, thread_bound::ThreadBound};
 
 /// 中身（候補の文字列）が変わったときの変更フラグ。
 const CONTENT_FLAGS: u32 = TF_CLUIE_COUNT
@@ -68,28 +68,28 @@ struct Snapshot {
     active: bool,
 }
 
-#[implement(ITfCandidateListUIElement)]
+#[implement(ITfCandidateListUIElement, Agile = false)]
 #[derive(Debug)]
 pub struct CandidateListUIElement {
-    snapshot: RefCell<Snapshot>,
+    snapshot: ThreadBound<RefCell<Snapshot>>,
 }
 
 impl CandidateListUIElement {
     fn new(texts: &[String], selection: u32, doc_mgr: Option<ITfDocumentMgr>) -> Self {
         Self {
-            snapshot: RefCell::new(Snapshot {
+            snapshot: ThreadBound::new(RefCell::new(Snapshot {
                 texts: texts.to_vec(),
                 selection,
                 updated_flags: CONTENT_FLAGS | TF_CLUIE_DOCUMENTMGR,
                 doc_mgr,
                 shown: true,
                 active: true,
-            }),
+            })),
         }
     }
 
     fn snapshot_mut(&self) -> Result<RefMut<'_, Snapshot>> {
-        Ok(self.snapshot.try_borrow_mut()?)
+        Ok(self.snapshot.get()?.try_borrow_mut()?)
     }
 
     fn update(&self, texts: &[String], selection: u32) -> Result<()> {
@@ -102,15 +102,15 @@ impl CandidateListUIElement {
     }
 
     fn is_shown(&self) -> bool {
-        self.snapshot
-            .try_borrow()
-            .is_ok_and(|snapshot| snapshot.shown)
+        self.read(|snapshot| snapshot.shown).unwrap_or(false)
     }
 
+    /// 別のスレッドからの呼び出しも、借りられないときと同じく E_FAIL にする。
     fn read<T>(&self, f: impl FnOnce(&Snapshot) -> T) -> windows::core::Result<T> {
-        match self.snapshot.try_borrow() {
-            Ok(snapshot) => Ok(f(&snapshot)),
-            Err(_) => Err(E_FAIL.into()),
+        let snapshot = self.snapshot.get().ok().and_then(|s| s.try_borrow().ok());
+        match snapshot {
+            Some(snapshot) => Ok(f(&snapshot)),
+            None => Err(E_FAIL.into()),
         }
     }
 }
@@ -126,7 +126,7 @@ impl ITfUIElement_Impl for CandidateListUIElement_Impl {
 
     fn Show(&self, bshow: BOOL) -> windows::core::Result<()> {
         let active = {
-            let Ok(mut snapshot) = self.snapshot.try_borrow_mut() else {
+            let Ok(mut snapshot) = self.snapshot_mut() else {
                 return Err(E_FAIL.into());
             };
             snapshot.shown = bshow.as_bool();

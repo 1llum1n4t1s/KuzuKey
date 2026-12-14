@@ -4,9 +4,9 @@ use std::{
 };
 
 use windows::{
-    core::{implement, AsImpl, IUnknown, Interface, GUID},
+    core::{implement, ComObject, IUnknown, Interface, BOOL, GUID},
     Win32::{
-        Foundation::{BOOL, E_NOINTERFACE},
+        Foundation::E_NOINTERFACE,
         System::Com::{IClassFactory, IClassFactory_Impl},
         UI::TextServices::{
             ITfCompositionSink, ITfDisplayAttributeProvider, ITfKeyEventSink, ITfLangBarItem,
@@ -20,7 +20,7 @@ use anyhow::Result;
 
 use crate::globals::DllModule;
 
-use super::text_service::TextService;
+use super::{text_service::TextService, thread_bound::ThreadBound};
 
 #[derive(Default)]
 #[implement(
@@ -34,18 +34,20 @@ use super::text_service::TextService;
     ITfDisplayAttributeProvider,
     ITfLangBarItem,
     ITfLangBarItemButton,
-    ITfSource
+    ITfSource,
+    // 別のアパートからの呼び出しは、proxy で作ったスレッドへ送らせる
+    Agile = false
 )]
 #[derive(Debug)]
 pub struct TextServiceFactory {
-    text_service: RefCell<TextService>,
+    text_service: ThreadBound<RefCell<TextService>>,
 }
 
 impl IClassFactory_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn CreateInstance(
         &self,
-        punkouter: Option<&IUnknown>,
+        punkouter: windows::core::Ref<IUnknown>,
         riid: *const GUID,
         ppvobject: *mut *mut c_void,
     ) -> Result<()> {
@@ -54,7 +56,7 @@ impl IClassFactory_Impl for TextServiceFactory_Impl {
 
         *ppvobject = std::ptr::null_mut();
 
-        if punkouter.is_some() {
+        if !punkouter.is_null() {
             return Err(anyhow::Error::new(windows::core::Error::from_hresult(
                 E_NOINTERFACE,
             )));
@@ -98,22 +100,19 @@ impl IClassFactory_Impl for TextServiceFactory_Impl {
 
 impl TextServiceFactory {
     pub fn create<I: Interface>() -> Result<I> {
-        let factory = Self {
-            text_service: RefCell::new(TextService::default()),
-        };
+        let factory = ComObject::new(Self::default());
 
-        let this = ITfTextInputProcessor::from(factory);
-        let factory = unsafe { this.as_impl() };
+        let this: ITfTextInputProcessor = factory.to_interface();
         factory.borrow_mut()?.this = Some(this.clone());
 
-        unsafe { factory.cast::<I>().map_err(|e| anyhow::Error::new(e)) }
+        Ok(this.cast::<I>()?)
     }
 
     pub fn borrow_mut(&self) -> Result<RefMut<TextService>> {
-        Ok(self.text_service.try_borrow_mut()?)
+        Ok(self.text_service.get()?.try_borrow_mut()?)
     }
 
     pub fn borrow(&self) -> Result<Ref<TextService>> {
-        Ok(self.text_service.try_borrow()?)
+        Ok(self.text_service.get()?.try_borrow()?)
     }
 }
