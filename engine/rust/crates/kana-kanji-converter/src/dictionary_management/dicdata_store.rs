@@ -15,8 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use indexmap::IndexMap;
-use swift_utils::array_utils::has_prefix;
-use swift_utils::{Character, StringUtils, characters, debug, nfc};
+use swift_utils::{
+    Character, StringUtils, character_count, characters, debug, has_prefix_string, nfc,
+};
 
 use super::data_structure::{DictionaryBuilder, Louds, MovingTowardPrefixSearchHelper};
 use super::dicdata_store_state::DicdataStoreState;
@@ -301,7 +302,7 @@ impl DicdataStore {
     /// ペナルティ関数。文字数で決める。
     #[must_use]
     pub fn get_penalty(data: &DicdataElement) -> PValue {
-        -2.0 / characters(&data.word).len() as PValue
+        -2.0 / character_count(&data.word) as PValue
     }
 
     /// 計算時に利用。無視すべきデータかどうか。
@@ -534,7 +535,7 @@ impl DicdataStore {
                     let p_unit: PValue = Self::get_penalty(&data) / 2.0; // 負の値
                     let adjust = p_unit * info.1 * ratio;
                     if self
-                        .should_be_removed_value(data.value() + adjust, characters_len(&data.ruby))
+                        .should_be_removed_value(data.value() + adjust, character_count(&data.ruby))
                     {
                         continue;
                     }
@@ -555,9 +556,9 @@ impl DicdataStore {
                     Self::get_match_dynamic_user_dict(&katakana_string, state);
                 updated = updated || !dynamic_user_dict_result.is_empty();
                 // 辞書の前方一致が途切れた先まで読みが続く単語がある場合、探索を打ち切らない
-                let katakana_count = characters_len(&katakana_string);
+                let katakana_count = character_count(&katakana_string);
                 if state.dynamic_user_dictionary().iter().any(|element| {
-                    characters_len(&element.ruby) > katakana_count
+                    character_count(&element.ruby) > katakana_count
                         && has_prefix_string(&element.ruby, &katakana_string)
                 }) {
                     updated = true;
@@ -573,7 +574,7 @@ impl DicdataStore {
                         let adjust = p_unit * info.1 * ratio;
                         if self.should_be_removed_value(
                             data.value() + adjust,
-                            characters_len(&data.ruby),
+                            character_count(&data.ruby),
                         ) {
                             continue;
                         }
@@ -796,7 +797,7 @@ impl DicdataStore {
             let to_surface_index_right = surface_range
                 .1
                 .as_ref()
-                .map_or(characters_len(composing_text.convert_target()), |range| {
+                .map_or(character_count(composing_text.convert_target()), |range| {
                     range.end
                 })
                 .min(surface_range.0 + self.maxlength);
@@ -882,13 +883,29 @@ impl DicdataStore {
             state,
         );
 
+        // 同じエントリの要素は ruby が同じなので、直前の ruby と同じ間は検索結果（文字数と `string_to_info` の値）を使い回す。
+        let mut last_ruby = String::new();
+        let mut last_hit: Option<Option<(usize, (LatticeIndex, PValue))>> = None;
+        let mut look_up_ruby = |ruby: &str| {
+            if let Some(hit) = last_hit
+                && last_ruby == ruby
+            {
+                return hit;
+            }
+            let ruby_array = characters(ruby);
+            let hit = string_to_info
+                .get(&ruby_array)
+                .map(|&info| (ruby_array.len(), info));
+            ruby.clone_into(&mut last_ruby);
+            last_hit = Some(hit);
+            hit
+        };
+
         for element in additional_dicdata {
-            let ruby_array = characters(&element.ruby);
-            let Some(info) = string_to_info.get(&ruby_array).copied() else {
+            let Some((ruby_count, info)) = look_up_ruby(&element.ruby) else {
                 continue;
             };
-            if let Some(element) =
-                penaltized_element_if_feasible(self, element, ruby_array.len(), info.1)
+            if let Some(element) = penaltized_element_if_feasible(self, element, ruby_count, info.1)
             {
                 append_node(&mut lattice_nodes, element, info.0);
             }
@@ -898,12 +915,11 @@ impl DicdataStore {
         for (identifier, value) in indices {
             let items = self.get_dicdata_from_loudstxt3(&identifier, &value, state);
             for element in items {
-                let ruby_array = characters(&element.ruby);
-                let Some(info) = string_to_info.get(&ruby_array).copied() else {
+                let Some((ruby_count, info)) = look_up_ruby(&element.ruby) else {
                     continue;
                 };
                 if let Some(element) =
-                    penaltized_element_if_feasible(self, element, ruby_array.len(), info.1)
+                    penaltized_element_if_feasible(self, element, ruby_count, info.1)
                 {
                     append_node(&mut lattice_nodes, element, info.0);
                 }
@@ -1577,16 +1593,6 @@ impl DicdataStore {
 
         true
     }
-}
-
-/// `String.count`（書記素クラスターの数）
-fn characters_len(string: &str) -> usize {
-    characters(string).len()
-}
-
-/// `String.hasPrefix(_:)`（`Character` 単位の比較）
-fn has_prefix_string(string: &str, prefix: &str) -> bool {
-    has_prefix(&characters(string), &characters(prefix))
 }
 
 /// `Character.isNumber`（先頭のスカラーの `Unicode.Scalar.Properties.numericType != nil`）

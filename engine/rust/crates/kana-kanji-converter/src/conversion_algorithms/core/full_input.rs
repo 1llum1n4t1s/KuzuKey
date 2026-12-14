@@ -52,7 +52,7 @@ impl Kana2Kanji {
     ) -> (LatticeNodeRef, Lattice) {
         let result = LatticeNode::eos_node();
         let input_count = input_data.input().len();
-        let surface_count = swift_utils::characters(input_data.convert_target()).len();
+        let surface_count = swift_utils::character_count(input_data.convert_target());
         let index_map = LatticeDualIndexMap::new(input_data);
         let lattice_indices = index_map.indices(input_count, surface_count);
         let lattice = if let Some(preprocessed_lattice) = preprocessed_lattice {

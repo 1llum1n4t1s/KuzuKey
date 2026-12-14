@@ -136,7 +136,7 @@ Entry と InputTables だけで完結する Swift テストは無い。次は、
 - DictionaryManagement/DicdataStoreTests.swift・DictionaryBuilderTests.swift・LearningMemoryTests.swift・LOUDSTests.swift・TemporalLearningMemoryTrieTests.swift
 - KanaKanjiConverterModuleWithDefaultDictionaryTests/（ConverterTests.swift・ZenzaiTests.swift・DicdataStoreTests.swift）→ 移し終えた（`#if Zenzai` の15件を除く。「ConverterAPI」「DictionaryManagement」の節と、wave 2 の節）
 
-Entry と InputTables の Rust の確認は、Swift のソースから読み取った挙動の単体テスト（`crates/kana-kanji-converter/tests/wave0_tests.rs`、15 件）で行う。表の件数（292・611・121・118）と additionalMapping の並びを含む。
+Entry と InputTables の Rust の確認は、Swift のソースから読み取った挙動の単体テスト（`crates/kana-kanji-converter/tests/wave0_tests.rs`、11 件）で行う。表の件数（292・611・121・118）と additionalMapping の並びを含む。
 
 ### DataStructure → `crates/kana-kanji-converter/tests/data_structure_*_tests.rs`（Swift 23 件 → Rust 23 件、全部通る）
 

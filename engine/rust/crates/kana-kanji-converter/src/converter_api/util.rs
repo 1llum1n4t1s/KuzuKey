@@ -4,10 +4,7 @@ use std::cmp::Ordering;
 
 use swift_utils::{Character, characters, nfc};
 
-/// `String.count`（書記素の個数）
-pub(crate) fn count_of(string: &str) -> usize {
-    characters(string).len()
-}
+pub(crate) use swift_utils::{character_count as count_of, has_prefix_string};
 
 /// `a == b`（`String` は正規等価）
 pub(crate) fn same_string(a: &str, b: &str) -> bool {
@@ -21,13 +18,6 @@ pub(crate) fn key_of(string: &str) -> String {
 
 pub(crate) fn join(chars: &[Character]) -> String {
     chars.iter().map(Character::as_str).collect()
-}
-
-/// `String.hasPrefix(_:)`（`Character` 単位の比較）
-pub(crate) fn has_prefix_string(string: &str, prefix: &str) -> bool {
-    let prefix_chars = characters(prefix);
-    let chars = characters(string);
-    chars.len() >= prefix_chars.len() && chars.iter().zip(prefix_chars.iter()).all(|(a, b)| a == b)
 }
 
 /// `String.hasSuffix(_:)`（`Character` 単位の比較）

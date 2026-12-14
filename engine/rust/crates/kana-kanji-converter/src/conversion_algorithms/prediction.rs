@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use swift_utils::array_utils::{has_prefix, suffix_while};
-use swift_utils::{Character, StringUtils, characters, nfc};
+use swift_utils::array_utils::suffix_while;
+use swift_utils::{Character, StringUtils, characters, has_prefix_string, nfc};
 
 use super::kana2kanji::Kana2Kanji;
 use super::lattice::LatticeRange;
@@ -24,11 +24,6 @@ fn join(chars: &[Character]) -> String {
 
 fn same_string(a: &str, b: &str) -> bool {
     a == b || nfc(a) == nfc(b)
-}
-
-/// `String.hasPrefix(_:)`（`Character` 単位の比較）
-fn has_prefix_string(string: &str, prefix: &str) -> bool {
-    has_prefix(&characters(string), &characters(prefix))
 }
 
 /// `String.dropLast(_:)`（`Character` 単位。個数は 0 以上）

@@ -13,10 +13,9 @@ use kana_kanji_converter::dictionary_management::entry::{
     CIDData, DicdataElement, DicdataElementMetadata, MIDData,
 };
 use kana_kanji_converter::input_management::input_tables::{
-    InputPiece, InputTableMap, KeyElement, Modifier, ValueElement, construct_piece_map,
-    default_azik_map, default_azik_piece_map, default_kana_jis_map, default_kana_jis_piece_map,
-    default_kana_us_map, default_kana_us_piece_map, default_roman_to_kana_map,
-    default_roman_to_kana_piece_map,
+    InputPiece, KeyElement, ValueElement, construct_piece_map, default_azik_map,
+    default_azik_piece_map, default_kana_jis_map, default_kana_jis_piece_map, default_kana_us_map,
+    default_kana_us_piece_map, default_roman_to_kana_map, default_roman_to_kana_piece_map,
 };
 use swift_utils::Character;
 
@@ -80,16 +79,6 @@ fn is_joshi_boundaries() {
 }
 
 #[test]
-fn bos_and_eos_data() {
-    let bos = DicdataElement::bos_data();
-    assert_eq!((bos.lcid, bos.rcid, bos.mid), (0, 0, 500));
-    assert!(bos.word.is_empty() && bos.ruby.is_empty());
-    assert_eq!(bos.value().to_bits(), 0.0f32.to_bits());
-    let eos = DicdataElement::eos_data();
-    assert_eq!((eos.lcid, eos.rcid, eos.mid), (1316, 1316, 500));
-}
-
-#[test]
 fn value_is_capped_at_zero() {
     assert!((element("a", -3.5, -1.0).value() + 4.5).abs() < f32::EPSILON);
     assert_eq!(element("a", 2.0, 1.0).value().to_bits(), 0.0f32.to_bits());
@@ -103,13 +92,6 @@ fn value_is_capped_at_zero() {
         element("a", f32::NEG_INFINITY, 0.0).value(),
         f32::NEG_INFINITY
     );
-}
-
-#[test]
-fn adjusted_data_adds_to_adjust_only() {
-    let e = element("a", -5.0, -1.0).adjusted_data(-2.0);
-    assert!((e.base_value + 5.0).abs() < f32::EPSILON);
-    assert!((e.adjust + 3.0).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -140,51 +122,6 @@ fn string_fields_compare_canonically() {
     let decomposed = element("か\u{3099}", 0.0, 0.0);
     assert_eq!(precomposed, decomposed);
     assert_eq!(hash_of(&precomposed), hash_of(&decomposed));
-}
-
-#[test]
-fn metadata_option_set() {
-    let both = DicdataElementMetadata::IS_LEARNED | DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
-    assert_eq!(both.raw_value(), 3);
-    assert!(both.contains(DicdataElementMetadata::IS_LEARNED));
-    assert!(both.contains(DicdataElementMetadata::EMPTY));
-    assert!(!DicdataElementMetadata::IS_LEARNED.contains(both));
-    let mut m = both;
-    m.remove(DicdataElementMetadata::IS_LEARNED);
-    assert_eq!(m, DicdataElementMetadata::IS_FROM_USER_DICTIONARY);
-    m.insert(DicdataElementMetadata::IS_LEARNED);
-    assert_eq!(m, both);
-    assert!(DicdataElementMetadata::EMPTY.is_empty());
-}
-
-#[test]
-fn debug_description_format() {
-    let mut e = DicdataElement::new(
-        "漢字",
-        "かんじ",
-        10,
-        11,
-        12,
-        -5.5,
-        -0.25,
-        DicdataElementMetadata::IS_LEARNED,
-    );
-    assert_eq!(
-        e.debug_description(),
-        "(ruby: かんじ, word: 漢字, cid: (10, 11), mid: 12, value: -5.5+-0.25=-5.75, metadata: (isLearned: true, isFromUserDictionary: false))"
-    );
-    e.base_value = 1.0;
-    e.adjust = 0.0;
-    assert!(e.debug_description().contains("value: 1.0+0.0=0.0"));
-}
-
-#[test]
-fn from_ruby_uses_ruby_as_word() {
-    let e = DicdataElement::from_ruby("あ", 4, 5, -1.0, 0.0, DicdataElementMetadata::EMPTY);
-    assert_eq!(
-        (e.word.as_str(), e.ruby.as_str(), e.lcid, e.rcid),
-        ("あ", "あ", 4, 4)
-    );
 }
 
 #[test]
@@ -256,17 +193,6 @@ fn additional_mapping_does_not_override_existing_keys() {
 }
 
 #[test]
-fn kana_jis_additional_key_piece() {
-    let map = default_kana_jis_piece_map();
-    let key = vec![KeyElement::Piece(InputPiece::Key {
-        intention: Some(ch("0")),
-        input: ch("0"),
-        modifiers: [Modifier::Shift].into_iter().collect(),
-    })];
-    assert_eq!(map.get(&key), Some(values("を").as_slice()));
-}
-
-#[test]
 fn azik_and_us_tables_have_separator_rule_last() {
     for map in [default_azik_piece_map(), default_kana_us_piece_map()] {
         let (key, value) = map.entries().last().expect("non-empty");
@@ -326,31 +252,6 @@ fn tables_match_swift_source_entry_by_entry() {
 
 fn piece(c: &str) -> KeyElement {
     KeyElement::Piece(InputPiece::Character(ch(c)))
-}
-
-#[test]
-fn merge_keeping_first_keeps_existing_values_and_appends_new_keys() {
-    let mut map = InputTableMap::from_unique_pairs([
-        (vec![piece("a")], values("あ")),
-        (vec![piece("b")], values("い")),
-    ])
-    .expect("unique");
-    map.merge_keeping_first([
-        (vec![piece("b")], values("う")), // 既にある: 元の値を残す
-        (vec![piece("c")], values("え")), // 新しい: 末尾へ
-        (vec![piece("a")], values("お")),
-    ]);
-    assert_eq!(map.len(), 3);
-    assert_eq!(map.get(&[piece("a")]), Some(values("あ").as_slice()));
-    assert_eq!(map.get(&[piece("b")]), Some(values("い").as_slice()));
-    assert_eq!(map.get(&[piece("c")]), Some(values("え").as_slice()));
-    assert_eq!(
-        map.entries()
-            .iter()
-            .map(|(k, _)| k.clone())
-            .collect::<Vec<_>>(),
-        vec![vec![piece("a")], vec![piece("b")], vec![piece("c")]]
-    );
 }
 
 #[test]

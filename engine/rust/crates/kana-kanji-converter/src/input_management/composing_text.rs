@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use swift_utils::{Character, characters, nfc};
+use swift_utils::{Character, character_count, characters, nfc};
 
 use super::input_piece::InputPiece;
 use super::input_style::InputStyle;
@@ -131,7 +131,7 @@ fn to_index(n: isize) -> usize {
 
 fn count_of(s: &str) -> isize {
     // INFALLIBLE: 文字数が isize::MAX を超えることはない。
-    isize::try_from(characters(s).len()).unwrap_or(isize::MAX)
+    isize::try_from(character_count(s)).unwrap_or(isize::MAX)
 }
 
 fn join(chars: &[Character]) -> String {

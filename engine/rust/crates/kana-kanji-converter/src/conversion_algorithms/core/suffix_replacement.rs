@@ -37,10 +37,9 @@ impl Kana2Kanji {
     ) -> (LatticeNodeRef, Lattice) {
         // (0)
         let input_count = input_data.input().len();
-        let surface_count = swift_utils::characters(input_data.convert_target()).len();
+        let surface_count = swift_utils::character_count(input_data.convert_target());
         let common_input_count = previous_result.0.input().len() - counts.deleted_input;
-        let common_surface_count = swift_utils::characters(previous_result.0.convert_target())
-            .len()
+        let common_surface_count = swift_utils::character_count(previous_result.0.convert_target())
             - counts.deleted_surface;
 
         // (1)

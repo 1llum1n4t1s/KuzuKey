@@ -196,3 +196,20 @@ impl fmt::Display for Character {
 pub fn characters(s: &str) -> Vec<Character> {
     s.graphemes(true).map(|g| Character(g.to_owned())).collect()
 }
+
+/// `String.count`: 書記素クラスタの数。`characters(s).len()` と同じ値を、割り当てずに数える。
+#[must_use]
+pub fn character_count(s: &str) -> usize {
+    s.graphemes(true).count()
+}
+
+/// `String.hasPrefix(_:)`: 書記素クラスタを 1 つずつ、`Character` の `==`（正規等価）と同じ規則で比べる。
+#[must_use]
+pub fn has_prefix_string(string: &str, prefix: &str) -> bool {
+    let mut graphemes = string.graphemes(true);
+    prefix.graphemes(true).all(|expected| {
+        graphemes
+            .next()
+            .is_some_and(|actual| actual == expected || nfc(actual) == nfc(expected))
+    })
+}

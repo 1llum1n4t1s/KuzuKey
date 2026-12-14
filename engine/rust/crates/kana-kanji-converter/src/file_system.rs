@@ -63,6 +63,33 @@ pub fn write_data(url: &Path, data: &[u8]) -> io::Result<()> {
     fs::write(url, data)
 }
 
+/// 書き終えたファイルの中身をディスクへ確定させる（電源断で 0 埋めにならないように）。
+///
+/// Windows の `FlushFileBuffers` は書き込み権限のあるハンドルが要るので、読み取り専用属性
+/// （`copy_item` はコピー元から引き継ぐ）があれば、開く間だけ外して戻す。
+///
+/// # Errors
+/// ファイルを開けないとき、属性を変えられないとき、または確定できないとき。
+pub fn sync_file(url: &Path) -> io::Result<()> {
+    let open = || fs::OpenOptions::new().write(true).open(url);
+    let permissions = fs::metadata(url)?.permissions();
+    let file = if permissions.readonly() {
+        let mut writable = permissions.clone();
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows の読み取り専用属性を一時的に外すだけで、直後に元へ戻す"
+        )]
+        writable.set_readonly(false);
+        fs::set_permissions(url, writable)?;
+        let opened = open();
+        fs::set_permissions(url, permissions)?;
+        opened?
+    } else {
+        open()?
+    };
+    file.sync_all()
+}
+
 /// `Data.write(to:options: .atomic)`・`String.write(to:atomically: true, ...)`: 同じフォルダーの一時ファイルに
 /// 書いてから置き換える。置き換え先が読み取り専用でも成功し、結果は読み取り専用でなくなる。
 ///

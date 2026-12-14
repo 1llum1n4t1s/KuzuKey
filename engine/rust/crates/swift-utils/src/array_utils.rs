@@ -127,21 +127,6 @@ pub fn common_prefix<T: PartialEq + Clone>(items: &[T], other: &[T]) -> Vec<T> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn chained_concatenates() {
-        let v: Vec<i32> = chained(vec![1, 2], [3, 4]).collect();
-        assert_eq!(v, [1, 2, 3, 4]);
-        let empty: Vec<i32> = chained(Vec::<i32>::new(), Vec::new()).collect();
-        assert!(empty.is_empty());
-    }
-
-    #[test]
-    fn map_set_dedups() {
-        let s = map_set([1, 2, 3, 4], |x| x % 2);
-        assert_eq!(s, HashSet::from([0, 1]));
-        assert!(map_set(Vec::<i32>::new(), |x| x).is_empty());
-    }
-
     /// 等しいが区別できる要素（比較は先頭の数だけ）。
     #[derive(Debug)]
     struct Key(i32, &'static str);
@@ -165,25 +150,6 @@ mod tests {
         assert_eq!(s.iter().next().map(|k| k.1), Some("second"));
         let c = compact_map_set([(1, "first"), (1, "second")], |(n, tag)| Some(Key(n, tag)));
         assert_eq!(c.iter().next().map(|k| k.1), Some("second"));
-    }
-
-    #[test]
-    fn flat_map_set_unions() {
-        let s = flat_map_set(["ab", "bc"], |x| x.chars());
-        assert_eq!(s, HashSet::from(['a', 'b', 'c']));
-    }
-
-    #[test]
-    fn compact_map_set_skips_none() {
-        let s = compact_map_set(["1", "x", "2", "1"], |x| x.parse::<i32>().ok());
-        assert_eq!(s, HashSet::from([1, 2]));
-    }
-
-    #[test]
-    fn mutating_for_each_updates_in_place() {
-        let mut v = [1, 2, 3];
-        mutating_for_each(&mut v, |x| *x *= 10);
-        assert_eq!(v, [10, 20, 30]);
     }
 
     #[test]

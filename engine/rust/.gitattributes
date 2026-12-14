@@ -1,0 +1,2 @@
+# include_str! で埋め込み、出力時に改行を CRLF にする。CRLF で展開すると二重になる
+crates/anco-cli/src/assets/** text eol=lf

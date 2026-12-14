@@ -201,7 +201,9 @@ impl LongTermLearningMemory {
         // これは成功してもしなくても良い（`try?`）
         let _ = Self::remove_item(to_url);
         // `copyItem` は先にファイルがあると失敗する。`.2`ファイルは残したままreplaceを実施する。
-        crate::file_system::copy_item(from_url, to_url)
+        crate::file_system::copy_item(from_url, to_url)?;
+        // `.pause`を消す前に、コピーした中身をディスクへ確定させる
+        crate::file_system::sync_file(to_url)
     }
 
     /// 学習が壊れた状態にあるか判定する関数
@@ -390,8 +392,10 @@ impl LongTermLearningMemory {
     /// 3. それぞれの`.2`を元ファイルの位置にコピーする
     /// 4. `.pause`を削除する
     ///
+    /// 電源断に備え、2 の前に`.2`の中身を、4 の前にコピー先の中身をディスクへ確定させる。
+    ///
     /// # Errors
-    /// `.pause`があるとき（`PauseFileExist`）、またはファイルの書き出し・コピーに失敗したとき。
+    /// `.pause`があるとき（`PauseFileExist`）、またはファイルの書き出し・コピー・ディスクへの確定に失敗したとき。
     pub fn update(
         trie: &TemporalLearningMemoryTrie,
         directory_url: &Path,
@@ -470,6 +474,18 @@ impl LongTermLearningMemory {
                 Self::loudstxt3_file_url(index, true, directory_url)
             })?
         };
+
+        // MARK: `.pause`を作る前に、`.2`の中身をディスクへ確定させる
+        for file in [
+            &louds_file_temp,
+            &louds_chars_file_temp,
+            &metadata_file_temp,
+        ] {
+            crate::file_system::sync_file(file)?;
+        }
+        for i in 0..loudstxt3_file_count {
+            crate::file_system::sync_file(&Self::loudstxt3_file_url(i, true, directory_url))?;
+        }
 
         // MARK: `.pause`ファイルを書き出す
         crate::file_system::write_data(&Self::pause_file_url(directory_url), &[])?;

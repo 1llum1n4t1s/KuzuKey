@@ -12,13 +12,15 @@ use super::trap::{at_mut, at_ref, sub};
 use crate::input_management::{ComposingCount, ComposingText};
 
 /// `LatticeNodeArray`: 同じ位置から始まるノードの列（input 添字のものと surface 添字のもの）
-#[derive(Clone, Default)]
-pub struct LatticeNodeArray {
-    pub input_indexed_nodes: Vec<LatticeNodeRef>,
-    pub surface_indexed_nodes: Vec<LatticeNodeRef>,
+///
+/// ラティスが持つ列を借りるだけで、取り出すたびに複製しない。
+#[derive(Clone, Copy, Default)]
+pub struct LatticeNodeArray<'a> {
+    pub input_indexed_nodes: &'a [LatticeNodeRef],
+    pub surface_indexed_nodes: &'a [LatticeNodeRef],
 }
 
-impl LatticeNodeArray {
+impl LatticeNodeArray<'_> {
     /// `makeIterator()`: input 添字のノード、surface 添字のノードの順
     pub fn iter(&self) -> impl Iterator<Item = &LatticeNodeRef> {
         self.input_indexed_nodes
@@ -39,7 +41,7 @@ impl LatticeNodeArray {
     }
 }
 
-impl<'a> IntoIterator for &'a LatticeNodeArray {
+impl<'a> IntoIterator for &LatticeNodeArray<'a> {
     type Item = &'a LatticeNodeRef;
     type IntoIter = std::iter::Chain<
         std::slice::Iter<'a, LatticeNodeRef>,
@@ -330,13 +332,13 @@ impl Lattice {
 
     /// `subscript(index:)`（添字が範囲外なら停止する）
     #[must_use]
-    pub fn at(&self, index: DualIndex) -> LatticeNodeArray {
-        let i_nodes = index.input_index().map_or_else(Vec::new, |i_index| {
-            at_ref(&self.input_indexed_nodes, i_index).clone()
-        });
-        let s_nodes = index.surface_index().map_or_else(Vec::new, |s_index| {
-            at_ref(&self.surface_indexed_nodes, s_index).clone()
-        });
+    pub fn at(&self, index: DualIndex) -> LatticeNodeArray<'_> {
+        let i_nodes: &[LatticeNodeRef] = index
+            .input_index()
+            .map_or(&[], |i_index| at_ref(&self.input_indexed_nodes, i_index));
+        let s_nodes: &[LatticeNodeRef] = index
+            .surface_index()
+            .map_or(&[], |s_index| at_ref(&self.surface_indexed_nodes, s_index));
         LatticeNodeArray {
             input_indexed_nodes: i_nodes,
             surface_indexed_nodes: s_nodes,
@@ -347,7 +349,7 @@ impl Lattice {
     pub fn indexed_nodes<'a>(
         &'a self,
         indices: &'a [DualIndex],
-    ) -> impl Iterator<Item = (bool, LatticeNodeArray)> + 'a {
+    ) -> impl Iterator<Item = (bool, LatticeNodeArray<'a>)> + 'a {
         indices.iter().map(|&index| {
             (
                 index.input_index() == Some(0) && index.surface_index() == Some(0),
@@ -357,20 +359,20 @@ impl Lattice {
     }
 
     /// `makeIterator()`: surface 添字の位置を先頭から全部、続けて input 添字の位置を先頭から全部。
-    pub fn iter(&self) -> impl Iterator<Item = LatticeNodeArray> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = LatticeNodeArray<'_>> + '_ {
         let surface = self
             .surface_indexed_nodes
             .iter()
             .map(|nodes| LatticeNodeArray {
-                input_indexed_nodes: Vec::new(),
-                surface_indexed_nodes: nodes.clone(),
+                input_indexed_nodes: &[],
+                surface_indexed_nodes: nodes,
             });
         let input = self
             .input_indexed_nodes
             .iter()
             .map(|nodes| LatticeNodeArray {
-                input_indexed_nodes: nodes.clone(),
-                surface_indexed_nodes: Vec::new(),
+                input_indexed_nodes: nodes,
+                surface_indexed_nodes: &[],
             });
         surface.chain(input)
     }

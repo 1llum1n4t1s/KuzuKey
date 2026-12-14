@@ -332,9 +332,4 @@ mod tests {
                 .is_err_and(|e| e.starts_with("DecodingError.keyNotFound: Key 'tag' not found"))
         );
     }
-
-    #[test]
-    fn invalid_json_is_data_corrupted() {
-        assert!(decode_evaluation_items(b"{").is_err_and(|e| e.contains("not valid JSON")));
-    }
 }

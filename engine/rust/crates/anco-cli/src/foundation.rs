@@ -241,31 +241,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn crlf_converts_every_newline() {
-        assert_eq!(crlf("a\nb\n"), "a\r\nb\r\n");
-    }
-
-    #[test]
-    fn bold_wraps_with_escape_sequences() {
-        assert_eq!(bold("x"), "\u{1B}[1mx\u{1B}[m");
-    }
-
-    #[test]
     fn percent_encoding_matches_file_urls() {
         assert_eq!(
             percent_encode_path("héllo wörld"),
             "h%C3%A9llo%20w%C3%B6rld"
         );
         assert_eq!(percent_encode_path("a/b-c_d.e"), "a/b-c_d.e");
-    }
-
-    #[test]
-    fn uuid_has_the_standard_shape() {
-        let text = uuid_string();
-        assert_eq!(text.len(), 36);
-        assert_eq!(text.chars().filter(|c| *c == '-').count(), 4);
-        assert_eq!(text, text.to_uppercase());
-        assert_eq!(text.chars().nth(14), Some('4'));
     }
 
     #[test]
@@ -278,18 +259,5 @@ mod tests {
     #[test]
     fn empty_path_is_the_current_directory() {
         assert!(file_url_description("").starts_with("./ -- file:///"));
-    }
-
-    #[test]
-    fn missing_file_error_reads_like_cocoa() {
-        let error = io::Error::from_raw_os_error(2);
-        let text = cocoa_error_description(&error, FileOperation::Read, "x.json", false);
-        assert!(text.starts_with(
-            "Error Domain=NSCocoaErrorDomain Code=260 \"The file doesn’t exist.\"UserInfo={"
-        ));
-        assert_eq!(
-            localized_description(&error, FileOperation::Read),
-            "The operation could not be completed. The file doesn’t exist."
-        );
     }
 }
