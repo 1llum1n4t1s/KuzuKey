@@ -1,6 +1,6 @@
 # ビルド・依存更新・署名
 
-- 全体ビルド `cargo make build --debug|--release` は format → x64 → x86 → Tauri → Zenzai のモデル取得（`fetch_zenz`）・同梱フォントの取得（`fetch_fonts`）→ `build/` へ集約（先に `build/` を消す）→ インストーラーの順で動く。辞書は `engine/` のサブモジュールから `build/` へコピーする。
+- 全体ビルド `cargo make build [--release]`（引数を省くとデバッグビルド）は format → x64 → x86 → Tauri → Zenzai のモデル取得（`fetch_zenz`）・同梱フォントの取得（`fetch_fonts`）→ `build/` へ集約（先に `build/` を消す）→ インストーラーの順で動く。辞書は `engine/` のサブモジュールから `build/` へコピーする。
 - 必要なもの: cargo-make、PowerShell 7（`pwsh`。`Makefile.toml` のスクリプトを実行する）、Node.js 22.22 以降（react-router が要求する）、Inno Setup 7（`installer/CodeDependencies.iss` の下限は 6.7）、CMake、LLVM（`libclang`）、`rustup target add i686-pc-windows-msvc`（protoc は `crates/shared` が同梱版を使う）。Inno Setup が PATH に無いときは環境変数 `ISCC` か既定の導入先（7、次に 6）から探す。
 - CI（`actions.yml`・`release.yml`）は、Node.js を `actions/setup-node` の `lts/*` でそろえ、PowerShell 7・CMake・LLVM・Inno Setup を `scripts/Install-BuildTools.ps1` が版と SHA-256 を固定して展開する（導入はしない）。版を上げるときはこのスクリプトの URL と SHA-256 を同時に変える。Rust と cargo-make はランナーと `cargo install` の最新版を使う。インストールされた PC で動く `installer/*.ps1` と `powershell.exe` の呼び出しは、Windows PowerShell 5.1 のまま（配布先に `pwsh` は無い）。
 - 依存は Dependabot（`.github/dependabot.yml`、npm・Cargo・Actions を週次）が更新し、`dependabot-auto-merge.yml` が依存ファイルだけの差分で CI が通ったものをマージする（`engine/` と `release.yml` に触れる PR は手動）。Tauri は npm の `@tauri-apps/*` と Cargo の `tauri*` の major.minor がそろわないとビルドできないので、手で上げるときも両方を同時に合わせる。

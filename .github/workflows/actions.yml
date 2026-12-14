@@ -36,10 +36,18 @@ jobs:
     - name: Install node dependencies
       run: |
         cd frontend
-        npm install
+        npm ci
 
     - name: Build
       run: cargo make build --release
+
+    # テストはビルドの後に置く（設定アプリの crate は frontend の成果物が要る）
+    - name: Test
+      run: cargo test --locked
+
+    - name: Test engine
+      working-directory: engine/rust
+      run: cargo test --locked
 
     - name: Upload Setup Artifact
       uses: actions/upload-artifact@v7
