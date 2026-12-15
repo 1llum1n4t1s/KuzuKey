@@ -303,6 +303,7 @@ fn evaluation_key(prompt: &str) -> ZenzEvaluationCacheKey {
         candidate_text_for_evaluation: "候補".to_string(),
         original_candidate_text: "候補".to_string(),
         prefix_constraint: PrefixConstraint::from_bytes(Vec::new()),
+        kept_katakana_words: Vec::new(),
         request_rich_candidates: false,
         reuses_addressed_prefix: false,
         candidate_segments: vec![CandidateSegment {

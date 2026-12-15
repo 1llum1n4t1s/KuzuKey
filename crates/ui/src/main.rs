@@ -128,6 +128,7 @@ fn scale_factor_at(window: &Window, caret: &RECT) -> f64 {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    shared::priority::raise_for_input();
     // WebView2 はこれらの環境変数を引数より優先して、実行ファイルや引数を差し替える。ui は UIAccess を
     // 持つので、利用者が設定できる値を受け取らない
     for (name, _) in std::env::vars_os() {

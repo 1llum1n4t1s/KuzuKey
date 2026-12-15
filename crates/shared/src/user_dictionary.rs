@@ -21,7 +21,7 @@ pub const PARTS_OF_SPEECH: [&str; 8] = [
     "short-reading",
 ];
 
-pub const MAX_ENTRIES: usize = 5000;
+pub const MAX_ENTRIES: usize = 100_000;
 const MAX_READING: usize = 60;
 const MAX_WORD: usize = 100;
 const MAX_COMMENT: usize = 100;

@@ -82,7 +82,15 @@ pub struct Engine {
     save_requested: bool,
     /// 覚える回数に届くまでの、確定の回数
     selections: Selections,
+    /// エンジンに渡すユーザー辞書の LOUDS のフォルダー。LOUDS にできないときは `./test`（何も無い場所）
+    user_dictionary_url: PathBuf,
 }
+
+/// ユーザー辞書の LOUDS が無いときにエンジンへ渡す場所（何も置かれていない相対パス）
+const NO_USER_DICTIONARY: &str = "./test";
+
+/// LOUDS にしたユーザー辞書を置くフォルダーの名前（設定のフォルダーの下）
+const USER_DICTIONARY_CACHE: &str = "user_dictionary_cache";
 
 /// 学習に使う最大の記憶数
 const MAX_MEMORY_COUNT: i64 = 65536;
@@ -129,6 +137,7 @@ impl Engine {
             learning_unsaved: false,
             save_requested: false,
             selections: Selections::default(),
+            user_dictionary_url: PathBuf::from(NO_USER_DICTIONARY),
         };
         engine.selections = Selections::new(engine.learning_directory().as_deref());
         if let Some(directory) = engine.learning_directory() {
@@ -313,8 +322,66 @@ impl Engine {
             }
         };
         let (words, shortcuts) = crate::user_words::elements(&dictionary);
-        self.converter
-            .import_dynamic_user_dictionary(words, shortcuts);
+        let (louds_words, dynamic_words) =
+            self.converter.split_user_dictionary_entries(words.clone());
+        let (louds_shortcuts, dynamic_shortcuts) = self
+            .converter
+            .split_user_dictionary_entries(shortcuts.clone());
+        match self.write_user_dictionary_cache(&louds_words, &louds_shortcuts) {
+            // LOUDS に書ける語はファイルから引き、書けない語だけを動的に入れる
+            Some(directory) => {
+                self.converter
+                    .import_dynamic_user_dictionary(dynamic_words, dynamic_shortcuts);
+                self.use_user_dictionary_url(directory);
+            }
+            // LOUDS にできないときは、全語を動的に入れる
+            None => {
+                self.converter
+                    .import_dynamic_user_dictionary(words, shortcuts);
+                self.use_user_dictionary_url(PathBuf::from(NO_USER_DICTIONARY));
+            }
+        }
+    }
+
+    /// エンジンが引くユーザー辞書の場所を変え、前の場所の LOUDS とシャードを捨てさせる。
+    fn use_user_dictionary_url(&mut self, url: PathBuf) {
+        self.converter.update_user_dictionary_url(&url, true);
+        self.user_dictionary_url = url;
+    }
+
+    /// LOUDS に書ける語を `user_dictionary_cache` に書き出し、そのフォルダーを返す。
+    /// 古いフォルダーは消す。作れなかったとき（と、書ける語が無いとき）は `None`。
+    fn write_user_dictionary_cache(
+        &self,
+        words: &[DicdataElement],
+        shortcuts: &[DicdataElement],
+    ) -> Option<PathBuf> {
+        let root = self.data_directory()?.join(USER_DICTIONARY_CACHE);
+        if words.is_empty() && shortcuts.is_empty() {
+            crate::user_dictionary_cache::remove_stale(&root, None);
+            return None;
+        }
+        let char_id_file = self.paths.dictionary_directory.join("louds/charID.chid");
+        let prepared = std::fs::read(&char_id_file).and_then(|char_id| {
+            crate::user_dictionary_cache::prepare(
+                &self.converter,
+                &root,
+                &char_id,
+                words,
+                shortcuts,
+            )
+        });
+        match prepared {
+            Ok(directory) => {
+                let keep = directory.file_name().map(|name| name.to_string_lossy());
+                crate::user_dictionary_cache::remove_stale(&root, keep.as_deref());
+                Some(directory)
+            }
+            Err(error) => {
+                eprintln!("Failed to cache the user dictionary: {error}");
+                None
+            }
+        }
     }
 
     /// 途中で panic して中身が半端になったかもしれない状態を捨てる。
@@ -359,7 +426,7 @@ impl Engine {
             false,
             self.learning_directory()
                 .unwrap_or_else(|| PathBuf::from("./test")),
-            PathBuf::from("./test"),
+            self.user_dictionary_url.clone(),
             self.text_replacer.clone(),
             None,
             zenzai_mode,

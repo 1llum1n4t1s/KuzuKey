@@ -8,6 +8,7 @@ pub mod proto {
 }
 
 pub mod pipe;
+pub mod priority;
 pub mod user_dictionary;
 
 /// 利用者データのフォルダー（`%APPDATA%\KuzuKey`）。`APPDATA` が無ければ `None`。

@@ -12,7 +12,7 @@ use swift_utils::{StringUtils, characters};
 
 use super::zenz::zenz::Zenz;
 use super::zenz::zenz_candidate_evaluator::{
-    AlternativeConstraint, CandidateEvaluationResult, PersonalizationModeTuple,
+    AlternativeConstraint, CandidateEvaluationResult, KeptKatakanaWord, PersonalizationModeTuple,
 };
 use super::zenz::zenz_context::{
     ZenzDraftConversion, ZenzDraftConversionCacheKey, ZenzResolvedConversion,
@@ -28,7 +28,7 @@ use crate::conversion_algorithms::registered_node::RegisteredNode;
 use crate::converter_api::Candidate;
 use crate::converter_api::convert_request_options::ZenzaiVersionDependentMode;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
-use crate::dictionary_management::entry::DicdataElementMetadata;
+use crate::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
 use crate::input_management::{ComposingText, InputStyle};
 
 use super::super::trap::{at_ref, unwrap_or_trap};
@@ -312,6 +312,98 @@ fn restored_lattice(head: &ZenzResolvedLatticeHead, lattice_input_data: &Composi
     )
 }
 
+/// 英字だけの表記か
+fn is_latin_word(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic())
+}
+
+/// 読みのままのカタカナの語か
+fn is_katakana_word(element: &DicdataElement) -> bool {
+    element.word == element.ruby
+        && !element.word.is_empty()
+        && element
+            .word
+            .chars()
+            .all(|c| matches!(c, 'ァ'..='ヺ' | 'ー'))
+}
+
+/// 制約なしの変換 `draft` のカタカナの 1 語を、`carried` が途中で切って英字の語にしていれば、その語までを
+/// カタカナに戻した表記を返す（「ランタイム」に対する「LAN」+「タイム」なら「ランタイム」まで）。
+/// 本家には無い判定（ADR-034）。
+///
+/// カタカナの語より前は `carried` の表記にする（辞書だけの変換より、モデルが選んだ表記を残す）。
+/// 読み全体を置き換える英字の語（「ウィンドウズ」に対する「Windows」）と、ユーザー辞書の語・学習した語は対象にしない。
+#[must_use]
+pub fn katakana_word_split_by_latin(draft: &Candidate, carried: &Candidate) -> Option<String> {
+    let mut katakana_words: Vec<(usize, usize, &str)> = Vec::new();
+    let mut start = 0_usize;
+    for element in &draft.data {
+        let end = start + characters(&element.ruby).len();
+        if is_katakana_word(element) {
+            katakana_words.push((start, end, &element.word));
+        }
+        start = end;
+    }
+    let mut text = String::new();
+    let mut start = 0_usize;
+    for element in &carried.data {
+        let end = start + characters(&element.ruby).len();
+        if is_latin_word(&element.word)
+            && !is_user_word(element)
+            && let Some(&(_, _, word)) = katakana_words
+                .iter()
+                .find(|&&(word_start, word_end, _)| word_start == start && end < word_end)
+        {
+            return Some(text + word);
+        }
+        text += &element.word;
+        start = end;
+    }
+    None
+}
+
+/// `candidate` のカタカナの語と、その読み全体に当たる英字の語（ADR-034）。
+/// ユーザー辞書の語と学習した語の英字は、カタカナの語の途中で終わるものも含める。
+fn kept_katakana_words(candidate: &Candidate, lattice: &Lattice) -> Vec<KeptKatakanaWord> {
+    let mut words: Vec<(KeptKatakanaWord, &str)> = Vec::new();
+    let mut byte_offset = 0_usize;
+    for element in &candidate.data {
+        if is_katakana_word(element) {
+            let word = KeptKatakanaWord {
+                byte_offset,
+                latin_words: Vec::new(),
+            };
+            words.push((word, &element.ruby));
+        }
+        byte_offset += element.word.len();
+    }
+    if words.is_empty() {
+        return Vec::new();
+    }
+    for nodes in lattice.iter() {
+        for node in nodes.iter() {
+            let node = node.lock();
+            if !node
+                .data
+                .word
+                .starts_with(|c: char| c.is_ascii_alphabetic())
+            {
+                continue;
+            }
+            let is_user_word = is_user_word(&node.data);
+            for (word, ruby) in &mut words {
+                if (node.data.ruby.starts_with(*ruby)
+                    || (is_user_word && ruby.starts_with(&node.data.ruby)))
+                    && !word.latin_words.contains(&node.data.word)
+                {
+                    word.latin_words.push(node.data.word.clone());
+                }
+            }
+        }
+    }
+    words.into_iter().map(|(word, _)| word).collect()
+}
+
 /// `(Int, Candidate)?` の最良（`value` が厳密に大きいものだけが置き換える）
 fn best_candidate(candidates: &[Candidate]) -> Option<(usize, Candidate)> {
     let mut best: Option<(usize, Candidate)> = None;
@@ -428,6 +520,29 @@ impl Kana2Kanji {
         };
         let mut inference_limit = inference_limit;
         let mut draft_iteration: usize = 0;
+        // 引き継いだ英字が、カタカナの語を途中で切っていないかを確かめるための比べる相手（ADR-034）
+        let mut unconstrained_draft: Option<Candidate> = None;
+        if constraint.constraint.iter().any(u8::is_ascii_alphabetic) {
+            // 前の打鍵から引き継いだ英字も、打ち途中のカタカナ語の前半（「らんたい」の「LAN」）のことがある。
+            let preprocessed_lattice = zenzai_cache.and_then(|cache| {
+                cache.get_preprocessed_lattice(&lattice_input_data, self, dicdata_store_state)
+            });
+            let (draft_result, draft_lattice) = self.kana2lattice_all(
+                &lattice_input_data,
+                1,
+                false,
+                preprocessed_lattice,
+                dicdata_store_state,
+            );
+            let drafts: Vec<Candidate> = draft_result
+                .lock()
+                .get_candidate_data()
+                .iter()
+                .map(|data| self.process_clause_candidate(data))
+                .collect();
+            unconstrained_draft = best_candidate(&drafts).map(|(_, draft)| draft);
+            lattice = draft_lattice;
+        }
         // Only reuse an evaluated prefix within this search. Prediction can evaluate the
         // same reading under a different constraint using the same model context.
         let mut previous_evaluation_prompt: Option<String> = None;
@@ -540,6 +655,30 @@ impl Kana2Kanji {
             };
 
             'review: loop {
+                // 下書きのキャッシュから戻したラティスには先頭の語しか無く、カタカナの語を切る英字を
+                // 見分けられないので、全体を作り直す（ADR-034）
+                if !lattice_is_complete && candidate.data.iter().any(is_katakana_word) {
+                    lattice = Lattice::new();
+                    lattice_is_complete = true;
+                    continue 'search;
+                }
+                if let Some(draft) = unconstrained_draft.take()
+                    && let Some(kept) = katakana_word_split_by_latin(&draft, &candidate)
+                    && constraint.fixed_prefix.is_none_or(|fixed| {
+                        constraint
+                            .constraint
+                            .get(..fixed.byte_count)
+                            .is_some_and(|fixed| kept.as_bytes().starts_with(fixed))
+                    })
+                {
+                    constraint.constraint = kept.into_bytes();
+                    constraint.has_eos = false;
+                    if !lattice_is_complete {
+                        lattice = Lattice::new();
+                        lattice_is_complete = true;
+                    }
+                    continue 'search;
+                }
                 // resultsを更新
                 // ここでN-Bestも並び変えていることになる
                 inserted_candidates
@@ -584,6 +723,7 @@ impl Kana2Kanji {
                     std::slice::from_ref(&candidate),
                     request_rich_candidates,
                     &constraint,
+                    &kept_katakana_words(&candidate, &lattice),
                     personalization_mode,
                     version_dependent_config,
                     zenzai_memoization_cache,

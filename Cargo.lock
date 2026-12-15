@@ -2080,6 +2080,7 @@ dependencies = [
  "kana-kanji-converter",
  "kana-kanji-converter-default-dictionary",
  "serde_json",
+ "sha2",
  "shared",
  "swift-utils",
  "tokio",

@@ -19,6 +19,8 @@ KuzuKey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 | `frontend` | Tauri 2 アプリ | 設定画面 |
 | `installer` | `kuzukey-setup.exe` | Inno Setup による配布 |
 
+server と ui は、ほかのアプリが CPU を使い切っていても入力に応えられるよう、起動時に自分の優先度を「高」にする（`shared::priority`）。ログオンタスクの `Priority` を 7（既定）にすると、起動するプロセスが「通常以下」になるので 4 にしている。
+
 ## データの流れ
 
 1. アプリ内で読み込まれた client がキー入力を受け、入力文字を server へ送る（`AppendText` など、`service.proto`）。
@@ -26,7 +28,7 @@ KuzuKey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 3. client は未確定文字列を描画し、候補の表示位置と内容を ui へ送る（`window.proto`）。
 4. 確定時に client がアプリへ文字列を書き込み、確定した候補を `ShrinkText`・`ClearText` で server に伝える。server はそれを入力履歴として学習する（保存は確定の 5 秒後にまとめ、`%APPDATA%\KuzuKey\learning` に置く）。
 
-通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server_<セッション ID>`、`\\.\pipe\kuzukey_ui_<セッション ID>`）上で行います。パイプはサインインのセッションごとに分け、接続する側は作った側が同じセッションかを確かめます。設定は `%APPDATA%\KuzuKey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため。結果は 2 秒使い回し、尋ねられないときだけファイルを直接読む）。左文脈は Zenzai を使うときだけ必要なので、同じ応答で不要と分かれば client は `SetContext` を送りません。ユーザー辞書（`user_dictionary.json`）は設定アプリが書き、server が読んで変換に使います。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
+通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server_<セッション ID>`、`\\.\pipe\kuzukey_ui_<セッション ID>`）上で行います。パイプはサインインのセッションごとに分け、接続する側は作った側が同じセッションかを確かめます。設定は `%APPDATA%\KuzuKey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため。結果は 2 秒使い回し、尋ねられないときだけファイルを直接読む）。左文脈は Zenzai を使うときだけ必要なので、同じ応答で不要と分かれば client は `SetContext` を送りません。ユーザー辞書（`user_dictionary.json`）は設定アプリが書き、server が読んで変換に使います。server は読んだ語を LOUDS にして `%APPDATA%\KuzuKey\user_dictionary_cache` に内容ごとのフォルダーで保存し、作れなければ動的辞書で引きます（ADR-033）。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
 
 ## 設計判断
 

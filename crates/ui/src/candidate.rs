@@ -276,6 +276,10 @@ const PAGE: &str = r##"                <style>
                     document.fonts.addEventListener('loadingdone', postSize);
 
                     window.addEventListener('DOMContentLoaded', () => {
+                        // 同梱フォントは文字を描くまで読まれず、読み終えるまで文字が出ない。最初の候補の前に読んでおく
+                        for (const weight of [400, 700]) {
+                            document.fonts.load(weight + ' 14px "IBM Plex Sans JP"', 'あ').catch(() => {});
+                        }
                         if (window.__appearance) {
                             setAppearance(window.__appearance);
                         } else {

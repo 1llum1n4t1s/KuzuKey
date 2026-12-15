@@ -76,4 +76,27 @@ fn zenzai_changes_conversion_with_the_real_model() {
             .cloned();
     }
     assert_eq!(typed.map(|s| s.text).as_deref(), Some("今日はいい天気"));
+
+    // 英字の直後でも、「ランタイム」の前半だけを「LAN」にしない。語の切れ目どおりの英字は残す（ADR-034）
+    for (keys, expected) in [
+        ("ranntaimu", "ランタイム"),
+        ("ranntaimufuyoudesu", "ランタイム不要です"),
+        ("rannkeーburuwotunagu", "LANケーブルをつなぐ"),
+        ("eーthiーemudeokanewoorosu", "ATMでお金を下ろす"),
+        ("uxinndoー", "ウィンドー"),
+        ("kamiwoherasutamenoranntaimu", "紙を減らすためのランタイム"),
+        ("uxebuapurinoranntaimu", "ウェブアプリのランタイム"),
+    ] {
+        on.clear_text();
+        on.set_context("インストール時にC++", "");
+        let mut typed = None;
+        for key in keys.chars() {
+            typed = on
+                .append_text(&key.to_string())
+                .suggestions
+                .first()
+                .cloned();
+        }
+        assert_eq!(typed.map(|s| s.text).as_deref(), Some(expected));
+    }
 }

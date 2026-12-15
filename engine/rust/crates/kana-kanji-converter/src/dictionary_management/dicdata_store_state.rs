@@ -33,6 +33,8 @@ pub struct DicdataStoreState {
 
     user_dictionary_has_loaded: bool,
     user_dictionary_louds: Option<Arc<Louds>>,
+    /// ユーザー辞書のシャードのバイト列。`user_dictionary_louds` と同じ寿命で捨てる。
+    user_dictionary_shards: Mutex<HashMap<String, Arc<[u8]>>>,
 
     // user_shortcuts 辞書
     user_shortcuts_has_loaded: bool,
@@ -68,6 +70,7 @@ impl DicdataStoreState {
             user_dictionary_url: None,
             user_dictionary_has_loaded: false,
             user_dictionary_louds: None,
+            user_dictionary_shards: Mutex::new(HashMap::new()),
             user_shortcuts_has_loaded: false,
             user_shortcuts_louds: None,
             memory_has_loaded: false,
@@ -155,10 +158,33 @@ impl DicdataStoreState {
         Some(shard)
     }
 
+    /// ユーザー辞書のシャード（`user{N}.loudstxt3`・`user_shortcuts{N}.loudstxt3`）のバイト列。
+    /// 初回だけディスクから読み、`update_user_dictionary_url` で LOUDS を捨てるときに一緒に捨てる。
+    /// 読めなかったときは何も覚えず `None` を返す（呼び出し側が従来どおりファイルを読み直す）。
+    #[must_use]
+    pub fn user_dictionary_shard(&self, file_id: &str) -> Option<Arc<[u8]>> {
+        let user_dictionary_url = self.user_dictionary_url.as_deref()?;
+        let mut shards = self
+            .user_dictionary_shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(shard) = shards.get(file_id) {
+            return Some(Arc::clone(shard));
+        }
+        let data = fs::read(user_dictionary_url.join(format!("{file_id}.loudstxt3"))).ok()?;
+        let shard: Arc<[u8]> = Arc::from(data);
+        shards.insert(file_id.to_owned(), Arc::clone(&shard));
+        Some(shard)
+    }
+
     /// `updateUserDictionaryURL(_:forceReload:)`
     pub fn update_user_dictionary_url(&mut self, new_url: &Path, force_reload: bool) {
         if self.user_dictionary_url.as_deref() != Some(new_url) || force_reload {
             self.user_dictionary_url = Some(new_url.to_path_buf());
+            self.user_dictionary_shards
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
             self.static_conversion_cache_eligibility = None;
             self.user_dictionary_louds = None;
             self.user_dictionary_has_loaded = false;

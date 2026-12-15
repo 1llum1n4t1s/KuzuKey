@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -19,7 +20,9 @@ use swift_utils::{
     Character, StringUtils, character_count, characters, debug, has_prefix_string, nfc,
 };
 
-use super::data_structure::{DictionaryBuilder, Louds, MovingTowardPrefixSearchHelper};
+use super::data_structure::{
+    DictionaryBuilder, Louds, Loudstxt3Builder, MovingTowardPrefixSearchHelper,
+};
 use super::dicdata_store_state::DicdataStoreState;
 use super::dicdata_tables::{NOT_PREDICTION_USABLE, WEAK_RELATING_SYMBOL_GROUPS};
 use super::entry::{CIDData, DicdataElement, DicdataElementMetadata, MIDData};
@@ -283,6 +286,65 @@ impl DicdataStore {
     #[must_use]
     pub fn prepare_state(&self) -> DicdataStoreState {
         DicdataStoreState::new(&self.dictionary_url)
+    }
+
+    /// ユーザー辞書の語を、LOUDS のファイルに書ける語と書けない語に分ける（どちらも元の順）。
+    ///
+    /// 書けないのは、タブを含む・読みが空、読みに `charID.chid` に無い文字がある、`charID.chid` を
+    /// 読めていない、同じ読み（正規等価）の語が loudstxt3 の件数の上限（65535）を超えた分。
+    /// 書けない語は動的ユーザー辞書に入れる。
+    #[must_use]
+    pub fn split_user_dictionary_entries(
+        &self,
+        entries: Vec<DicdataElement>,
+    ) -> (Vec<DicdataElement>, Vec<DicdataElement>) {
+        const MAX_ROWS_PER_RUBY: usize = u16::MAX as usize;
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        let mut writable = Vec::new();
+        let mut others = Vec::new();
+        for entry in entries {
+            let fits = !self.chars_id.is_empty()
+                && Loudstxt3Builder::is_valid_text(&entry.ruby, &entry.word)
+                && characters(&entry.ruby)
+                    .iter()
+                    .all(|character| self.chars_id.contains_key(character));
+            if fits {
+                let count = counts.entry(key_of(&entry.ruby)).or_insert(0);
+                if *count < MAX_ROWS_PER_RUBY {
+                    *count += 1;
+                    writable.push(entry);
+                    continue;
+                }
+            }
+            others.push(entry);
+        }
+        (writable, others)
+    }
+
+    /// ユーザー辞書を LOUDS の形で `directory` に書く。空でない方だけ書く（`user` と `user_shortcuts`）。
+    /// 語は `split_user_dictionary_entries` で書けると分かったものを渡す。
+    ///
+    /// # Errors
+    /// ファイルの書き込みに失敗したとき。
+    pub fn export_user_dictionary(
+        &self,
+        words: &[DicdataElement],
+        shortcuts: &[DicdataElement],
+        directory: &Path,
+    ) -> io::Result<()> {
+        for (entries, base_name) in [(words, "user"), (shortcuts, "user_shortcuts")] {
+            if !entries.is_empty() {
+                DictionaryBuilder::export_dictionary(
+                    entries,
+                    directory,
+                    base_name,
+                    false,
+                    &self.chars_id,
+                    None,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// `character2charId(_:)`
@@ -691,10 +753,16 @@ impl DicdataStore {
         {
             for (key, value) in &dict {
                 let file_id = format!("{identifier}{key}");
+                let standard = cache(&file_id);
+                let shard = if standard.is_none() {
+                    state.user_dictionary_shard(&file_id)
+                } else {
+                    None
+                };
                 data.extend(Louds::get_user_dictionary_data_for_loudstxt3(
                     &file_id,
                     value,
-                    cache(&file_id),
+                    standard.or(shard.as_deref()),
                     user_dictionary_url,
                 ));
             }
@@ -707,10 +775,16 @@ impl DicdataStore {
         {
             for (key, value) in &dict {
                 let file_id = format!("{identifier}{key}");
+                let standard = cache(&file_id);
+                let shard = if standard.is_none() {
+                    state.user_dictionary_shard(&file_id)
+                } else {
+                    None
+                };
                 data.extend(Louds::get_user_shortcuts_data_for_loudstxt3(
                     &file_id,
                     value,
-                    cache(&file_id),
+                    standard.or(shard.as_deref()),
                     user_dictionary_url,
                 ));
             }

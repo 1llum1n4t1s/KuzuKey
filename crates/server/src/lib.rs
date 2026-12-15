@@ -7,4 +7,5 @@ pub mod service;
 pub mod settings;
 pub mod settings_app;
 pub mod typo;
+pub mod user_dictionary_cache;
 pub mod user_words;

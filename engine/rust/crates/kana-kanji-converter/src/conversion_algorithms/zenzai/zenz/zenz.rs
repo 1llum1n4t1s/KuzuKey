@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::super::PrefixConstraint;
 use super::zenz_candidate_evaluator::{
-    CandidateEvaluationResult, PersonalizationModeTuple, ZenzCandidateEvaluator,
+    CandidateEvaluationResult, KeptKatakanaWord, PersonalizationModeTuple, ZenzCandidateEvaluator,
 };
 use super::zenz_context::{ZenzContext, ZenzError, ZenzaiMemoizationCache, lock_ignoring_poison};
 use super::zenz_input_text_generator::ZenzInputTextGenerator;
@@ -98,6 +98,7 @@ impl Zenz {
         candidates: &[Candidate],
         request_rich_candidates: bool,
         prefix_constraint: &PrefixConstraint,
+        kept_katakana_words: &[KeptKatakanaWord],
         personalization_mode: Option<PersonalizationModeTuple<'_>>,
         version_dependent_config: &ZenzaiVersionDependentMode,
         memoization_cache: &ZenzaiMemoizationCache,
@@ -115,6 +116,7 @@ impl Zenz {
                 candidate,
                 request_rich_candidates,
                 prefix_constraint,
+                kept_katakana_words,
                 personalization_mode,
                 version_dependent_config,
                 memoization_cache,

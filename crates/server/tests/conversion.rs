@@ -9,6 +9,7 @@ use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
     AppendTextRequest, ClearTextRequest, ComposingText, EditClausesRequest, EditClausesResponse,
     ForgetCandidateRequest, MoveCursorRequest, RemoveTextRequest, ShrinkTextRequest, Suggestion,
+    UpdateConfigRequest,
 };
 use tonic::Request;
 
@@ -857,6 +858,318 @@ async fn forgotten_words_do_not_come_back() {
         let typed = type_keys(keys).await;
         assert!(typed.iter().all(|s| !s.learned), "{keys}: {typed:?}");
     }
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// 約 20 語のユーザー辞書（中黒・ゔ・長音・短縮よみ・同じ読みの複数語・前方一致になる読みを含む）。
+const COMPARISON_DICTIONARY: &str = r#"{"entries":[
+    {"reading":"えふ・えふ","word":"中黒の試験語","pos":"noun"},
+    {"reading":"さん・ば","word":"中黒の短縮語","pos":"short-reading"},
+    {"reading":"ゔぁいおりん","word":"ヴァ試験","pos":"noun"},
+    {"reading":"らーめん","word":"拉麺試験","pos":"proper-noun"},
+    {"reading":"ぜっと","word":"Z試験","pos":"short-reading"},
+    {"reading":"ぜっとえっくす","word":"ZX試験","pos":"short-reading"},
+    {"reading":"ほげふが","word":"甲試験","pos":"noun"},
+    {"reading":"ほげふが","word":"乙試験","pos":"person"},
+    {"reading":"ほげふが","word":"丙試験","pos":"place"},
+    {"reading":"ほげ","word":"穂毛試験","pos":"noun"},
+    {"reading":"ほげふがぴよ","word":"長い試験","pos":"organization"},
+    {"reading":"ほげふがぴよぴよ","word":"さらに長い試験","pos":"noun"},
+    {"reading":"かわさき","word":"川崎試験","pos":"surname"},
+    {"reading":"かわ","word":"河試験","pos":"given-name"},
+    {"reading":"もげら","word":"もげら試験","pos":"noun"},
+    {"reading":"もげらもげら","word":"もげらもげら試験","pos":"short-reading"},
+    {"reading":"くずきー","word":"葛木試験","pos":"proper-noun"},
+    {"reading":"くずきーぼーど","word":"葛木盤試験","pos":"noun"},
+    {"reading":"てすと","word":"テスト試験","pos":"noun"},
+    {"reading":"てすと","word":"TEST試験","pos":"short-reading"}
+]}"#;
+
+/// 入力を 1 打鍵ずつ送り、打鍵ごとの候補列 (文字列, 対応する打鍵数, 残りの読み) を集める。
+async fn suggestions_per_keystroke(
+    service: &MyKuzukeyService,
+    keys: &str,
+) -> Vec<Vec<(String, i32, String)>> {
+    let mut states = Vec::new();
+    for key in keys.chars() {
+        let composing_text = append(service, &key.to_string()).await;
+        states.push(
+            composing_text
+                .suggestions
+                .iter()
+                .map(|s| (s.text.clone(), s.corresponding_count, s.subtext.clone()))
+                .collect(),
+        );
+    }
+    service
+        .clear_text(Request::new(ClearTextRequest::default()))
+        .await
+        .unwrap();
+    states
+}
+
+/// 比較に使う入力と、最後の打鍵で候補に出るはずのユーザー語。
+const COMPARISON_INPUTS: [(&str, &[&str]); 11] = [
+    ("efu・efu", &["中黒の試験語"]),
+    ("san・ba", &["中黒の短縮語"]),
+    ("vaiorin", &["ヴァ試験"]),
+    ("raーmen", &["拉麺試験"]),
+    ("zettoekkusu", &["ZX試験"]),
+    ("hogefugapiyopiyo", &["さらに長い試験"]),
+    ("kawasaki", &["川崎試験"]),
+    ("mogeramogera", &["もげらもげら試験"]),
+    ("kuzukiーboーdo", &["葛木盤試験"]),
+    ("tesuto", &["テスト試験", "TEST試験"]),
+    ("kyouhatesutodesu", &[]),
+];
+
+/// LOUDS と動的の候補列の差。各要素は「文字列/対応する打鍵数/残りの読み」。
+#[derive(Debug, PartialEq)]
+struct Difference {
+    only_louds: Vec<String>,
+    only_dynamic: Vec<String>,
+    /// 両方にある候補の並びが違うとき、最初に食い違う位置の (LOUDS, 動的)
+    first_order_difference: Option<(String, String)>,
+}
+
+fn label((text, count, subtext): &(String, i32, String)) -> String {
+    format!("{text}/{count}/{subtext}")
+}
+
+fn difference(louds: &[(String, i32, String)], dynamic: &[(String, i32, String)]) -> Difference {
+    let common_louds: Vec<_> = louds.iter().filter(|e| dynamic.contains(e)).collect();
+    let common_dynamic: Vec<_> = dynamic.iter().filter(|e| louds.contains(e)).collect();
+    Difference {
+        only_louds: louds
+            .iter()
+            .filter(|e| !dynamic.contains(e))
+            .map(label)
+            .collect(),
+        only_dynamic: dynamic
+            .iter()
+            .filter(|e| !louds.contains(e))
+            .map(label)
+            .collect(),
+        first_order_difference: common_louds
+            .iter()
+            .zip(&common_dynamic)
+            .find(|(a, b)| a != b)
+            .map(|(a, b)| (label(a), label(b))),
+    }
+}
+
+fn pinned(
+    only_louds: &[&str],
+    only_dynamic: &[&str],
+    first_order_difference: Option<(&str, &str)>,
+) -> Difference {
+    Difference {
+        only_louds: only_louds.iter().map(ToString::to_string).collect(),
+        only_dynamic: only_dynamic.iter().map(ToString::to_string).collect(),
+        first_order_difference: first_order_difference.map(|(a, b)| (a.to_string(), b.to_string())),
+    }
+}
+
+/// 同じ辞書で LOUDS の経路と動的の経路が返す候補の違い (入力, 何打鍵目か)。
+///
+/// どれも、打ち間違いの補正（「hog」を「ほご」と読むなど）で出る候補がある打鍵で、
+/// 1. 補正で当たったユーザー語の評価が、動的では減点され LOUDS では減点されない
+/// 2. 同点のときの並びが、動的は全ノードの前、LOUDS は先頭文字の辞書の後
+///
+/// に当たる差だけである（ADR-033）。上の 2 つ以外の打鍵では、候補列は完全に一致する。
+fn known_differences() -> Vec<((&'static str, usize), Difference)> {
+    vec![
+        (("hogefugapiyopiyo", 2), pinned(&[], &["保護/3/"], None)),
+        (("hogefugapiyopiyo", 3), pinned(&[], &["歩げ/4/"], None)),
+        (
+            ("hogefugapiyopiyo", 4),
+            pinned(&[], &[], Some(("穂毛試験/4/f", "ホゲf/5/"))),
+        ),
+        (
+            ("hogefugapiyopiyo", 7),
+            pinned(&[], &["穂毛試験婦/6/が", "穂毛試験府/6/が"], None),
+        ),
+        (
+            ("hogefugapiyopiyo", 8),
+            pinned(&[], &["穂毛試験付がp/9/", "穂毛試験婦がp/9/"], None),
+        ),
+        (
+            ("kawasaki", 2),
+            pinned(&["河試験/3/"], &["火を/3/", "買う/3/"], None),
+        ),
+        (
+            ("kawasaki", 3),
+            pinned(&[], &[], Some(("飼わ/4/", "カワ/4/"))),
+        ),
+        (("kawasaki", 7), pinned(&[], &["皮先/8/"], None)),
+        (
+            ("kuzukiーboーdo", 2),
+            pinned(&[], &["クズ/3/"], Some(("クz/3/", "9時/3/"))),
+        ),
+        (
+            ("tesuto", 5),
+            pinned(&[], &["手すと/6/"], Some(("TEST試験/6/", "テスト試験/6/"))),
+        ),
+    ]
+}
+
+fn write_settings_directory(name: &str, dictionary: &str) -> PathBuf {
+    let directory = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("user_dictionary.json"), dictionary).unwrap();
+    directory
+}
+
+fn cache_folders(directory: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(directory.join("user_dictionary_cache"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
+    let louds_directory = write_settings_directory("kuzukey-server-louds", COMPARISON_DICTIONARY);
+    let louds = service_with(Some(louds_directory.join("settings.json")));
+    // user_dictionary_cache が普通のファイルだと、フォルダーを作れず動的の経路に戻る
+    let dynamic_directory =
+        write_settings_directory("kuzukey-server-dynamic", COMPARISON_DICTIONARY);
+    std::fs::write(
+        dynamic_directory.join("user_dictionary_cache"),
+        "not a directory",
+    )
+    .unwrap();
+    let dynamic = service_with(Some(dynamic_directory.join("settings.json")));
+
+    // 片方は LOUDS のフォルダーを作り、もう片方は作っていない
+    let folders = cache_folders(&louds_directory);
+    assert_eq!(folders.len(), 1, "{folders:?}");
+    let folder = louds_directory
+        .join("user_dictionary_cache")
+        .join(&folders[0]);
+    assert!(folder.join("user.louds").is_file());
+    assert!(folder.join("user_shortcuts.louds").is_file());
+    assert!(dynamic_directory.join("user_dictionary_cache").is_file());
+
+    let known = known_differences();
+    let mut seen = Vec::new();
+    for (keys, expected_words) in COMPARISON_INPUTS {
+        let from_louds = suggestions_per_keystroke(&louds, keys).await;
+        let from_dynamic = suggestions_per_keystroke(&dynamic, keys).await;
+        assert_eq!(from_louds.len(), from_dynamic.len());
+        for (index, (a, b)) in from_louds.iter().zip(&from_dynamic).enumerate() {
+            let actual = difference(a, b);
+            let expected = known
+                .iter()
+                .find(|(key, _)| *key == (keys, index))
+                .map(|(_, difference)| difference);
+            match expected {
+                Some(expected) => {
+                    assert_eq!(&actual, expected, "{keys} at keystroke {index}");
+                    seen.push((keys, index));
+                }
+                None => assert_eq!(
+                    actual,
+                    pinned(&[], &[], None),
+                    "{keys} at keystroke {index}"
+                ),
+            }
+        }
+        // どちらの経路も、最後の打鍵でユーザー語を出す
+        for words in [&from_louds, &from_dynamic] {
+            let last = words.last().unwrap();
+            for word in expected_words {
+                assert!(
+                    last.iter().any(|(text, _, _)| text == word),
+                    "{word} is not suggested for {keys}"
+                );
+            }
+        }
+    }
+    // 取りこぼし（差が無くなった打鍵）に気づけるよう、固定した差が全部出たことも確かめる
+    assert_eq!(seen.len(), known.len());
+
+    drop(louds);
+    drop(dynamic);
+    std::fs::remove_dir_all(&louds_directory).unwrap();
+    std::fs::remove_dir_all(&dynamic_directory).unwrap();
+}
+
+async fn reload(service: &MyKuzukeyService) {
+    service
+        .update_config(Request::new(UpdateConfigRequest::default()))
+        .await
+        .unwrap();
+}
+
+async fn final_suggestions(service: &MyKuzukeyService, keys: &str) -> Vec<String> {
+    let mut texts = Vec::new();
+    for key in keys.chars() {
+        texts = append(service, &key.to_string())
+            .await
+            .suggestions
+            .into_iter()
+            .map(|s| s.text)
+            .collect();
+    }
+    service
+        .clear_text(Request::new(ClearTextRequest::default()))
+        .await
+        .unwrap();
+    texts
+}
+
+#[tokio::test]
+async fn reloading_the_user_dictionary_replaces_words_and_the_old_cache() {
+    let directory = write_settings_directory(
+        "kuzukey-server-reload",
+        r#"{"entries":[
+            {"reading":"ほほえみぽ","word":"旧語QQ","pos":"noun"},
+            {"reading":"ふるいた","word":"旧短縮QQ","pos":"short-reading"}
+        ]}"#,
+    );
+    let service = service_with(Some(directory.join("settings.json")));
+    let before = cache_folders(&directory);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert!(final_suggestions(&service, "hohoemipo")
+        .await
+        .contains(&"旧語QQ".to_string()));
+    assert!(final_suggestions(&service, "huruita")
+        .await
+        .contains(&"旧短縮QQ".to_string()));
+
+    std::fs::write(
+        directory.join("user_dictionary.json"),
+        r#"{"entries":[
+            {"reading":"ぬるぽが","word":"新語QQ","pos":"noun"}
+        ]}"#,
+    )
+    .unwrap();
+    reload(&service).await;
+
+    let after = cache_folders(&directory);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_ne!(after, before);
+    let texts = final_suggestions(&service, "nurupoga").await;
+    assert!(texts.contains(&"新語QQ".to_string()), "{texts:?}");
+    let texts = final_suggestions(&service, "hohoemipo").await;
+    assert!(!texts.contains(&"旧語QQ".to_string()), "{texts:?}");
+    let texts = final_suggestions(&service, "huruita").await;
+    assert!(!texts.contains(&"旧短縮QQ".to_string()), "{texts:?}");
+
+    // 空にすると、古いフォルダーも片付き、新語QQも出なくなる
+    std::fs::write(directory.join("user_dictionary.json"), r#"{"entries":[]}"#).unwrap();
+    reload(&service).await;
+    assert!(cache_folders(&directory).is_empty());
+    let texts = final_suggestions(&service, "nurupoga").await;
+    assert!(!texts.contains(&"新語QQ".to_string()), "{texts:?}");
 
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();

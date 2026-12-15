@@ -580,6 +580,32 @@ impl KanaKanjiConverter {
             .import_dynamic_user_dictionary(dicdata, shortcuts);
     }
 
+    /// ユーザー辞書の語を、LOUDS のファイルに書ける語と書けない語に分ける（`DicdataStore` に委ねる）。
+    #[must_use]
+    pub fn split_user_dictionary_entries(
+        &self,
+        entries: Vec<DicdataElement>,
+    ) -> (Vec<DicdataElement>, Vec<DicdataElement>) {
+        self.converter
+            .dicdata_store
+            .split_user_dictionary_entries(entries)
+    }
+
+    /// ユーザー辞書を LOUDS の形で `directory` に書く（`DicdataStore` に委ねる）。
+    ///
+    /// # Errors
+    /// ファイルの書き込みに失敗したとき。
+    pub fn export_user_dictionary(
+        &self,
+        words: &[DicdataElement],
+        shortcuts: &[DicdataElement],
+        directory: &Path,
+    ) -> std::io::Result<()> {
+        self.converter
+            .dicdata_store
+            .export_user_dictionary(words, shortcuts, directory)
+    }
+
     /// `updateUserDictionaryURL(_:forceReload:)`
     pub fn update_user_dictionary_url(&mut self, new_url: &Path, force_reload: bool) {
         self.dicdata_store_state

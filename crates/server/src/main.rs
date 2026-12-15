@@ -8,6 +8,7 @@ use tonic::transport::Server;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("KuzuKeyServer started");
+    shared::priority::raise_for_input();
     // 辞書は実行ファイルと同じフォルダーにある
     let current_exe = std::env::current_exe()?;
     let directory = current_exe

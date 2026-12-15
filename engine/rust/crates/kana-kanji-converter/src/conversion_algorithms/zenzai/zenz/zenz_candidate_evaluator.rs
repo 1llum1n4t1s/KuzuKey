@@ -76,6 +76,28 @@ impl Hash for CandidateEvaluationResult {
     }
 }
 
+/// モデルが英字で切るように求めても従わない、候補の中のカタカナの語（本家には無い。ADR-034）
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeptKatakanaWord {
+    /// 候補の表記の中で語が始まる位置
+    pub byte_offset: usize,
+    /// 従ってよい英字の語（語の読み全体に当たるもの）。大文字と小文字は区別しない
+    pub latin_words: Vec<String>,
+}
+
+impl KeptKatakanaWord {
+    /// モデルが語の先頭に求めた `piece` が、語を途中で切る英字か
+    #[must_use]
+    pub fn refuses(&self, piece: &[u8]) -> bool {
+        piece.first().is_some_and(u8::is_ascii_alphabetic)
+            && !self.latin_words.iter().any(|word| {
+                word.as_bytes()
+                    .get(..piece.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(piece))
+            })
+    }
+}
+
 /// `ZenzEvaluationCacheKey.CandidateSegment`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CandidateSegment {
@@ -92,6 +114,7 @@ pub struct ZenzEvaluationCacheKey {
     pub candidate_text_for_evaluation: String,
     pub original_candidate_text: String,
     pub prefix_constraint: PrefixConstraint,
+    pub kept_katakana_words: Vec<KeptKatakanaWord>,
     pub request_rich_candidates: bool,
     pub reuses_addressed_prefix: bool,
     pub candidate_segments: Vec<CandidateSegment>,
@@ -231,6 +254,7 @@ impl ZenzCandidateEvaluator {
         candidate: &Candidate,
         request_rich_candidates: bool,
         prefix_constraint: &PrefixConstraint,
+        kept_katakana_words: &[KeptKatakanaWord],
         personalization_mode: Option<PersonalizationModeTuple<'_>>,
         version_dependent_config: &ZenzaiVersionDependentMode,
         memoization_cache: &ZenzaiMemoizationCache,
@@ -250,6 +274,7 @@ impl ZenzCandidateEvaluator {
                 candidate,
                 request_rich_candidates,
                 prefix_constraint,
+                kept_katakana_words,
                 personalization_mode,
                 version_dependent_config,
                 memoization_cache,
@@ -280,6 +305,15 @@ impl ZenzCandidateEvaluator {
             .copied()
             .collect();
         remaining_constraint.fixed_prefix = None;
+        let remaining_katakana_words: Vec<KeptKatakanaWord> = kept_katakana_words
+            .iter()
+            .filter_map(|word| {
+                Some(KeptKatakanaWord {
+                    byte_offset: word.byte_offset.checked_sub(fixed_prefix.byte_count)?,
+                    latin_words: word.latin_words.clone(),
+                })
+            })
+            .collect();
         let remaining_input = join(
             input_chars
                 .get(fixed_prefix.ruby_count..)
@@ -293,6 +327,7 @@ impl ZenzCandidateEvaluator {
             &remaining_candidate,
             request_rich_candidates,
             &remaining_constraint,
+            &remaining_katakana_words,
             personalization_mode,
             &Self::appending_left_side_context(&utf8_lossy(&fixed), version_dependent_config),
             memoization_cache,
@@ -312,6 +347,7 @@ impl ZenzCandidateEvaluator {
         candidate: &Candidate,
         request_rich_candidates: bool,
         prefix_constraint: &PrefixConstraint,
+        kept_katakana_words: &[KeptKatakanaWord],
         personalization_mode: Option<PersonalizationModeTuple<'_>>,
         version_dependent_config: &ZenzaiVersionDependentMode,
         memoization_cache: &ZenzaiMemoizationCache,
@@ -353,6 +389,7 @@ impl ZenzCandidateEvaluator {
             candidate,
             request_rich_candidates,
             prefix_constraint,
+            kept_katakana_words,
             personalization_mode,
             version_dependent_config,
             memoization_cache,
@@ -380,6 +417,7 @@ impl ZenzCandidateEvaluator {
         candidate: &Candidate,
         request_rich_candidates: bool,
         prefix_constraint: &PrefixConstraint,
+        kept_katakana_words: &[KeptKatakanaWord],
         personalization_mode: Option<PersonalizationModeTuple<'_>>,
         _version_dependent_config: &ZenzaiVersionDependentMode,
         memoization_cache: &ZenzaiMemoizationCache,
@@ -395,6 +433,7 @@ impl ZenzCandidateEvaluator {
                 candidate_text_for_evaluation: candidate_text_for_evaluation.to_string(),
                 original_candidate_text: candidate.text.clone(),
                 prefix_constraint: prefix_constraint.clone(),
+                kept_katakana_words: kept_katakana_words.to_vec(),
                 request_rich_candidates,
                 reuses_addressed_prefix,
                 candidate_segments: candidate
@@ -470,6 +509,28 @@ impl ZenzCandidateEvaluator {
         } else {
             None
         };
+        // 候補の token の番号と、そこから始まるカタカナの語
+        let mut kept_words_by_token: HashMap<usize, &KeptKatakanaWord> = HashMap::new();
+        if !kept_katakana_words.is_empty() {
+            let mut byte_offset = 0_usize;
+            let token_offsets: Vec<usize> = candidate_tokens
+                .iter()
+                .map(|token| {
+                    let current = byte_offset;
+                    byte_offset += context.token_to_piece(*token).len();
+                    current
+                })
+                .collect();
+            for word in kept_katakana_words {
+                let Some(before) = candidate.text.get(..word.byte_offset) else {
+                    continue;
+                };
+                let byte_offset = context.normalize_for_model(before).len();
+                if let Ok(token_index) = token_offsets.binary_search(&byte_offset) {
+                    kept_words_by_token.insert(token_index, word);
+                }
+            }
+        }
         // INFALLIBLE: プロンプトは BOS を含むので 1 トークン以上ある。
         let start_offset = prompt_tokens.len() - 1 + addressed_tokens.len();
         let n_vocab = context.vocab_size();
@@ -535,7 +596,7 @@ impl ZenzCandidateEvaluator {
                     } else {
                         0
                     });
-                let max_item: TokenAndLogit;
+                let mut max_item: TokenAndLogit;
 
                 if let Some((mode, base_lm, personal_lm)) = personalization_mode
                     && mode.alpha > 0.0
@@ -636,6 +697,45 @@ impl ZenzCandidateEvaluator {
                 }
 
                 let candidate_token_index = i - prompt_tokens.len();
+                if max_item.token != token_id
+                    && let Some(word) = kept_words_by_token.get(&candidate_token_index)
+                {
+                    let piece = context.token_to_piece(max_item.token);
+                    if word.refuses(&piece) {
+                        // カタカナの語を途中で切る英字には従わず、残りの token から選び直す。
+                        // 英字の候補は下位に残す
+                        let refused = max_item;
+                        let mut maximum: Option<TokenAndLogit> = None;
+                        for vocab_index in 0..n_vocab {
+                            let item = TokenAndLogit {
+                                token: to_token(vocab_index),
+                                logit: logit_at(logits, start_index + vocab_index),
+                            };
+                            if maximum.is_none_or(|maximum| maximum.logit < item.logit)
+                                && !word.refuses(&context.token_to_piece(item.token))
+                            {
+                                maximum = Some(item);
+                            }
+                        }
+                        if let Some(maximum) = maximum {
+                            max_item = maximum;
+                        }
+                        if request_rich_candidates {
+                            let mut constraint: Vec<u8> =
+                                pieces_of(context, tokens.get(..i).unwrap_or_default())
+                                    .into_iter()
+                                    .skip(normalized_prompt.len())
+                                    .collect();
+                            constraint.extend(piece);
+                            alt_tokens.insert_if_possible(AlternativeHighProbToken {
+                                token: refused.token,
+                                constraint,
+                                probability_ratio_to_max_prob: (refused.logit - max_item.logit)
+                                    .exp(),
+                            });
+                        }
+                    }
+                }
                 let continues_user_word =
                     user_word_continuations
                         .as_ref()

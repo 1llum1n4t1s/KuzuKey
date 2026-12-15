@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use shared::user_dictionary::{UserWord, MAX_ENTRIES};
 
-/// 読み込むファイルの上限。最大の長さの 5000 語を書き出した大きさ（約 5 MB）が入る値にする。
-pub const MAX_FILE_BYTES: u64 = 6 * 1024 * 1024;
+/// 読み込むファイルの上限。最大の長さの 10 万語を書き出した大きさ（形式と文字によって約 80〜106 MB）が入る値にする。
+pub const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
