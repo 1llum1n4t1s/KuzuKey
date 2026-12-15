@@ -1,4 +1,15 @@
+<div align="center">
+
+<img src="frontend/src-tauri/icons/128x128@2x.png" alt="KuzuKey のロゴ" width="128">
+
 # KuzuKey
+
+### 打つそばから、漢字になる。
+
+KuzuKey は、入力しながら変換結果が見える「ライブ変換」を備えた、Windows 向けの日本語入力（IME）です。<br>
+変換はすべて PC の中で行い、打った文字を外へ送りません。
+
+</div>
 
 **KuzuKey** は、[AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) を Rust に移植した変換エンジン（ニューラルかな漢字変換 **Zenzai** を含む）を使う、Windows 向けの日本語 IME です。
 
