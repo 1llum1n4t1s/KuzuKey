@@ -28,12 +28,45 @@ pub enum ClientAction {
     },
     /// 候補の番号選びをやめる（Microsoft IME の一覧を閉じる操作）
     CloseList,
+    /// 選んでいる候補の、学習で覚えた語を忘れる（候補一覧で Delete）
+    ForgetCandidate,
 
     MoveCursor(i32),
     EditClauses(ClauseEdit),
     SetSelection(SetSelectionType),
 
     SetIMEMode(InputMode),
+}
+
+impl ClientAction {
+    /// server が左文脈（Zenzai）を使って変換する操作か。
+    ///
+    /// server の `list_choices` は Zenzai を切るので、文節の候補を選ぶだけの操作は使わない。
+    /// そちらで Zenzai を有効にするなら、ここも直すこと。
+    pub fn uses_context(&self) -> bool {
+        match self {
+            ClientAction::AppendText(_)
+            | ClientAction::RemoveText
+            | ClientAction::MoveCursor(_)
+            | ClientAction::ShrinkText(_)
+            | ClientAction::CommitAndType(_)
+            | ClientAction::CommitHead => true,
+            ClientAction::EditClauses(edit) => edit.uses_context(),
+            // StartComposition は、必ず AppendText と一緒に来る
+            ClientAction::StartComposition
+            | ClientAction::EndComposition
+            | ClientAction::InsertText(_)
+            | ClientAction::CancelText
+            | ClientAction::ShowReading
+            | ClientAction::SetTextWithType(_)
+            | ClientAction::CycleKana
+            | ClientAction::CommitChar { .. }
+            | ClientAction::CloseList
+            | ClientAction::ForgetCandidate
+            | ClientAction::SetSelection(_)
+            | ClientAction::SetIMEMode(_) => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +104,26 @@ pub enum ClauseEdit {
     Page(i32),
     /// 文節変換をやめて、入力中に戻る
     Cancel,
+}
+
+impl ClauseEdit {
+    /// server が文節を分け直す（変換する）操作か。
+    fn uses_context(&self) -> bool {
+        match self {
+            ClauseEdit::Start | ClauseEdit::Resize(_) | ClauseEdit::Cancel => true,
+            ClauseEdit::Focus(_)
+            | ClauseEdit::Next
+            | ClauseEdit::Previous
+            | ClauseEdit::Choose(_)
+            | ClauseEdit::SetText(_)
+            | ClauseEdit::CommitFirst
+            | ClauseEdit::Revert
+            | ClauseEdit::DeleteChar
+            | ClauseEdit::DeleteClause
+            | ClauseEdit::Insert(_)
+            | ClauseEdit::Page(_) => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

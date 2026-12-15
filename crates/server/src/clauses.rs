@@ -2,16 +2,29 @@
 
 use kana_kanji_converter::converter_api::Candidate;
 use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
-use kana_kanji_converter::dictionary_management::entry::DicdataElement;
+use kana_kanji_converter::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
 use kana_kanji_converter::input_management::composing_text::ComposingCount;
 use shared::proto;
 use swift_utils::string_utils::StringUtils;
 use swift_utils::{characters, Character};
 
+use crate::digits::{self, Widths};
+
+/// 候補が、学習で覚えた語を含むか。
+pub(crate) fn learned(candidate: &Candidate) -> bool {
+    candidate.data.iter().any(|element| {
+        element
+            .metadata
+            .contains(DicdataElementMetadata::IS_LEARNED)
+    })
+}
+
 /// 文節の候補。学習しないもの（ひらがな・カタカナ）は `candidate` が None。
 pub(crate) struct Choice {
     pub text: String,
     pub candidate: Option<Candidate>,
+    /// F6〜F10 などで指定した文字列。数字の幅を、打ったときの幅に直さない
+    pub literal: bool,
 }
 
 pub(crate) struct Unit {
@@ -21,6 +34,17 @@ pub(crate) struct Unit {
     pub selected: usize,
     /// 変換した候補まで並べたか（注目したときに 1 回だけ並べる）
     pub listed: bool,
+}
+
+impl Choice {
+    /// 画面に出す文字列。
+    fn shown(&self, widths: &Widths, skip: usize) -> String {
+        match &self.candidate {
+            _ if self.literal => self.text.clone(),
+            Some(candidate) => widths.apply_candidate(&self.text, &candidate.data, skip),
+            None => widths.apply(&self.text, skip),
+        }
+    }
 }
 
 impl Unit {
@@ -35,13 +59,55 @@ impl Unit {
 
     /// 同じ文字列の候補が無ければ足す。
     pub fn push(&mut self, choice: Choice) {
-        if self.choices.iter().all(|other| other.text != choice.text) {
+        if self
+            .choices
+            .iter()
+            .all(|other| other.text != choice.text || other.literal != choice.literal)
+        {
             self.choices.push(choice);
         }
     }
 
     pub fn chosen(&self) -> Option<&Choice> {
         self.choices.get(self.selected)
+    }
+
+    /// 全角で打った数字があるときは、候補を見える文字列にそろえる。同じ表記は 1 つにまとめ、
+    /// 数字だけの候補には反対の幅も並べる。`skip` は、この文節より前にある数字の数。
+    pub fn settle_widths(&mut self, widths: &Widths, skip: usize) {
+        if !widths.any_wide() {
+            return;
+        }
+        let selected = std::mem::take(&mut self.selected);
+        for (index, mut choice) in std::mem::take(&mut self.choices).into_iter().enumerate() {
+            choice.text = choice.shown(widths, skip);
+            choice.literal = true;
+            let position = self
+                .choices
+                .iter()
+                .position(|other| other.text == choice.text)
+                .unwrap_or_else(|| {
+                    self.choices.push(choice);
+                    self.choices.len() - 1
+                });
+            if index == selected {
+                self.selected = position;
+            }
+        }
+        let others: Vec<Choice> = self
+            .choices
+            .iter()
+            .filter_map(|choice| {
+                Some(Choice {
+                    text: digits::other_width(&choice.text)?,
+                    candidate: choice.candidate.clone(),
+                    literal: true,
+                })
+            })
+            .collect();
+        for other in others {
+            self.push(other);
+        }
     }
 }
 
@@ -51,22 +117,38 @@ pub(crate) struct ClauseConversion {
 }
 
 impl ClauseConversion {
-    /// 各文節の選んでいる文字列をつないだもの。
-    pub fn text(&self) -> String {
-        joined(&self.units)
+    /// 各文節の選んでいる文字列をつないだもの（表示と同じ数字の幅）。
+    pub fn text(&self, widths: &Widths) -> String {
+        self.response(widths)
+            .clauses
+            .into_iter()
+            .map(|clause| clause.text)
+            .collect()
     }
 
-    pub fn response(&self) -> proto::EditClausesResponse {
+    pub fn response(&self, widths: &Widths) -> proto::EditClausesResponse {
         let focused = self.units.get(self.focus);
+        // 各文節の読みより前にある数字の数
+        let skips: Vec<usize> = self
+            .units
+            .iter()
+            .scan(0, |total, unit| {
+                let skip = *total;
+                *total += digits::count(&unit.reading);
+                Some(skip)
+            })
+            .collect();
+        let focused_skip = skips.get(self.focus).copied().unwrap_or_default();
         proto::EditClausesResponse {
             clauses: self
                 .units
                 .iter()
-                .map(|unit| proto::Clause {
-                    reading: unit.reading.clone(),
+                .zip(&skips)
+                .map(|(unit, &skip)| proto::Clause {
+                    reading: widths.apply(&unit.reading, skip),
                     text: unit
                         .chosen()
-                        .map(|choice| choice.text.clone())
+                        .map(|choice| choice.shown(widths, skip))
                         .unwrap_or_default(),
                     // 打った文字は Engine が埋める
                     input: String::new(),
@@ -76,12 +158,17 @@ impl ClauseConversion {
             candidates: focused
                 .into_iter()
                 .flat_map(|unit| &unit.choices)
-                .map(|choice| choice.text.clone())
+                .map(|choice| choice.shown(widths, focused_skip))
                 .collect(),
             selection: focused
                 .map(|unit| i32::try_from(unit.selected).unwrap_or(i32::MAX))
                 .unwrap_or_default(),
             composing_text: None,
+            learned: focused
+                .into_iter()
+                .flat_map(|unit| &unit.choices)
+                .map(|choice| choice.candidate.as_ref().is_some_and(learned))
+                .collect(),
         }
     }
 }
@@ -138,6 +225,7 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
         let choice = Choice {
             text: text.clone(),
             candidate: None,
+            literal: false,
         };
         Unit::new(text, Some(choice))
     };
@@ -151,6 +239,7 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
         unit.choices = vec![Choice {
             text: candidate.text.clone(),
             candidate: Some(candidate.clone()),
+            literal: false,
         }];
         return vec![unit];
     }
@@ -179,6 +268,7 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
             Some(Choice {
                 text,
                 candidate: Some(learned),
+                literal: false,
             }),
         ));
     }

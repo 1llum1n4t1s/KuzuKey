@@ -184,13 +184,14 @@ impl Louds {
         max_depth: i64,
         max_count: i64,
     ) -> Vec<usize> {
-        let mut child_node_indices: Vec<usize> = self.child_node_indices(node_index).collect();
+        let children = self.child_node_indices(node_index);
+        let mut child_node_indices: Vec<usize> = children.clone().collect();
         if depth == max_depth {
             return child_node_indices;
         }
         // `for index in childNodeIndices` は最初の配列の写しを巡る（途中で足した分は巡らない）。
-        let snapshot = child_node_indices.clone();
-        for index in snapshot {
+        // 最初の範囲そのものを巡れば同じ（`Range` は軽い値）。
+        for index in children {
             if child_node_indices.len() as i64 > max_count {
                 break;
             }

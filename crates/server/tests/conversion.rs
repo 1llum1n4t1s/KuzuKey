@@ -8,7 +8,7 @@ use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
     AppendTextRequest, ClearTextRequest, ComposingText, EditClausesRequest, EditClausesResponse,
-    MoveCursorRequest, RemoveTextRequest, ShrinkTextRequest,
+    ForgetCandidateRequest, MoveCursorRequest, RemoveTextRequest, ShrinkTextRequest, Suggestion,
 };
 use tonic::Request;
 
@@ -243,6 +243,209 @@ async fn learns_the_choices_of_committed_clauses() {
     let started = edit(&service, Action::Start, 0).await;
     assert_eq!(started.clauses.len(), selected.clauses.len());
     assert_eq!(started.clauses[0].text, chosen);
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[tokio::test]
+async fn learns_after_the_configured_number_of_commits() {
+    let (service, directory) = learning_service("threshold");
+    std::fs::write(
+        directory.join("settings.json"),
+        r#"{"learning":{"enable":true,"threshold":2}}"#,
+    )
+    .unwrap();
+    let service = {
+        drop(service);
+        service_with(Some(directory.join("settings.json")))
+    };
+
+    let suggestions = append(&service, "kanji").await.suggestions;
+    let first = suggestions[0].text.clone();
+    let (index, chosen) = suggestions
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.subtext.is_empty() && s.text != first && s.text != "カンジ")
+        .map(|(index, s)| (index, s.text.clone()))
+        .unwrap();
+    let mut shown = Vec::new();
+    for _ in 0..2 {
+        service
+            .clear_text(Request::new(ClearTextRequest {
+                committed_text: chosen.clone(),
+                committed_index: index as i32,
+            }))
+            .await
+            .unwrap();
+        let suggestions = append(&service, "kanji").await.suggestions;
+        shown.push(suggestions[0].text.clone());
+        if shown.len() == 1 {
+            // 同じ候補をもう一度確定できる位置にあること
+            assert_eq!(suggestions[index].text, chosen);
+        }
+    }
+    // 1 回目では順位を変えず、2 回目で覚える
+    assert_eq!(shown, [first, chosen]);
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[tokio::test]
+async fn keeps_the_width_of_typed_digits() {
+    let service = service();
+    let composing = append(&service, "１ko").await;
+    assert!(composing.suggestions.iter().any(|s| s.text == "１個"));
+    commit(&service, String::new()).await;
+
+    // かなの読みから作られた数字は、打った数字の幅を受け取らない
+    let composing = append(&service, "zyuunizini１kai").await;
+    let texts: Vec<&str> = composing
+        .suggestions
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert!(texts.contains(&"12時に１回"), "{texts:?}");
+}
+
+#[tokio::test]
+async fn lists_both_widths_of_a_typed_digit_clause() {
+    let service = service();
+    append(&service, "９").await;
+    let started = edit(&service, Action::Start, 0).await;
+    let count = |text: &str| started.candidates.iter().filter(|c| *c == text).count();
+    assert_eq!(
+        (count("９"), count("9")),
+        (1, 1),
+        "{:?}",
+        started.candidates
+    );
+    assert_eq!(started.clauses[0].text, "９");
+}
+
+#[tokio::test]
+async fn deletes_a_wide_digit_from_a_clause() {
+    let service = service();
+    // クライアントと同じく 1 打鍵ずつ送る
+    append(&service, "１").await;
+    append(&service, "２").await;
+    edit(&service, Action::Start, 0).await;
+    let deleted = edit(&service, Action::DeleteChar, 0).await;
+    assert_eq!(joined_reading(&deleted), "１", "{deleted:?}");
+    assert_eq!(joined_text(&deleted), "１", "{deleted:?}");
+    let inserted = service
+        .edit_clauses(Request::new(EditClausesRequest {
+            action: Action::Insert.into(),
+            value: 0,
+            text: "３".to_string(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(joined_reading(&inserted), "１３", "{inserted:?}");
+    assert_eq!(joined_text(&inserted), "１３", "{inserted:?}");
+}
+
+#[tokio::test]
+async fn learns_a_typed_clause_word_on_the_configured_commit() {
+    let (service, directory) = learning_service("typed-threshold");
+    drop(service);
+    std::fs::write(
+        directory.join("settings.json"),
+        r#"{"learning":{"enable":true,"threshold":2}}"#,
+    )
+    .unwrap();
+    let service = service_with(Some(directory.join("settings.json")));
+    // クライアントと同じく 1 打鍵ずつ送り、文節変換で選んで確定する
+    let mut positions = Vec::new();
+    for _ in 0..3 {
+        for key in "kanji".chars() {
+            append(&service, &key.to_string()).await;
+        }
+        let started = edit(&service, Action::Start, 1).await;
+        let index = started.candidates.iter().position(|c| c == "幹事").unwrap();
+        positions.push(index);
+        edit(&service, Action::Select, index as i32).await;
+        service
+            .clear_text(Request::new(ClearTextRequest {
+                committed_text: "幹事".to_string(),
+                committed_index: index as i32,
+            }))
+            .await
+            .unwrap();
+    }
+    // 1 回目では順位を変えず、2 回目で上がる
+    assert_eq!(positions[1], positions[0], "{positions:?}");
+    assert!(positions[2] < positions[1], "{positions:?}");
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[tokio::test]
+async fn shows_a_conversion_of_the_typed_reading_first() {
+    let service = service();
+    for (keys, expected) in [("kanji", "感じ"), ("kikai", "機会"), ("otukare", "お疲れ")] {
+        for key in keys.chars() {
+            append(&service, &key.to_string()).await;
+        }
+        let suggestions = append(&service, "").await.suggestions;
+        assert_eq!(suggestions[0].text, expected, "{keys}: {suggestions:?}");
+        service
+            .clear_text(Request::new(ClearTextRequest::default()))
+            .await
+            .unwrap();
+    }
+}
+
+/// 打ったかなに戻る予測（「感じで」の「かんじ」）は、読みに収まる同じ文字列の候補に置き換わり、
+/// 確定しても打っていない語を数えない。
+#[tokio::test]
+async fn does_not_learn_words_beyond_the_typed_reading() {
+    let (service, directory) = learning_service("beyond");
+    drop(service);
+    // 回数を数えた語が `selections.json` に残るように、覚える回数を大きくする
+    std::fs::write(
+        directory.join("settings.json"),
+        r#"{"learning":{"enable":true,"threshold":9}}"#,
+    )
+    .unwrap();
+    let service = service_with(Some(directory.join("settings.json")));
+
+    // 出た候補を 1 つずつ確定する。クライアントと同じく 1 打鍵ずつ送る
+    let type_word = async || {
+        service
+            .clear_text(Request::new(ClearTextRequest::default()))
+            .await
+            .unwrap();
+        for key in "kanji".chars() {
+            append(&service, &key.to_string()).await;
+        }
+        append(&service, "").await.suggestions
+    };
+    let count = type_word().await.len();
+    for index in 0..count {
+        let text = type_word().await[index].text.clone();
+        service
+            .clear_text(Request::new(ClearTextRequest {
+                committed_text: text,
+                committed_index: index as i32,
+            }))
+            .await
+            .unwrap();
+    }
+    // 保存は応答の後にまとめて行われる
+    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+
+    let saved = std::fs::read_to_string(directory.join("learning/selections.json")).unwrap();
+    let entries: Vec<(String, String, u32)> = serde_json::from_str(&saved).unwrap();
+    assert!(
+        entries
+            .iter()
+            .all(|(reading, _, _)| "カンジ".contains(reading.as_str())),
+        "{saved}"
+    );
 
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
@@ -534,4 +737,127 @@ async fn deletes_a_clause() {
     let lost = edit(&service, Action::DeleteClause, 0).await;
     assert!(lost.clauses.is_empty() && lost.composing_text.is_none());
     assert_eq!(append(&service, "a").await.hiragana, "あ");
+}
+
+/// 覚えた候補には印が付き、忘れると印が外れて元の順に戻る。覚えていない候補は忘れられない。
+#[tokio::test]
+async fn forgets_a_learned_candidate() {
+    let (service, directory) = learning_service("forget");
+    let type_kanji = async || {
+        service
+            .clear_text(Request::new(ClearTextRequest::default()))
+            .await
+            .unwrap();
+        for key in "kanji".chars() {
+            append(&service, &key.to_string()).await;
+        }
+        append(&service, "").await.suggestions
+    };
+    let position =
+        |suggestions: &[Suggestion]| suggestions.iter().position(|s| s.text == "幹事").unwrap();
+    let before = type_kanji().await;
+    let original = position(&before);
+    assert!(before.iter().all(|s| !s.learned), "{before:?}");
+    service
+        .clear_text(Request::new(ClearTextRequest {
+            committed_text: "幹事".to_string(),
+            committed_index: original as i32,
+        }))
+        .await
+        .unwrap();
+
+    let learned = type_kanji().await;
+    let index = position(&learned);
+    assert!(learned[index].learned, "{learned:?}");
+    assert!(index < original);
+    let forget = |index: usize, text: &str| {
+        service.forget_candidate(Request::new(ForgetCandidateRequest {
+            index: index as i32,
+            text: text.to_string(),
+        }))
+    };
+    // 違う文字列（一覧が変わった）・覚えていない候補は何もしない
+    assert!(!forget(index, "感じ").await.unwrap().into_inner().forgotten);
+    let other = learned.iter().position(|s| !s.learned).unwrap();
+    assert!(
+        !forget(other, &learned[other].text)
+            .await
+            .unwrap()
+            .into_inner()
+            .forgotten
+    );
+    assert!(forget(index, "幹事").await.unwrap().into_inner().forgotten);
+    assert!(!forget(index, "幹事").await.unwrap().into_inner().forgotten);
+
+    let after = type_kanji().await;
+    assert_eq!(position(&after), original, "{after:?}");
+    assert!(after.iter().all(|s| !s.learned), "{after:?}");
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// 入力を続けたまま忘れても、前の変換の途中結果から覚えた語が戻らない。語をつないだ記憶（「紙を」）も残らない。
+#[tokio::test]
+async fn forgotten_words_do_not_come_back() {
+    let (service, directory) = learning_service("forget-again");
+    let type_keys = async |keys: &str| {
+        service
+            .clear_text(Request::new(ClearTextRequest::default()))
+            .await
+            .unwrap();
+        for key in keys.chars() {
+            append(&service, &key.to_string()).await;
+        }
+        append(&service, "").await.suggestions
+    };
+    for (keys, word) in [("kanji", "幹事"), ("kamiwo", "髪を")] {
+        let before = type_keys(keys).await;
+        let index = before.iter().position(|s| s.text == word).unwrap();
+        service
+            .clear_text(Request::new(ClearTextRequest {
+                committed_text: word.to_string(),
+                committed_index: index as i32,
+            }))
+            .await
+            .unwrap();
+
+        let learned = type_keys(keys).await;
+        let index = learned.iter().position(|s| s.text == word).unwrap();
+        assert!(learned[index].learned, "{keys}: {learned:?}");
+        let forgotten = service
+            .forget_candidate(Request::new(ForgetCandidateRequest {
+                index: index as i32,
+                text: word.to_string(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .forgotten;
+        assert!(forgotten);
+        // 同じ読みのまま変換し直す
+        let again = append(&service, "").await.suggestions;
+        assert!(again.iter().all(|s| !s.learned), "{keys}: {again:?}");
+        append(&service, "h").await;
+        let longer = append(&service, "a").await.suggestions;
+        assert!(longer.iter().all(|s| !s.learned), "{keys}+ha: {longer:?}");
+        service
+            .remove_text(Request::new(RemoveTextRequest::default()))
+            .await
+            .unwrap();
+        let back = service
+            .remove_text(Request::new(RemoveTextRequest::default()))
+            .await
+            .unwrap()
+            .into_inner()
+            .composing_text
+            .unwrap()
+            .suggestions;
+        assert!(back.iter().all(|s| !s.learned), "{keys} back: {back:?}");
+        let typed = type_keys(keys).await;
+        assert!(typed.iter().all(|s| !s.learned), "{keys}: {typed:?}");
+    }
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
 }

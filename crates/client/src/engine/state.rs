@@ -1,4 +1,4 @@
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard, TryLockError};
 
 use super::{input_mode::InputMode, ipc_service::IPCService};
 
@@ -23,6 +23,11 @@ impl IMEState {
     pub fn get() -> anyhow::Result<MutexGuard<'static, IMEState>> {
         match IME_STATE.try_lock() {
             Ok(guard) => Ok(guard),
+            // どこかで panic しても、中身を使って続ける（このアプリの入力が止まらないように）
+            Err(TryLockError::Poisoned(poisoned)) => {
+                IME_STATE.clear_poison();
+                Ok(poisoned.into_inner())
+            }
             Err(e) => anyhow::bail!("Failed to lock state: {:?}", e),
         }
     }

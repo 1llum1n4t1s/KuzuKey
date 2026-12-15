@@ -12,6 +12,8 @@ pub struct ZenzaiSettings {
     pub profile: String,
     /// 入力履歴の学習（`learning.enable`）。設定が無いときは有効。
     pub learning: bool,
+    /// 何回確定したら覚えるか（`learning.threshold`。1〜10）。設定が無いときは 1。
+    pub learning_threshold: u32,
     /// ローマ字立ち直り（`input.roman_recovery`）。設定が無いときは有効。
     pub roman_recovery: bool,
     /// 打ち間違いの補正（`input.typo_correction`）。設定が無いときは有効。
@@ -24,6 +26,7 @@ impl Default for ZenzaiSettings {
             enable: false,
             profile: String::new(),
             learning: true,
+            learning_threshold: 1,
             roman_recovery: true,
             typo_correction: true,
         }
@@ -33,8 +36,7 @@ impl Default for ZenzaiSettings {
 impl ZenzaiSettings {
     /// 読めた項目だけを上書きする。欠けた項目や壊れた JSON では、今の値を保つ。
     pub fn apply_json(&mut self, json: &[u8]) {
-        let json = json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(json);
-        let value: Value = match serde_json::from_slice(json) {
+        let value: Value = match serde_json::from_slice(shared::strip_bom(json)) {
             Ok(value) => value,
             Err(error) => {
                 eprintln!("Failed to parse settings: {error}");
@@ -51,6 +53,9 @@ impl ZenzaiSettings {
         }
         if let Some(learning) = value["learning"]["enable"].as_bool() {
             self.learning = learning;
+        }
+        if let Some(threshold) = value["learning"]["threshold"].as_u64() {
+            self.learning_threshold = u32::try_from(threshold.clamp(1, 10)).unwrap_or(1);
         }
         if let Some(roman_recovery) = value["input"]["roman_recovery"].as_bool() {
             self.roman_recovery = roman_recovery;
@@ -93,8 +98,7 @@ pub fn client_settings(path: Option<&Path>, app: &str) -> ClientSettings {
     let Some(bytes) = path.and_then(|path| std::fs::read(path).ok()) else {
         return ClientSettings::default();
     };
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+    let Some(value) = shared::parse_settings_json(&bytes) else {
         return ClientSettings::default();
     };
     let input = &value["input"];
@@ -129,6 +133,7 @@ mod tests {
             enable: true,
             profile: "前の値".to_string(),
             learning: false,
+            learning_threshold: 3,
             roman_recovery: false,
             typo_correction: true,
         }
@@ -148,6 +153,7 @@ mod tests {
             enable: false,
             profile: "技術者".to_string(),
             learning: false,
+            learning_threshold: 3,
             roman_recovery: false,
             typo_correction: true,
         };
@@ -162,6 +168,8 @@ mod tests {
         assert!(settings.learning);
         settings.apply_json(br#"{"learning":{"enable":false}}"#);
         assert!(!settings.learning);
+        settings.apply_json(br#"{"learning":{"threshold":99}}"#);
+        assert_eq!(settings.learning_threshold, 10);
         assert!(ZenzaiSettings::default().learning);
     }
 

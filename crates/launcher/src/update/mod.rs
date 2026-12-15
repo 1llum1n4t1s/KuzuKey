@@ -410,10 +410,10 @@ fn auto_update() -> bool {
     auto_update_enabled(text.as_deref())
 }
 
-/// 設定ファイルの `/update/auto_update`。無い・壊れているときは有効。
+/// 設定ファイルの `/update/auto_update`。無い・壊れているときは有効。メモ帳で保存した BOM は読み飛ばす。
 fn auto_update_enabled(settings: Option<&str>) -> bool {
     settings
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|text| shared::parse_settings_json(text.as_bytes()))
         .and_then(|value| value.pointer("/update/auto_update")?.as_bool())
         .unwrap_or(true)
 }
@@ -525,6 +525,9 @@ mod tests {
         ] {
             assert!(auto_update_enabled(on), "{on:?}");
         }
+        assert!(!auto_update_enabled(Some(
+            "\u{feff}{\"update\":{\"auto_update\":false}}"
+        )));
         assert!(!auto_update_enabled(Some(
             r#"{"zenzai":1,"update":{"auto_update":false}}"#
         )));

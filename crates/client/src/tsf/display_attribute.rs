@@ -154,35 +154,37 @@ impl IEnumTfDisplayAttributeInfo_Impl for EnumDisplayAttributeInfo_Impl {
         rginfo: *mut Option<ITfDisplayAttributeInfo>,
         pcfetched: *mut u32,
     ) -> windows::core::Result<()> {
-        if rginfo.is_null() {
-            return Err(E_INVALIDARG.into());
-        }
-
-        let mut fetched = 0;
-        let mut index = self.index.load(Relaxed);
-
-        while fetched < ulcount {
-            let Some(attribute) = self.attributes.get(index).cloned() else {
-                break;
-            };
-            // SAFETY: 呼び出し側の配列は `ulcount` 個ぶんある。中身は未初期化なので drop せずに書く
-            unsafe {
-                rginfo.add(fetched as usize).write(Some(attribute.into()));
+        crate::guard::result(|| {
+            if rginfo.is_null() {
+                return Err(E_INVALIDARG.into());
             }
-            fetched += 1;
-            index += 1;
-        }
 
-        self.index.store(index, Relaxed);
-        if !pcfetched.is_null() {
-            // SAFETY: NULL でないことを確かめた
-            unsafe { pcfetched.write(fetched) };
-        }
+            let mut fetched = 0;
+            let mut index = self.index.load(Relaxed);
 
-        if fetched < ulcount {
-            return Err(S_FALSE.into());
-        }
-        Ok(())
+            while fetched < ulcount {
+                let Some(attribute) = self.attributes.get(index).cloned() else {
+                    break;
+                };
+                // SAFETY: 呼び出し側の配列は `ulcount` 個ぶんある。中身は未初期化なので drop せずに書く
+                unsafe {
+                    rginfo.add(fetched as usize).write(Some(attribute.into()));
+                }
+                fetched += 1;
+                index += 1;
+            }
+
+            self.index.store(index, Relaxed);
+            if !pcfetched.is_null() {
+                // SAFETY: NULL でないことを確かめた
+                unsafe { pcfetched.write(fetched) };
+            }
+
+            if fetched < ulcount {
+                return Err(S_FALSE.into());
+            }
+            Ok(())
+        })
     }
 
     #[macros::anyhow]

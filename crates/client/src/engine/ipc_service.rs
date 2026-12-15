@@ -1,30 +1,11 @@
 use anyhow::Result;
-use hyper_util::rt::TokioIo;
+use shared::pipe::connect;
 use shared::proto::{
     kuzukey_service_client::KuzukeyServiceClient, window_service_client::WindowServiceClient,
 };
-use std::{os::windows::io::IntoRawHandle, sync::Arc, time::Duration};
-use tokio::{net::windows::named_pipe::NamedPipeClient, time};
+use std::{sync::Arc, time::Duration};
 use tonic::transport::Endpoint;
 use tower::service_fn;
-use windows::Win32::Foundation::ERROR_PIPE_BUSY;
-
-/// このセッションのパイプに接続する。
-async fn connect(base: &'static str) -> std::io::Result<TokioIo<NamedPipeClient>> {
-    let pipe = loop {
-        match shared::pipe::open(base) {
-            Ok(pipe) => break pipe,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
-            Err(e) => return Err(e),
-        }
-
-        time::sleep(Duration::from_millis(50)).await;
-    };
-    // SAFETY: open は overlapped のハンドルを返し、所有権をここで渡す。
-    let client = unsafe { NamedPipeClient::from_raw_handle(pipe.into_raw_handle()) }?;
-
-    Ok(TokioIo::new(client))
-}
 
 // connect to kkc server
 #[derive(Debug, Clone)]
@@ -42,10 +23,22 @@ pub struct Candidates {
     pub sub_texts: Vec<String>,
     pub hiragana: String,
     pub corresponding_count: Vec<i32>,
+    /// 学習で覚えた語を含むか（texts と同じ順）
+    pub learned: Vec<bool>,
     /// カーソルより後の読み。空ならカーソルは末尾
     pub after_cursor: String,
     /// 打った文字
     pub input: String,
+}
+
+impl Candidates {
+    /// 文節変換の応答の候補へ詰め替える（先頭の候補以外に続きは無い）。
+    pub fn set_clause_candidates(&mut self, texts: Vec<String>, learned: Vec<bool>) {
+        self.sub_texts = vec![String::new(); texts.len()];
+        self.corresponding_count = vec![0; texts.len()];
+        self.learned = learned;
+        self.texts = texts;
+    }
 }
 
 pub fn candidates_from(
@@ -59,6 +52,7 @@ pub fn candidates_from(
         texts: suggestions.iter().map(|s| s.text.clone()).collect(),
         sub_texts: suggestions.iter().map(|s| s.subtext.clone()).collect(),
         corresponding_count: suggestions.iter().map(|s| s.corresponding_count).collect(),
+        learned: suggestions.iter().map(|s| s.learned).collect(),
         hiragana: composing_text.hiragana,
         after_cursor: composing_text.after_cursor,
         input: composing_text.input,
@@ -184,6 +178,17 @@ impl IPCService {
         Ok(response.into_inner())
     }
 
+    /// 候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。忘れたら true。
+    #[tracing::instrument]
+    pub fn forget_candidate(&mut self, index: i32, text: String) -> anyhow::Result<bool> {
+        let request = tonic::Request::new(shared::proto::ForgetCandidateRequest { index, text });
+        let response = self
+            .runtime
+            .clone()
+            .block_on(self.kuzukey_client.forget_candidate(request))?;
+        Ok(response.into_inner().forgotten)
+    }
+
     #[tracing::instrument]
     pub fn clear_text(&mut self, committed_text: String, index: i32) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::ClearTextRequest {
@@ -277,8 +282,15 @@ impl IPCService {
     }
 
     #[tracing::instrument]
-    pub fn set_candidates(&mut self, candidates: Vec<String>) -> anyhow::Result<()> {
-        let request = tonic::Request::new(shared::proto::SetCandidateRequest { candidates });
+    pub fn set_candidates(
+        &mut self,
+        candidates: Vec<String>,
+        learned: Vec<bool>,
+    ) -> anyhow::Result<()> {
+        let request = tonic::Request::new(shared::proto::SetCandidateRequest {
+            candidates,
+            learned,
+        });
         self.runtime
             .clone()
             .block_on(self.window_client.set_candidate(request))?;

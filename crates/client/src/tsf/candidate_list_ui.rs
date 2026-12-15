@@ -125,28 +125,30 @@ impl ITfUIElement_Impl for CandidateListUIElement_Impl {
     }
 
     fn Show(&self, bshow: BOOL) -> windows::core::Result<()> {
-        let active = {
-            let Ok(mut snapshot) = self.snapshot_mut() else {
-                return Err(E_FAIL.into());
+        crate::guard::result(|| {
+            let active = {
+                let Ok(mut snapshot) = self.snapshot_mut() else {
+                    return Err(E_FAIL.into());
+                };
+                snapshot.shown = bshow.as_bool();
+                snapshot.active
             };
-            snapshot.shown = bshow.as_bool();
-            snapshot.active
-        };
 
-        if active {
-            let result = ipc().and_then(|mut ipc_service| {
-                if bshow.as_bool() {
-                    ipc_service.show_window()
-                } else {
-                    ipc_service.hide_window()
+            if active {
+                let result = ipc().and_then(|mut ipc_service| {
+                    if bshow.as_bool() {
+                        ipc_service.show_window()
+                    } else {
+                        ipc_service.hide_window()
+                    }
+                });
+                if let Err(error) = result {
+                    tracing::warn!("Failed to show or hide the candidate window: {error:?}");
                 }
-            });
-            if let Err(error) = result {
-                tracing::warn!("Failed to show or hide the candidate window: {error:?}");
             }
-        }
 
-        Ok(())
+            Ok(())
+        })
     }
 
     fn IsShown(&self) -> windows::core::Result<BOOL> {

@@ -5,8 +5,7 @@
 //! まず server に尋ね（server が読む）、尋ねられなければ（server が動いていないなど）ファイルを読む。
 
 use std::{
-    path::PathBuf,
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -31,9 +30,18 @@ pub struct ClientConfig {
 
 static CACHE: Mutex<Option<(Instant, ClientConfig)>> = Mutex::new(None);
 
+/// panic で poison になっても、キャッシュは作り直せるので使い続ける。
+fn lock_cache() -> MutexGuard<'static, Option<(Instant, ClientConfig)>> {
+    CACHE.lock().unwrap_or_else(|poisoned| {
+        CACHE.clear_poison();
+        poisoned.into_inner()
+    })
+}
+
 /// 今の設定。設定アプリでの変更は、数秒以内に反映される。
 pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
-    if let Ok(cache) = CACHE.lock() {
+    {
+        let cache = lock_cache();
         if let Some((at, config)) = cache.as_ref() {
             if at.elapsed() < CACHE_LIFETIME {
                 return config.clone();
@@ -51,9 +59,10 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
         },
         Err(error) => {
             tracing::warn!("Failed to get the config from the server: {error}");
+            let (live_conversion, keys) = load_file();
             ClientConfig {
-                live_conversion: live_conversion(),
-                keys: keymap::load(),
+                live_conversion,
+                keys,
                 // server が文脈を使うか分からないときは送る
                 skip_context: false,
                 start_in_kana: false,
@@ -61,7 +70,8 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
             }
         }
     };
-    if let Ok(mut cache) = CACHE.lock() {
+    {
+        let mut cache = lock_cache();
         *cache = Some((Instant::now(), config.clone()));
     }
     config
@@ -75,18 +85,37 @@ pub fn app_name() -> String {
         .unwrap_or_default()
 }
 
-/// ライブ変換（入力しながら変換結果を表示する）を使うか。既定は使う。
-pub fn live_conversion() -> bool {
-    std::env::var_os("APPDATA")
-        .map(|appdata| PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
-        .and_then(|path| std::fs::read(path).ok())
-        .is_none_or(|bytes| parse_live_conversion(&bytes))
+/// server に尋ねられないときの代わりに、設定ファイルを 1 回だけ読んで解析する。
+/// 戻り値は (ライブ変換を使うか, キーの割り当て)。読めなければ (true, 既定値)。
+fn load_file() -> (bool, KeyConfig) {
+    let bytes = shared::settings_path().and_then(|path| std::fs::read(path).ok());
+    parse_file(bytes.as_deref())
 }
 
-fn parse_live_conversion(bytes: &[u8]) -> bool {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|value| value["input"]["live_conversion"].as_bool())
-        .unwrap_or(true)
+fn parse_file(bytes: Option<&[u8]>) -> (bool, KeyConfig) {
+    let value = bytes.and_then(shared::parse_settings_json);
+    let live_conversion = value
+        .as_ref()
+        .and_then(|value| value.pointer("/input/live_conversion")?.as_bool())
+        .unwrap_or(true);
+    (live_conversion, keymap::keys_from(value.as_ref()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broken_settings_fall_back_to_defaults() {
+        assert_eq!(parse_file(None), (true, KeyConfig::default()));
+        assert_eq!(parse_file(Some(b"not json")), (true, KeyConfig::default()));
+        assert_eq!(
+            parse_file(Some(br#"{"keys":5}"#)),
+            (true, KeyConfig::default())
+        );
+        let bom = b"\xef\xbb\xbf{\"keys\":{\"custom\":true},\"input\":{\"live_conversion\":false}}";
+        let (live_conversion, keys) = parse_file(Some(bom));
+        assert!(!live_conversion);
+        assert!(keys.custom);
+    }
 }

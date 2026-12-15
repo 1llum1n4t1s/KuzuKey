@@ -6,8 +6,12 @@
 //! 移していない: 非推奨の `updateIfRequired(options:)`（`ConvertRequestOptions` が ConverterAPI にあり、
 //! 引数で個別の更新関数を呼ぶだけなので、同じ更新は `update_*` を直接呼べば足りる）。
 
+use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use swift_utils::nfc;
 
 use super::data_structure::Louds;
 use super::entry::{DicdataElement, DicdataElementMetadata};
@@ -20,6 +24,8 @@ use crate::converter_api::{Candidate, KeyboardLanguage};
 pub struct DicdataStoreState {
     pub keyboard_language: KeyboardLanguage,
     dynamic_user_dictionary: Vec<DicdataElement>,
+    /// `dynamic_user_dictionary` の各要素の `ruby` を NFC にしたもの（同じ並び）。照合のたびに正規化しないため。
+    dynamic_user_dictionary_nfc_rubies: Vec<String>,
     dynamic_user_shortcuts: Vec<DicdataElement>,
     pub learning_memory_manager: LearningManager,
 
@@ -34,6 +40,8 @@ pub struct DicdataStoreState {
 
     memory_has_loaded: bool,
     memory_louds: Option<Arc<Louds>>,
+    /// 学習記憶のシャード（`memory{N}.loudstxt3`）のバイト列。`memory_louds` と同じ寿命で捨てる。
+    memory_shards: Mutex<HashMap<String, Arc<[u8]>>>,
     static_conversion_cache_eligibility: Option<bool>,
 }
 
@@ -54,6 +62,7 @@ impl DicdataStoreState {
         Self {
             keyboard_language: KeyboardLanguage::JaJP,
             dynamic_user_dictionary: Vec::new(),
+            dynamic_user_dictionary_nfc_rubies: Vec::new(),
             dynamic_user_shortcuts: Vec::new(),
             learning_memory_manager,
             user_dictionary_url: None,
@@ -63,6 +72,7 @@ impl DicdataStoreState {
             user_shortcuts_louds: None,
             memory_has_loaded: false,
             memory_louds: None,
+            memory_shards: Mutex::new(HashMap::new()),
             static_conversion_cache_eligibility: None,
         }
     }
@@ -70,6 +80,19 @@ impl DicdataStoreState {
     #[must_use]
     pub fn dynamic_user_dictionary(&self) -> &[DicdataElement] {
         &self.dynamic_user_dictionary
+    }
+
+    /// 動的ユーザ辞書のうち、`ruby` と正規等価（NFC で一致）な読みを持つ要素（辞書の順）。
+    pub fn dynamic_user_dictionary_matching(
+        &self,
+        ruby: &str,
+    ) -> impl Iterator<Item = &DicdataElement> {
+        let target = nfc(ruby).into_owned();
+        self.dynamic_user_dictionary
+            .iter()
+            .zip(&self.dynamic_user_dictionary_nfc_rubies)
+            .filter(move |(_, element_ruby)| **element_ruby == target)
+            .map(|(element, _)| element)
     }
 
     #[must_use]
@@ -113,6 +136,25 @@ impl DicdataStoreState {
         self.memory_louds.clone()
     }
 
+    /// 学習記憶のシャード（`{file_id}.loudstxt3`）のバイト列。初回だけディスクから読み、
+    /// `memory_louds` を捨てるとき（保存・リセット・忘却）に一緒に捨てる。
+    /// 読めなかったときは何も覚えず `None` を返す（呼び出し側が従来どおりファイルを読み直す）。
+    #[must_use]
+    pub fn memory_shard(&self, file_id: &str) -> Option<Arc<[u8]>> {
+        let memory_url = self.memory_url()?;
+        let mut shards = self
+            .memory_shards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(shard) = shards.get(file_id) {
+            return Some(Arc::clone(shard));
+        }
+        let data = fs::read(memory_url.join(format!("{file_id}.loudstxt3"))).ok()?;
+        let shard: Arc<[u8]> = Arc::from(data);
+        shards.insert(file_id.to_owned(), Arc::clone(&shard));
+        Some(shard)
+    }
+
     /// `updateUserDictionaryURL(_:forceReload:)`
     pub fn update_user_dictionary_url(&mut self, new_url: &Path, force_reload: bool) {
         if self.user_dictionary_url.as_deref() != Some(new_url) || force_reload {
@@ -145,6 +187,10 @@ impl DicdataStoreState {
     pub fn update_memory_louds(&mut self, new_louds: Option<Arc<Louds>>) {
         self.memory_louds = new_louds;
         self.memory_has_loaded = true;
+        self.memory_shards
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// `updateUserDictionaryLOUDS(_:)`
@@ -170,6 +216,11 @@ impl DicdataStoreState {
         for element in &mut self.dynamic_user_dictionary {
             element.metadata = DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
         }
+        self.dynamic_user_dictionary_nfc_rubies = self
+            .dynamic_user_dictionary
+            .iter()
+            .map(|element| nfc(&element.ruby).into_owned())
+            .collect();
         self.dynamic_user_shortcuts = shortcuts;
         for element in &mut self.dynamic_user_shortcuts {
             element.metadata = DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
@@ -211,6 +262,10 @@ impl DicdataStoreState {
     fn reset_memory_louds_cache(&mut self) {
         self.memory_louds = None;
         self.memory_has_loaded = false;
+        self.memory_shards
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 
     /// `saveMemory()`

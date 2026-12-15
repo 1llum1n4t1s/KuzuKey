@@ -34,6 +34,8 @@ pub struct AppearanceConfig {
     pub font_size: f32,
     /// 配色。`auto`（Windows の設定に従う）・`light`・`dark`。
     pub theme: String,
+    /// 太字にする。
+    pub bold: bool,
 }
 
 pub const THEMES: [&str; 3] = ["auto", "light", "dark"];
@@ -51,6 +53,7 @@ impl Default for AppearanceConfig {
             font_family: String::new(),
             font_size: DEFAULT_FONT_SIZE,
             theme: "auto".to_string(),
+            bold: false,
         }
     }
 }
@@ -83,7 +86,7 @@ impl AppearanceConfig {
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct KeyConfig {
-    /// `ms-ime`・`atok`。
+    /// `ms-ime`・`atok`・`macos`。
     pub template: String,
     /// true のときだけ、下の 4 つのキーの割り当てを使う。
     pub custom: bool,
@@ -95,6 +98,10 @@ pub struct KeyConfig {
     pub ctrl_space: String,
     /// Shift + Space。`other-width-space`・`none`・`ime-toggle`。
     pub shift_space: String,
+    /// ひらがなで打つ空白の幅。`auto`（全角）・`full`・`half`。`custom` に関係なく使う。
+    pub space_width: String,
+    /// ひらがなで打つ数字の幅。`auto`（テンキーは半角、ほかは全角）・`full`・`half`。`custom` に関係なく使う。
+    pub number_width: String,
 }
 
 impl Default for KeyConfig {
@@ -106,6 +113,8 @@ impl Default for KeyConfig {
             henkan: "ime-on".to_string(),
             ctrl_space: "none".to_string(),
             shift_space: "other-width-space".to_string(),
+            space_width: "auto".to_string(),
+            number_width: "auto".to_string(),
         }
     }
 }
@@ -137,6 +146,9 @@ impl KeyConfig {
             &["other-width-space", "none", "ime-toggle"],
             &default.shift_space,
         );
+        const WIDTHS: &[&str] = &["auto", "full", "half"];
+        keep(&mut self.space_width, WIDTHS, &default.space_width);
+        keep(&mut self.number_width, WIDTHS, &default.number_width);
         self
     }
 }
@@ -185,11 +197,16 @@ impl Default for InputConfig {
 pub struct LearningConfig {
     /// true なら、確定した変換を覚えて、次からの変換に使う。
     pub enable: bool,
+    /// 同じ読みで同じ語を何回確定したら覚えるか（1〜10。1 は、すぐに覚える）。
+    pub threshold: u32,
 }
 
 impl Default for LearningConfig {
     fn default() -> Self {
-        LearningConfig { enable: true }
+        LearningConfig {
+            enable: true,
+            threshold: 1,
+        }
     }
 }
 
@@ -255,6 +272,30 @@ impl Default for AppConfig {
     }
 }
 
+/// 先頭の BOM（U+FEFF の UTF-8）を読み飛ばす。メモ帳などが付ける。
+pub fn strip_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
+/// 設定ファイルの中身を JSON として読む。BOM は読み飛ばす。壊れていれば `None`。
+pub fn parse_settings_json(bytes: &[u8]) -> Option<serde_json::Value> {
+    serde_json::from_slice(strip_bom(bytes)).ok()
+}
+
+/// 同じフォルダーの一時ファイルに書いてから置き換え、読む側が書き込み途中の内容を見ないようにする。
+/// 失敗したときは一時ファイルを消す（直接は書かない）。
+pub fn write_atomically(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let temporary = path.with_file_name(name);
+    let result =
+        std::fs::write(&temporary, contents).and_then(|()| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
 impl AppConfig {
     /// 設定ファイルに書く。書けないときは、理由を返す（panic しない）。
     pub fn try_write(&self) -> Result<(), String> {
@@ -262,7 +303,7 @@ impl AppConfig {
         let config_path = directory.join(SETTINGS_FILENAME);
         let config_str = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
         std::fs::create_dir_all(&directory)
-            .and_then(|()| std::fs::write(&config_path, config_str))
+            .and_then(|()| write_atomically(&config_path, &config_str))
             .map_err(|error| format!("{} に書き込めません（{error}）", config_path.display()))
     }
 
@@ -278,7 +319,7 @@ impl AppConfig {
             }
             Err(error) => return Err(format!("{} を読めません（{error}）", config_path.display())),
         };
-        serde_json::from_str(config_str.trim_start_matches('\u{feff}')).map_err(|error| {
+        serde_json::from_slice(strip_bom(config_str.as_bytes())).map_err(|error| {
             format!(
                 "{} の内容が壊れています（{error}）。ファイルを直すか、削除して既定の設定に戻してください",
                 config_path.display()
@@ -309,11 +350,36 @@ pub fn cpu_supports_zenzai() -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn atomic_write_replaces_the_file_and_leaves_no_temporary() {
+        let directory = std::env::temp_dir().join(format!("kuzukey-atomic-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.json");
+        write_atomically(&path, "old").unwrap();
+        write_atomically(&path, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert!(!directory.join("settings.json.tmp").exists());
+        // 置き換えられない（書き込み先がフォルダー）ときは、エラーを返して一時ファイルを残さない
+        let blocked = directory.join("blocked");
+        std::fs::create_dir_all(blocked.join("child")).unwrap();
+        assert!(write_atomically(&blocked, "x").is_err());
+        assert!(!directory.join("blocked.tmp").exists());
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn bom_is_skipped_when_parsing_settings() {
+        let value = parse_settings_json(b"\xEF\xBB\xBF{\"a\":1}").unwrap();
+        assert_eq!(value["a"], 1);
+        assert!(parse_settings_json(b"nope").is_none());
+    }
+
     fn appearance(family: &str, size: f32, theme: &str) -> AppearanceConfig {
         AppearanceConfig {
             font_family: family.into(),
             font_size: size,
             theme: theme.into(),
+            bold: false,
         }
     }
 

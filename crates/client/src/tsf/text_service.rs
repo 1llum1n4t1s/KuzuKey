@@ -11,7 +11,7 @@ use windows::{
 
 use anyhow::{Context, Result};
 
-use crate::engine::{composition::Composition, input_mode::InputMode};
+use crate::engine::composition::Composition;
 
 use super::candidate_list_ui::ActiveCandidateUi;
 
@@ -75,7 +75,6 @@ pub struct TextService {
     pub composition: RefCell<Composition>,
     pub update_pos_state: UpdatePosState,
     pub display_attribute_atom: HashMap<GUID, u32>,
-    pub mode: InputMode,
     /// 自分への参照。循環するので `Activate` から `Deactivate` までの間だけ持つ
     pub this: Option<ITfTextInputProcessor>,
     // sink の登録はスレッドごとの TIP のものなので、プロセス共有の `IMEState` には置かない

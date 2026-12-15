@@ -15,10 +15,9 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Card, LoadState, Page, Section } from "@/components/page";
-import { DictionaryTransfer } from "@/components/dictionary-transfer";
+import { DictionaryTransfer, type Word } from "@/components/dictionary-transfer";
 import { describeError, enqueue } from "@/lib/config";
 
-type Word = { reading: string; word: string; pos: string; comment: string };
 type Dictionary = { entries: Word[] };
 
 const POS = [

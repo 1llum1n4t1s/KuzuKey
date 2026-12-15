@@ -6,6 +6,7 @@ message Suggestion {
   string text = 1;    // The main suggestion text.
   string subtext = 2; // Additional information or subtext for the suggestion.
   int32 corresponding_count = 3;
+  bool learned = 4; // 学習で覚えた語を含む（候補ウィンドウで記憶を消せる）
 }
 
 // ComposingText represents the text and its associated suggestions.
@@ -145,6 +146,17 @@ message EditClausesResponse {
   repeated string candidates = 3; // 注目文節の候補。0 番目は区切ったときの文字列
   int32 selection = 4;            // 注目文節で選んでいる位置
   ComposingText composing_text = 5; // CANCEL のときだけ（入力中の表示に戻すため）
+  repeated bool learned = 6;        // candidates と同じ順。学習で覚えた語を含むか
+}
+
+// いま出している候補一覧の index 番目（文字列が text のとき）の、学習で覚えた語を忘れる。
+// 候補ウィンドウ（×）と client（Delete）が送る。一覧が変わっていたら何もしない。
+message ForgetCandidateRequest {
+  int32 index = 1;
+  string text = 2;
+}
+message ForgetCandidateResponse {
+  bool forgotten = 1;
 }
 
 // Service definition for text editing operations.
@@ -159,4 +171,5 @@ service KuzukeyService {
   rpc GetClientConfig (GetClientConfigRequest) returns (GetClientConfigResponse);
   rpc OpenSettings (OpenSettingsRequest) returns (OpenSettingsResponse);
   rpc EditClauses (EditClausesRequest) returns (EditClausesResponse);
+  rpc ForgetCandidate (ForgetCandidateRequest) returns (ForgetCandidateResponse);
 }

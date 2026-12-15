@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { describeError, enqueue } from "@/lib/config";
 
-type Word = { reading: string; word: string; pos: string; comment: string };
+export type Word = { reading: string; word: string; pos: string; comment: string };
 type Format = "microsoft-ime" | "google" | "atok";
 
 type ImportPreview = {

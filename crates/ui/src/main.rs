@@ -1,8 +1,6 @@
-use std::sync::Arc;
-
 use anyhow::Context as _;
 use ipc::{WindowAction, WindowController, WindowService};
-use kuzukey_server::TonicNamedPipeServer;
+use shared::pipe::TonicNamedPipeServer;
 use shared::proto::window_service_server::WindowServiceServer;
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::platform::windows::{EventLoopBuilderExtWindows, WindowExtWindows};
@@ -11,7 +9,7 @@ use tao::{
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
 };
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tonic::transport::Server;
 use uiaccess::prepare_uiaccess_token;
@@ -26,6 +24,7 @@ use windows::Win32::{
 
 pub mod appearance;
 pub mod candidate;
+mod forget;
 pub mod indicator;
 pub mod ipc;
 pub mod uiaccess;
@@ -45,6 +44,15 @@ pub enum UserEvent {
     WindowAction(WindowAction),
 }
 
+/// 候補ページ（JS）が `window.ipc.postMessage` で送るメッセージ。
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum PageMessage {
+    Ready,
+    Forget { index: i64, text: String },
+    Resize { width: f64, height: f64, seq: u64 },
+}
+
 /// 候補ウィンドウの状態。
 struct CandidateState {
     /// client から Show が来て、まだ Hide が来ていない。
@@ -53,6 +61,8 @@ struct CandidateState {
     count: usize,
     /// 最新の候補（JSON）。ページの読み込み後に送り直す。
     candidates: String,
+    /// 各候補が学習で覚えた語を含むか（JSON）。
+    learned: String,
     /// 最新の選択位置。負の値は、選択モードではない。
     selection: i32,
     /// 最後にページへ送った内容の番号。
@@ -77,8 +87,8 @@ impl CandidateState {
     fn content_script(&self) -> String {
         let seq = self.sent_seq;
         let mut script = format!(
-            "updateCandidates({},{seq});updateSelection({},{seq});",
-            self.candidates, self.selection
+            "updateCandidates({},{},{seq});updateSelection({},{seq});",
+            self.candidates, self.learned, self.selection
         );
         if self.max_width < f64::MAX {
             script.push_str(&format!("setMaxWidth({});", self.max_width));
@@ -165,7 +175,8 @@ async fn main() -> anyhow::Result<()> {
     });
 
     let event_loop_proxy = event_loop.create_proxy();
-    let task_guard: Arc<Mutex<Option<JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+    // 入力モード表示を隠すタスク。イベントループのクロージャだけが持つ
+    let mut indicator_task: Option<JoinHandle<()>> = None;
 
     let proxy_clone = event_loop_proxy.clone();
     let candidate_window = candidate::create_candidate_window(&event_loop)?;
@@ -173,23 +184,20 @@ async fn main() -> anyhow::Result<()> {
     let candidate_webview_builder = candidate::create_candidate_webview(&applied_appearance)?;
     let candidate_webview = candidate_webview_builder
         .with_ipc_handler(move |message| {
-            if let Ok(message) = serde_json::from_str::<serde_json::Value>(message.body()) {
-                if let Some(type_value) = message.get("type") {
-                    if type_value == "ready" {
-                        proxy_clone.send_event(UserEvent::Ready).unwrap();
-                    } else if type_value == "resize" {
-                        let number = |key: &str| message.get(key).and_then(|v| v.as_f64());
-                        if let (Some(width), Some(height), Some(seq)) = (
-                            number("width"),
-                            number("height"),
-                            message.get("seq").and_then(|v| v.as_u64()),
-                        ) {
-                            proxy_clone
-                                .send_event(UserEvent::Resize { width, height, seq })
-                                .unwrap();
-                        }
-                    }
+            // 形の合わないメッセージは無視する
+            let Ok(message) = serde_json::from_str::<PageMessage>(message.body()) else {
+                return;
+            };
+            match message {
+                PageMessage::Ready => proxy_clone.send_event(UserEvent::Ready).unwrap(),
+                // ×を押した候補の記憶を、server に消してもらう
+                PageMessage::Forget { index, text } => {
+                    let index = i32::try_from(index).unwrap_or(-1);
+                    tokio::spawn(forget::forget(index, text));
                 }
+                PageMessage::Resize { width, height, seq } => proxy_clone
+                    .send_event(UserEvent::Resize { width, height, seq })
+                    .unwrap(),
             }
         })
         .build(&candidate_window)?;
@@ -212,6 +220,7 @@ async fn main() -> anyhow::Result<()> {
         show_requested: false,
         count: 0,
         candidates: "[]".to_string(),
+        learned: "[]".to_string(),
         selection: -1,
         sent_seq: 0,
         applied_seq: 0,
@@ -266,8 +275,12 @@ async fn main() -> anyhow::Result<()> {
                 UserEvent::Resize { width, height, seq } => {
                     state.applied_seq = seq;
                     // 幅の下限は 225（論理 px）、上限はモニターの作業領域
-                    state.size = LogicalSize::new(width.min(state.max_width).max(225.0), height);
-                    state.place(&candidate_window);
+                    let size = LogicalSize::new(width.min(state.max_width).max(225.0), height);
+                    // 大きさが変わらなければ、窓を動かさない（選択を動かすたびに置き直さない）
+                    if size != state.size {
+                        state.size = size;
+                        state.place(&candidate_window);
+                    }
                     state.sync_visibility(&candidate_window);
                 }
                 UserEvent::WindowAction(action) => {
@@ -287,16 +300,7 @@ async fn main() -> anyhow::Result<()> {
                             state.show_requested = true;
 
                             // if mode indicator is already shown, hide it
-                            let mut task_guard = match task_guard.try_lock() {
-                                Ok(guard) => guard,
-                                Err(_) => {
-                                    eprintln!(
-                                        "Warning: Failed to lock task_guard, skipping cleanup"
-                                    );
-                                    return;
-                                }
-                            };
-                            if let Some(task) = task_guard.take() {
+                            if let Some(task) = indicator_task.take() {
                                 task.abort();
                                 let _ = unsafe {
                                     ShowWindow(
@@ -360,18 +364,32 @@ async fn main() -> anyhow::Result<()> {
                             let (x, y) = indicator_position(&caret, size.round() as i32);
                             indicator_window.set_outer_position(PhysicalPosition::new(x, y));
                         }
-                        WindowAction::SetCandidate { candidates } => {
-                            state.count = candidates.len();
-                            state.candidates = serde_json::to_string(&candidates)
+                        WindowAction::SetCandidate {
+                            candidates,
+                            learned,
+                        } => {
+                            let serialized = serde_json::to_string(&candidates)
                                 .context("Failed to serialize candidates")
                                 .unwrap();
+                            let learned = serde_json::to_string(&learned)
+                                .context("Failed to serialize candidates")
+                                .unwrap();
+                            // 文節変換では Space のたびに同じ一覧が届く。描き直すと選択の無い
+                            // 1 ページ目が一瞬出てちらつくので、同じ一覧なら選択の更新だけを待つ
+                            if serialized == state.candidates && learned == state.learned {
+                                state.sync_visibility(&candidate_window);
+                                return;
+                            }
+                            state.count = candidates.len();
+                            state.candidates = serialized;
+                            state.learned = learned;
                             state.selection = -1;
 
                             let seq = state.next_seq();
                             candidate_webview
                                 .evaluate_script(&format!(
-                                    "updateCandidates({},{seq})",
-                                    state.candidates
+                                    "updateCandidates({},{},{seq})",
+                                    state.candidates, state.learned
                                 ))
                                 .unwrap();
                             state.sync_visibility(&candidate_window);
@@ -388,29 +406,25 @@ async fn main() -> anyhow::Result<()> {
                                 .send_event(UserEvent::UpdateInputMethod(input_method))
                                 .unwrap();
 
-                            let task_guard = task_guard.try_lock();
-
-                            if let Ok(mut task_guard) = task_guard {
-                                if let Some(task) = task_guard.take() {
-                                    task.abort();
-                                }
-
-                                *task_guard = Some(tokio::spawn(async move {
-                                    let _ = unsafe {
-                                        ShowWindow(
-                                            HWND(indicator_hwnd as *mut std::ffi::c_void),
-                                            SW_SHOWNOACTIVATE,
-                                        )
-                                    };
-                                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                                    let _ = unsafe {
-                                        ShowWindow(
-                                            HWND(indicator_hwnd as *mut std::ffi::c_void),
-                                            SW_HIDE,
-                                        )
-                                    };
-                                }));
+                            if let Some(task) = indicator_task.take() {
+                                task.abort();
                             }
+
+                            indicator_task = Some(tokio::spawn(async move {
+                                let _ = unsafe {
+                                    ShowWindow(
+                                        HWND(indicator_hwnd as *mut std::ffi::c_void),
+                                        SW_SHOWNOACTIVATE,
+                                    )
+                                };
+                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                let _ = unsafe {
+                                    ShowWindow(
+                                        HWND(indicator_hwnd as *mut std::ffi::c_void),
+                                        SW_HIDE,
+                                    )
+                                };
+                            }));
                         }
                     }
                 }

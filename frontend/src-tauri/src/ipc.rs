@@ -1,30 +1,12 @@
 use anyhow::Result;
-use hyper_util::rt::TokioIo;
+use shared::pipe::connect;
 use shared::proto::kuzukey_service_client::KuzukeyServiceClient;
-use std::{os::windows::io::IntoRawHandle, sync::Arc, time::Duration};
-use tokio::{net::windows::named_pipe::NamedPipeClient, time};
+use std::{sync::Arc, time::Duration};
+use tokio::time;
 use tonic::transport::Endpoint;
 use tower::service_fn;
-use windows::Win32::Foundation::ERROR_PIPE_BUSY;
 
 const SERVER_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// このセッションのパイプに接続する。
-async fn connect(base: &'static str) -> std::io::Result<TokioIo<NamedPipeClient>> {
-    let pipe = loop {
-        match shared::pipe::open(base) {
-            Ok(pipe) => break pipe,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => (),
-            Err(e) => return Err(e),
-        }
-
-        time::sleep(Duration::from_millis(50)).await;
-    };
-    // SAFETY: open は overlapped のハンドルを返し、所有権をここで渡す。
-    let client = unsafe { NamedPipeClient::from_raw_handle(pipe.into_raw_handle()) }?;
-
-    Ok(TokioIo::new(client))
-}
 
 // connect to kkc server
 #[derive(Debug, Clone)]

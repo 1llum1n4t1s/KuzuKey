@@ -154,6 +154,7 @@
 /* 外観ページのプレビュー。形は ui.exe の候補ウィンドウ（crates/ui/src/candidate.rs）にそろえる */
 .kz-preview {
   color-scheme: light dark;
+  background-color: light-dark(#F2F2F7, #000000);
   color: var(--kz-label);
 }
 .kz-preview[data-theme="light"] { color-scheme: light; }

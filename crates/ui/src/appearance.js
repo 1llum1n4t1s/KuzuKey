@@ -10,4 +10,5 @@ function applyThemeAndFont(appearance) {
     const list = (family ? '"' + family + '", ' : '') +
         '"IBM Plex Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif';
     root.style.setProperty('--kz-font', list);
+    root.style.setProperty('--kz-weight', appearance.bold ? '700' : '400');
 }

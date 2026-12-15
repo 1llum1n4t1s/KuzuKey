@@ -1,47 +1,13 @@
-use anyhow::{Context as _, Result};
-use tao::{
-    event_loop::EventLoop,
-    platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
-    window::{Window, WindowBuilder},
-};
-use windows::Win32::{
-    Foundation::HWND,
-    UI::WindowsAndMessaging::{
-        SetWindowLongW, GWL_EXSTYLE, GWL_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_POPUP,
-    },
-};
+use anyhow::Result;
+use tao::{event_loop::EventLoop, window::Window};
 use wry::WebViewBuilder;
 
 use shared::{AppearanceConfig, CANDIDATE_PAGE_SIZE};
 
-use crate::{appearance, UserEvent};
+use crate::{appearance, utils::popup_window, UserEvent};
 
 pub fn create_candidate_window(event_loop: &EventLoop<UserEvent>) -> Result<Window> {
-    let window = WindowBuilder::new()
-        .with_decorations(false)
-        .with_title("CandidateList")
-        .with_focused(false)
-        .with_visible(false)
-        .with_undecorated_shadow(false)
-        .with_transparent(true)
-        .build(&event_loop)
-        .context("Failed to create window")?;
-
-    let hwnd = window.hwnd() as *mut std::ffi::c_void;
-
-    // set extended window style
-    // https://docs.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles
-    // https://docs.microsoft.com/en-us/windows/win32/winmsg/window-styles
-    unsafe {
-        let exnewstyle = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0;
-        SetWindowLongW(HWND(hwnd), GWL_EXSTYLE, exnewstyle as i32);
-
-        let style = WS_POPUP.0;
-        SetWindowLongW(HWND(hwnd), GWL_STYLE, style as i32);
-    };
-
-    Ok(window)
+    popup_window(event_loop, "CandidateList", None)
 }
 
 pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<WebViewBuilder<'a>> {
@@ -51,7 +17,7 @@ pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<Web
             appearance::FONT_SCHEME.to_string(),
             appearance::asset_protocol,
         )
-        .with_initialization_script(&appearance::initialization_script(appearance))
+        .with_initialization_script(appearance::initialization_script(appearance))
         .with_initialization_script(format!("window.__pageSize = {CANDIDATE_PAGE_SIZE};"))
         .with_html(html());
 
@@ -96,6 +62,44 @@ const PAGE: &str = r##"                <style>
                         overflow: hidden;
                         white-space: nowrap;
                         text-overflow: ellipsis;
+                    }
+                    li span.width {
+                        flex: none;
+                        margin-left: auto;
+                        padding-left: 0.75rem;
+                        color: var(--kz-secondary);
+                        font-size: calc(var(--kz-size) * 0.83);
+                    }
+                    li[data-selected] span.width {
+                        color: var(--kz-on-accent);
+                    }
+                    /* 覚えた候補の記憶を消すボタン。指したときだけ出す */
+                    li button.forget {
+                        display: none;
+                        flex: none;
+                        margin: -0.25rem -0.375rem -0.25rem 0.5rem;
+                        padding: 0;
+                        width: 1.5em;
+                        height: 1.5em;
+                        border: none;
+                        border-radius: 6px;
+                        background: transparent;
+                        color: inherit;
+                        font: inherit;
+                        font-size: calc(var(--kz-size) * 0.83);
+                        line-height: 1;
+                        cursor: pointer;
+                        align-items: center;
+                        justify-content: center;
+                    }
+                    li:not(:has(span.width)) button.forget {
+                        margin-left: auto;
+                    }
+                    li:hover button.forget {
+                        display: inline-flex;
+                    }
+                    li button.forget:hover {
+                        background-color: var(--kz-separator);
                     }
                     /* 最後のページの空き行。高さだけを保つ */
                     li[data-filler] {
@@ -143,10 +147,20 @@ const PAGE: &str = r##"                <style>
                 <script>
                     const PAGE_SIZE = window.__pageSize;
                     let candidates = [];
+                    // 各候補が学習で覚えた語を含むか
+                    let learned = [];
                     // 負の値は、選択モードではない（ライブ変換の入力中は数字キーが入力になる）
                     let selection = -1;
                     // server 側の内容の番号。大きさと一緒に返し、窓がどの内容に合っているかを伝える
                     let seq = 0;
+
+                    // 記号と数字だけの候補は、全角と半角が見分けにくいので、幅を添える
+                    const HALF_WIDTH = /^[\x21-\x40\x5B-\x60\x7B-\x7E\u00A5\uFF61-\uFF65]+$/;
+                    const FULL_WIDTH = /^[\uFF01-\uFF20\uFF3B-\uFF40\uFF5B-\uFF60\uFFE5\u3001\u3002\u300C\u300D\u30FB]+$/;
+                    function widthLabel(text) {
+                        if (HALF_WIDTH.test(text)) return '(半角)';
+                        return FULL_WIDTH.test(text) ? '(全角)' : '';
+                    }
 
                     // 選択中の候補を含むページだけを描く。総件数が 1 ページ以上なら、最後のページも同じ行数にする
                     function render() {
@@ -168,6 +182,16 @@ const PAGE: &str = r##"                <style>
                                 text.textContent = ' ';
                             }
                             li.appendChild(text);
+                            const label = index < total ? widthLabel(candidates[index]) : '';
+                            if (label) {
+                                const width = document.createElement('span');
+                                width.className = 'width';
+                                width.textContent = label;
+                                li.appendChild(width);
+                            }
+                            if (index < total && learned[index]) {
+                                li.appendChild(forgetButton(index));
+                            }
                             items.push(li);
                         }
                         const list = document.getElementById('candidate-list');
@@ -176,6 +200,29 @@ const PAGE: &str = r##"                <style>
                         document.getElementById('position').textContent =
                             !total ? '' : selecting ? (selection + 1) + '/' + total : String(total);
                         postSize();
+                    }
+
+                    // 覚えた候補の記憶を消すボタン。押しても入力中のアプリから入力先を移さない
+                    function forgetButton(index) {
+                        const button = document.createElement('button');
+                        button.className = 'forget';
+                        button.type = 'button';
+                        button.tabIndex = -1;
+                        button.textContent = '×';
+                        button.title = '記憶を消す';
+                        button.setAttribute('aria-label', '記憶を消す');
+                        button.addEventListener('mousedown', (event) => event.preventDefault());
+                        button.addEventListener('click', (event) => {
+                            event.preventDefault();
+                            window.ipc.postMessage(JSON.stringify({
+                                type: 'forget',
+                                index: index,
+                                text: candidates[index]
+                            }));
+                            learned[index] = false;
+                            render();
+                        });
+                        return button;
                     }
 
                     // 中身の大きさ（body の余白込み）を返し、窓を合わせてもらう
@@ -190,8 +237,9 @@ const PAGE: &str = r##"                <style>
                         }));
                     }
 
-                    function updateCandidates(next, id) {
+                    function updateCandidates(next, nextLearned, id) {
                         candidates = next;
+                        learned = nextLearned;
                         selection = -1;
                         seq = id;
                         render();

@@ -1,15 +1,65 @@
-use tao::dpi::PhysicalSize;
-use windows::Win32::{
-    Foundation::RECT,
-    Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+use anyhow::{Context as _, Result};
+use tao::{
+    dpi::{LogicalSize, PhysicalSize},
+    event_loop::EventLoop,
+    platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
+    window::{Window, WindowBuilder},
 };
+use windows::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    UI::WindowsAndMessaging::{
+        SetWindowLongW, GWL_EXSTYLE, GWL_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_POPUP,
+    },
+};
+
+use crate::UserEvent;
+
+/// 枠も影も無く、フォーカスを奪わない最前面の窓（非表示で作る）。`size` を渡すと、スタイルの設定の前にその大きさにする。
+pub fn popup_window(
+    event_loop: &EventLoop<UserEvent>,
+    title: &str,
+    size: Option<LogicalSize<f64>>,
+) -> Result<Window> {
+    let window = WindowBuilder::new()
+        .with_decorations(false)
+        .with_title(title)
+        .with_focused(false)
+        .with_visible(false)
+        .with_undecorated_shadow(false)
+        .with_transparent(true)
+        .build(event_loop)
+        .context("Failed to create window")?;
+
+    if let Some(size) = size {
+        window.set_inner_size(size);
+    }
+
+    let hwnd = window.hwnd() as *mut std::ffi::c_void;
+
+    // set extended window style
+    // https://docs.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles
+    // https://docs.microsoft.com/en-us/windows/win32/winmsg/window-styles
+    unsafe {
+        let exnewstyle = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0;
+        SetWindowLongW(HWND(hwnd), GWL_EXSTYLE, exnewstyle as i32);
+
+        let style = WS_POPUP.0;
+        SetWindowLongW(HWND(hwnd), GWL_STYLE, style as i32);
+    };
+
+    Ok(window)
+}
 
 /// `rect` に一番近いモニターの作業領域（物理 px）。
 pub fn work_area(rect: &RECT) -> RECT {
     let monitor = unsafe { MonitorFromRect(rect as *const _, MONITOR_DEFAULTTONEAREST) };
 
-    let mut monitor_info = MONITORINFO::default();
-    monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    let mut monitor_info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
 
     unsafe {
         let _ = GetMonitorInfoW(monitor, &mut monitor_info);

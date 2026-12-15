@@ -72,6 +72,7 @@ fn run_resident() {
 
     let mut server = start_server();
     let ui = start_ui();
+    reopen_settings();
 
     let _ = server.wait();
     if let Some(ui) = ui {
@@ -79,6 +80,39 @@ fn run_resident() {
         unsafe { WaitForSingleObject(ui.as_raw_handle(), INFINITE) };
     }
 }
+
+/// インストーラーがこのセッションで開いていた設定アプリを終了したときは、開き直す。印の `reopen-settings` は
+/// 終了したセッションの番号を持ち、導入の直後だけ使う（導入先は昇格しない launcher からは書けないので、消さずに時刻で見分ける）。
+fn reopen_settings() {
+    let marker = sibling("reopen-settings");
+    let recent = std::fs::metadata(&marker)
+        .and_then(|marker| marker.modified())
+        .ok()
+        .and_then(|time| time.elapsed().ok())
+        .is_some_and(|age| age < REOPEN_WITHIN);
+    if !recent {
+        return;
+    }
+    // 開いていなかった利用者のセッションでは開かない
+    let (Ok(session), Ok(sessions)) = (shared::pipe::session_id(), std::fs::read_to_string(marker))
+    else {
+        return;
+    };
+    if !sessions
+        .split(',')
+        .any(|id| id.parse::<u32>() == Ok(session))
+    {
+        return;
+    }
+    if let Err(error) = Command::new(sibling("kuzukey-settings.exe"))
+        .arg("--updated")
+        .spawn()
+    {
+        eprintln!("Failed to start kuzukey-settings.exe: {error}");
+    }
+}
+
+const REOPEN_WITHIN: Duration = Duration::from_secs(120);
 
 /// このセッションに同じ役割の launcher がいなければ、印（mutex）を返す。
 fn single_instance(name: PCWSTR) -> Option<OwnedHandle> {

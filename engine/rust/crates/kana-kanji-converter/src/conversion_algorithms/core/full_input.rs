@@ -140,7 +140,10 @@ impl Kana2Kanji {
         let values: Vec<PValue> = node.values.clone();
         for nextnode in next_nodes {
             let mut next = nextnode.lock();
-            if self.dicdata_store.should_be_removed(&next.data) {
+            if self
+                .dicdata_store
+                .should_be_removed_value(next.data.value(), next.word_count())
+            {
                 continue;
             }
             // クラスの連続確率を計算する。

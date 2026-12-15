@@ -10,12 +10,14 @@ export type KeyConfig = {
     henkan: string;
     ctrl_space: string;
     shift_space: string;
+    space_width: string;
+    number_width: string;
 };
 
 export type AppConfig = {
     version: string;
     zenzai: { enable: boolean; profile: string; backend: string };
-    appearance: { font_family: string; font_size: number; theme: string };
+    appearance: { font_family: string; font_size: number; theme: string; bold: boolean };
     keys: KeyConfig;
     input: {
         live_conversion: boolean;
@@ -24,7 +26,7 @@ export type AppConfig = {
         initial_mode: string;
         app_modes: { app: string; mode: string }[];
     };
-    learning: { enable: boolean };
+    learning: { enable: boolean; threshold: number };
     update: { auto_update: boolean };
 };
 

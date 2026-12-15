@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { History, RotateCcw, SpellCheck, Zap } from "lucide-react";
+import { History, Repeat, RotateCcw, SpellCheck, Zap } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -14,9 +14,16 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { OptionSelect } from "@/components/option-select";
 import { AppModes } from "@/components/app-modes";
 import { Card, LoadState, Page, Section, SettingRow, SubRow } from "@/components/page";
 import { describeError, useConfig } from "@/lib/config";
+
+// 設定ファイルには 1〜10 を書ける。一覧に無い値は、足して表示する
+const thresholdOptions = (current: number) =>
+    [...new Set([1, 2, 3, 5, current])]
+        .sort((a, b) => a - b)
+        .map((count) => ({ value: String(count), label: count === 1 ? "1 回目（すぐ覚える）" : `${count} 回目` }));
 
 export const Conversion = () => {
     const { config, error, reload, save } = useConfig();
@@ -112,6 +119,26 @@ export const Conversion = () => {
                                 onCheckedChange={(value) =>
                                     save((data) => {
                                         data.learning = { ...data.learning, enable: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<Repeat />}
+                        title="覚えるまでの回数"
+                        description="同じ読みで同じ語を、この回数だけ確定したら覚えます。間違えて確定した語を覚えにくくするには、2 回目以降にします"
+                    >
+                        {(label) => (
+                            <OptionSelect
+                                {...label}
+                                className="w-56"
+                                disabled={!config.learning.enable}
+                                value={String(config.learning.threshold)}
+                                options={thresholdOptions(config.learning.threshold)}
+                                onValueChange={(value) =>
+                                    save((data) => {
+                                        data.learning = { ...data.learning, threshold: Number(value) };
                                     })
                                 }
                             />

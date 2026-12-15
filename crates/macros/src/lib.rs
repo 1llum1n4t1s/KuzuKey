@@ -44,6 +44,7 @@ fn extract_ok_type(return_type: &ReturnType) -> Result<&Type, TokenStream> {
 /// // will be converted to
 ///
 /// fn some_func() -> windows::core::Result<Sometype> {
+///   // the body is run under `catch_unwind`; a panic is logged and becomes E_FAIL too
 ///   let result: anyhow::Result<Sometype> = (|| Ok(Sometype))();
 ///   match result {
 ///     Ok(v) => Ok(v),
@@ -86,12 +87,26 @@ pub fn anyhow(_: TokenStream, input: TokenStream) -> TokenStream {
     let generated = quote! {
         #(#fn_attrs)*
         #fn_vis fn #fn_name(#fn_inputs) -> windows::core::Result<#output> {
-            let result: Result<#output> = (|| #fn_body)();
+            // この DLL は全アプリに読み込まれるので、panic はここで受けて失敗として返す
+            let caught: ::std::result::Result<Result<#output>, _> = ::std::panic::catch_unwind(
+                ::std::panic::AssertUnwindSafe(|| -> Result<#output> #fn_body),
+            );
 
-            match result {
-                Ok(v) => Ok(v),
-                Err(e) => {
+            match caught {
+                Ok(Ok(v)) => Ok(v),
+                Ok(Err(e)) => {
                     tracing::error!("Error: {:?}", e);
+                    Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+                }
+                Err(payload) => {
+                    let message = if let Some(text) = payload.downcast_ref::<&str>() {
+                        (*text).to_string()
+                    } else if let Some(text) = payload.downcast_ref::<::std::string::String>() {
+                        text.clone()
+                    } else {
+                        "unknown panic".to_string()
+                    };
+                    tracing::error!("Panic: {}", message);
                     Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
                 }
             }

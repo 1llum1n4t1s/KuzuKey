@@ -239,7 +239,7 @@ where
         self.trace.add_entry(entry);
 
         let mut writer = self.writer.lock().unwrap();
-        self.trace.write_entries(&mut *writer)?;
+        self.trace.write_entries(&mut writer)?;
 
         Ok(())
     }
@@ -286,7 +286,7 @@ where
         self.trace.add_entry(entry);
 
         let mut writer = self.writer.lock().unwrap();
-        self.trace.write_entries(&mut *writer)?;
+        self.trace.write_entries(&mut writer)?;
 
         Ok(())
     }
@@ -345,7 +345,7 @@ where
             let mut args = Object::new();
             attrs.record(&mut JsonVisitor { object: &mut args });
             if let Some(span) = ctx.span(id) {
-                let _result = span.extensions_mut().insert(ArgsWrapper {
+                span.extensions_mut().insert(ArgsWrapper {
                     args: Arc::new(args),
                 });
             }

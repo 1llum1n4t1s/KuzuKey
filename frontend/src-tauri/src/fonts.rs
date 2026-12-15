@@ -16,6 +16,10 @@ fn localized(names: &IDWriteLocalizedStrings, locale: PCWSTR) -> Option<String> 
     if !exists.as_bool() {
         return None;
     }
+    string_at(names, index)
+}
+
+fn string_at(names: &IDWriteLocalizedStrings, index: u32) -> Option<String> {
     let len = unsafe { names.GetStringLength(index).ok()? } as usize;
     let mut buffer = vec![0u16; len + 1];
     unsafe { names.GetString(index, &mut buffer).ok()? };
@@ -42,13 +46,7 @@ pub fn system_font_families() -> Result<Vec<String>, String> {
             let Ok(names) = family.GetFamilyNames() else {
                 continue;
             };
-            let name = localized(&names, w!("en-us")).or_else(|| {
-                let len = names.GetStringLength(0).ok()? as usize;
-                let mut buffer = vec![0u16; len + 1];
-                names.GetString(0, &mut buffer).ok()?;
-                buffer.truncate(len);
-                String::from_utf16(&buffer).ok()
-            });
+            let name = localized(&names, w!("en-us")).or_else(|| string_at(&names, 0));
             if let Some(name) = name {
                 if !name.is_empty() {
                     families.push(name);

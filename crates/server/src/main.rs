@@ -1,7 +1,7 @@
 use kuzukey_server::engine::{Engine, EnginePaths};
 use kuzukey_server::service::MyKuzukeyService;
 use kuzukey_server::settings::default_settings_path;
-use kuzukey_server::TonicNamedPipeServer;
+use shared::pipe::TonicNamedPipeServer;
 use shared::proto::kuzukey_service_server::KuzukeyServiceServer;
 use tonic::transport::Server;
 

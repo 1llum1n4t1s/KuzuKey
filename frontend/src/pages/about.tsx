@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { Shield } from "lucide-react";
@@ -34,6 +35,9 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
 function VersionCard() {
     const [version, setVersion] = useState("—");
     const [check, setCheck] = useState<Check>({ state: "idle" });
+    // 更新の後に、launcher が開き直したとき
+    const [search] = useSearchParams();
+    const updated = search.has("updated");
 
     useEffect(() => {
         getVersion().then(setVersion).catch((error) => console.error("Failed to get the version:", error));
@@ -80,10 +84,15 @@ function VersionCard() {
                 </div>
                 {/* 読み上げに結果が届くように、欄は常に置く */}
                 <div role="status" className="text-sm [overflow-wrap:anywhere]">
+                    {updated && check.state === "idle" && (
+                        <p className="mt-3 border-t pt-3">
+                            更新しました。更新の前から開いていたアプリは、起動し直すまで前の版のまま動きます。
+                        </p>
+                    )}
                     {check.state === "latest" && <p className="mt-3 border-t pt-3">最新の版です。</p>}
                     {check.state === "failed" && <p className="mt-3 border-t pt-3 text-destructive">{check.reason}</p>}
                     {check.state === "started" && (
-                        <p className="mt-3 border-t pt-3">インストールを始めました。この画面はまもなく閉じます。終わったら開き直してください。</p>
+                        <p className="mt-3 border-t pt-3">インストールを始めました。この画面はまもなく閉じ、終わると開き直します。</p>
                     )}
                     {(check.state === "newer" || check.state === "updating") && (
                         <div className="mt-3 space-y-2 border-t pt-3">

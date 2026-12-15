@@ -24,6 +24,21 @@ pub fn construct_candidate_string(candidate: &Candidate, hiragana: &str) -> Stri
     result
 }
 
+/// 候補の先頭から、読みが `length` 文字に収まる語の数。語の数より小さければ、打った読みより先まで読む
+/// 候補（予測）。
+pub fn fitting_count(candidate: &Candidate, length: usize) -> usize {
+    let mut rest = length;
+    candidate
+        .data
+        .iter()
+        .take_while(|element| {
+            let left = rest.checked_sub(characters(&element.ruby).len());
+            rest = left.unwrap_or(0);
+            left.is_some()
+        })
+        .count()
+}
+
 /// `before` から `after` までに消えた、打鍵（`input`）の数。proto の `corresponding_count` に使う。
 ///
 /// `SurfaceCount` が独立セグメント（「きゃ」のようにまとめて変換される打鍵）の途中を指すと、
@@ -111,6 +126,14 @@ mod tests {
             construct_candidate_string(&candidate, "か\u{3099}き"),
             "蛾木"
         );
+    }
+
+    #[test]
+    fn fitting_count_stops_at_the_word_that_reads_beyond_the_input() {
+        let candidate = candidate(&[("今日", "キョウ"), ("晴れ", "ハレ")]);
+        assert_eq!(fitting_count(&candidate, 5), 2);
+        assert_eq!(fitting_count(&candidate, 4), 1);
+        assert_eq!(fitting_count(&candidate, 2), 0);
     }
 
     #[test]

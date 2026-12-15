@@ -329,7 +329,7 @@ Swift 6.4.3 の Unicode は Rust 側より古い版と新しい版が混ざり�
 Swift のソース → Rust（`src/`）: `Anco.swift`＋swift-argument-parser の解析 → `anco.rs`・`argument_parser.rs`（`SplitArguments`・`LenientParser`・エラー文言・「Did you mean」を移した最小実装）。`SharedConversionOptions.swift` と各コマンドの引数 → `options.rs`。`RunCommand`・`SessionCommand`・`EvaluateCommand`・`ZenzEvaluateCommand` → 同名の `*_command.rs`。`--help` の本文は元の実出力を `help_text.rs` に静的文字列で持つ（幅 80）。Foundation の出力（`URL.description`・`NSError`・`UUID`・CRT の `\r\n`）→ `foundation.rs`。`JSONEncoder`（prettyPrinted・sortedKeys）と `DecodingError` の文言 → `json.rs`。
 
 - 単体テスト（`src/` 内、18 件）: 引数の分解・Levenshtein、Foundation の文字列、JSON の符号化・復号、評価の順位とエントロピー。
-- `tests/cli_tests.rs`（10 件）: ヘルプの同値（`--help`・`-h`・`help X`・`--help-hidden`）と CRLF、「Did you mean」、不正値の Help 行、余分な値、検証エラーのルート usage、fallback に回る形、辞書バンドルが無いときのエラー（ADR-020）、zenz_evaluate・evaluate のエラー。
+- `tests/cli_tests.rs`（9 件）: ヘルプの同値（`--help`・`-h`・`help X`・`--help-hidden`）と CRLF、「Did you mean」、不正値の Help 行、余分な値、検証エラーのルート usage、fallback に回る形、辞書バンドルが無いときのエラー（ADR-020）、zenz_evaluate・evaluate のエラー。
 - `rust-anything app replay`（`rust/app` を `anco.exe` にして 577 ケース）: 577/577 一致、fallback 0%。evaluate の成功系・zenz_evaluate・help は記録が 0 件なので、元の `CliTool.exe` と作業フォルダーを分けて 100 件ほど突き合わせた（差は下の「元と違う挙動」だけ）。
 
 Windows の標準出力は CRT のテキストモードで `\n` が `\r\n` になる。ライブラリ側の `print` の移し（`println!` 7 箇所）を `swift_utils::stdout::print_line` に変えた（`debug!` も同じ）。

@@ -44,12 +44,14 @@ impl AppState {
     }
 }
 
-/// 引数で指定されたページ。入力モードのアイコンのメニューから開いたときに、server が指定する
-/// （crates/server の settings_app）。指定が無ければ `None`。
+/// 引数で指定されたページ。入力モードのアイコンのメニューから開いたときは server が指定し
+/// （crates/server の settings_app）、更新の後は launcher が `--updated` で開き直す。指定が無ければ `None`。
 fn requested_page(mut arguments: impl Iterator<Item = String>) -> Option<&'static str> {
-    arguments
-        .any(|argument| argument == "--page=dictionary")
-        .then_some("/dictionary")
+    arguments.find_map(|argument| match argument.as_str() {
+        "--page=dictionary" => Some("/dictionary"),
+        "--updated" => Some("/about?updated"),
+        _ => None,
+    })
 }
 
 /// 起動時に開くページ。`None` は全般。

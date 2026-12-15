@@ -51,9 +51,7 @@ pub fn load() -> AppearanceConfig {
 }
 
 pub fn parse(json: &[u8]) -> AppearanceConfig {
-    let json = json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(json);
-    serde_json::from_slice::<serde_json::Value>(json)
-        .ok()
+    shared::parse_settings_json(json)
         .and_then(|value| value.get("appearance").cloned())
         .and_then(|value| serde_json::from_value::<AppearanceConfig>(value).ok())
         .unwrap_or_default()
@@ -71,7 +69,7 @@ pub fn apply_script(config: &AppearanceConfig) -> String {
 }
 
 fn json(config: &AppearanceConfig) -> String {
-    serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme }).to_string()
+    serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme, "bold": config.bold }).to_string()
 }
 
 /// 同梱物の配信。`kuzukey://` 経由で、アプリのアイコンと、`fonts` フォルダーの許可したファイルだけを返す。
@@ -125,6 +123,8 @@ mod tests {
         assert_eq!(parse(b"{}"), default);
         assert_eq!(parse(br#"{"appearance":{"font_size":"big"}}"#), default);
         assert_eq!(parse(b"\xEF\xBB\xBF{}"), default);
+        // 知らないテーマは自動に戻す
+        assert_eq!(parse(br#"{"appearance":{"theme":"neon"}}"#), default);
     }
 
     #[test]
@@ -136,6 +136,7 @@ mod tests {
         let config = parse(r#"{"appearance":{"font_family":"a\"b","font_size":500}}"#.as_bytes());
         assert_eq!(config.font_family, "");
         assert_eq!(config.font_size, shared::MAX_FONT_SIZE);
+        assert_eq!(parse(br#"{"appearance":{"theme":"dark"}}"#).theme, "dark");
     }
 
     #[test]
@@ -144,18 +145,12 @@ mod tests {
             font_family: "A B".into(),
             font_size: 16.0,
             theme: "dark".into(),
+            bold: false,
         };
         assert_eq!(
             apply_script(&config),
-            r#"setAppearance({"family":"A B","size":16.0,"theme":"dark"})"#
+            r#"setAppearance({"bold":false,"family":"A B","size":16.0,"theme":"dark"})"#
         );
-    }
-
-    #[test]
-    fn theme_is_read_and_unknown_values_become_auto() {
-        assert_eq!(parse(br#"{"appearance":{"theme":"dark"}}"#).theme, "dark");
-        assert_eq!(parse(br#"{"appearance":{"theme":"neon"}}"#).theme, "auto");
-        assert_eq!(parse(b"{}").theme, "auto");
     }
 
     #[test]

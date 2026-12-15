@@ -66,7 +66,7 @@ Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey
 Source: "../NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 ; 入れ替える直前にも常駐を止める（準備の後にログオンタスクが launcher を起動すると、exe が使用中になる）
 Source: "../build/launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopResidents
-Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe,launcher.exe"
+Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe,launcher.exe,\kuzukey_windows.dll,\x86"
 Source: "./KuzuKey Startup.xml"; Flags: dontcopy noencryption
 Source: "./KuzuKey Update.xml"; Flags: dontcopy noencryption
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
@@ -81,6 +81,9 @@ Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsKuzuKeyInstalled
 Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsKuzuKeyInstalled
 ; 旧版の昇格した ui が作った WebView2 のデータ（今は利用者の %LOCALAPPDATA% に作る）
 Type: filesandordirs; Name: "{app}\ui.exe.WebView2"; Check: IsKuzuKeyInstalled
+; 旧版が登録せずに入れていた DLL の写し（登録するのは kuzukey.dll・kuzukey32.dll）
+Type: files; Name: "{app}\kuzukey_windows.dll"; Check: IsKuzuKeyInstalled
+Type: filesandordirs; Name: "{app}\x86"; Check: IsKuzuKeyInstalled
 ; 手動で入れたら、取得済みの版は捨てる（導入の直後に重ねて適用しない。更新のときは実行中なので残す）
 Type: files; Name: "{app}\Update\kuzukey-setup-*"; Check: not IsUpdateMode
 
@@ -97,6 +100,7 @@ Filename: "{sys}\icacls.exe"; \
 [UninstallDelete]
 ; 実行時に作られるファイル。settings.json は利用者の設定なので残す
 Type: files; Name: "{app}\launch.vbs"
+Type: files; Name: "{app}\reopen-settings"
 Type: files; Name: "{app}\update.vbs"
 Type: filesandordirs; Name: "{app}\ui.exe.WebView2"
 ; 自動アップデートの取得物と状態
@@ -118,6 +122,8 @@ var
   OldAppDir: String;
   // ファイルを入れ替えている間だけ持つ。launcher はこれがある間は起動を待つ
   SetupMutexHandle: THandle;
+  // 開いていた設定アプリを終了したセッション（`,` 区切り。導入の後にそのセッションで開き直す）
+  ReopenSessions: String;
 
 function KernelCreateMutex(Attributes: Integer; InitialOwner: BOOL; Name: String): THandle;
   external 'CreateMutexW@kernel32.dll stdcall';
@@ -164,6 +170,8 @@ begin
           if CompareText(ExtractFileDir(ExePath), AppDir) = 0 then
           begin
             Log('Stopping process: ' + ExePath);
+            if CompareText(ExtractFileName(ExePath), 'kuzukey-settings.exe') = 0 then
+              ReopenSessions := ReopenSessions + IntToStr(Process.SessionId) + ',';
             Process.Terminate();
           end;
         end;
@@ -370,6 +378,19 @@ begin
     Log('ime-tip.ps1 ' + Action + ' could not be started');
 end;
 
+// 設定アプリは昇格させないので、常駐の launcher に開き直してもらう（crates/launcher の reopen_settings）。
+// 印は利用者が書けない導入先に置き、launcher は更新時刻が新しいときだけ使う
+procedure MarkSettingsReopen;
+var
+  Marker: String;
+begin
+  Marker := ExpandConstant('{app}\reopen-settings');
+  if ReopenSessions <> '' then
+    SaveStringToFile(Marker, ReopenSessions, False)
+  else
+    DeleteFile(Marker);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -387,6 +408,7 @@ begin
     CreateVbsFile('update.vbs', ' --update');
     RegisterTask('KuzuKey Startup', 'launch.vbs');
     RegisterTask('KuzuKey Update', 'update.vbs');
+    MarkSettingsReopen;
     RunTasks;
     // 更新では、利用者が入力方式の一覧から外した状態を変えない
     if not IsUpdateMode then

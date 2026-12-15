@@ -11,6 +11,36 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerSessionId;
 
+/// このセッションのパイプに接続する。他のクライアントが使っている間（`ERROR_PIPE_BUSY`）は 50ms ごとに待つ。
+#[cfg(feature = "pipe-client")]
+pub async fn connect(
+    base: &str,
+) -> io::Result<hyper_util::rt::TokioIo<tokio::net::windows::named_pipe::NamedPipeClient>> {
+    use std::os::windows::io::IntoRawHandle;
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::NamedPipeClient;
+    use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+
+    let pipe = loop {
+        match open(base) {
+            Ok(pipe) => break pipe,
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => (),
+            Err(e) => return Err(e),
+        }
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    // SAFETY: open は overlapped のハンドルを返し、所有権をここで渡す。
+    let client = unsafe { NamedPipeClient::from_raw_handle(pipe.into_raw_handle()) }?;
+
+    Ok(hyper_util::rt::TokioIo::new(client))
+}
+
+#[cfg(feature = "pipe-server")]
+mod server;
+#[cfg(feature = "pipe-server")]
+pub use server::TonicNamedPipeServer;
+
 /// 変換サーバーのパイプの基底名。
 pub const SERVER: &str = "kuzukey_server";
 /// 候補ウィンドウ（ui）のパイプの基底名。

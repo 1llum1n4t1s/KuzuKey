@@ -122,9 +122,8 @@ static KANA_MAP: LazyLock<HashMap<&'static str, (&'static str, &'static str)>> =
 
 pub fn to_katakana(s: &str) -> String {
     let mut result = String::new();
-    let mut iter = s.chars().peekable();
 
-    while let Some(c) = iter.next() {
+    for c in s.chars() {
         if let Some(&(katakana, _)) = KANA_MAP.get(&c.to_string().as_str()) {
             result.push_str(katakana);
         } else {
@@ -137,10 +136,14 @@ pub fn to_katakana(s: &str) -> String {
 
 pub fn to_half_katakana(s: &str) -> String {
     let mut result = String::new();
-    let mut iter = s.chars().peekable();
 
-    while let Some(c) = iter.next() {
-        let c = to_halfwidth(&c.to_string()).chars().next().unwrap();
+    for c in s.chars() {
+        // 半角カナの記号がある文字は、ASCII にせず半角カナの記号にする（ｰ ､ ｡ ･ ｢ ｣）
+        if let Some(half) = half_kana_symbol(c) {
+            result.push(half);
+            continue;
+        }
+        let c = to_halfwidth(&c.to_string()).chars().next().unwrap_or(c);
 
         if let Some(&(_, hankaku_katakana)) = KANA_MAP.get(&c.to_string().as_str()) {
             result.push_str(hankaku_katakana);
@@ -150,6 +153,19 @@ pub fn to_half_katakana(s: &str) -> String {
     }
 
     result
+}
+
+/// 半角カナの記号（U+FF61〜U+FF65、U+FF70）になる全角の記号。
+fn half_kana_symbol(c: char) -> Option<char> {
+    Some(match c {
+        '。' => '｡',
+        '「' => '｢',
+        '」' => '｣',
+        '、' => '､',
+        '・' => '･',
+        'ー' => 'ｰ',
+        _ => return None,
+    })
 }
 
 /// F6〜F10 で表示する文字列。`shown` は、直前の F キーで表示している文字列。
@@ -249,6 +265,22 @@ mod tests {
                 text
             })
             .collect()
+    }
+
+    #[test]
+    fn half_katakana_keeps_the_kana_symbols() {
+        assert_eq!(to_half_katakana("らーめん、。・「」"), "ﾗｰﾒﾝ､｡･｢｣");
+        assert_eq!(to_half_katakana("がっこう"), "ｶﾞｯｺｳ");
+        // 半角カタカナ以外の変換は変えない
+        assert_eq!(to_katakana("らーめん"), "ラーメン");
+        assert_eq!(
+            form_text(SetTextType::HalfKatakana, "らーめん", "raamen", None, false),
+            "ﾗｰﾒﾝ"
+        );
+        assert_eq!(
+            form_text(SetTextType::HalfLatin, "らーめん", "ra-men", None, false),
+            "ra-men"
+        );
     }
 
     #[test]

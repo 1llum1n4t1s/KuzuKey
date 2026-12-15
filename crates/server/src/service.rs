@@ -9,10 +9,11 @@ use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
     AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse, EditClausesRequest,
-    EditClausesResponse, GetClientConfigRequest, GetClientConfigResponse, MoveCursorRequest,
-    MoveCursorResponse, OpenSettingsRequest, OpenSettingsResponse, RemoveTextRequest,
-    RemoveTextResponse, SetContextRequest, SetContextResponse, ShrinkTextRequest,
-    ShrinkTextResponse, UpdateConfigRequest, UpdateConfigResponse,
+    EditClausesResponse, ForgetCandidateRequest, ForgetCandidateResponse, GetClientConfigRequest,
+    GetClientConfigResponse, MoveCursorRequest, MoveCursorResponse, OpenSettingsRequest,
+    OpenSettingsResponse, RemoveTextRequest, RemoveTextResponse, SetContextRequest,
+    SetContextResponse, ShrinkTextRequest, ShrinkTextResponse, UpdateConfigRequest,
+    UpdateConfigResponse,
 };
 use tonic::{Request, Response, Status};
 
@@ -224,6 +225,23 @@ impl KuzukeyService for MyKuzukeyService {
             self.save_learning_later();
         }
         Ok(Response::new(response))
+    }
+
+    async fn forget_candidate(
+        &self,
+        request: Request<ForgetCandidateRequest>,
+    ) -> Result<Response<ForgetCandidateResponse>, Status> {
+        let request = request.into_inner();
+        let (forgotten, save) = self
+            .run(move |engine| {
+                let forgotten = engine.forget_candidate(request.index, &request.text);
+                (forgotten, engine.request_save())
+            })
+            .await?;
+        if save {
+            self.save_learning_later();
+        }
+        Ok(Response::new(ForgetCandidateResponse { forgotten }))
     }
 
     async fn open_settings(

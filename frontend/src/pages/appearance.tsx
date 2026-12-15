@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Type, ALargeSmall, SunMoon } from "lucide-react";
+import { Type, ALargeSmall, Bold, SunMoon } from "lucide-react";
 import { useTheme, type Theme } from "@/components/theme-provider";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/option-select";
 import appIcon from "../../src-tauri/icons/64x64.png";
 import { Card, LoadState, Page, Section, SettingRow } from "@/components/page";
@@ -89,6 +90,7 @@ export const Appearance = () => {
     const previewStyle = {
         fontFamily: `${previewFamily}, "Yu Gothic UI", "Meiryo UI", sans-serif`,
         fontSize: `${size}px`,
+        fontWeight: config.appearance.bold ? 700 : 400,
     };
 
     return (
@@ -99,7 +101,6 @@ export const Appearance = () => {
                     aria-label="候補ウィンドウと入力モードの表示の見本"
                     className="kz-preview flex max-h-[238px] items-start gap-4 overflow-auto rounded-lg p-2"
                     data-theme={theme}
-                    style={{ backgroundColor: "light-dark(#F2F2F7, #000000)" }}
                 >
                     <div className="kz-preview-surface kz-preview-candidates" style={previewStyle}>
                         <ol className="kz-preview-list">
@@ -152,6 +153,19 @@ export const Appearance = () => {
                                 value={selectValue}
                                 options={fontOptions}
                                 onValueChange={(value) => change({ font_family: value === BUNDLED_VALUE ? "" : value })}
+                            />
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<Bold />}
+                        title="太字"
+                        description="候補と入力モード表示の文字を太くします"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.appearance.bold}
+                                onCheckedChange={(value) => change({ bold: value })}
                             />
                         )}
                     </SettingRow>

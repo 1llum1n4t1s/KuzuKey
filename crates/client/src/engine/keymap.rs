@@ -4,8 +4,6 @@
 //! （`shared::AppConfig` は 1 項目でも読めないと全体を捨てるので使わない）。
 //! AppContainer のアプリ（ストアアプリ、Windows の検索など）はこのファイルを読めないので、既定値になる。
 
-use std::path::PathBuf;
-
 use shared::KeyConfig;
 
 use super::user_action::{Function, Navigation, UserAction};
@@ -126,13 +124,6 @@ pub struct Modifiers {
     pub alt: bool,
 }
 
-pub fn load() -> KeyConfig {
-    std::env::var_os("APPDATA")
-        .map(|appdata| PathBuf::from(appdata).join("KuzuKey").join("settings.json"))
-        .and_then(|path| std::fs::read(path).ok())
-        .map_or_else(KeyConfig::default, |bytes| parse(&bytes))
-}
-
 /// server から受け取った `keys` の JSON（空なら既定値）。
 pub fn parse_keys_json(json: &str) -> KeyConfig {
     serde_json::from_str::<KeyConfig>(json)
@@ -140,10 +131,9 @@ pub fn parse_keys_json(json: &str) -> KeyConfig {
         .sanitized()
 }
 
-fn parse(bytes: &[u8]) -> KeyConfig {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
+/// 設定ファイルの JSON から `keys` を取り出す（読めなければ既定値）。
+pub fn keys_from(value: Option<&serde_json::Value>) -> KeyConfig {
+    value
         .and_then(|value| value.get("keys").cloned())
         .and_then(|keys| serde_json::from_value::<KeyConfig>(keys).ok())
         .unwrap_or_default()
@@ -152,10 +142,22 @@ fn parse(bytes: &[u8]) -> KeyConfig {
 
 /// 設定を読む必要があるキーかどうか。それ以外のキーではファイルを開かない
 /// （入力中でない Ctrl+C などは、全アプリで毎回通るので読まない）。
-pub fn is_configurable(key: usize, modifiers: Modifiers, composing: bool) -> bool {
+pub fn is_configurable(key: usize, modifiers: Modifiers, composing: bool, kana: bool) -> bool {
+    let plain = !modifiers.ctrl && !modifiers.alt;
     matches!(key, VK_CONVERT | VK_NONCONVERT)
-        || (key == VK_SPACE && (modifiers.ctrl || modifiers.shift))
+        || (key == VK_SPACE && (modifiers.ctrl || modifiers.shift || kana))
         || (composing && modifiers.ctrl && !modifiers.alt && !modifiers.shift)
+        // 数字の幅
+        || (kana && plain && !modifiers.shift && matches!(key, 0x30..=0x39 | 0x60..=0x69))
+}
+
+/// ひらがなで打つ数字を全角にするか。「自動」では、テンキーだけ半角。
+pub fn wide_digit(config: &KeyConfig, key: usize) -> bool {
+    match config.number_width.as_str() {
+        "full" => true,
+        "half" => false,
+        _ => !(0x60..=0x69).contains(&key),
+    }
 }
 
 /// `composing` は入力中・変換中、`kana` は IME がオン。None なら通常の解釈に任せる。
@@ -184,9 +186,15 @@ pub fn map(
             Some("ime-off") => return Some(Mapped::ImeOff),
             // 入力中の IME-オンは何もしないので、テンプレートの動きに任せる
             Some("ime-on") if !composing => return Some(Mapped::ImeOn),
-            Some("other-width-space") if !composing && kana => return Some(Mapped::WideSpace),
             _ => {}
         }
+    }
+
+    // 入力していないときの Space（ひらがな）は、設定の幅にする。Shift を足すと反対の幅（別幅スペース）。
+    // 半角は、アプリに渡す
+    let unassigned = shift && config.custom && config.shift_space == "none";
+    if key == VK_SPACE && !composing && kana && !ctrl && !unassigned {
+        return ((config.space_width != "half") != shift).then_some(Mapped::WideSpace);
     }
 
     // 変換中の Shift + Space は前の候補（割り当てた IME のオンオフがあれば、上でそちらを使う）
@@ -255,12 +263,37 @@ mod tests {
             map(&on, VK_CONVERT, PLAIN, false, false),
             Some(Mapped::ImeOn)
         );
-        assert_eq!(
-            map(&on, VK_SPACE, SHIFT, false, true),
-            Some(Mapped::WideSpace)
-        );
         assert_eq!(map(&on, VK_SPACE, SHIFT, false, false), None);
         assert_eq!(map(&on, VK_SPACE, CTRL, false, true), None);
+    }
+
+    #[test]
+    fn space_width_follows_the_setting() {
+        let auto = KeyConfig::default();
+        let half = KeyConfig {
+            space_width: "half".to_string(),
+            ..KeyConfig::default()
+        };
+        let wide = Some(Mapped::WideSpace);
+        assert_eq!(map(&auto, VK_SPACE, PLAIN, false, true), wide);
+        assert_eq!(map(&auto, VK_SPACE, SHIFT, false, true), None);
+        assert_eq!(map(&auto, VK_SPACE, PLAIN, false, false), None);
+        assert_eq!(map(&half, VK_SPACE, PLAIN, false, true), None);
+        assert_eq!(map(&half, VK_SPACE, SHIFT, false, true), wide);
+        // 割り当てが「なし」の Shift + Space は、アプリに渡す
+        let none = KeyConfig {
+            shift_space: "none".to_string(),
+            space_width: "half".to_string(),
+            ..custom()
+        };
+        assert_eq!(map(&none, VK_SPACE, SHIFT, false, true), None);
+    }
+
+    #[test]
+    fn auto_number_width_keeps_the_numpad_half() {
+        let auto = KeyConfig::default();
+        assert!(wide_digit(&auto, 0x31));
+        assert!(!wide_digit(&auto, 0x61));
     }
 
     #[test]
@@ -348,13 +381,5 @@ mod tests {
         assert_eq!(map(&atok, 0x48, CTRL, false, true), None);
         let alt_gr = Modifiers { alt: true, ..CTRL };
         assert_eq!(map(&atok, 0x48, alt_gr, true, true), None);
-    }
-
-    #[test]
-    fn broken_settings_fall_back_to_defaults() {
-        assert_eq!(parse(b"not json"), KeyConfig::default());
-        assert_eq!(parse(br#"{"keys":5}"#), KeyConfig::default());
-        let bom = b"\xef\xbb\xbf{\"keys\":{\"custom\":true}}";
-        assert!(parse(bom).custom);
     }
 }

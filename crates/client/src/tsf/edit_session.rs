@@ -1,15 +1,15 @@
 use macros::anyhow;
 use windows::{
-    core::{implement, ComObject, GUID},
+    core::{implement, ComObject, IUnknown, Interface as _, GUID},
     Win32::{
         Foundation::RECT,
         System::Variant::VARIANT,
         UI::TextServices::{
             ITfComposition, ITfCompositionSink, ITfContext, ITfContextComposition, ITfEditSession,
             ITfEditSession_Impl, ITfInsertAtSelection, ITfRange, GUID_PROP_ATTRIBUTE, TF_AE_NONE,
-            TF_ANCHOR_END, TF_ANCHOR_START, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_ES_READWRITE,
-            TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TF_ST_CORRECTION,
-            TF_S_ASYNC, TF_TF_MOVESTART,
+            TF_ANCHOR_END, TF_ANCHOR_START, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION,
+            TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION,
+            TF_SELECTIONSTYLE, TF_S_ASYNC,
         },
     },
 };
@@ -153,33 +153,27 @@ impl TextServiceFactory {
                     let context = text_service.context::<ITfContext>()?;
 
                     move |cookie| unsafe {
-                        // clear display attribute first
-                        let range: ITfRange = composition.GetRange()?;
-
-                        // set existing text to the composition
-                        let mut text = vec![0; 1024];
-                        let mut text_len = 1024;
-
-                        let range_new = range.Clone()?;
-                        range_new.GetText(cookie, TF_TF_MOVESTART, &mut text, &mut text_len)?;
-
-                        text = text[..text_len as usize].to_vec();
-                        range.SetText(cookie, TF_ST_CORRECTION, &text)?;
-
-                        let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                        prop.Clear(cookie, &range)?;
-
-                        // shift the start of the composition
-                        range.Collapse(cookie, TF_ANCHOR_END)?;
-                        set_selection(&context, cookie, range)?;
-
+                        // 確定は文字列を書き直さない。読み直して書き戻すと、長い範囲は切れ、
+                        // 範囲が後ろの文字まで広がっていれば、後ろの文字を書き換える
+                        let tidy = || -> windows::core::Result<()> {
+                            let range = composition.GetRange()?;
+                            let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
+                            prop.Clear(cookie, &range)?;
+                            range.Collapse(cookie, TF_ANCHOR_END)?;
+                            set_selection(&context, cookie, range)
+                        };
+                        // 表示の後始末に失敗しても、composition は必ず終える
+                        if let Err(error) = tidy() {
+                            tracing::warn!("Failed to tidy up the composition: {error:?}");
+                        }
                         composition.EndComposition(cookie)?;
                         Ok(())
                     }
                 }),
             )?;
         } else {
-            tracing::warn!("Composition is not started");
+            // アプリが先に終わらせた場合もここに来る
+            tracing::debug!("Composition is not started");
         }
 
         let mut current = text_service.borrow_mut_composition()?;
@@ -286,7 +280,7 @@ impl TextServiceFactory {
 
                     move |cookie| unsafe {
                         let mut range = composition.GetRange()?;
-                        range.SetText(cookie, TF_ST_CORRECTION, &text)?;
+                        range.SetText(cookie, 0, &text)?;
 
                         let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
                         // 前の表示の属性（太い下線など）が残らないようにする
@@ -381,7 +375,7 @@ impl TextServiceFactory {
                         // then, write the rest and set the display attribute on `text`
                         let range = composition.GetRange()?;
 
-                        range.SetText(cookie, TF_ST_CORRECTION, &shown)?;
+                        range.SetText(cookie, 0, &shown)?;
 
                         let display_attribute = display_attribute_atom.get(&GUID_DISPLAY_ATTRIBUTE);
                         if let Some(display_attribute) = display_attribute.filter(|_| text_len > 0)
@@ -406,6 +400,84 @@ impl TextServiceFactory {
         } else {
             tracing::warn!("Composition is not started");
         }
+
+        Ok(())
+    }
+
+    /// アプリが composition を終わらせたときの後始末。文書の文字列には触れない。
+    ///
+    /// 自分のものでなければ何もせず `false` を返す。
+    pub fn drop_terminated_composition(
+        &self,
+        cookie: u32,
+        terminated: Option<&ITfComposition>,
+    ) -> Result<bool> {
+        let text_service = self.borrow()?;
+        let tip = text_service.borrow_composition()?.tip_composition.clone();
+        let (Some(tip), Some(terminated)) = (tip, terminated) else {
+            return Ok(false);
+        };
+        // 同じ COM オブジェクトかは、IUnknown で比べる
+        if tip.cast::<IUnknown>()? != terminated.cast::<IUnknown>()? {
+            return Ok(false);
+        }
+
+        let context = text_service.context::<ITfContext>()?;
+        // 渡された cookie で、表示属性だけ消す
+        let cleared = unsafe {
+            tip.GetRange().and_then(|range| {
+                context
+                    .GetProperty(&GUID_PROP_ATTRIBUTE)?
+                    .Clear(cookie, &range)
+            })
+        };
+        if let Err(error) = cleared {
+            tracing::debug!("Failed to clear the display attribute: {error:?}");
+        }
+        text_service.borrow_mut_composition()?.tip_composition = None;
+
+        Ok(true)
+    }
+
+    /// composition を作らずに、選択範囲の位置を ui に伝える（入力モードの表示に使う）。
+    pub fn update_pos_at_selection(&self) -> Result<()> {
+        let (tid, context) = {
+            let text_service = self.borrow()?;
+            (text_service.tid, text_service.context::<ITfContext>()?)
+        };
+
+        edit_session(
+            tid,
+            context.clone(),
+            TF_ES_SYNC | TF_ES_READ,
+            Rc::new(move |cookie| unsafe {
+                let mut selections = [TF_SELECTION::default()];
+                let mut fetched = 0;
+                context.GetSelection(
+                    cookie,
+                    TF_DEFAULT_SELECTION,
+                    &mut selections,
+                    &mut fetched,
+                )?;
+                // [out] の range の参照はこちらが持つので、取り出して drop で解放する
+                let selected = ManuallyDrop::take(&mut selections[0].range);
+                let Some(range) = selected.filter(|_| fetched > 0) else {
+                    return Ok(());
+                };
+                let Some(mut ipc_service) = IMEState::get()?.ipc_service.clone() else {
+                    return Ok(());
+                };
+
+                let mut rect = RECT::default();
+                let mut clipped = false.into();
+                context
+                    .GetActiveView()?
+                    .GetTextExt(cookie, &range, &mut rect, &mut clipped)?;
+                ipc_service.set_window_position(rect.top, rect.left, rect.bottom, rect.right)?;
+
+                Ok(())
+            }),
+        )?;
 
         Ok(())
     }

@@ -306,7 +306,7 @@ impl DicdataStore {
     }
 
     /// 計算時に利用。無視すべきデータかどうか。
-    fn should_be_removed_value(&self, value: PValue, word_count: usize) -> bool {
+    pub(crate) fn should_be_removed_value(&self, value: PValue, word_count: usize) -> bool {
         let d = value - self.threshold;
         if d < 0.0 {
             return true;
@@ -723,10 +723,16 @@ impl DicdataStore {
         {
             for (key, value) in &dict {
                 let file_id = format!("{identifier}{key}");
+                let standard = cache(&file_id);
+                let shard = if standard.is_none() {
+                    state.memory_shard(&file_id)
+                } else {
+                    None
+                };
                 data.extend(Louds::get_memory_data_for_loudstxt3(
                     &file_id,
                     value,
-                    cache(&file_id),
+                    standard.or(shard.as_deref()),
                     &memory_url,
                 ));
             }
@@ -1383,9 +1389,7 @@ impl DicdataStore {
         state: &DicdataStoreState,
     ) -> Vec<DicdataElement> {
         state
-            .dynamic_user_dictionary()
-            .iter()
-            .filter(|element| nfc(&element.ruby) == nfc(ruby))
+            .dynamic_user_dictionary_matching(ruby)
             .cloned()
             .collect()
     }

@@ -1,12 +1,26 @@
 mod engine;
 mod extension;
 mod globals;
+mod guard;
 mod macros;
 mod register;
 // ログは debug ビルドだけで出す
+// 開発用のログなので、panic しうる書き方を許す
 #[cfg(debug_assertions)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 mod trace;
 #[cfg(debug_assertions)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 mod tracing_chrome;
 mod tsf;
 
@@ -22,7 +36,10 @@ use tsf::factory::TextServiceFactory;
 use windows::{
     core::{IUnknown, Interface as _, GUID, HRESULT},
     Win32::{
-        Foundation::{CLASS_E_CLASSNOTAVAILABLE, E_UNEXPECTED, HMODULE, S_FALSE},
+        Foundation::{
+            CLASS_E_CLASSNOTAVAILABLE, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HMODULE, S_FALSE,
+            S_OK,
+        },
         System::{
             Com::IClassFactory,
             Ole::SELFREG_E_CLASS,
@@ -51,6 +68,7 @@ pub extern "system" fn DllMain(
 
         // use unwrap only in this function
         #[cfg(debug_assertions)]
+        #[allow(clippy::unwrap_used)]
         std::thread::spawn(|| {
             trace::setup_logger().unwrap();
         });
@@ -68,7 +86,7 @@ pub extern "system" fn DllMain(
 
         check_err!(result, true, false)
     } else {
-        return true;
+        true
     }
 }
 
@@ -85,33 +103,30 @@ pub unsafe extern "system" fn DllGetClassObject(
     // So, You have to reopen the application to apply the changes in the TextService
     // https://zenn.dev/link/comments/d918e46723da80
     tracing::debug!("DllGetClassObject");
-
-    let result: anyhow::Result<()> = (|| {
-        let rclsid = unsafe { *rclsid };
-        let riid = unsafe { *riid };
-        let ppv = unsafe { &mut *ppv };
+    guard::hresult(|| {
+        // COM の契約: 失敗したときは *ppv を NULL にして、失敗の HRESULT を返す
+        if ppv.is_null() {
+            return E_POINTER;
+        }
+        unsafe { *ppv = std::ptr::null_mut() };
+        if rclsid.is_null() || riid.is_null() {
+            return E_INVALIDARG;
+        }
+        let (rclsid, riid) = unsafe { (*rclsid, *riid) };
 
         if rclsid != GUID_TEXT_SERVICE {
-            return Err(anyhow::anyhow!(CLASS_E_CLASSNOTAVAILABLE));
+            return CLASS_E_CLASSNOTAVAILABLE;
         }
 
-        if riid != IClassFactory::IID {
-            return Err(anyhow::anyhow!(E_UNEXPECTED));
-        }
-
-        *ppv = match riid {
-            IUnknown::IID => std::mem::transmute::<IUnknown, *mut c_void>(IUnknown::from(
-                TextServiceFactory::default(),
-            )),
-            IClassFactory::IID => std::mem::transmute::<IClassFactory, *mut c_void>(
-                IClassFactory::from(TextServiceFactory::default()),
-            ),
-            _ => return Err(anyhow::anyhow!(E_UNEXPECTED)),
+        // IClassFactory と IUnknown のどちらにも、同じファクトリーで応える
+        let raw = match riid {
+            IClassFactory::IID => IClassFactory::from(TextServiceFactory::default()).into_raw(),
+            IUnknown::IID => IUnknown::from(TextServiceFactory::default()).into_raw(),
+            _ => return E_NOINTERFACE,
         };
-        Ok(())
-    })();
-
-    check_err!(result)
+        unsafe { *ppv = raw };
+        S_OK
+    })
 }
 
 #[no_mangle]
@@ -119,19 +134,20 @@ pub extern "system" fn DllRegisterServer() -> HRESULT {
     // Register the CLSID of the TextService
     // Called when the DLL is registered using regsvr32
     tracing::debug!("DllRegisterServer");
+    guard::hresult(|| {
+        let result: anyhow::Result<()> = (|| {
+            let dll_path = DllModule::get_path()?;
 
-    let result: anyhow::Result<()> = (|| {
-        let dll_path = DllModule::get_path()?;
+            ProfileMgr::register(&dll_path)?;
+            CLSIDMgr::register(&dll_path)?;
+            CategoryMgr::register()?;
 
-        ProfileMgr::register(&dll_path)?;
-        CLSIDMgr::register(&dll_path)?;
-        CategoryMgr::register()?;
+            Ok(())
+        })();
 
-        Ok(())
-    })();
-
-    // to show the error, SELFREG_E_CLASS is needed
-    check_err!(result, SELFREG_E_CLASS)
+        // to show the error, SELFREG_E_CLASS is needed
+        check_err!(result, SELFREG_E_CLASS)
+    })
 }
 
 #[no_mangle]
@@ -139,14 +155,15 @@ pub extern "system" fn DllUnregisterServer() -> HRESULT {
     // Unregister the CLSID of the TextService
     // Called when the DLL is unregistered using regsvr32
     tracing::debug!("DllUnregisterServer");
+    guard::hresult(|| {
+        // 途中で失敗しても残りの登録は消し、最初のエラーを返す
+        let profile = ProfileMgr::unregister();
+        let clsid = CLSIDMgr::unregister();
+        let category = CategoryMgr::unregister();
+        let result = profile.and(clsid).and(category);
 
-    // 途中で失敗しても残りの登録は消し、最初のエラーを返す
-    let profile = ProfileMgr::unregister();
-    let clsid = CLSIDMgr::unregister();
-    let category = CategoryMgr::unregister();
-    let result = profile.and(clsid).and(category);
-
-    check_err!(result, SELFREG_E_CLASS)
+        check_err!(result, SELFREG_E_CLASS)
+    })
 }
 
 #[no_mangle]

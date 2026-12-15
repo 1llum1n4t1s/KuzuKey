@@ -121,8 +121,7 @@ impl UserDictionary {
 
     /// ファイルの中身から読む。壊れていれば `None`。
     pub fn parse(bytes: &[u8]) -> Option<Self> {
-        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        serde_json::from_slice::<UserDictionary>(bytes)
+        serde_json::from_slice::<UserDictionary>(crate::strip_bom(bytes))
             .ok()
             .map(UserDictionary::sanitized)
     }
@@ -149,9 +148,7 @@ pub fn write(dictionary: &UserDictionary) -> Result<(), String> {
     let directory = path.parent().ok_or("保存先が見つかりません")?;
     std::fs::create_dir_all(directory).map_err(|e| format!("保存先を作れませんでした: {e}"))?;
     let json = serde_json::to_string_pretty(dictionary).map_err(|e| e.to_string())?;
-    let temporary = path.with_extension("json.tmp");
-    std::fs::write(&temporary, json).map_err(|e| format!("保存できませんでした: {e}"))?;
-    std::fs::rename(&temporary, &path).map_err(|e| format!("保存できませんでした: {e}"))
+    crate::write_atomically(&path, &json).map_err(|e| format!("保存できませんでした: {e}"))
 }
 
 #[cfg(test)]

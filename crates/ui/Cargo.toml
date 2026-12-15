@@ -9,8 +9,9 @@ tao = "0.38"
 wry = "0.58"
 tokio = { version = "1.54.2", features = ["full"] }
 tonic = "0.14.10"
-shared = { path = "../shared" }
-kuzukey-server = { path = "../server" }
+tower = "0.5.3"
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+shared = { path = "../shared", features = ["pipe-server", "pipe-client"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

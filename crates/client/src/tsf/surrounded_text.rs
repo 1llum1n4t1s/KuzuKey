@@ -174,7 +174,9 @@ impl TextServiceFactory {
                                     &mut text,
                                     &mut length,
                                 )?;
-                                Ok(String::from_utf16_lossy(&text[..length as usize]))
+                                Ok(String::from_utf16_lossy(
+                                    text.get(..length as usize).unwrap_or(&text),
+                                ))
                             })()
                             .unwrap_or_default(),
                         };
@@ -212,7 +214,9 @@ impl TextServiceFactory {
                             &mut pcch,
                         )?;
 
-                        let preceding = String::from_utf16_lossy(&pchtext[..pcch as usize]);
+                        let preceding = String::from_utf16_lossy(
+                            pchtext.get(..pcch as usize).unwrap_or(&pchtext),
+                        );
                         Ok((preceding, following))
                     }
                 }),

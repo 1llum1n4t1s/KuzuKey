@@ -17,6 +17,27 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_Pipes",
 ] }
 
+tokio = { version = "1.54.2", features = ["net"], optional = true }
+hyper-util = { version = "0.1.22", features = ["tokio"], optional = true }
+async-stream = { version = "0.3.6", optional = true }
+futures-core = { version = "0.3.34", optional = true }
+
+[dependencies.windows]
+version = "0.101.0"
+optional = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+]
+
+[features]
+default = []
+# server と ui が自分のパイプを受け付ける部品（TonicNamedPipeServer）。client からは使わない（x64 の全体ビルドでは feature が統合されて入る）。
+pipe-server = ["dep:tokio", "tokio/io-util", "dep:async-stream", "dep:futures-core", "dep:windows"]
+# このセッションのパイプへ接続する部品（shared::pipe::connect）。server に接続する側（client・設定アプリ・ui）が使う。
+pipe-client = ["dep:tokio", "tokio/time", "dep:hyper-util"]
+
 [build-dependencies]
 tonic-prost-build = "0.14.10"
 protoc-bin-vendored = "3"

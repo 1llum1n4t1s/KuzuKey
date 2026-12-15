@@ -2,6 +2,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
+use swift_utils::character_count;
+
 use super::lattice::LatticeRange;
 use super::registered_node::{RegisteredNode, RegisteredNodePayload};
 use super::trap::at_ref;
@@ -26,6 +28,8 @@ pub struct LatticeNode {
     /// payload の `range` と現在の `range` を比べて、違えば作り直す（結果は同じ）。
     pub range: LatticeRange,
     registered_node_payload: Option<Arc<RegisteredNodePayload>>,
+    /// `data.word` の書記素数。`data` は構築後に変わらないので、ペナルティ計算のために1回だけ数える。
+    word_count: usize,
 }
 
 impl LatticeNode {
@@ -33,13 +37,21 @@ impl LatticeNode {
     #[must_use]
     pub fn new(data: DicdataElement, range: LatticeRange) -> Self {
         let values = vec![data.value()];
+        let word_count = character_count(&data.word);
         Self {
+            word_count,
             data,
             prevs: Vec::new(),
             values,
             range,
             registered_node_payload: None,
         }
+    }
+
+    /// `data.word` の書記素数（構築時に数えた値）
+    #[must_use]
+    pub fn word_count(&self) -> usize {
+        self.word_count
     }
 
     /// `static var EOSNode`: `EOS`に対応するノード。

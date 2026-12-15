@@ -26,6 +26,7 @@ body {
     margin: 0;
     padding: 7px;
     font-family: var(--kz-font);
+    font-weight: var(--kz-weight, 400);
     color: var(--kz-label);
     -webkit-font-smoothing: antialiased;
     filter: drop-shadow(0 2px 5px var(--kz-shadow));

@@ -307,6 +307,47 @@ fn test_forget_memory() {
     );
 }
 
+/// 記憶のシャードを読み込み済み（キャッシュ済み）でも、保存した語が見え、忘れた語が見えなくなる。
+#[test]
+fn test_memory_shard_cache_is_refreshed_by_save_and_forget() {
+    let dir = TmpDir::new("LearningManagerShardCache");
+    let mut dicdata_store = DicdataStore::new(&resource_url(), false);
+
+    let mut state = dicdata_store.prepare_state();
+    let _ = state
+        .learning_memory_manager
+        .update_config(get_config_for_memory_test(dir.path()));
+    let first = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    state
+        .learning_memory_manager
+        .update(std::slice::from_ref(&first));
+    state.save_memory();
+
+    let ids = char_ids(&dicdata_store, "テスト");
+    let has = |dicdata: &[DicdataElement], target: &DicdataElement| {
+        dicdata
+            .iter()
+            .any(|d| d.word == target.word && d.ruby == target.ruby)
+    };
+    // シャードを読み込ませる。
+    assert!(has(&learned(&mut dicdata_store, &mut state, &ids), &first));
+
+    // 保存のあとに、新しい語が見える。
+    let second = element("テスト二", "テスト", CIDData::一般名詞, -10.0);
+    state
+        .learning_memory_manager
+        .update(std::slice::from_ref(&second));
+    state.save_memory();
+    let dicdata = learned(&mut dicdata_store, &mut state, &ids);
+    assert!(has(&dicdata, &first));
+    assert!(has(&dicdata, &second));
+
+    // 忘れたあとに、その語が見えなくなる。
+    state.forget_memory(&forget_candidate(&second));
+    let dicdata = learned(&mut dicdata_store, &mut state, &ids);
+    assert!(!has(&dicdata, &second));
+}
+
 #[test]
 fn test_coarse_forget_memory() {
     // ForgetMemoryは「粗い」チェックを行うため、品詞が異なっていても同時に忘却される

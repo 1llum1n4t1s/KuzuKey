@@ -183,9 +183,9 @@ impl RegisteredNode {
         let mut unit = ClauseDataUnit::new();
         unit.mid = head.data().mid;
         unit.ranges = vec![head.range()];
-        clauses.push((unit.clone(), 0.0));
+        // 作業中の最後の文節と、その文節の値。文節が確定する（境界）か、最後に1回だけ `clauses` へ入れる。
         let mut last_clause = unit;
-        let mut last_clause_index: usize = 0;
+        let mut last_value: PValue = 0.0;
 
         // 4) 前方向に一度だけ処理
         for i in 1..chain.len() {
@@ -209,10 +209,7 @@ impl RegisteredNode {
                 }
                 data.push(node.data().clone());
                 last_clause.data_end_index = data.len() as isize - 1;
-                if let Some(entry) = clauses.get_mut(last_clause_index) {
-                    entry.0 = last_clause.clone();
-                    entry.1 = node.total_value();
-                }
+                last_value = node.total_value();
             } else {
                 // 文節境界
                 let mut new_unit = ClauseDataUnit::new();
@@ -222,16 +219,13 @@ impl RegisteredNode {
                     new_unit.mid = node.data().mid;
                 }
                 last_clause.next_lcid = node.data().lcid;
-                if let Some(entry) = clauses.get_mut(last_clause_index) {
-                    entry.0 = last_clause.clone();
-                }
                 data.push(node.data().clone());
                 new_unit.data_end_index = data.len() as isize - 1;
-                clauses.push((new_unit.clone(), node.total_value()));
-                last_clause = new_unit;
-                last_clause_index = clauses.len() - 1;
+                clauses.push((std::mem::replace(&mut last_clause, new_unit), last_value));
+                last_value = node.total_value();
             }
         }
+        clauses.push((last_clause, last_value));
         CandidateData::new(clauses, data)
     }
 }

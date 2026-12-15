@@ -88,11 +88,14 @@ impl DllModule {
     }
 
     pub fn get() -> Result<MutexGuard<'static, DllModule>> {
-        DLL_INSTANCE
+        let instance = DLL_INSTANCE
             .get()
-            .ok_or_else(|| anyhow::anyhow!("DllModule is not initialized"))?
-            .lock()
-            .map_err(|e| anyhow::anyhow!(e.to_string()))
+            .ok_or_else(|| anyhow::anyhow!("DllModule is not initialized"))?;
+        // panic で poison になっても、中身（HMODULE だけ）は使える
+        Ok(instance.lock().unwrap_or_else(|poisoned| {
+            instance.clear_poison();
+            poisoned.into_inner()
+        }))
     }
 
     pub fn get_path() -> anyhow::Result<String> {
@@ -107,7 +110,7 @@ impl DllModule {
                 )
             };
 
-            String::from_utf16_lossy(&buffer[..length as usize])
+            String::from_utf16_lossy(buffer.get(..length as usize).unwrap_or(&buffer))
         };
         Ok(path)
     }

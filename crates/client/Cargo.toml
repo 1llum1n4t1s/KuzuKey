@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 anyhow = "1.0"
 chrono = "0.4.46"
 windows-core = "0.101.0"
-shared = { path = "../shared" }
+shared = { path = "../shared", features = ["pipe-client"] }
 macros = { path = "../macros" }
 tonic = "0.14.10"
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
@@ -46,3 +46,12 @@ features = [
 
 [build-dependencies]
 embed-resource = "3.0.12"
+
+# 全アプリに読み込まれる DLL なので、panic につながる書き方を禁じる
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "warn"
