@@ -10,6 +10,7 @@
 
 - ライブ変換
 - Zenzai を使ったニューラルかな漢字変換（追加の導入は不要。CPU だけで動きます。既定は無効）
+- 選んでいる候補の語釈（意味）の表示
 - 学習機能
 - ユーザー辞書
 - 配色・フォントの変更
@@ -34,6 +35,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
 - Zenzai モデル [zenz-v3.5-xsmall](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
+- [Wiktionary 日本語版](https://ja.wiktionary.org/) から作った語釈データ — **CC BY-SA 4.0**。インストーラーに同梱します
 - [IBM Plex Sans JP](https://github.com/IBM/plex) — SIL OFL 1.1
 
 ## プライバシー
