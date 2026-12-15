@@ -1,0 +1,23 @@
+[package]
+name = "gloss"
+version = "1.0.1"
+edition = "2021"
+
+[features]
+# Wiktionary のダンプから語釈ファイルを作る道具（gloss-build）。配信物には入らないので、通常のビルドでは付けない。
+build = ["dep:bzip2"]
+
+[dependencies]
+bzip2 = { version = "0.6", optional = true }
+
+[[bin]]
+name = "gloss-build"
+path = "src/bin/gloss-build.rs"
+required-features = ["build"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+panic = "deny"

@@ -21,7 +21,9 @@ use shared::proto::edit_clauses_request::Action;
 use swift_utils::string_utils::StringUtils;
 use swift_utils::{characters, Character};
 
-use crate::candidate::{construct_candidate_string, fitting_count, shrink_count, wire_count};
+use crate::candidate::{
+    candidate_reading, construct_candidate_string, fitting_count, shrink_count, wire_count,
+};
 use crate::clauses::{
     divide, joined, learned, reads_as, split_clauses, Choice, ClauseConversion, Unit,
 };
@@ -498,6 +500,7 @@ impl Engine {
                 subtext: after.convert_target().to_string(),
                 corresponding_count,
                 learned,
+                reading: candidate_reading(candidate, fitting),
             });
         }
 

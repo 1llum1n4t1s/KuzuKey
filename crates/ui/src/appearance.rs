@@ -69,7 +69,7 @@ pub fn apply_script(config: &AppearanceConfig) -> String {
 }
 
 fn json(config: &AppearanceConfig) -> String {
-    serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme, "bold": config.bold }).to_string()
+    serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme, "bold": config.bold, "gloss": config.show_gloss }).to_string()
 }
 
 /// 同梱物の配信。`kuzukey://` 経由で、アプリのアイコンと、`fonts` フォルダーの許可したファイルだけを返す。
@@ -146,10 +146,11 @@ mod tests {
             font_size: 16.0,
             theme: "dark".into(),
             bold: false,
+            show_gloss: false,
         };
         assert_eq!(
             apply_script(&config),
-            r#"setAppearance({"bold":false,"family":"A B","size":16.0,"theme":"dark"})"#
+            r#"setAppearance({"bold":false,"family":"A B","gloss":false,"size":16.0,"theme":"dark"})"#
         );
     }
 

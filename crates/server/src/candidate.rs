@@ -24,6 +24,22 @@ pub fn construct_candidate_string(candidate: &Candidate, hiragana: &str) -> Stri
     result
 }
 
+/// 候補が表す読み（ひらがな）。打った読みより先まで読む候補（予測）は、読みが定まらないので空。
+pub fn candidate_reading(candidate: &Candidate, fitting: usize) -> String {
+    if fitting != candidate.data.len() {
+        return String::new();
+    }
+    candidate
+        .data
+        .iter()
+        .flat_map(|element| element.ruby.chars())
+        .map(|c| match c {
+            '\u{30A1}'..='\u{30F6}' => char::from_u32(u32::from(c) - 0x60).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
 /// 候補の先頭から、読みが `length` 文字に収まる語の数。語の数より小さければ、打った読みより先まで読む
 /// 候補（予測）。
 pub fn fitting_count(candidate: &Candidate, length: usize) -> usize {
@@ -126,6 +142,13 @@ mod tests {
             construct_candidate_string(&candidate, "か\u{3099}き"),
             "蛾木"
         );
+    }
+
+    #[test]
+    fn candidate_reading_is_hiragana_and_empty_for_predictions() {
+        let candidate = candidate(&[("今日", "キョウ"), ("は", "ハ")]);
+        assert_eq!(candidate_reading(&candidate, 2), "きょうは");
+        assert_eq!(candidate_reading(&candidate, 1), "");
     }
 
     #[test]

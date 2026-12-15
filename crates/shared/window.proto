@@ -19,6 +19,7 @@ message SetPositionRequest {
 message SetCandidateRequest {
   repeated string candidates = 1;
   repeated bool learned = 2; // candidates と同じ順。学習で覚えた語を含むか（×で消せる）
+  repeated string readings = 3; // candidates と同じ順。候補が表す読み（ひらがな）。語釈の選択に使う。分からなければ空
 }
 
 // 変換候補を選択するメッセージ

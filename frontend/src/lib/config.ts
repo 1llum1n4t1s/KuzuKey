@@ -17,7 +17,7 @@ export type KeyConfig = {
 export type AppConfig = {
     version: string;
     zenzai: { enable: boolean; profile: string; backend: string };
-    appearance: { font_family: string; font_size: number; theme: string; bold: boolean };
+    appearance: { font_family: string; font_size: number; theme: string; bold: boolean; show_gloss: boolean };
     keys: KeyConfig;
     input: {
         live_conversion: boolean;

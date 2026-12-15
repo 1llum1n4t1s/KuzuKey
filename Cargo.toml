@@ -8,6 +8,7 @@ members = [
   "crates/macros",
   "crates/launcher",
   "crates/update-feed",
+  "crates/gloss",
   "frontend/src-tauri"
 ]
 # engine/ は AzooKeyKanaKanjiConverter の subtree で、中の engine/rust は独自の workspace（edition 2024）を持つ。

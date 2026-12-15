@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Type, ALargeSmall, Bold, SunMoon } from "lucide-react";
+import { Type, ALargeSmall, Bold, BookOpen, SunMoon } from "lucide-react";
 import { useTheme, type Theme } from "@/components/theme-provider";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -166,6 +166,19 @@ export const Appearance = () => {
                                 {...label}
                                 checked={config.appearance.bold}
                                 onCheckedChange={(value) => change({ bold: value })}
+                            />
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<BookOpen />}
+                        title="語釈を表示"
+                        description="選んでいる候補の意味を、候補ウィンドウに出します（Wiktionary 日本語版）"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.appearance.show_gloss}
+                                onCheckedChange={(value) => change({ show_gloss: value })}
                             />
                         )}
                     </SettingRow>

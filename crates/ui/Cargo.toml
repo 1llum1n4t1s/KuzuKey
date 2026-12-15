@@ -12,6 +12,7 @@ tonic = "0.14.10"
 tower = "0.5.3"
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 shared = { path = "../shared", features = ["pipe-server", "pipe-client"] }
+gloss = { path = "../gloss" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

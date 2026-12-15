@@ -25,6 +25,7 @@ use windows::Win32::{
 pub mod appearance;
 pub mod candidate;
 mod forget;
+mod glossary;
 pub mod indicator;
 pub mod ipc;
 pub mod uiaccess;
@@ -63,6 +64,8 @@ struct CandidateState {
     candidates: String,
     /// 各候補が学習で覚えた語を含むか（JSON）。
     learned: String,
+    /// 各候補の語釈（JSON。載っている候補が無ければ空の配列）。
+    glosses: String,
     /// 最新の選択位置。負の値は、選択モードではない。
     selection: i32,
     /// 最後にページへ送った内容の番号。
@@ -87,8 +90,8 @@ impl CandidateState {
     fn content_script(&self) -> String {
         let seq = self.sent_seq;
         let mut script = format!(
-            "updateCandidates({},{},{seq});updateSelection({},{seq});",
-            self.candidates, self.learned, self.selection
+            "updateCandidates({},{},{},{seq});updateSelection({},{seq});",
+            self.candidates, self.learned, self.glosses, self.selection
         );
         if self.max_width < f64::MAX {
             script.push_str(&format!("setMaxWidth({});", self.max_width));
@@ -222,6 +225,7 @@ async fn main() -> anyhow::Result<()> {
         count: 0,
         candidates: "[]".to_string(),
         learned: "[]".to_string(),
+        glosses: "[]".to_string(),
         selection: -1,
         sent_seq: 0,
         applied_seq: 0,
@@ -231,6 +235,8 @@ async fn main() -> anyhow::Result<()> {
             .to_logical(candidate_window.scale_factor()),
         max_width: f64::MAX,
     };
+
+    let mut glossary = glossary::Glossary::new();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -368,6 +374,7 @@ async fn main() -> anyhow::Result<()> {
                         WindowAction::SetCandidate {
                             candidates,
                             learned,
+                            readings,
                         } => {
                             let serialized = serde_json::to_string(&candidates)
                                 .context("Failed to serialize candidates")
@@ -375,22 +382,34 @@ async fn main() -> anyhow::Result<()> {
                             let learned = serde_json::to_string(&learned)
                                 .context("Failed to serialize candidates")
                                 .unwrap();
+                            let glosses = if applied_appearance.show_gloss {
+                                glossary.lookup_all(&candidates, &readings)
+                            } else {
+                                Vec::new()
+                            };
+                            let glosses = serde_json::to_string(&glosses)
+                                .context("Failed to serialize glosses")
+                                .unwrap();
                             // 文節変換では Space のたびに同じ一覧が届く。描き直すと選択の無い
                             // 1 ページ目が一瞬出てちらつくので、同じ一覧なら選択の更新だけを待つ
-                            if serialized == state.candidates && learned == state.learned {
+                            if serialized == state.candidates
+                                && learned == state.learned
+                                && glosses == state.glosses
+                            {
                                 state.sync_visibility(&candidate_window);
                                 return;
                             }
                             state.count = candidates.len();
                             state.candidates = serialized;
                             state.learned = learned;
+                            state.glosses = glosses;
                             state.selection = -1;
 
                             let seq = state.next_seq();
                             candidate_webview
                                 .evaluate_script(&format!(
-                                    "updateCandidates({},{},{seq})",
-                                    state.candidates, state.learned
+                                    "updateCandidates({},{},{},{seq})",
+                                    state.candidates, state.learned, state.glosses
                                 ))
                                 .unwrap();
                             state.sync_visibility(&candidate_window);

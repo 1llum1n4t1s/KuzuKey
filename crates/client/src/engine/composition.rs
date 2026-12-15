@@ -750,7 +750,11 @@ impl TextServiceFactory {
         selection_index: i32,
     ) -> Result<()> {
         let texts = &candidates.texts;
-        ipc_service.set_candidates(texts.clone(), candidates.learned.clone())?;
+        ipc_service.set_candidates(
+            texts.clone(),
+            candidates.learned.clone(),
+            candidates.readings.clone(),
+        )?;
         // 一覧を開いていない間は、ui に選択と番号を出させない
         ipc_service.set_selection(-1)?;
         self.candidate_ui_update(texts, selection_index);
@@ -858,7 +862,7 @@ impl TextServiceFactory {
                     raw_hiragana.clear();
                     after_cursor.clear();
                     clause_list_open = false;
-                    ipc_service.set_candidates(vec![], vec![])?;
+                    ipc_service.set_candidates(vec![], vec![], vec![])?;
                     ipc_service.clear_text(committed, committed_index)?;
                 }
                 ClientAction::AppendText(text) => {
@@ -1040,7 +1044,7 @@ impl TextServiceFactory {
                         clause_list_open = false;
                         clauses.clear();
                         transition = CompositionState::None;
-                        ipc_service.set_candidates(vec![], vec![])?;
+                        ipc_service.set_candidates(vec![], vec![], vec![])?;
                         break;
                     }
                     // server はカーソルを末尾へ戻してから分ける
@@ -1084,7 +1088,13 @@ impl TextServiceFactory {
                         edit,
                         ClauseEdit::Next | ClauseEdit::Previous | ClauseEdit::Page(_)
                     );
-                    candidates.set_clause_candidates(response.candidates, response.learned);
+                    candidates.set_clause_candidates(
+                        response.candidates,
+                        response.learned,
+                        clauses
+                            .get(focus)
+                            .map_or("", |clause| clause.reading.as_str()),
+                    );
 
                     let committed = committed_first.as_deref().unwrap_or_default();
                     self.set_clauses(&texts, focus, !unfocused, committed)?;
@@ -1097,8 +1107,11 @@ impl TextServiceFactory {
                     } else if reopen {
                         self.candidate_ui_open(&candidates.texts, selection_index)?;
                     }
-                    ipc_service
-                        .set_candidates(candidates.texts.clone(), candidates.learned.clone())?;
+                    ipc_service.set_candidates(
+                        candidates.texts.clone(),
+                        candidates.learned.clone(),
+                        candidates.readings.clone(),
+                    )?;
                     ipc_service.set_selection(if clause_list_open {
                         selection_index
                     } else {
@@ -1231,8 +1244,11 @@ impl TextServiceFactory {
                         if let Some(learned) = candidates.learned.get_mut(index) {
                             *learned = false;
                         }
-                        ipc_service
-                            .set_candidates(candidates.texts.clone(), candidates.learned.clone())?;
+                        ipc_service.set_candidates(
+                            candidates.texts.clone(),
+                            candidates.learned.clone(),
+                            candidates.readings.clone(),
+                        )?;
                         ipc_service.set_selection(selection_index)?;
                     }
                 }
@@ -1265,7 +1281,13 @@ impl TextServiceFactory {
                     suffix.clear();
                     selection_index = response.selection;
                     clause_list_open = false;
-                    candidates.set_clause_candidates(response.candidates, response.learned);
+                    candidates.set_clause_candidates(
+                        response.candidates,
+                        response.learned,
+                        clauses
+                            .get(focus)
+                            .map_or("", |clause| clause.reading.as_str()),
+                    );
                     // 後ろに文節が無ければ、表示している全体を確定する
                     if focus + 1 >= clauses.len() {
                         self.set_clauses(&texts, focus, true, "")?;
@@ -1310,7 +1332,13 @@ impl TextServiceFactory {
                     corresponding_count = 0;
                     clause_list_open = false;
                     unfocused = false;
-                    candidates.set_clause_candidates(response.candidates, response.learned);
+                    candidates.set_clause_candidates(
+                        response.candidates,
+                        response.learned,
+                        clauses
+                            .get(focus)
+                            .map_or("", |clause| clause.reading.as_str()),
+                    );
                     self.set_clauses(&texts, focus, true, &committed)?;
                     self.update_pos()?;
                     self.refresh_candidates(&mut ipc_service, &candidates, 0)?;

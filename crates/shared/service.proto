@@ -7,6 +7,8 @@ message Suggestion {
   string subtext = 2; // Additional information or subtext for the suggestion.
   int32 corresponding_count = 3;
   bool learned = 4; // 学習で覚えた語を含む（候補ウィンドウで記憶を消せる）
+  // この候補が表す読み（ひらがな）。語釈を同じ表記の別の語から選ぶのに使う。分からなければ空
+  string reading = 5;
 }
 
 // ComposingText represents the text and its associated suggestions.

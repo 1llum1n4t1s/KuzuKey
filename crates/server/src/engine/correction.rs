@@ -78,6 +78,7 @@ impl Engine {
                 subtext: pending.to_string(),
                 corresponding_count: wire,
                 learned,
+                reading: correction.reading.clone(),
             },
         );
         if first {

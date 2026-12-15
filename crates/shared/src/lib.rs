@@ -37,6 +37,8 @@ pub struct AppearanceConfig {
     pub theme: String,
     /// 太字にする。
     pub bold: bool,
+    /// 選んでいる候補の語釈を、候補ウィンドウに出す（語釈のファイルがあるときだけ）。
+    pub show_gloss: bool,
 }
 
 pub const THEMES: [&str; 3] = ["auto", "light", "dark"];
@@ -55,6 +57,7 @@ impl Default for AppearanceConfig {
             font_size: DEFAULT_FONT_SIZE,
             theme: "auto".to_string(),
             bold: false,
+            show_gloss: true,
         }
     }
 }
@@ -381,6 +384,7 @@ mod tests {
             font_size: size,
             theme: theme.into(),
             bold: false,
+            show_gloss: true,
         }
     }
 

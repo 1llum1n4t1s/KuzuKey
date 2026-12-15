@@ -134,6 +134,43 @@ foreach ($f in $files) {
 }
 """
 
+# 候補ウィンドウの語釈（Wiktionary 日本語版のダンプ、CC BY-SA 4.0）。ダンプは日付と SHA-256 で固定し、
+# crates/gloss の gloss-build で target/gloss/gloss.bin に変換する。Wikimedia は古いダンプを消すので、
+# 取得に失敗したら $date と $sha を新しいダンプ（https://dumps.wikimedia.org/jawiktionary/）に更新する。
+[tasks.fetch_gloss]
+description = "Download the Wiktionary dump and build the gloss file into target/gloss"
+script_runner = "pwsh"
+script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+script_extension = "ps1"
+script = """
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$date = "20261201"
+$sha = "DE60673011AA3E08BE55AF2A90F550B817BA7069F5DBB19DE718E82D5B180E9F"
+$dir = "target/gloss"
+$dumpDir = "target/gloss-dump"
+$dump = "$dumpDir/jawiktionary-$date-pages-articles.xml.bz2"
+# 変換の結果は、ダンプの日付と変換のソースで決まる。どちらも同じなら作り直さない
+$sources = Get-ChildItem crates/gloss/src -Recurse -File | Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName).Hash }
+$bytes = [System.Text.Encoding]::UTF8.GetBytes(($sources -join ""))
+$stamp = "$date " + [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes))
+if ((Test-Path "$dir/gloss.bin") -and (Test-Path "$dir/stamp.txt") -and ((Get-Content "$dir/stamp.txt" -Raw).Trim() -eq $stamp)) { exit 0 }
+if (-not ((Test-Path $dump) -and ((Get-FileHash $dump).Hash -eq $sha))) {
+    New-Item -ItemType Directory -Force $dumpDir | Out-Null
+    Invoke-WebRequest -Uri "https://dumps.wikimedia.org/jawiktionary/$date/jawiktionary-$date-pages-articles.xml.bz2" -OutFile "$dump.part"
+    if ((Get-FileHash "$dump.part").Hash -ne $sha) {
+        Remove-Item "$dump.part" -Force
+        Write-Error "SHA-256 of the downloaded Wiktionary dump does not match"
+        exit 1
+    }
+    Move-Item -Force "$dump.part" $dump
+}
+if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+cargo run --release -p gloss --features build --bin gloss-build -- $dump $dir $date
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Set-Content -Path "$dir/stamp.txt" -Value $stamp -NoNewline
+"""
+
 [tasks.post_build]
 description = "Copy necessary files"
 script_runner = "pwsh"
@@ -171,6 +208,11 @@ cp target/zenz/zenz.gguf build
 mkdir build/fonts -Force
 cp target/fonts/* build/fonts
 
+# 語釈（stamp.txt は作り直しの判定用なので入れない）
+mkdir build/Gloss -Force
+cp target/gloss/gloss.bin build/Gloss
+cp target/gloss/LICENSE.txt build/Gloss
+
 $dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
 cp -Recurse -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary build
 cp -Recurse -Force $dictRoot/azooKey_dictionary_storage/Dictionary build
@@ -190,6 +232,7 @@ dependencies = [
     "build_tauri",
     "fetch_zenz",
     "fetch_fonts",
+    "fetch_gloss",
     "post_build",
     "sign_binaries",
     "build_installer"

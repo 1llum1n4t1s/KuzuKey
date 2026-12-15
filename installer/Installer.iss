@@ -79,6 +79,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\kuzukey-settings.exe"
 ; 上書きインストールで、辞書を build/ から入れ直す（旧版の辞書だけにあったファイルが残らないように）
 Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsKuzuKeyInstalled
 Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsKuzuKeyInstalled
+Type: filesandordirs; Name: "{app}\Gloss"; Check: IsKuzuKeyInstalled
 ; 旧版の昇格した ui が作った WebView2 のデータ（今は利用者の %LOCALAPPDATA% に作る）
 Type: filesandordirs; Name: "{app}\ui.exe.WebView2"; Check: IsKuzuKeyInstalled
 ; 旧版が登録せずに入れていた DLL の写し（登録するのは kuzukey.dll・kuzukey32.dll）

@@ -25,6 +25,8 @@ pub struct Candidates {
     pub corresponding_count: Vec<i32>,
     /// 学習で覚えた語を含むか（texts と同じ順）
     pub learned: Vec<bool>,
+    /// 各候補が表す読み（texts と同じ順。ひらがな。分からなければ空）
+    pub readings: Vec<String>,
     /// カーソルより後の読み。空ならカーソルは末尾
     pub after_cursor: String,
     /// 打った文字
@@ -33,9 +35,10 @@ pub struct Candidates {
 
 impl Candidates {
     /// 文節変換の応答の候補へ詰め替える（先頭の候補以外に続きは無い）。
-    pub fn set_clause_candidates(&mut self, texts: Vec<String>, learned: Vec<bool>) {
+    pub fn set_clause_candidates(&mut self, texts: Vec<String>, learned: Vec<bool>, reading: &str) {
         self.sub_texts = vec![String::new(); texts.len()];
         self.corresponding_count = vec![0; texts.len()];
+        self.readings = vec![reading.to_string(); texts.len()];
         self.learned = learned;
         self.texts = texts;
     }
@@ -53,6 +56,7 @@ pub fn candidates_from(
         sub_texts: suggestions.iter().map(|s| s.subtext.clone()).collect(),
         corresponding_count: suggestions.iter().map(|s| s.corresponding_count).collect(),
         learned: suggestions.iter().map(|s| s.learned).collect(),
+        readings: suggestions.iter().map(|s| s.reading.clone()).collect(),
         hiragana: composing_text.hiragana,
         after_cursor: composing_text.after_cursor,
         input: composing_text.input,
@@ -286,10 +290,12 @@ impl IPCService {
         &mut self,
         candidates: Vec<String>,
         learned: Vec<bool>,
+        readings: Vec<String>,
     ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetCandidateRequest {
             candidates,
             learned,
+            readings,
         });
         self.runtime
             .clone()

@@ -473,6 +473,8 @@ async fn converts_typed_romaji() {
         .find(|s| s.text == "漢字")
         .unwrap();
     assert_eq!((kanji.corresponding_count, kanji.subtext.as_str()), (5, ""));
+    // 語釈を同じ表記の別の語から選ぶために、候補は読みを持つ
+    assert_eq!(kanji.reading, "かんじ");
 
     let mut texts: Vec<&str> = composing_text
         .suggestions

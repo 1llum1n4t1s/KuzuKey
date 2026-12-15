@@ -34,10 +34,18 @@ const PAGE: &str = r##"                <style>
                     }
                     /* 窓の今の大きさに左右されないよう、中身の幅と高さにする（測った値で窓を合わせる）。
                        下限は窓の幅 225px から body の余白を引いた値。上限はモニターの作業領域。 */
+                    /* 候補の一覧（main）と、その右の語釈（#gloss）を横に並べる。窓はこの枠に合わせる */
+                    #frame {
+                        width: max-content;
+                        max-width: var(--kz-max-width, none);
+                        display: flex;
+                        align-items: stretch;
+                        gap: 4px;
+                    }
                     main {
+                        flex: 0 1 auto;
                         width: max-content;
                         min-width: 211px;
-                        max-width: var(--kz-max-width, none);
                         padding: 6px;
                         display: flex;
                         flex-direction: column;
@@ -128,6 +136,66 @@ const PAGE: &str = r##"                <style>
                     li[data-selected]::before {
                         color: var(--kz-on-accent);
                     }
+                    /* 選んでいる候補の語釈。一覧の右に別の面として出す。載っている候補がある一覧では、選んでいる間は
+                       出し続ける（候補を動かしても窓の大きさが変わらない）。高さは一覧に合わせ、語釈の長さで窓を伸ばさない */
+                    #gloss {
+                        display: none;
+                        /* 幅が足りないときは、一覧より先に縮める */
+                        flex: 0 10 auto;
+                        width: calc(var(--kz-size) * 20);
+                        min-width: calc(var(--kz-size) * 8);
+                        min-height: calc(var(--kz-size) * 9);
+                        contain: size;
+                        /* 入りきらない語義は、ホイールで読む */
+                        overflow-y: auto;
+                        overflow-x: hidden;
+                        scrollbar-width: thin;
+                        scrollbar-color: var(--kz-separator) transparent;
+                        overscroll-behavior: contain;
+                        box-sizing: border-box;
+                        padding: 10px 12px;
+                        border: 1px solid var(--kz-hairline);
+                        border-radius: 12px;
+                        background-color: var(--kz-surface);
+                        font-size: calc(var(--kz-size) * 0.93);
+                        line-height: 1.6;
+                        user-select: none;
+                    }
+                    #frame[data-gloss] #gloss {
+                        display: block;
+                    }
+                    #gloss[data-clipped] {
+                        mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent);
+                    }
+                    #gloss .head {
+                        font-weight: 700;
+                        margin-bottom: 4px;
+                        padding-bottom: 4px;
+                        border-bottom: 1px solid var(--kz-separator);
+                    }
+                    #gloss .lemma {
+                        margin-left: 0.6em;
+                        color: var(--kz-secondary);
+                        font-size: 0.86em;
+                        font-weight: 400;
+                    }
+                    #gloss .pos {
+                        color: var(--kz-secondary);
+                        font-size: 0.86em;
+                        font-weight: 700;
+                        margin-right: 0.5em;
+                    }
+                    #gloss .num {
+                        color: var(--kz-secondary);
+                        font-variant-numeric: tabular-nums;
+                        margin-right: 0.4em;
+                    }
+                    #gloss .sense + .sense {
+                        margin-top: 3px;
+                    }
+                    #gloss .none {
+                        color: var(--kz-secondary);
+                    }
                     footer {
                         display: flex;
                         justify-content: space-between;
@@ -149,6 +217,10 @@ const PAGE: &str = r##"                <style>
                     let candidates = [];
                     // 各候補が学習で覚えた語を含むか
                     let learned = [];
+                    // 各候補の語釈（`品詞<TAB>語釈` の行を並べた文章。載っていなければ空）。1 つも載っていなければ空の配列
+                    let glosses = [];
+                    // 設定の「語釈を表示」
+                    let glossEnabled = true;
                     // 負の値は、選択モードではない（ライブ変換の入力中は数字キーが入力になる）
                     let selection = -1;
                     // server 側の内容の番号。大きさと一緒に返し、窓がどの内容に合っているかを伝える
@@ -199,8 +271,76 @@ const PAGE: &str = r##"                <style>
                         list.replaceChildren(...items);
                         document.getElementById('position').textContent =
                             !total ? '' : selecting ? (selection + 1) + '/' + total : String(total);
+                        renderGloss(selecting);
                         postSize();
                     }
+
+                    // 選んでいる候補の語釈を、一覧の右に出す。textContent だけで組み立てる（辞書の文字を HTML として読まない）
+                    function renderGloss(selecting) {
+                        const visible = glossEnabled && selecting && glosses.some(Boolean);
+                        const box = document.getElementById('gloss');
+                        document.getElementById('frame').toggleAttribute('data-gloss', visible);
+                        box.removeAttribute('data-clipped');
+                        if (!visible) {
+                            box.replaceChildren();
+                            return;
+                        }
+                        const lines = String(glosses[selection] || '').split('\n').filter(Boolean);
+                        // 先頭の `@言う` は、活用した形から戻した見出しの形
+                        const lemma = lines.length && lines[0].startsWith('@') ? lines.shift().slice(1) : '';
+                        const head = document.createElement('div');
+                        head.className = 'head';
+                        head.textContent = candidates[selection];
+                        if (lemma) {
+                            const note = document.createElement('span');
+                            note.className = 'lemma';
+                            note.textContent = '原形 ' + lemma;
+                            head.appendChild(note);
+                        }
+                        const entries = lines.map((line) => {
+                            const tab = line.indexOf('\t');
+                            return tab < 0 ? ['', line] : [line.slice(0, tab), line.slice(tab + 1)];
+                        });
+                        const parts = [head];
+                        if (!entries.length) {
+                            const none = document.createElement('div');
+                            none.className = 'none';
+                            none.textContent = '語釈なし';
+                            parts.push(none);
+                        }
+                        entries.forEach(([pos, text], index) => {
+                            const sense = document.createElement('div');
+                            sense.className = 'sense';
+                            if (entries.length > 1) {
+                                const num = document.createElement('span');
+                                num.className = 'num';
+                                num.textContent = String(index + 1);
+                                sense.appendChild(num);
+                            }
+                            if (pos) {
+                                const label = document.createElement('span');
+                                label.className = 'pos';
+                                label.textContent = pos;
+                                sense.appendChild(label);
+                            }
+                            sense.append(text);
+                            parts.push(sense);
+                        });
+                        box.replaceChildren(...parts);
+                        // 候補を動かしたら、先頭から読ませる
+                        box.scrollTop = 0;
+                        updateGlossClip();
+                    }
+
+                    // 下にまだ続きがあるときだけ、下端をぼかす
+                    function updateGlossClip() {
+                        const box = document.getElementById('gloss');
+                        box.toggleAttribute('data-clipped', box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+                    }
+
+                    window.addEventListener('DOMContentLoaded', () => {
+                        document.getElementById('gloss').addEventListener('scroll', updateGlossClip, { passive: true });
+                    });
 
                     // 覚えた候補の記憶を消すボタン。押しても入力中のアプリから入力先を移さない
                     function forgetButton(index) {
@@ -227,7 +367,7 @@ const PAGE: &str = r##"                <style>
 
                     // 中身の大きさ（body の余白込み）を返し、窓を合わせてもらう
                     function postSize() {
-                        const rect = document.querySelector('main').getBoundingClientRect();
+                        const rect = document.getElementById('frame').getBoundingClientRect();
                         const body = window.getComputedStyle(document.body);
                         window.ipc.postMessage(JSON.stringify({
                             type: 'resize',
@@ -237,9 +377,10 @@ const PAGE: &str = r##"                <style>
                         }));
                     }
 
-                    function updateCandidates(next, nextLearned, id) {
+                    function updateCandidates(next, nextLearned, nextGlosses, id) {
                         candidates = next;
                         learned = nextLearned;
+                        glosses = nextGlosses;
                         selection = -1;
                         seq = id;
                         render();
@@ -268,6 +409,7 @@ const PAGE: &str = r##"                <style>
                     // フォントと文字の大きさを反映する。大きさが変わると行の高さも変わるので、窓の大きさを測り直す
                     function setAppearance(appearance) {
                         applyThemeAndFont(appearance);
+                        glossEnabled = appearance.gloss !== false;
                         document.documentElement.style.setProperty('--kz-size', appearance.size + 'px');
                         render();
                     }
@@ -291,13 +433,16 @@ const PAGE: &str = r##"                <style>
                 </script>
             </head>
             <body style="margin: 0;">
-                <main>
-                    <ol id="candidate-list">
-                    </ol>
-                    <footer>
-                        <img src="http://kuzukey.localhost/icon.png" alt="" width="16" height="16">
-                        <span id="position"></span>
-                    </footer>
-                </main>
+                <div id="frame">
+                    <main>
+                        <ol id="candidate-list">
+                        </ol>
+                        <footer>
+                            <img src="http://kuzukey.localhost/icon.png" alt="" width="16" height="16">
+                            <span id="position"></span>
+                        </footer>
+                    </main>
+                    <aside id="gloss"></aside>
+                </div>
             </body>
         </html>"##;

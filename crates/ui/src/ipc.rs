@@ -41,6 +41,7 @@ pub enum WindowAction {
     SetCandidate {
         candidates: Vec<String>,
         learned: Vec<bool>,
+        readings: Vec<String>,
     },
     SetInputMode(String),
 }
@@ -101,6 +102,7 @@ impl WindowServiceProto for WindowService {
             .send(WindowAction::SetCandidate {
                 candidates: request.candidates,
                 learned: request.learned,
+                readings: request.readings,
             })
             .await?;
 
