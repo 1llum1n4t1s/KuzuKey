@@ -188,10 +188,15 @@ async fn find_words_in_documents(
         return Ok(None);
     };
     let mut text = String::new();
+    let mut length = 0;
     for file in picked {
         let (path, name) = chosen(file)?;
         let bytes = read_import_file(&path).map_err(|reason| format!("{name}: {reason}"))?;
-        text.push_str(&document_import::text(&name, &bytes)?);
+        let part = document_import::text(&name, &bytes)?;
+        // 区切りの改行も数える。上限を超えたら、残りのファイルは読まない
+        length += part.chars().count() + 1;
+        document_import::check_length(length)?;
+        text.push_str(&part);
         text.push('\n');
     }
     let current = shared::user_dictionary::read()?;

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use update_feed::feed::{self, Feed};
 use update_feed::http;
+use update_feed::installed::{self, may_install, needs_repair};
 use update_feed::manual::Outcome;
 use update_feed::version::Version;
 
@@ -53,10 +54,12 @@ pub fn startup() -> Startup {
     };
     let state_path = dir.join(STATE_FILE);
     let mut state = State::load(&state_path);
-    let display = system::installed_display_version();
+    let display = installed::display_version();
 
     match at_startup(current, display.as_deref(), auto_update(), &state) {
-        StartupAction::Nothing => {}
+        // 適用を待つものが無いので、残っているインストーラーは要らない（自動アップデートを切っていても消す）。
+        // 取得はこのロックを持つ間にしか行われない。
+        StartupAction::Nothing => remove_downloads(&dir),
         StartupAction::Conclude { installed } => {
             conclude(&mut state, installed);
             remove_downloads(&dir);
@@ -130,7 +133,8 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
         return Startup::Continue;
     };
     let verified = if hash == pending.sha256 {
-        trust::verify(&setup, &file, version, current)
+        let repair = needs_repair(current, installed::display_version().as_deref());
+        trust::verify(&setup, &file, version, current, repair)
             .map_err(|reason| (reason, "verification failed before install"))
     } else {
         Err((Reason::Signature, "sha256 mismatch before install"))
@@ -200,7 +204,8 @@ pub fn update_now() -> Outcome {
     let Ok(Some(feed)) = http::latest(&base) else {
         return Outcome::Network;
     };
-    if feed.version <= current {
+    let repair = needs_repair(current, installed::display_version().as_deref());
+    if !may_install(feed.version, current, repair) {
         return Outcome::UpToDate;
     }
     let state_path = dir.join(STATE_FILE);
@@ -212,7 +217,7 @@ pub fn update_now() -> Outcome {
         .as_ref()
         .filter(|pending| pending.stage == Stage::Applying)
     {
-        let display = system::installed_display_version();
+        let display = installed::display_version();
         let Some(installed) = settle_applying(pending, current, display.as_deref(), now()) else {
             return Outcome::Busy;
         };
@@ -327,7 +332,8 @@ fn download(
         .map_err(|_| None)
         .and_then(|()| {
             let file = system::open_protected(&setup).map_err(|_| None)?;
-            trust::verify(&setup, &file, feed.version, current).map_err(Some)
+            let repair = needs_repair(current, installed::display_version().as_deref());
+            trust::verify(&setup, &file, feed.version, current, repair).map_err(Some)
         });
     if result.is_err() {
         let _ = std::fs::remove_file(&part);

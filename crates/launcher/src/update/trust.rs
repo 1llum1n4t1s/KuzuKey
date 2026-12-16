@@ -13,6 +13,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use update_feed::installed::may_install;
 use update_feed::version::Version;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Security::Cryptography::{
@@ -46,8 +47,14 @@ fn unsigned_allowed() -> bool {
     }
 }
 
-/// 署名・署名者・製品名・製品版（`expected` と同じで、`current` より新しい）を確かめる。
-pub fn verify(path: &Path, file: &File, expected: Version, current: Version) -> Result<(), Reason> {
+/// 署名・署名者・製品名・製品版（`expected` と同じで、`may_install` を満たす）を確かめる。
+pub fn verify(
+    path: &Path,
+    file: &File,
+    expected: Version,
+    current: Version,
+    repair: bool,
+) -> Result<(), Reason> {
     if !unsigned_allowed() {
         verify_signature(path, file)?;
     }
@@ -55,7 +62,7 @@ pub fn verify(path: &Path, file: &File, expected: Version, current: Version) -> 
     if name != PRODUCT_NAME {
         return Err(Reason::Product);
     }
-    if version != expected || version <= current {
+    if version != expected || !may_install(version, current, repair) {
         return Err(Reason::Version);
     }
     Ok(())
@@ -258,7 +265,7 @@ mod tests {
         assert_eq!(verify_signature(&me, &file), Err(Reason::Signature));
         #[cfg(not(feature = "update-test"))]
         assert_eq!(
-            verify(&me, &file, Version(9, 9, 9), Version(0, 0, 0)),
+            verify(&me, &file, Version(9, 9, 9), Version(0, 0, 0), false),
             Err(Reason::Signature)
         );
     }

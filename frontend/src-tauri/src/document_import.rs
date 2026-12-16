@@ -46,18 +46,24 @@ pub fn text(name: &str, bytes: &[u8]) -> Result<String, String> {
     text.map_err(|reason| format!("{name}: {reason}"))
 }
 
+/// 調べる文章の長さ（字数）を確かめる。ファイルを読み足すたびにも呼ぶ。
+pub fn check_length(chars: usize) -> Result<(), String> {
+    if chars > MAX_CHARS {
+        return Err(format!(
+            "文章が長すぎます。1 度に調べられるのは {} 万字までです",
+            MAX_CHARS / 10_000
+        ));
+    }
+    Ok(())
+}
+
 /// 文章から言葉を探す。登録済みの言葉は除く。
 pub fn preview(
     text: &str,
     current: &[UserWord],
     dictionary: &Path,
 ) -> Result<DocumentPreview, String> {
-    if text.chars().count() > MAX_CHARS {
-        return Err(format!(
-            "文章が長すぎます。1 度に調べられるのは {} 万字までです",
-            MAX_CHARS / 10_000
-        ));
-    }
+    check_length(text.chars().count())?;
     let mut finder = Finder::load(dictionary).map_err(|error| {
         eprintln!("Failed to load the dictionary: {error}");
         "変換辞書を読めませんでした。KuzuKey をインストールし直してください".to_string()

@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use update_feed::{http, manual::Outcome, version::Version};
+use update_feed::{http, installed, manual::Outcome, version::Version};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
 use windows::Win32::System::Com::{
@@ -17,14 +17,32 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-/// 配信元の最新版を確かめる。今より新しければ、その版を返す。
+/// 配信元の最新版を確かめる。「今すぐ更新」で入れられる版なら、その版を返す。
 fn newer_version(current: &str) -> Result<Option<String>, String> {
     let current = Version::parse(current)
         .ok_or_else(|| format!("このアプリの版（{current}）を読めません"))?;
     let latest = http::latest(&http::base())
         .map_err(fetch_failure)?
         .ok_or_else(|| "配信元の版の情報を読めませんでした".to_string())?;
-    Ok((latest.version > current).then(|| latest.version.to_string()))
+    let offered = is_offered(
+        latest.version,
+        current,
+        installed_launcher().is_some(),
+        installed::display_version().as_deref(),
+    );
+    Ok(offered.then(|| latest.version.to_string()))
+}
+
+/// launcher と同じ判定（途中で失敗した導入は、今の版も入れ直す）。
+/// 導入していない開発実行では、入れ直すものが無い。
+fn is_offered(
+    latest: Version,
+    current: Version,
+    is_installed: bool,
+    display_version: Option<&str>,
+) -> bool {
+    let repair = is_installed && installed::needs_repair(current, display_version);
+    installed::may_install(latest, current, repair)
 }
 
 // WinHTTP の失敗は OS に文言が無いので、番号だけを添えて言い直す
@@ -120,4 +138,22 @@ pub async fn update_now() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(apply_update)
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offers_the_current_version_only_to_a_partial_install() {
+        let current = Version(1, 0, 3);
+        let offered = |latest, installed, display| is_offered(latest, current, installed, display);
+        assert!(offered(current, true, Some("1.0.2")));
+        assert!(offered(current, true, None));
+        assert!(!offered(current, true, Some("1.0.3")));
+        // 導入していない開発実行
+        assert!(!offered(current, false, None));
+        assert!(offered(Version(1, 0, 4), false, None));
+        assert!(!offered(Version(1, 0, 2), true, Some("1.0.2")));
+    }
 }

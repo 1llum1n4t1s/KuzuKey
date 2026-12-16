@@ -8,20 +8,15 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr::null_mut;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
+use update_feed::installed::uninstall_value;
+use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::System::Registry::{
-    RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
-};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
-
-/// Inno Setup のアンインストール情報（installer/Installer.iss の AppId）。
-const UNINSTALL_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6C095DB7-0AB3-40A5-A019-F2AD31F8810D}_is1";
 
 /// 更新の置き場。昇格して、インストール先から動いているときだけ返す（それ以外は、更新を一切しない）。
 /// 利用者が書ける場所は使わないので、環境変数も使わない。
@@ -30,11 +25,6 @@ pub fn update_dir() -> Option<PathBuf> {
         return None;
     }
     Some(program_files()?.join("KuzuKey").join("Update"))
-}
-
-/// インストーラーが記録した版。
-pub fn installed_display_version() -> Option<String> {
-    read_uninstall_value("DisplayVersion")?.into_string().ok()
 }
 
 fn is_elevated() -> bool {
@@ -59,37 +49,12 @@ fn is_elevated() -> bool {
 }
 
 fn running_from_install_dir() -> bool {
-    let installed = read_uninstall_value("Inno Setup: App Path")
-        .and_then(|path| std::fs::canonicalize(path).ok());
+    let installed =
+        uninstall_value("Inno Setup: App Path").and_then(|path| std::fs::canonicalize(path).ok());
     let current = std::env::current_exe()
         .ok()
         .and_then(|exe| std::fs::canonicalize(exe.parent()?).ok());
     matches!((installed, current), (Some(installed), Some(current)) if installed == current)
-}
-
-fn read_uninstall_value(name: &str) -> Option<OsString> {
-    let key: Vec<u16> = UNINSTALL_KEY.encode_utf16().chain(Some(0)).collect();
-    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-    let mut buffer = vec![0u16; 1024];
-    let mut size = (buffer.len() * 2) as u32;
-    // SAFETY: 名前は NUL 終端で、size は buffer のバイト数。
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            key.as_ptr(),
-            name.as_ptr(),
-            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
-            null_mut(),
-            buffer.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    if status != ERROR_SUCCESS {
-        return None;
-    }
-    // size は終端の NUL を含むバイト数。
-    let length = (size as usize / 2).saturating_sub(1);
-    Some(OsString::from_wide(buffer.get(..length)?))
 }
 
 fn program_files() -> Option<PathBuf> {

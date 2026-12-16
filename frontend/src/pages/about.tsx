@@ -97,7 +97,12 @@ function VersionCard() {
                     )}
                     {(check.state === "newer" || check.state === "updating") && (
                         <div className="mt-3 space-y-2 border-t pt-3">
-                            <p className="font-bold">新しい版 {check.version} があります。</p>
+                            <p className="font-bold">
+                                {/* 今と同じ版が返るのは、前の更新が途中で止まったとき */}
+                                {check.version === version
+                                    ? "前の更新が最後まで終わっていません。"
+                                    : `新しい版 ${check.version} があります。`}
+                            </p>
                             <p className="text-xs text-muted-foreground">
                                 {check.state === "updating"
                                     ? "インストーラーを取得して確かめています。準備ができると、この画面は閉じます。"

@@ -3,6 +3,7 @@
 
 pub mod feed;
 pub mod http;
+pub mod installed;
 pub mod manual;
 pub mod version;
 
