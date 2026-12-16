@@ -3,9 +3,19 @@ use shared::pipe::connect;
 use shared::proto::{
     kuzukey_service_client::KuzukeyServiceClient, window_service_client::WindowServiceClient,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tonic::transport::Endpoint;
 use tower::service_fn;
+
+use super::{input_mode::InputMode, settings, state::IMEState};
+
+/// server と ui の両方につなぐのを待つ時間
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
+/// つながらなかったときに、次に試すまでの時間
+const RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 // connect to kkc server
 #[derive(Debug, Clone)]
@@ -82,15 +92,21 @@ impl IPCService {
             .enable_all()
             .build()?;
 
-        let server_channel = runtime.block_on(
-            Endpoint::try_from("http://[::]:50051")?
-                .connect_with_connector(service_fn(|_| connect(shared::pipe::SERVER))),
-        )?;
-
-        let ui_channel = runtime.block_on(
-            Endpoint::try_from("http://[::]:50052")?
-                .connect_with_connector(service_fn(|_| connect(shared::pipe::UI))),
-        )?;
+        let server = Endpoint::try_from("http://[::]:50051")?;
+        let ui = Endpoint::try_from("http://[::]:50052")?;
+        // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
+        let (server_channel, ui_channel) = runtime.block_on(async {
+            tokio::time::timeout(CONNECT_TIMEOUT, async {
+                let server = server
+                    .connect_with_connector(service_fn(|_| connect(shared::pipe::SERVER)))
+                    .await?;
+                let ui = ui
+                    .connect_with_connector(service_fn(|_| connect(shared::pipe::UI)))
+                    .await?;
+                Ok::<_, tonic::transport::Error>((server, ui))
+            })
+            .await
+        })??;
 
         let kuzukey_client = KuzukeyServiceClient::new(server_channel);
         let window_client = WindowServiceClient::new(ui_channel);
@@ -101,6 +117,66 @@ impl IPCService {
             window_client,
             runtime: Arc::new(runtime),
         })
+    }
+
+    /// つないであれば複製を返す。まだなら、前の試行から時間が経ったときだけつなぎ直す。
+    pub fn connected() -> Option<Self> {
+        // IMEState は try_lock なので、接続の間は持たない
+        {
+            let mut state = IMEState::get().ok()?;
+            if let Some(ipc_service) = &state.ipc_service {
+                return Some(ipc_service.clone());
+            }
+            if !state.retry.begin(Instant::now(), RETRY_INTERVAL) {
+                return None;
+            }
+        }
+        match Self::new() {
+            Ok(ipc_service) => ipc_service.keep(false),
+            Err(error) => {
+                tracing::debug!("Failed to connect to the server: {error:?}");
+                None
+            }
+        }
+    }
+
+    /// 間隔に関係なくつなぎ直す（Activate 用）。失敗したら、今の接続を残す。
+    pub fn reconnect() {
+        if let Ok(mut state) = IMEState::get() {
+            state.retry.reset();
+            state.retry.begin(Instant::now(), RETRY_INTERVAL);
+        }
+        match Self::new() {
+            Ok(ipc_service) => {
+                ipc_service.keep(true);
+            }
+            Err(error) => tracing::error!("Failed to initialize IPC service: {error:?}"),
+        }
+    }
+
+    /// つないだ直後の処理をして保存し、使う接続を返す。
+    /// `replace` でなければ、別のスレッドが先につないだものを残す。
+    fn keep(mut self, replace: bool) -> Option<Self> {
+        // server に尋ねるので、ロックの外で呼ぶ
+        let config = settings::get(&mut self);
+        let previous = {
+            let mut state = IMEState::get().ok()?;
+            // アプリ（プロセス）で最初の 1 回だけ。以後は利用者が切り替えたモードを保つ
+            // server に尋ねられなかったときは、次の接続でもう一度尋ねる
+            if !state.initial_mode_applied && config.from_server {
+                state.initial_mode_applied = true;
+                if config.start_in_kana {
+                    state.input_mode = InputMode::Kana;
+                }
+            }
+            match &state.ipc_service {
+                Some(existing) if !replace => return Some(existing.clone()),
+                _ => state.ipc_service.replace(self.clone()),
+            }
+        };
+        // runtime の停止を待つことがあるので、ロックの外で手放す
+        drop(previous);
+        Some(self)
     }
 }
 

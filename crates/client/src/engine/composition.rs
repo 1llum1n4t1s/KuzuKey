@@ -657,6 +657,13 @@ impl ITfCompositionSink_Impl for TextServiceFactory_Impl {
     }
 }
 
+/// 続きを止めたくない処理の失敗は、ログに残すだけにする。
+fn warn_on_error(action: &str, result: Result<()>) {
+    if let Err(error) = result {
+        tracing::warn!("Failed to {action}: {error:?}");
+    }
+}
+
 impl TextServiceFactory {
     #[tracing::instrument]
     pub fn process_key(
@@ -668,6 +675,13 @@ impl TextServiceFactory {
             return Ok(None);
         };
 
+        // ここで初めてつながると最初の入力モードが決まるので、モードを読む前につなぐ
+        let previous_mode = IMEState::get()?.input_mode.clone();
+        // つながらない間は、キーをアプリに通す
+        let Some(mut ipc_service) = IPCService::connected() else {
+            return Ok(None);
+        };
+
         #[allow(clippy::let_and_return)]
         let (composition, mode) = {
             let text_service = self.borrow()?;
@@ -675,6 +689,9 @@ impl TextServiceFactory {
             let mode = IMEState::get()?.input_mode.clone();
             (composition, mode)
         };
+        if mode != previous_mode {
+            warn_on_error("update the language bar", self.update_lang_bar());
+        }
 
         let modifiers = Modifiers {
             ctrl: VK_CONTROL.is_pressed(),
@@ -689,10 +706,6 @@ impl TextServiceFactory {
         let mut mapped = None;
         let mut wide_digit = false;
         if composing || configurable {
-            let mut ipc_service = IMEState::get()?
-                .ipc_service
-                .clone()
-                .context("ipc_service is None")?;
             let keys = super::settings::get(&mut ipc_service).keys;
             template = Template::of(&keys);
             wide_digit = kana && keymap::wide_digit(&keys, wparam.0);
@@ -802,6 +815,8 @@ impl TextServiceFactory {
         actions: &[ClientAction],
         transition: CompositionState,
     ) -> Result<()> {
+        // ここで初めてつながると最初の入力モードが決まるので、モードを読む前につなぐ
+        let mut ipc_service = IPCService::connected().context("ipc_service is None")?;
         #[allow(clippy::let_and_return)]
         let (composition, mode) = {
             let text_service = self.borrow()?;
@@ -824,10 +839,6 @@ impl TextServiceFactory {
         let mut clauses = composition.clauses.clone();
         let mut unfocused = composition.unfocused;
         let mut focus = composition.focus;
-        let mut ipc_service = IMEState::get()?
-            .ipc_service
-            .clone()
-            .context("ipc_service is None")?;
         let mut transition = transition;
 
         // 前後の文章は、server が使う操作を含むときだけ、文書から読んで送る
@@ -844,6 +855,8 @@ impl TextServiceFactory {
         while let Some(action) = queue.pop_front() {
             match &action {
                 ClientAction::StartComposition => {
+                    // server に残っている前の入力を捨てる（左の単語は残る）
+                    ipc_service.clear_text(String::new(), 0, false)?;
                     self.start_composition()?;
                     // 候補ウィンドウを開く前に場所を伝える。取れなくても、入力は始める
                     if let Err(error) = self.update_pos_at_selection() {
@@ -863,7 +876,8 @@ impl TextServiceFactory {
                     // 文書への確定に失敗しても、候補一覧は必ず閉じる
                     let closed = self.candidate_ui_close();
                     self.end_composition()?;
-                    closed?;
+                    // ここから先の IPC が失敗しても、終えた入力の状態は必ず保存する
+                    warn_on_error("close the candidate list", closed);
                     let committed_index = selection_index;
                     selection_index = 0;
                     corresponding_count = 0;
@@ -873,8 +887,14 @@ impl TextServiceFactory {
                     raw_hiragana.clear();
                     after_cursor.clear();
                     clause_list_open = false;
-                    ipc_service.set_candidates(vec![], vec![], vec![], vec![])?;
-                    ipc_service.clear_text(committed, committed_index, unknown)?;
+                    warn_on_error(
+                        "clear the candidates",
+                        ipc_service.set_candidates(vec![], vec![], vec![], vec![]),
+                    );
+                    warn_on_error(
+                        "clear the text",
+                        ipc_service.clear_text(committed, committed_index, unknown),
+                    );
                 }
                 ClientAction::AppendText(text) => {
                     clauses.clear();
@@ -1055,7 +1075,8 @@ impl TextServiceFactory {
                     if lost && composition.state == CompositionState::Converting {
                         let closed = self.candidate_ui_close();
                         self.end_composition()?;
-                        closed?;
+                        warn_on_error("close the candidate list", closed);
+                        let unknown = !preview.is_empty();
                         selection_index = 0;
                         corresponding_count = 0;
                         preview.clear();
@@ -1066,7 +1087,14 @@ impl TextServiceFactory {
                         clause_list_open = false;
                         clauses.clear();
                         transition = CompositionState::None;
-                        ipc_service.set_candidates(vec![], vec![], vec![], vec![])?;
+                        warn_on_error(
+                            "clear the candidates",
+                            ipc_service.set_candidates(vec![], vec![], vec![], vec![]),
+                        );
+                        warn_on_error(
+                            "clear the text",
+                            ipc_service.clear_text(String::new(), 0, unknown),
+                        );
                         break;
                     }
                     // server はカーソルを末尾へ戻してから分ける
@@ -1156,14 +1184,14 @@ impl TextServiceFactory {
                     ime_state.initial_mode_applied = true;
 
                     // update the language bar
-                    self.update_lang_bar()?;
+                    warn_on_error("update the language bar", self.update_lang_bar());
 
                     let mode = match mode {
                         InputMode::Latin => "A",
                         InputMode::Kana => "あ",
                     };
 
-                    ipc_service.set_input_mode(mode)?;
+                    warn_on_error("show the input mode", ipc_service.set_input_mode(mode));
 
                     selection_index = 0;
                     corresponding_count = 0;
@@ -1173,7 +1201,10 @@ impl TextServiceFactory {
                     raw_hiragana.clear();
                     after_cursor.clear();
                     clause_list_open = false;
-                    ipc_service.clear_text(String::new(), 0, false)?;
+                    warn_on_error(
+                        "clear the text",
+                        ipc_service.clear_text(String::new(), 0, false),
+                    );
                     clauses.clear();
                 }
                 ClientAction::SetSelection(selection) => {

@@ -36,9 +36,12 @@ features = [
 [features]
 default = []
 # server と ui が自分のパイプを受け付ける部品（TonicNamedPipeServer）。client からは使わない（x64 の全体ビルドでは feature が統合されて入る）。
-pipe-server = ["dep:tokio", "tokio/io-util", "dep:async-stream", "dep:futures-core", "dep:windows"]
+pipe-server = ["dep:tokio", "tokio/io-util", "tokio/time", "dep:async-stream","dep:futures-core", "dep:windows"]
 # このセッションのパイプへ接続する部品（shared::pipe::connect）。server に接続する側（client・設定アプリ・ui）が使う。
 pipe-client = ["dep:tokio", "tokio/time", "dep:hyper-util"]
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["rt", "macros", "time", "net"] }
 
 [build-dependencies]
 tonic-prost-build = "0.14.10"

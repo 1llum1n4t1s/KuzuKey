@@ -287,9 +287,11 @@ async fn run() -> anyhow::Result<()> {
                     let text = serde_json::to_string(&input_method)
                         .context("Failed to serialize input method")
                         .unwrap();
-                    indicator_webview
-                        .evaluate_script(&format!("updateInputMethod({text})"))
-                        .unwrap();
+                    if let Err(error) =
+                        indicator_webview.evaluate_script(&format!("updateInputMethod({text})"))
+                    {
+                        shared::log_error!("Failed to update the input mode indicator: {error}");
+                    }
                 }
                 UserEvent::Resize { width, height, seq } => {
                     state.applied_seq = seq;
@@ -430,20 +432,22 @@ async fn run() -> anyhow::Result<()> {
                             state.selection = -1;
 
                             let seq = state.next_seq();
-                            candidate_webview
-                                .evaluate_script(&format!(
-                                    "updateCandidates({},{},{},{},{seq})",
-                                    state.candidates, state.learned, state.glosses, state.notes
-                                ))
-                                .unwrap();
+                            if let Err(error) = candidate_webview.evaluate_script(&format!(
+                                "updateCandidates({},{},{},{},{seq})",
+                                state.candidates, state.learned, state.glosses, state.notes
+                            )) {
+                                shared::log_error!("Failed to update the candidates: {error}");
+                            }
                             state.sync_visibility(&candidate_window);
                         }
                         WindowAction::SetSelection { index } => {
                             state.selection = index;
                             let seq = state.next_seq();
-                            candidate_webview
+                            if let Err(error) = candidate_webview
                                 .evaluate_script(&format!("updateSelection({index},{seq})"))
-                                .unwrap();
+                            {
+                                shared::log_error!("Failed to update the selection: {error}");
+                            }
                         }
                         WindowAction::SetInputMode(input_method) => {
                             event_loop_proxy

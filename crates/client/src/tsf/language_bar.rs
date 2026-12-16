@@ -21,6 +21,7 @@ use crate::{
     engine::{
         composition::{switch_mode, CompositionState},
         input_mode::InputMode,
+        ipc_service::IPCService,
         state::IMEState,
         theme::get_theme,
     },
@@ -59,10 +60,7 @@ impl TextServiceFactory_Impl {
 
 /// 設定アプリは server に起動してもらう。
 fn open_settings(page: Page) -> Result<()> {
-    let mut ipc_service = IMEState::get()?
-        .ipc_service
-        .clone()
-        .context("ipc_service is None")?;
+    let mut ipc_service = IPCService::connected().context("ipc_service is None")?;
     // server が起動した設定アプリの窓を前面に出せるようにする。
     // 許可できないアプリ（AppContainer など）でも、開くことはできる
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };

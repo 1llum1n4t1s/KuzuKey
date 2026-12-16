@@ -1,10 +1,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    engine::{
-        composition::CompositionState, input_mode::InputMode, ipc_service, settings,
-        state::IMEState,
-    },
+    engine::{composition::CompositionState, ipc_service::IPCService, state::IMEState},
     globals::{
         GUID_DISPLAY_ATTRIBUTE, GUID_DISPLAY_ATTRIBUTE_CONVERTED, GUID_DISPLAY_ATTRIBUTE_TARGET,
     },
@@ -29,25 +26,9 @@ use anyhow::{Context, Result};
 impl TextServiceFactory_Impl {
     fn activate(&self, ptim: Ref<ITfThreadMgr>, tid: u32) -> Result<()> {
         // initialize ipc_service
-        if let Ok(mut ipc_service) = ipc_service::IPCService::new() {
-            ipc_service.append_text("".to_string())?;
-            let config = settings::get(&mut ipc_service);
-            let mut state = IMEState::get()?;
-            state.ipc_service = Some(ipc_service);
-            // アプリ（プロセス）で最初の 1 回だけ。以後は利用者が切り替えたモードを保つ
-            // server に尋ねられなかったときは、次の有効化でもう一度尋ねる
-            if !state.initial_mode_applied && config.from_server {
-                state.initial_mode_applied = true;
-                if config.start_in_kana {
-                    state.input_mode = InputMode::Kana;
-                }
-            }
-        } else {
-            // Activate() should not return an error
-            // if Activate() returns an error, the icon of the previously activated TextService will be displayed, which may confuse the user
-            tracing::error!("Failed to initialize IPC service");
-            return Ok(());
-        }
+        // つながらなくても、sink と言語バーは登録する（キーを打ったときにつなぎ直す）。
+        // Activate() がエラーを返すと、前の TextService のアイコンが残って紛らわしい
+        IPCService::reconnect();
 
         let mut text_service = self.borrow_mut()?;
 

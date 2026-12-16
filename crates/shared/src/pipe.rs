@@ -11,20 +11,26 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerSessionId;
 
-/// このセッションのパイプに接続する。他のクライアントが使っている間（`ERROR_PIPE_BUSY`）は 50ms ごとに待つ。
+/// このセッションのパイプに接続する。他のクライアントが使っている間（`ERROR_PIPE_BUSY`）は 50ms ごとに
+/// 約 1 秒まで待ち、超えたらそのエラーを返す。
 #[cfg(feature = "pipe-client")]
 pub async fn connect(
     base: &str,
 ) -> io::Result<hyper_util::rt::TokioIo<tokio::net::windows::named_pipe::NamedPipeClient>> {
     use std::os::windows::io::IntoRawHandle;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tokio::net::windows::named_pipe::NamedPipeClient;
     use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 
+    const BUSY_LIMIT: Duration = Duration::from_secs(1);
+
+    let started = Instant::now();
     let pipe = loop {
         match open(base) {
             Ok(pipe) => break pipe,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => (),
+            Err(e)
+                if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
+                    && started.elapsed() < BUSY_LIMIT => {}
             Err(e) => return Err(e),
         }
 
@@ -95,4 +101,24 @@ pub fn open(base: &str) -> io::Result<File> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(pipe)
+}
+
+#[cfg(all(test, feature = "pipe-client", feature = "pipe-server"))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::ServerOptions;
+    use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+
+    #[tokio::test]
+    async fn connect_gives_up_while_the_pipe_stays_busy() {
+        let base = format!("kuzukey_test_busy_{}", std::process::id());
+        let name = path(&base, session_id().unwrap());
+        let _server = ServerOptions::new().max_instances(1).create(&name).unwrap();
+        let _first = open(&base).unwrap();
+
+        let result = tokio::time::timeout(Duration::from_secs(5), connect(&base)).await;
+        let error = result.expect("connect did not return").err().unwrap();
+        assert_eq!(error.raw_os_error(), Some(ERROR_PIPE_BUSY as i32));
+    }
 }

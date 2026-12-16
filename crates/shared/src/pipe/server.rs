@@ -2,7 +2,7 @@
 
 use async_stream::stream;
 use futures_core::stream::Stream;
-use std::{ffi::c_void, pin::Pin, ptr::addr_of_mut};
+use std::{ffi::c_void, pin::Pin, ptr::addr_of_mut, time::Duration};
 use tokio::{
     io::{self, AsyncRead, AsyncWrite},
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
@@ -75,39 +75,99 @@ impl AsyncWrite for TonicNamedPipeServer {
 impl TonicNamedPipeServer {
     /// `base` に自分のセッションの番号を付けた名前でパイプを作る（`shared::pipe`）。
     pub fn new(base: &str) -> impl Stream<Item = io::Result<TonicNamedPipeServer>> {
-        let setup = super::session_id()
-            .and_then(|session| Ok((super::path(base, session), security_attributes()?)));
+        let setup = super::session_id().and_then(|session| {
+            Ok(Instances {
+                name: super::path(base, session),
+                security_attributes: security_attributes()?,
+            })
+        });
+        accept(setup)
+    }
+}
 
-        // SAFETY: security_attributes は stream が持ち、パイプを作る呼び出しの間生きている。
+/// 受け付けに使うパイプのインスタンスの作成と接続待ち。
+trait Listener {
+    type Instance;
+    type Client;
+
+    fn create(&mut self, first: bool) -> io::Result<Self::Instance>;
+    async fn connect(&mut self, instance: &Self::Instance) -> io::Result<()>;
+    fn client(instance: Self::Instance) -> Self::Client;
+}
+
+struct Instances {
+    name: String,
+    /// stream が持つので、パイプを作る呼び出しの間生きている
+    security_attributes: UnsafeSecurityAttributes,
+}
+
+impl Listener for Instances {
+    type Instance = NamedPipeServer;
+    type Client = TonicNamedPipeServer;
+
+    fn create(&mut self, first: bool) -> io::Result<NamedPipeServer> {
+        // SAFETY: ポインターは self が持つ SECURITY_ATTRIBUTES を指し、呼び出しの間生きている。
         unsafe {
-            stream! {
-                let (name, mut security_attributes) = setup.inspect_err(report)?;
-                let mut server = ServerOptions::new()
-                    .first_pipe_instance(true)
-                    .create_with_security_attributes_raw(
-                        &name,
-                        addr_of_mut!(security_attributes) as *mut c_void
-                    )
-                    .inspect_err(report)?;
+            ServerOptions::new()
+                .first_pipe_instance(first)
+                .create_with_security_attributes_raw(
+                    &self.name,
+                    addr_of_mut!(self.security_attributes) as *mut c_void,
+                )
+        }
+    }
 
-                loop {
-                    server.connect().await.inspect_err(report)?;
+    async fn connect(&mut self, instance: &NamedPipeServer) -> io::Result<()> {
+        instance.connect().await
+    }
 
-                    let client = TonicNamedPipeServer {
-                        inner: server,
-                    };
+    fn client(inner: NamedPipeServer) -> TonicNamedPipeServer {
+        TonicNamedPipeServer { inner }
+    }
+}
 
-                    yield Ok(client);
+/// 次のインスタンスを作れないときと接続待ちに失敗したときに、やり直すまで待つ時間
+const RETRY_DELAY: Duration = Duration::from_millis(150);
 
-                    server = ServerOptions::new()
-                        .create_with_security_attributes_raw(
-                            &name,
-                            addr_of_mut!(security_attributes) as *mut c_void
-                        )
-                        .inspect_err(report)?;
+/// 接続を受け付け続ける。tonic は stream のエラーを捨てて serve を正常終了させるので、
+/// エラーで終えるのは、用意の失敗と最初のインスタンスを作れないときだけにする。
+fn accept<L: Listener>(setup: io::Result<L>) -> impl Stream<Item = io::Result<L::Client>> {
+    stream! {
+        let mut listener = setup.inspect_err(report)?;
+        let mut instance = listener.create(true).inspect_err(report)?;
+        // 失敗が続いている間は、理由を 1 回だけ出す
+        let mut failing = false;
+
+        loop {
+            let connected = listener.connect(&instance).await;
+            match &connected {
+                Ok(()) => failing = false,
+                Err(error) => report_once(&mut failing, error),
+            }
+
+            // 次のインスタンスを作ってから今のものを手放し、パイプの名前を空けない
+            let next = loop {
+                match listener.create(false) {
+                    Ok(next) => break next,
+                    Err(error) => report_once(&mut failing, &error),
                 }
+                tokio::time::sleep(RETRY_DELAY).await;
+            };
+
+            let current = std::mem::replace(&mut instance, next);
+            if connected.is_ok() {
+                yield Ok(L::client(current));
+            } else {
+                // 失敗が続いても、CPU を使い続けない
+                tokio::time::sleep(RETRY_DELAY).await;
             }
         }
+    }
+}
+
+fn report_once(failing: &mut bool, error: &io::Error) {
+    if !std::mem::replace(failing, true) {
+        report(error);
     }
 }
 
@@ -166,5 +226,98 @@ fn user_sid() -> io::Result<String> {
         let sid = text.to_string().map_err(io::Error::other);
         LocalFree(Some(HLOCAL(text.0.cast())));
         sid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::future::poll_fn;
+
+    /// 決めた順に接続と作成を失敗させる偽のパイプ。インスタンスは作った順の番号。
+    struct Fake {
+        connects: VecDeque<bool>,
+        creates: VecDeque<bool>,
+        created: u32,
+    }
+
+    impl Listener for Fake {
+        type Instance = u32;
+        type Client = u32;
+
+        fn create(&mut self, _first: bool) -> io::Result<u32> {
+            if !self.creates.pop_front().unwrap_or(true) {
+                return Err(io::Error::other("create"));
+            }
+            self.created += 1;
+            Ok(self.created)
+        }
+
+        async fn connect(&mut self, _instance: &u32) -> io::Result<()> {
+            match self.connects.pop_front() {
+                Some(true) => Ok(()),
+                Some(false) => Err(io::Error::other("connect")),
+                None => std::future::pending().await,
+            }
+        }
+
+        fn client(instance: u32) -> u32 {
+            instance
+        }
+    }
+
+    async fn next<S: Stream>(stream: Pin<&mut S>) -> Option<S::Item> {
+        let mut stream = stream;
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            poll_fn(|cx| stream.as_mut().poll_next(cx)),
+        )
+        .await
+        .expect("the stream did not yield")
+    }
+
+    #[tokio::test]
+    async fn keeps_accepting_after_a_failed_connect_and_create() {
+        let stream = accept(Ok(Fake {
+            connects: [true, false, true, true].into(),
+            // 最初の作成の後、2 回目の作成だけが失敗する
+            creates: [true, false].into(),
+            created: 0,
+        }));
+        let mut stream = std::pin::pin!(stream);
+        for expected in [1, 3, 4] {
+            let client = next(stream.as_mut()).await;
+            assert_eq!(client.unwrap().unwrap(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn ends_when_the_first_instance_cannot_be_created() {
+        let stream = accept(Ok(Fake {
+            connects: VecDeque::new(),
+            creates: [false].into(),
+            created: 0,
+        }));
+        let mut stream = std::pin::pin!(stream);
+        assert!(next(stream.as_mut()).await.unwrap().is_err());
+        assert!(next(stream.as_mut()).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn accepts_three_clients_in_a_row() {
+        let base = format!("kuzukey_test_accept_{}", std::process::id());
+        let stream = TonicNamedPipeServer::new(&base);
+        let mut stream = std::pin::pin!(stream);
+        // 最初の poll で 1 つ目のインスタンスができる
+        let pending = poll_fn(|cx| std::task::Poll::Ready(stream.as_mut().poll_next(cx))).await;
+        assert!(pending.is_pending());
+
+        let mut connected = Vec::new();
+        for _ in 0..3 {
+            let client = super::super::open(&base).unwrap();
+            let server = next(stream.as_mut()).await.unwrap().unwrap();
+            connected.push((client, server));
+        }
     }
 }
