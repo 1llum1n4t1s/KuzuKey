@@ -4,12 +4,17 @@ use windows::{
     Win32::{
         Foundation::RECT,
         System::Variant::VARIANT,
-        UI::TextServices::{
-            ITfComposition, ITfCompositionSink, ITfContext, ITfContextComposition, ITfEditSession,
-            ITfEditSession_Impl, ITfInsertAtSelection, ITfRange, GUID_PROP_ATTRIBUTE, TF_AE_NONE,
-            TF_ANCHOR_END, TF_ANCHOR_START, TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION,
-            TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION,
-            TF_SELECTIONSTYLE, TF_S_ASYNC,
+        UI::{
+            HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
+            Input::KeyboardAndMouse::GetFocus,
+            TextServices::{
+                ITfComposition, ITfCompositionSink, ITfContext, ITfContextComposition,
+                ITfContextView, ITfEditSession, ITfEditSession_Impl, ITfInsertAtSelection,
+                ITfRange, GUID_PROP_ATTRIBUTE, TF_AE_NONE, TF_ANCHOR_END, TF_ANCHOR_START,
+                TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_READWRITE,
+                TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TF_S_ASYNC,
+            },
+            WindowsAndMessaging::GetWindowRect,
         },
     },
 };
@@ -83,6 +88,69 @@ unsafe fn set_selection(
     // SetSelection の range は [in] なので、参照は呼び出し側が解放する
     ManuallyDrop::drop(&mut selection.range);
     result
+}
+
+/// `range` の画面上の位置を物理 px で返す。
+///
+/// DPI に非対応のアプリ（Unreal Engine のゲームなど）は拡大前の座標を返すが、ui は物理 px で窓を置くので、
+/// そのまま渡すと左上にずれて入力中の文字に重なる。
+///
+/// # Safety
+/// `cookie` は、`view` の context への読み取りロックを持つ edit session のものであること。
+unsafe fn text_rect(
+    view: &ITfContextView,
+    cookie: u32,
+    range: &ITfRange,
+) -> windows::core::Result<RECT> {
+    let mut rect = RECT::default();
+    let mut clipped = false.into();
+    view.GetTextExt(cookie, range, &mut rect, &mut clipped)?;
+
+    // 同じ窓の矩形を、アプリの座標系と物理 px の両方で測って対応付ける。
+    // `LogicalToPhysicalPointForPerMonitorDPI` は窓の外の点を変換しないので使わない
+    // `GetWnd` は、窓を持たない表示には成功で null を返す
+    let window = match view.GetWnd() {
+        Ok(window) if !window.0.is_null() => window,
+        _ => GetFocus(),
+    };
+    let mut logical = RECT::default();
+    if GetWindowRect(window, &mut logical).is_err() {
+        return Ok(rect);
+    }
+    let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if previous.0.is_null() {
+        return Ok(rect);
+    }
+    let mut physical = RECT::default();
+    let measured = GetWindowRect(window, &mut physical);
+    SetThreadDpiAwarenessContext(previous);
+
+    Ok(match measured {
+        Ok(()) => map_rect(rect, logical, physical),
+        Err(_) => rect,
+    })
+}
+
+/// `from` の中の位置を、`to` の対応する位置へ移す。
+fn map_rect(rect: RECT, from: RECT, to: RECT) -> RECT {
+    let map = |value: i32, from_start: i32, from_end: i32, to_start: i32, to_end: i32| {
+        let length = i64::from(from_end) - i64::from(from_start);
+        if length <= 0 {
+            return value;
+        }
+        let offset = i64::from(value) - i64::from(from_start);
+        let scaled = offset * (i64::from(to_end) - i64::from(to_start)) / length;
+        (i64::from(to_start) + scaled) as i32
+    };
+    let x = |value| map(value, from.left, from.right, to.left, to.right);
+    let y = |value| map(value, from.top, from.bottom, to.top, to.bottom);
+
+    RECT {
+        left: x(rect.left),
+        top: y(rect.top),
+        right: x(rect.right),
+        bottom: y(rect.bottom),
+    }
 }
 
 impl<T: 'static> ITfEditSession_Impl for EditSession_Impl<T> {
@@ -498,11 +566,7 @@ impl TextServiceFactory {
                     return Ok(());
                 };
 
-                let mut rect = RECT::default();
-                let mut clipped = false.into();
-                context
-                    .GetActiveView()?
-                    .GetTextExt(cookie, &range, &mut rect, &mut clipped)?;
+                let rect = text_rect(&context.GetActiveView()?, cookie, &range)?;
                 ipc_service.set_window_position(rect.top, rect.left, rect.bottom, rect.right)?;
 
                 Ok(())
@@ -559,9 +623,7 @@ impl TextServiceFactory {
                                 return Ok(());
                             };
 
-                            let mut rect = RECT::default();
-                            let mut clipped = false.into();
-                            view.GetTextExt(cookie, &range, &mut rect, &mut clipped)?;
+                            let rect = text_rect(&view, cookie, &range)?;
 
                             ipc_service.set_window_position(
                                 rect.top,
