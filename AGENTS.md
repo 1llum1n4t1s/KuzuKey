@@ -5,16 +5,16 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## 構成
 
 - `crates/client`: TSF テキストサービス（`kuzukey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
-- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。テストは配布するものと同じ辞書を使うので、先に `scripts/Build-Dictionary.ps1` を実行する。Zenzai は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける。`cargo build -p kuzukey-server` だけなら無効）。モデルか `llama-cpp-2` を変える前に [docs/agents/zenzai-model.md](docs/agents/zenzai-model.md) を読む。
+- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。テストは配布するものと同じ辞書を使うので、先に `scripts/Build-Dictionary.ps1` を実行する。Zenzai は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける）。モデルか `llama-cpp-2` を変える前に [docs/agents/zenzai-model.md](docs/agents/zenzai-model.md) を読む。
 - `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`。tao + wry の WebView2）。見た目（フォント・配色）か語釈を変える前に [docs/agents/candidate-window.md](docs/agents/candidate-window.md) を読む。
 - `crates/gloss`: 候補ウィンドウに出す語釈の辞書（`Gloss\gloss.bin`）の形式・読み込みと、Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版から作る `gloss-build`。データは CC BY-SA 4.0 と NICT のライセンスなので、`NOTICE.md` の表示と `Gloss\LICENSE.txt` を残す。
 - `crates/dictionary`: 配布する変換辞書（`Dictionary`）を Mozc と azooKey の辞書から作る。`scripts/Build-Dictionary.ps1` が `target/dictionary` に出力する（同梱の `Dictionary\LICENSE.txt` も作る）。品詞の対応か、単語と相性の点数の表を作り直す前に `crates/dictionary/data/README.md` を読む。
-- `crates/document-words`: 設定アプリの「文書から追加」が使う、文書からの言葉の拾い出しと読み付け。配布する辞書（`Dictionary`）で文章を区切り、変換エンジンで今の変換に出ない語だけを残す。特定の語を名指しした表は持たない。テストは `scripts/Build-Dictionary.ps1` が作る辞書を使う。
+- `crates/document-words`: 設定アプリの「文書から追加」が使う、文書からの言葉の拾い出しと読み付け。特定の語を名指しした表は持たない。テストは `scripts/Build-Dictionary.ps1` が作る辞書を使う。
 - `crates/launcher`: 引数なしはログオンタスク「KuzuKey Startup」（昇格しない）が起動し、server と ui を起動する。`--update` は昇格タスクが起動する自動アップデート専用。`--update-now` は設定アプリの「今すぐ更新」が UAC で起動する。変える前に [docs/agents/auto-update.md](docs/agents/auto-update.md) を読む（R2 配信の形もここ）。
 - `crates/update-feed`: 配信元の最新版の取得と解析。launcher の自動アップデートと、設定アプリの「アップデート確認」「今すぐ更新」が使う。client からは依存しない。
 - `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。
-- `frontend`: Tauri 2 製の設定アプリ。ユーザー辞書のインポート・エクスポートの解析と生成は `src-tauri/src/dictionary_transfer.rs`（ファイルにもダイアログにも触れない）。お問い合わせフォームの送信は `src-tauri/src/support.rs`（API の契約は Kagayoi.Support リポジトリの `contracts/openapi.yaml`。デバッグビルドだけ `KUZUKEY_SUPPORT_BASE_URL=http://127.0.0.1:<port>` で手元の Worker に向けられる）。添付するログは `support/logs.rs` がまとめる（サービスの `diagnostics` の上限は 2 万文字）。ダイアログは Rust 側からだけ呼び、capabilities は足さない。配色は `src/index.css` が正本で、タイトルバーの色（`src-tauri/src/lib.rs` の `window_colors`）は `--background`・`--foreground` と同じ値にそろえる。画面は `components/page.tsx`（`Page`・`Section`・`Card`・`SettingRow`・`SubRow`・`LoadState`）と `components/option-select.tsx` の部品で組み、面や選択欄のクラスを直書きしない。ページの見出しとアイコンは `lib/menu.ts` から取る。Tauri のセットアップは作らず（`--no-bundle`）、`kuzukey-settings.exe` として Inno が入れる。
-- `installer`: Inno Setup スクリプト。導入先は `%ProgramFiles%\KuzuKey` に固定する（更新タスクが昇格して起動し、ui.exe の uiAccess もここでだけ効くので、利用者が書ける場所に置かない。旧版の `%APPDATA%\KuzuKey` の本体は導入時に消して利用者データだけ残す）。同梱物は `shared::install_dir()` から読む。
+- `frontend`: Tauri 2 製の設定アプリ（`kuzukey-settings.exe`）。画面・配色・ユーザー辞書の受け渡し・お問い合わせの送信を変える前に [docs/agents/settings-app.md](docs/agents/settings-app.md) を読む。
+- `installer`: Inno Setup スクリプト。導入先は `%ProgramFiles%\KuzuKey` に固定する（更新タスクが昇格して起動し、ui.exe の uiAccess もここでだけ効くので、利用者が書ける場所に置かない）。同梱物は `shared::install_dir()` から読む。
 
 ## コマンド
 
