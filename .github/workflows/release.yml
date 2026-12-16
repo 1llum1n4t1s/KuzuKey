@@ -130,7 +130,7 @@ jobs:
           }
 
       - name: Sigilune を導入
-        uses: 1llum1n4t1s/Sigilune@5f38e29aa46b2f8d5053879cc48225cedd586eb9 # v1.1.5
+        uses: 1llum1n4t1s/Sigilune@5060d2bf7388825b54d79907537d104676d36bce # v1.1.6
 
       - name: ビルドと署名
         env:
