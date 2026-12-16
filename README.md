@@ -46,6 +46,8 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - [azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows) — MIT
 - [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) — MIT
 - 変換辞書: [Mozc](https://github.com/google/mozc) の辞書（IPAdic などを含む）— BSD 3-Clause、[azooKey の辞書](https://github.com/ensan-hcl/azooKey_dictionary_storage) — Apache 2.0、[日本語版 Wikipedia](https://ja.wikipedia.org/) と [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By 1.0）から数えた単語と相性の点数 — **CC BY-SA 4.0**。インストーラーに同梱します
+- 片仮名の読みで引く英単語: [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project)・[FrequencyWords](https://github.com/hermitdave/FrequencyWords)・[SCOWL](http://wordlist.aspell.net/)・[e2k](https://github.com/Patchethium/e2k) から作ったデータ — **CC BY-SA 4.0**（SCOWL の条文は `Dictionary\LICENSE.txt`）。インストーラーに同梱します
+- 片仮名の日本語名で引くゲームタイトル: [Wikidata](https://www.wikidata.org/) — CC0。インストーラーに同梱します
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
 - Zenzai モデル [zenz-v3.5-xsmall](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0

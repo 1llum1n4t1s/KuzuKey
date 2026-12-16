@@ -1,0 +1,881 @@
+# 片仮名の日本語名で引くゲームタイトル。`よみ<TAB>表記`。scripts/game-titles.ts が Wikidata（CC0）から作る
+# 手で直さない（言葉を足すときは english-extra.tsv）
+あいあむあらいぶ	I Am Alive
+あいあむでっど	I Am Dead
+あいおぶざびほるだー	Eye of the Beholder
+あいどるますたーすたーりっとしーずん	The Idolmaster Starlit Season
+あいりすおでっせい	Iris Odyssey
+あうとぞーん	Out Zone
+あおいとり	Aoi Tori
+あおなつらいん	Aonatsu Line
+あくしょんげーむつくーる	Pixel Game Maker MV
+あくしょんげーむめーかー	Action Game Maker
+あくとれいざーるねさんす	Actraiser Renaissance
+あさしんくりーど	Assassin's Creed
+あさしんくりーどくろにくるいんでぃあ	Assassin's Creed Chronicles: India
+あさしんくりーどくろにくるちゃいな	Assassin's Creed Chronicles: China
+あさしんくりーどくろにくるろしあ	Assassin's Creed Chronicles: Russia
+あさしんくりーどしんじけーと	Assassin's Creed Syndicate
+あさしんくりーどぶらざーふっど	Assassin's Creed: Brotherhood
+あさしんくりーどゆにてぃ	Assassin's Creed Unity
+あさしんくりーどりべれーしょん	Assassin's Creed: Revelations
+あさしんくりーどろーぐ	Assassin's Creed Rogue
+あさしんくりーどゔぁるはら	Assassin's Creed Valhalla
+あさるとあんどろいどかくたす	Assault Android Cactus
+あすでぃばいんでぃおす	Asdivine Dios
+あすでぃばいんめなす	Asdivine Menace
+あすとりああせんでぃんぐ	Astria Ascending
+あすとろでゅえるでらっくす	Astro Duel
+あすらじゃん	Asurajang
+あずーるれーんくろすうぇーぶ	Azur Lane Crosswave
+あせっとこるさ	Assetto Corsa
+あせっとこるさこんぺてぃつぃおーね	Assetto Corsa Competizione
+あどしゅー	Ad Shoot
+あなざーえでんびぎんず	Another Eden Begins
+あのだいん	Anodyne
+あぶそーばー	Absorber
+あみーろざあるまじろ	Armillo
+あめいじんぐすぱいだーまん	The Amazing Spider-Man
+あらいんめんと	Alignment
+ありすまっどねすりたーんず	Alice: Madness Returns
+ありぞなさんしゃいん	Arizona Sunshine
+あるかなあるけみあ	Arcana Alchemia
+あるてぃめっとかすたむないと	Ultimate Custom Night
+あるめろ	Armello
+あんえぴっく	Unepic
+あんぐりーびでおげーむなーど	Angry Video Game Nerd: The Movie
+あんせすたーずれがしー	Ancestors Legacy
+あんちちぇんばー	Antichamber
+あんりあるらいふ	UNREAL LIFE
+あーくおぶかろん	Ark of Charon
+あーくすふぁたりす	Arx Fatalis
+あーしおん	Earthion
+あーすわーむじむ	Earthworm Jim
+あーばんすとりーとふぁいと	Urban Street Fighter
+いつかのよる	5omeday
+いのうのかるて	Pararecords
+いぶにくる	Evenicle
+いもーたるずふぃにくすらいじんぐ	Immortals Fenyx Rising
+いらいざ	Eliza
+いんざびぎにんぐ	In the beginning
+いんだすとりーじゃいあんと	Industry Giant
+いんてりじぇんす	Intelligence
+いんなーすぺーす	InnerSpace
+いんふぁるさす	In Falsus
+いーぐるふらいと	Eagle Flight
+うぃざーどおぶいもーたる	The Immortal
+うぃっちあんどりりぃず	Witch and Lilies
+うぃっちずがーでん	Witch's Garden
+ういにんぐぽすと	Winning Post
+ういんぐこまんだー	Wing Commander
+うぇあうるぶずうぃずいん	Werewolves Within
+うぉっちどっぐす	Watch Dogs
+うぉっちどっぐすれぎおん	Watch Dogs: Legion
+うぉーきんぐでっど	The Walking Dead: Season One
+うぉーはんまー	Warhammer Age of Sigmar: Storm Ground
+うつろまゆ	Hollow Cocoon
+うむらんぎじぇねれーしょん	Umurangi Generation
+うるとらまっしゅるーむ	Ultra Mushroom
+うーまんこみゅにけーしょん	Woman Communication
+えいじおぶえんぱいあおんらいん	Age of Empires Online
+えいとあいず	8 Eyes
+えいぶあごーごー	Oddworld: Abe's Oddysee
+えいりあんあいそれーしょん	Alien: Isolation
+えいりあんすとーむ	Alien Storm
+えいりあんそるじゃー	Alien Soldier
+えいりあんれいじ	Alien Rage
+えきさいてぃんぐぷろれす	WWE 2K Battlegrounds
+えくすてとら	Exstetra
+えくすびーと	Audition Online
+えぐぜりお	Exelio
+えぐぞぷらいまる	Exoprimal
+えこーざどるふぃん	Ecco the Dolphin
+えすかとす	Eschatos
+えたーなるちゃんぴおんず	Eternal Champions
+えたーなるりたーん	Eternal Return: Black Survival
+えでんずぜろ	Edens Zero
+えばーくえすと	EverQuest
+えぼらんど	Evoland
+えりえっとくえすと	Elliot Quest
+えりか	Erica
+えるご	Ergo
+えるしゃだい	El Shaddai: Ascension of the Metatron
+えるでんりんぐないとれいん	Elden Ring Nightreign
+えるどりっち	Eldritch
+えれめんたる	Element4l
+えんどうぉー	Tom Clancy's EndWar
+えんどおぶえたにてぃ	Resonance of Fate
+えんぱいああーす	Empire Earth
+えんぱいあおぶしん	Empire of Sin
+えんりすてっど	Enlisted
+えーじぇんつおぶめいへむ	Agents of Mayhem
+えーすこんばっとぜろざべるかんうぉー	Ace Combat Zero: The Belkan War
+えーぺっくすれじぇんず	Apex Legends
+おうがている	Ogre Tale
+おっどぼーらーず	OddBallers
+おぶざーばー	Observer
+おぶりびおん	The Elder Scrolls IV: Oblivion
+おぺれーしょんないとすとらいかーず	Operation Night Strikers
+おめがくいんてっと	Omega Quintet
+おめがらびりんすらいふ	Omega Labyrinth Life
+おりおりわーるど	OlliOlli World
+おーしゃんずはーと	Ocean's Heart
+おーるいんあびすいかさまさばき	All in Abyss: Judge the Fake
+おーゔぁーろーど	Overload
+かおざかんがるー	Kao the Kangaroo
+かおすこんとろーる	Chaos Control
+かっぷへっど	Cuphead
+かぷこんあーけーどすたじあむ	Capcom Arcade Stadium
+かぷこんべるとあくしょんこれくしょん	Capcom Beat 'Em Up Bundle
+かめれおんきっど	Kid Chameleon
+かりすとぷろとこる	The Callisto Protocol
+かるどあんしぇる	Card-en-Ciel
+かるどせぷとざふぁーすと	Culdcept The First
+かるどせぷとびぎんず	Culdcept Begins
+かんにばるくっきんぐ	Cannibal Cuisine
+かんぱにーおぶひーろーず	Company of Heroes
+かーすおぶあじゅあぼんど	Curse of the Azure Bonds
+かーすどくるせいど	The Cursed Crusade
+かーにばるげーむず	Carnival Games
+かーまげどん	Carmageddon
+がんすたーひーろーず	Gunstar Heroes
+がんだむえぼりゅーしょん	Gundam Evolution
+がんばりっち	Gunbarich
+がんばーど	Gunbird
+がんまんすとーりー	Gunman Clive
+がーでぃあんずおぶざぎゃらくしー	Guardians of the Galaxy
+がーふぃーるどかーと	Garfield Kart
+がーるずめいどぷでぃんぐ	Girls Made Pudding
+きゃさりん	Catherine
+きゃっするすとーりー	Castle Story
+きゃっするゔぁにあろーどおぶしゃどう	Castlevania: Lords of Shadow
+きゃっとくえすと	Cat Quest
+きゅーぴっとぱらさいと	Cupid Parasite
+きんぐおぶどらごんぱす	King of Dragon Pass
+きんぐすれいど	King's Raid
+きんぐだむかむでりばらんす	Kingdom Come: Deliverance
+ぎがばっしゅ	GigaBash
+ぎゃっとあうとおぶへる	Saints Row: Gat out of Hell
+ぎゃらが	Galaga
+ぎゃんぐおぶどらごん	Gang of Dragon
+ぎるてぃぎあいぐぜくすしゃーぷりろーど	Guilty Gear X2 #Reload
+ぎるどおぶだんじょにありんぐ	Guild of Dungeoneering
+くえすとおぶだんじょんず	Quest of Dungeons
+くっきんぐしみゅれーたー	Cooking Simulator
+くっきーくりっかー	Cookie Clicker
+くにっとあんだーぐらうんど	Knytt Underground
+くらいすた	Crystar
+くらいまきな	Crymachina
+くらっくだうん	Crack Down
+くらふとぴあ	Craftopia
+くりぷとおぶねくろだんさー	Crypt of the NecroDancer
+くりみなるがーるず	Criminal Girls: Invite Only
+くりむぞんくろーばー	Crimzon Clover
+くるせいだー	Crusader: No Remorse
+くれいじーあくありうむ	Insaniquarium
+くれいじーたくしー	Crazy Taxi
+くれいじーましーんず	Crazy Machines
+くれせんとたわー	Crescent Tower
+くれよんすくーと	Crayola Scoot
+くろっくたわーりわいんど	Clock Tower: Rewind
+くろのくろっく	ChronoClock
+くろのすあーく	Chronus Arc
+くろのとりがー	Chrono Trigger
+くろばらのわるきゅーれ	Dark Rose Valkyrie
+ぐっどらいふ	The Good Life
+ぐらいむ	Grime
+ぐらでぃうすおりじんこれくしょん	Gradius Origins
+ぐらでぃえーたー	Gladiators: Survival in Rome
+ぐらなどえすぱだ	Granado Espada
+ぐらぱん	GRAPPIN
+ぐらんどいんてんしょんあじゃすとめんと	Grand Intention Adjustment
+ぐらんどえいじめでぃーばる	Grand Ages Medieval
+ぐらんどせふとおーとさんあんどれあす	Grand Theft Auto: San Andreas
+ぐらんどせふとおーとばいすしてぃ	Grand Theft Auto: Vice City
+ぐらんどちぇいす	Grand Chase
+ぐらんぶるーふぁんたじー	Granblue Fantasy
+ぐらんぶるーふぁんたじーりりんく	Granblue Fantasy: Relink
+ぐらんぶるーふぁんたじーゔぁーさす	Granblue Fantasy Versus
+ぐるーゔこーすたー	Groove Coaster
+ぐれいしゃる	Glacial
+ぐーにゃふぁいたー	Goonya Fighter
+ぐーにゃもんすたー	Goonya Monster
+けろぶらすたー	Kero Blaster
+げいんぐらんど	Gain Ground
+げっとばす	Sega Bass Fishing
+こあきーぱー	Core Keeper
+こなんあうときゃすと	Conan Exiles
+こみっくすぞーん	Comix Zone
+こらむす	Columns
+こりだー	Collider
+ころないぜーしょん	Sid Meier's Colonization
+こんすとらくしょんしみゅれーた	Construction Simulator 2015
+こんばっとあーむず	Combat Arms
+こんぱにおん	Companion
+こんびにさばいばーず	Mini Mart Survivors
+こゔぁーとあくしょん	Covert Action
+こーどおぶぷりんせす	Code of Princess
+こーどしふたー	Code Shifter
+こーひーとーく	Coffee Talk
+こーひーとーくとーきょー	Coffee Talk Tokyo
+こーるおぶくとぅるふ	Call of Cthulhu
+こーるおぶでゅーてぃもだんうぉーふぇあ	Call of Duty: Modern Warfare
+こーるおぶでゅーてぃもだんうぉーふぇあ	Call of Duty: Modern Warfare Remastered
+こーるおぶでゅーてぃわーるどあっとうぉー	Call of Duty: World at War
+ごあすくりーみんぐしょう	Gore Screaming Show
+ごじらぼくせるうぉーず	Godzilla Voxel Wars
+ごっさむないつ	Gotham Knights
+ごっどふぁーざー	The Godfather
+ごりてぃあ	Goritaire
+ごろごあ	Gorogoa
+ごーすととりっく	Ghost Trick: Phantom Detective
+ごーすとりこん	Tom Clancy's Ghost Recon
+ごーすとりこんあいらんどさんだー	Tom Clancy's Ghost Recon: Island Thunder
+ごーすとりこんあどばんすうぉーふぁいたー	Tom Clancy's Ghost Recon Advanced Warfighter
+ごーすとりこんでざーとしーじ	Tom Clancy's Ghost Recon: Desert Siege
+ごーすとりこんふゅーちゃーそるじゃー	Tom Clancy's Ghost Recon: Future Soldier
+ごーすとりこんぶれいくぽいんと	Tom Clancy's Ghost Recon Breakpoint
+ごーすとりこんわいるどらんず	Tom Clancy's Ghost Recon Wildlands
+さいばーしゃどう	Cyber Shadow
+さいばーはんたー	Cyber Hunter
+さいばーぽりすいーすわっと	ESWAT: City Under Siege
+さいれんとひるほーむかみんぐ	Silent Hill: Homecoming
+さいれんとぷらねっと	Silent Planet
+さっかーきっど	Soccer Kid
+さぶのーてぃか	Subnautica
+さむらいじゃっく	Samurai Jack: Battle Through Time
+さむらいすぴりっつねおじおこれくしょん	Samurai Shodown NeoGeo Collection
+さりお	Salio
+さんどぼっくせるず	Sandboxels
+ざいれぶんすあわー	The 11th Hour
+ざくるー	The Crew
+ざくわいえっとまん	The Quiet Man
+ざだーくねす	The Darkness
+ざなどぅねくすと	Xanadu Next
+ざぱーく	The Park
+ざぱーしすてんす	The Persistence
+ざまみーでぃますたー	The Mummy Demastered
+ざらんぶるふぃっしゅ	The Rumble Fish
+ざれじぇんどおぶこーら	The Legend of Korra
+ざんきぜろ	Zanki Zero
+ざーあーとふるえすけーぷ	The Artful Escape
+しぇるしょっくらいゔ	ShellShock Live
+しぇるたー	Shelter
+しぇんむー	Shenmue
+してぃーずいんもーしょん	Cities in Motion
+してぃーはんたー	City Hunter
+してぃーらいふ	City Life
+しどまいやーずあるふぁけんたうり	Sid Meier's Alpha Centauri
+しなじー	Synergy
+しべりあ	Syberia II
+しむぴーぷる	The Sims
+しゃいにんぐれぞなんす	Shining Resonance
+しゃったー	Shutter
+しゃどうおぶざとぅーむれいだー	Shadow of the Tomb Raider
+しゃどうおぶもるどーる	Middle-earth: Shadow of Mordor
+しゃどうげいと	Shadowgate
+しゃどうばーすわーるずびよんど	Shadowverse: Worlds Beyond
+しゃどうらんりたーんず	Shadowrun Returns
+しゃどーだんさーざしーくれっとおぶしのび	Shadow Dancer: The Secret of Shinobi
+しゃどーまん	Shadow Man
+しゃーろっくほーむずちゃぷたーわん	Sherlock Holmes: Chapter One
+しょっくとるーぱーず	Shock Troopers
+しょっくとるーぱーずせかんどすかっど	Shock Troopers: 2nd Squad
+しょべるないとぽけっとだんじょん	Shovel Knight Pocket Dungeon
+しりあすさむ	Serious Sam: The First Encounter
+しりあるわーるど	Serial World
+しんぎゅらりてぃ	Singularity
+しんぎんぐもんすたー	My Singing Monsters
+しーくれっとおぶしるばーぶれいど	Secret of the Silver Blades
+しーふぁんたじー	Sea Fantasy
+しーぷ	Sheep
+じぇりーとぅるーぷす	Jelly Troops
+じおめとりーだっしゅ	Geometry Dash
+じつすくわっど	Jitsu Squad
+じゃっじどれっど	Judge Dredd
+すいかげーむ	Suika Game
+すかるあんどぼーんず	Skull and Bones
+すかーずおぶまーず	Scars of Mars
+すかーれっどさるべーしょん	Scar-Lead Salvation
+すくらしゅ	Sclash
+すくらんぶるゔぁいす	The Scramble Vice
+すくりぶるのーつあんりみてっど	Scribblenauts Unlimited
+すくーるがーるぞんびはんたー	School Girl/Zombie Hunter
+すけぼーないと	Skateboard Knight
+すごいつよいとうふ	The Strongest TOFU
+すたっきんぐ	Stacking
+すたーうぉーずあうとろーず	Star Wars Outlaws
+すたーうぉーずだーくふぉーす	Star Wars: Dark Forces
+すたーうぉーずばとるふろんと	Star Wars Battlefront
+すたーうぉーずりぱぶりっくこまんど	Star Wars: Republic Commando
+すたーこんとろーる	Star Control
+すたーでゅーばれー	Stardew Valley
+すたーとぴあ	Startopia
+すたーとれっく	Star Trek
+すたーりんくばとるふぉーあとらす	Starlink: Battle for Atlas
+すちーむぷりずん	Steam Prison
+すちーむわーるどくえすと	SteamWorld Quest
+すちーむわーるどでぃぐ	SteamWorld Dig
+すちーむわーるどはいすと	SteamWorld Heist
+すちーるらいじんぐ	Steelrising
+すてぃーぷ	Steep
+すてらそら	Stella Sora
+すてらーこーど	Stellar Code
+すとらんでっどでぃーぷ	Stranded Deep
+すとりーとふぁいたー	Street Fighter
+すとりーとれーさーえくすとら	Street Racer
+すとりーとれーしんぐしんじけーと	Street Racing Syndicate
+すとれいちるどれん	Stray Children
+すとーむげーと	Stormgate
+すとーむわーくすびるどあんどれすきゅー	Stormworks: Build and Rescue
+すないぱーふゅーりー	Sniper Fury
+すなっぐるとらっく	Snuggle Truck
+すのーぶらざーずわんだーらんど	Snow Bros. Wonderland
+すのーらんなー	SnowRunner
+すぱいだーまんりますたー	Spider-Man Remastered
+すぱいどろっぷす	Spy Drops
+すぱるたん	Spartan
+すぷらっしゅかーず	Splash Cars
+すぷりっとふぃくしょん	Split Fiction
+すぷりんたーせる	Tom Clancy's Splinter Cell
+すぷりんたーせるかおすせおりー	Tom Clancy's Splinter Cell: Chaos Theory
+すぷりんたーせるこんびくしょん	Tom Clancy's Splinter Cell: Conviction
+すぷりんたーせるぶらっくりすと	Tom Clancy's Splinter Cell: Blacklist
+すぺるぶれいく	Spellbreak
+すぺーすいんべーだーえくすとりーむ	Space Invaders Extreme
+すぺーすえーす	Space Ace
+すぺーすけむ	SpaceChem
+すぺーすしーじ	Space Siege
+すぺーすすとあしっぷ	SPACE STORESHIP
+すぺーすれーす	SpaceRace
+すぺーすろーず	SpaceRoads
+すぽんじぼぶ	SpongeBob SquarePants: Battle for Bikini Bottom – Rehydrated
+すらいむわーるど	Todd's Adventures in Slime World
+すれいやーしょっく	Slayer Shock
+すーぱーばにーまん	Super Bunny Man
+すーぱーぼんばーまんこれくしょん	Super Bomberman Collection
+すーぱーまんでーないとこんばっと	Super Monday Night Combat
+すーぱーらっきーずている	Super Lucky's Tale
+せいぶまいすくらっぷ	Save My Scrap
+せくしーぶるている	The Sexy Brutale
+せぶんびりおんひゅーまんず	7 Billion Humans
+せれくとおぶりーじゅ	Select Oblige
+ぜおどりふたー	Xeodrifter
+ぜのーにあ	Zenonia
+ぜろうぃんぐ	Zero Wing
+ぜんしんましんがーる	Full Metal Schoolgirl
+ぜんれすぞーんぜろ	Zenless Zone Zero
+そうるこゔぇなんと	Soul Covenant
+そうるわーかー	SoulWorker
+そどみーふぁたーる	Sodomy Fatale
+そにっくあどべんちゃー	Sonic Adventure
+そにっくうぃんぐすりゆにおん	Sonic Wings Reunion
+そにっくおりじんず	Sonic Origins
+そにっくからーずあるてぃめっと	Sonic Colors: Ultimate
+そにっくざへっじほっぐ	Sonic the Hedgehog
+そにっくじぇねれーしょんず	Sonic Generations
+そにっくすぴんぼーる	Sonic the Hedgehog Spinball
+そにっくすーぱーすたーず	Sonic Superstars
+そにっくふぉーす	Sonic Forces
+そにっくふろんてぃあ	Sonic Frontiers
+そにっくまにあ	Sonic Mania
+そにっくろすとわーるど	Sonic Lost World
+そりてあろいやる	Solitaire Royale
+そるくれすた	Sol Cresta
+そるすてぃすくろにくる	Solstice Chronicles: MIA
+そるでぃばいど	Sol Divide
+そんぐおぶめもりーず	Song of Memories
+そーさりーじょーかーず	Sorcery Jokers
+そーどあーとおんらいんふぇいたるばれっと	Sword Art Online: Fatal Bullet
+ぞんびあーみーとりろじー	Zombie Army Trilogy
+ぞんびどらいばー	Zombie Driver
+たいがーへり	Tiger-Heli
+たいたんそうるず	Titan Souls
+たいにーばんすとーりー	The Tiny Bang Story
+たいむこまんどー	Time Commando
+たいむすぴなー	Timespinner
+たうんおぶせいらむ	Town of Salem
+たまゆらみらい	Tamayura Mirai
+たりすまん	Talisman: Prologue
+たんきーおんらいん	Tanki Online
+たんねんべるく	Tannenberg
+だいいんぐらいと	Dying Light
+だいなまいとへっでぃー	Dynamite Headdy
+だいやるーぷ	Dialoop
+だぶるくろす	Double Cross
+だぶるどらごんあどばんす	Double Dragon Advance
+だぶるどらごんねおん	Double Dragon Neon
+だぶるどらごんりゔぁいゔ	Double Dragon Revive
+だぶるふぁいんあどべんちゃー	Broken Age
+だらいあすばーすと	Dariusburst
+だんくどりーむ	Street Slam
+だんじょんしーじ	Dungeon Siege
+だんじょんず	Dungeons 3
+だんじょんはっく	Dungeon Hack
+だーくせくたー	Dark Sector
+だーけすとだんじょん	Darkest Dungeon
+ちぇーしんぐざえんど	Goodbye Seoul
+ちきんりとる	Chicken Little
+ちゃいむ	Chime
+ちゃいるどおぶらいと	Child of Light
+ちゃんぴおんずおぶくりん	Champions of Krynn
+ちゅーちゅーちゃーるず	Choo-Choo Charles
+ちーむそにっくれーしんぐ	Team Sonic Racing
+つーぽいんときゃんぱす	Two Point Campus
+てぃんくるすたーすぷらいつ	Twinkle Star Sprites
+ているずおぶあらいず	Tales of Arise
+ているずおぶえくしりありますたー	Tales of Xillia Remastered
+ているずおぶぐれいせすえふりますたー	Tales of Graces f Remastered
+ているずおぶしんふぉにあ	Tales of Symphonia
+ているずおぶしんふぉにありますたー	Tales of Symphonia Remastered
+ているずおぶぜすてぃりあ	Tales of Zestiria
+ているずおぶべるせりあ	Tales of Berseria
+ているずおぶべるせりありますたー	Tales of Berseria Remastered
+ているずらんなー	TalesRunner
+てけてけ	Teke Teke
+てすらえふぇくと	Tesla Effect: A Tex Murphy Adventure
+てすらぐらっど	Teslagrad
+てっど	Ted
+てにすわーるどつあー	Tennis World Tour
+てらふぉーまーず	Terraformers
+てらふぉーみんぐまーず	Terraforming Mars
+でぃぐ	The Dig
+でぃぐだぐ	Dig Dug
+でぃしでぃあふぁいなるふぁんたじー	Dissidia Final Fantasy NT
+でぃじゃぶ	Déjà Vu
+でぃすたなじあ	DYSTHANASIA
+でぃすでぃすでぃすかっしょん	Diss Diss Discussion
+でぃずにーいんふぃにてぃ	Disney Infinity
+でぃずにーすぴーどすとーむ	Disney Speedstorm
+でぃずにーどりーむらいとばれー	Disney Dreamlight Valley
+でぃせんと	Descent
+でぃのくらいしす	Dino Crisis
+でぃびじょん	Tom Clancy's The Division
+でぃゔぁいんでぃゔぃにてぃ	Divine Divinity
+でぃゔぁうあー	Devour
+でぃーとぴあ	D-topia
+でぃーぷぶらっく	Deep Black
+でいおぶざてんたくる	Day of the Tentacle
+でいゔざだいばー	Dave the Diver
+でうすえくす	Deus Ex: Human Revolution
+でうすえくすまんかいんどでぃばいでっど	Deus Ex: Mankind Divided
+でじもんさゔぁいぶ	Digimon Survive
+ですえんどりくえすと	Death end re;Quest
+ですえんどりくえすとこーどぜっと	Death end re;Quest Code Z
+ですかむとぅるー	Death Come True
+ですすまいるず	Deathsmiles
+ですてぃにーこーど	Destiny Code
+ですないとおぶくりん	Death Knights of Krynn
+ですぺらどろっぷす	Despera Drops
+でっどうぇいと	Deadweight
+でっどおあすくーる	Dead or School
+でっどすぺーす	Dead Space
+でっどぷーる	Deadpool
+でっどらいじんぐ	Dead Rising
+でっどらいじんぐでらっくすりますたー	Dead Rising Deluxe Remaster
+でっどりーだずん	Deadly Dozen
+でっどりーだずんぱしふぃっくしあたー	Deadly Dozen: Pacific Theater
+でふぁんくと	Defunct
+でまんぼ	De Mambo
+でみごっど	Demigod
+でめとりおす	Demetrios
+でもんぶらいどあでぃしょなるげいん	Daemon Bride: Additional Gain
+でゅえっとないとあびす	Duet Night Abyss
+でゅーくにゅーけむふぉーえばー	Duke Nukem Forever
+でりばーあすまーず	Deliver Us The Moon
+とぅえるぶすたっぐ	XII Stag
+とぅざむーん	To the Moon
+とぅーむれいだー	Tomb Raider
+とぅーむれいだーあにばーさりー	Tomb Raider: Anniversary
+とぅーむれいだーあんだーわーるど	Tomb Raider: Underworld
+とぅーむれいだーれじぇんど	Tomb Raider: Legend
+ときめきふぁんたじーらてーる	La Tale
+とます	Thomaz
+とらいあるずらいじんぐ	Trials Rising
+とらいあんぐるすとらてじー	Triangle Strategy
+とらいん	Trine
+とらっくまにあたーぼ	TrackMania Turbo
+とらふぃっくじゃいあんと	Traffic Giant
+とらんしるびぃ	Transiruby
+とりのらいん	Trinoline
+とろーゔ	Trove
+とーたるあにひれーしょん	Total Annihilation
+とーたるたんくしみゅれーたー	Total Tank Simulator
+とーたるふぃあーず	The Sum of All Fears
+どかぽんきんぐだむ	Dokapon Kingdom
+どらごにか	Dragonica
+どらごんあいらんど	Dragon Island
+どらごんうぉーず	Dragon Wars
+どらごんえくりぷす	Dragon Eclipse
+どらごんずれあ	Dragon's Lair
+どらごんにんじゃ	Bad Dudes Vs. DragonNinja
+どらごんねすと	Dragon Nest
+どらごんぶれいず	Dragon Blaze
+どらごんぼーるげきしんすくあどら	Dragon Ball: Gekishin Squadra
+どらごんぼーるざぶれいかーず	Dragon Ball: The Breakers
+どらごんぼーるぜのばーす	Dragon Ball Xenoverse
+どらごんぼーるふぁいたーず	Dragon Ball FighterZ
+どらっけん	Drakkhen
+どりんくらいむ	Drinkrime
+どれっどはんがー	Dread Hunger
+どんとのっくとわいす	Don't Knock Twice
+どーなつかうんてぃ	Donut County
+どーなつどど	Donut Dodo
+どーるずねすと	Dolls Nest
+どーるずふろんとらいん	Girls' Frontline
+ないつ	Nights into Dreams
+ないとおんらいん	Knight Online
+ないとくらい	NightCry
+ないととらっぷ	Night Trap
+なつのかなた	Natsuno Kanata
+なまこりうむ	Namakorium
+なるこーしす	Narcosis
+にころでおんかーとれーさーず	Nickelodeon Kart Racers 2: Grand Prix
+にんじゃぶれいど	Ninja Blade
+にんばす	Nimbus
+にーあおーとまた	NieR: Automata
+にーどふぉーすぴーどあんだーかばー	Need for Speed: Undercover
+にーどふぉーすぴーどしふと	Need for Speed: Shift
+にーどふぉーすぴーどひーと	Need for Speed Heat
+にーどふぉーすぴーどぺいばっく	Need for Speed Payback
+にーどふぉーすぴーどほっとぱーすーと	Need for Speed: Hot Pursuit
+にーどふぉーすぴーどもすとうぉんてっど	Need for Speed: Most Wanted
+にーどふぉーすぴーどらいばるず	Need for Speed Rivals
+ねおんすとらくと	Neon Struct
+ねおんてーる	Neon Tail
+ねおんぶらっど	Neon Blood
+ねばーえんでぃんぐないとめあ	Neverending Nightmares
+ねめしす	Nemesis
+のぞむきみのみらい	The Future You've Been Dreaming Of
+のっくあうとしてぃ	Knockout City
+はいくのーざんらいつ	HYKE: Northern Light(s)
+はすく	Husk
+はっくねっと	Hacknet
+はっち	Hatch
+はみだしくりえいてぃぶ	Hamidashi Creative
+はろーきてぃあいらんどあどべんちゃー	Hello Kitty Island Adventure
+はーふらいふ	Half-Life
+はーゔぇすてら	Harvestella
+ばいおにっくこまんどー	Bionic Commando
+ばいおはざーど	Resident Evil
+ばいおはざーどあんぶれらこあ	Umbrella Corps
+ばいおはざーどりべれーしょんず	Resident Evil: Revelations
+ばいおます	Biomass
+ばいおれんすきらー	Turok 2: Seeds of Evil
+ばいなりーどめいん	Binary Domain
+ばたふらいず	Butterflies
+ばっかにや	Cats Away
+ばっくぱっくばとる	Backpack Battles
+ばっとまんあーかむあさいらむ	Batman: Arkham Asylum
+ばっとまんあーかむしてぃ	Batman: Arkham City
+ばっとまんあーかむないと	Batman: Arkham Knight
+ばっとまんあーかむびぎんず	Batman: Arkham Origins
+ばとる	Battle
+ばとるすぴりっつくろすおーばー	Battle Spirits CrossOver
+ばとるふぁんたじあ	Battle Fantasia
+ばとるふぃーるどはーどらいん	Battlefield Hardline
+ばとるぷりんせすまでりーん	Battle Princess Madelyn
+ばとるぼーん	Battleborn
+ばにっしゅど	Banished
+ばびろんずふぉーる	Babylon's Fall
+ばぶるごーすと	Bubble Ghost
+ばぶるぼぶるしゅがーだんじょん	Bubble Bobble Sugar Dungeons
+ばらんわんだーわーるど	Balan Wonderworld
+ばりあんとはーとざぐれいとうぉー	Valiant Hearts: The Great War
+ばるぶぼーい	Bulb Boy
+ばれっとがーるずふぁんたじあ	Bullet Girls Phantasia
+ばれっとすとーむ	Bulletstorm
+ばれんてぃーのろっしざげーむ	Valentino Rossi: The Game
+ばーすでいずざびぎにんぐ	Birthdays the Beginning
+ばーずている	The Bard's Tale
+ぱずるぱいれーつ	Puzzle Pirates
+ぱっくまんみゅーじあむ	Pac-Man Museum
+ぱっくまんわーるどりぱっく	Pac-Man World Re-Pac
+ぱらさいとみゅーたんと	Parasite Mutant
+ぱらだいすきらー	Paradise Killer
+ぱらでぃんず	Paladins: Champions of the Realm
+ぱるわーるど	Palworld
+ぱれどぅれーぬ	Palais de Reine
+ぱんちくらぶ	Punch Club
+ぱーくあさうるす	Parkasaurus
+ぱーくびよんど	Park Beyond
+ぱーりぃないとめあ	Parry Nightmare
+ひゅーまんりそーすましーん	Human Resource Machine
+ひらひらひひる	Hira Hira Hihiru
+ひるずふぁー	Hillsfar
+ひーろーおぶらんす	Heroes of the Lance
+びっとこいん	Bitcoin
+びっとこいんまいにんぐたいくーん	Bitcoin Mining Tycoon
+びびっどないと	Vivid Knight
+びびっどわーるど	Vivid World
+びりおんろーど	Billion Road
+びーとりふれ	Beat Refle
+ぴぎーわんすーぱーすぱーく	Piggy One Super Spark
+ぴざたわー	Pizza Tower
+ぴっくるぼーるすまっしゅ	Pickleball Smash
+ふぁいあーうぉっち	Firewatch
+ふぁいぶでいつ	Five Dates
+ふぁいやーぷろれすりんぐわーるど	Fire Pro Wrestling World
+ふぁるこにあ	The Falconeer
+ふぁるこん	Falcon
+ふぁんたずむ	Phantasmagoria
+ふぁーくらいぷらいまる	Far Cry Primal
+ふぁーすとさむらい	First Samurai
+ふぁーすとぺんぎん	Faaast Penguin
+ふぁーれんはいと	Fahrenheit
+ふぃーりんぐです	Feeling Death
+ふぇありーふぇんさーえふ	Fairy Fencer F
+ふぉーおなー	For Honor
+ふぉーごっとんあん	Forgotton Anne
+ふらいんぐぱわーでぃすく	Windjammers 2
+ふらっしゅばっく	Flashback
+ふらっとへっど	FLATHEAD
+ふりっきー	Flicky
+ふりーだむふぁいたーず	Freedom Fighters
+ふりーだむぷらねっと	Freedom Planet
+ふるすとらいど	Full Stride
+ふるすぺくとらむうぉりあー	Full Spectrum Warrior
+ふるーつまうんてん	Fruit Mountain
+ふるーつまうんてんぱーてぃ	Fruit Mountain Party
+ふるーてぃも	Fruitimo!
+ふれいとたいくーん	Freight Tycoon
+ふろんとみっしょんえぼるゔ	Front Mission Evolved
+ふろんとらいんふゅえるおぶうぉー	Frontlines: Fuel of War
+ぶいぶいぶいてゅーぬ	Neptunia Virtual Stars
+ぶらざーいんあーむずへるずはいうぇい	Brothers in Arms: Hell's Highway
+ぶらすたーますたーぜろ	Blaster Master Zero
+ぶらすとおふ	Blast Off
+ぶらっくくろーばーかるてっとないつ	Black Clover: Quartet Knights
+ぶらっくしゃどうず	BlackShadows
+ぶらっくすたー	Blackstar
+ぶりがんだいんあびす	Brigandine: Abyss
+ぶりーち	Breach
+ぶるっくへいゔんぐりもあ	Brookhaven Grimoire
+ぶるーたるれじぇんど	Brütal Legend
+ぶれあうぃっちぷろじぇくと	Blair Witch
+ぶれいじんぐえんじぇる	Blazing Angels: Squadrons of WWII
+ぶれいぜんぶれいず	Brazen Blaze
+ぶろうるはら	Brawlhalla
+ぶろくざいんべすてぃげいたー	BROK the InvestiGator
+ぷっしゅおーばー	Push-Over
+ぷらねっとこーすたー	Planet Coaster
+ぷらねっとずー	Planet Zoo
+ぷりずなーおぶあいす	Prisoner of Ice
+ぷりずんぷりんせす	Prison Princess
+ぷりんすおぶぺるしゃけんしのこころ	Prince of Persia: Warrior Within
+ぷれでたーはんてぃんぐぐらうんず	Predator: Hunting Grounds
+ぷろじぇくとふりーだむ	Project Freedom
+ぷろすぺくと	Prospekt
+ぷろんぷと	Prompt
+ぷろーぶ	Probe
+ぷーるおぶれいでぃあんす	Pool of Radiance
+ぷーるずおぶだーくねす	Pools of Darkness
+へいとれっど	Hatred
+へびーふぁいあ	Heavy Fire: Afghanistan
+へりっくすふぃあえふぇくと	Fear Effect 2: Retro Helix
+へんたいぷりずん	Hentai Prison
+べあなっくる	Streets of Rage
+べくたーまん	Vectorman
+べよねった	Bayonetta
+ぺりめーたー	Perimeter
+ぺーさー	Pacer
+ほたるのにっき	Hotaru no Nikki
+ほっとらいんまいあみ	Hotline Miami
+ほっぱ	Hoppa
+ほらいぞんうぉーかー	Horizon Walker
+ほらーはうす	Horror House
+ほろう	Hollow
+ほろぱれーど	HoloParade
+ほわいとうぃんぐす	White Wings
+ほーむすてっど	Homestead
+ほーんてぃー	Hauntii
+ぼなんざぶらざーず	Bonanza Bros.
+ぼむすりんがー	Bombslinger
+ぼむちきん	Bomb Chicken
+ぼんばざる	Bombuzal
+ぼんばーくるー	Bomber Crew
+ぼーいふれんどだんじょん	Boyfriend Dungeon
+ぼーらんす	Ballance
+ぽけっとふぁいたー	Super Gem Fighter Mini Mix
+ぽすたる	Postal
+ぽぴゅらすざびぎにんぐ	Populous: The Beginning
+ぽーたるないつ	Portal Knights
+まいえくささいず	My Exercise
+まいちゃいるどれーべんすぼるん	My Child: Lebensborn
+まいてぃぐーす	Mighty Goose
+まいとれいあ	Mightreya
+まけっと	Maquette
+ましなりうむ	Machinarium
+ましんちゃいるど	Machine Child
+まじか	Magicka
+まじかるびーと	Magical Beat
+まじかるほっぱーず	Pandemonium!
+まっくすぺいん	Max Payne
+まっどふぁーざー	Mad Father
+まてぃ	Mati
+まなすぱーく	Mana Spark
+まにあっくまんしょん	Maniac Mansion
+まにふぉーるどがーでん	Manifold Garden
+まびのぎ	Mabinogi
+まぶらゔ	Muv-Luv
+まぶらゔおるたねいてぃゔ	Muv-Luv Alternative
+まぶらゔがーるずがーでん	Muv-Luv Girls Garden
+まもんきんぐ	Mamon King
+まるでぃたかすてぃーら	Maldita Castilla
+まんどらごら	Mandragora
+まんはんと	Manhunt
+まーべるぱずるくえすと	Marvel Puzzle Quest
+まーべるひーろーず	Marvel Heroes
+まーべるみっどないとさんず	Midnight Suns
+みしっくいー	Mythic Yi
+みすたーえれべーたー	MR. ELEVATOR
+みずぱっくまん	Ms. Pac-Man
+みにまむ	Minimum
+みらくるすいーつしょっぷ	Miracle Snack Shop
+みらーじゅふぇざーず	Mirage Feathers
+むーびんぐあうと	Moving Out
+むーんぶれいかー	Moonbreaker
+むーんれすむーん	Moonless Moon
+めいどおぶざでっど	Maid of the Dead
+めいぷるすとーりー	MapleStory
+めかふぉーす	Mechstermination Force
+めがれーす	MegaRace
+めたるぎあさゔぁいゔ	Metal Gear Survive
+めたるぎあらいじんぐりべんじぇんす	Metal Gear Rising: Revengeance
+めたるすらっぐ	Metal Slug
+めたるすらっぐでぃふぇんす	Metal Slug Defense
+めたるぶりんがー	Metal Bringer
+めだるおぶおなー	Medal of Honor
+めだるおぶおなーあばーぶあんどびよんど	Medal of Honor: Above and Beyond
+めだるおぶおなーえあぼーん	Medal of Honor: Airborne
+めびうすふぁいなるふぁんたじー	Mobius Final Fantasy
+めめんともり	Memento Mori
+めんおぶゔぁらー	Men of Valor
+めんへらりうむ	Menherarium
+もえにんじゃがーるず	Moe! Ninja Girls
+もんすたーあいらんど	Monster Island
+もんすたーはんたーすとーりーず	Monster Hunter Stories
+もんすたーはんたーらいず	Monster Hunter Rise
+もんすたーはんたーわいるず	Monster Hunter Wilds
+もんたび	Montabi
+もーたーすぽーつまねーじゃー	Motorsport Manager
+やきもちすとりーむ	Yakimochi Stream
+らいじんぐすとーむ	Rising Storm
+らいずおぶとぅーむれいだー	Rise of the Tomb Raider
+らいだーずりぱぶりっく	Riders Republic
+らいとくるせいだー	Light Crusader
+らいど	Ride
+らいふいずすとれんじ	Life Is Strange
+らいふいずすとれんじとぅるーからーず	Life Is Strange: True Colors
+らいふいずすとれんじびふぉあざすとーむ	Life Is Strange: Before the Storm
+らいぶあらいぶ	Live A Live
+らぐなろくおんらいん	Ragnarok Online
+らぐびーちゃれんじ	Rugby Challenge
+らすてぃはーつ	Rusty Hearts
+らすてぃらびっと	Rusty Rabbit
+らすとくらうでぃあ	Last Cloudia
+らすとでいおぶじゅーん	Last Day of June
+らすとらびりんす	Last Labyrinth
+らすとれむなんと	The Last Remnant
+らっびしゅ	Lovish
+らびっつぱーてぃー	Rayman Raving Rabbids
+らぶらぶすくーるでいず	Love Love School Days
+ららくろふとあんどがーでぃあんおぶらいと	Lara Croft and the Guardian of Light
+ららくろふとあんどてんぷるおぶおしりす	Lara Croft and the Temple of Osiris
+らんばーじゃっくずだいなすてぃ	Lumberjack's Dynasty
+りあせかい	Elrentaros Wanderings
+りすたーざしゅーてぃんぐすたー	Ristar
+りたーんおぶざおぶらでぃん	Return of the Obra Dinn
+りちょいす	RE:Choice
+りとるいんふぇるの	Little Inferno
+りとるたうんひーろー	Little Town Hero
+りばーぷろじぇくととーきょー	Re:Ver Project: Tokyo
+りぱぶりっく	République
+りぼると	Re-Volt
+りんばすかんぱにー	Limbus Company
+りーぐおぶいーぶる	League of Evil
+りーさるりーぐ	Lethal League
+りーさるりーぐぶれいず	Lethal League Blaze
+るくさー	Luxor
+るなてぃっくどーん	Lunatic Dawn
+るみねす	Lumines
+るみねすあらいず	Lumines Arise
+るーとれたー	Root Letter
+るーぷひーろー	Loop Hero
+るーんすとーんきーぱー	Runestone Keeper
+れいぎがんと	Ray Gigant
+れいじんぐるーぷ	Raging Loop
+れいだーず	RaiderZ
+れいでぃあんとしるばーがん	Radiant Silvergun
+れいとしふと	Late Shift
+れいまんおりじん	Rayman Origins
+れいまんれじぇんど	Rayman Legends
+れいやーずおぶふぃあー	Layers of Fear
+れいるうぇいえんぱいあ	Railway Empire
+れいんぼーこっとん	Rainbow Cotton
+れいんぼーしっくす	Tom Clancy's Rainbow Six
+れいんぼーしっくすえくすとらくしょん	Tom Clancy's Rainbow Six Extraction
+れいんぼーしっくすしーじ	Tom Clancy's Rainbow Six Siege
+れいんぼーしっくすたくてぃくす	Tom Clancy’s Rainbow Six Tactics
+れいんぼーしっくすべがす	Tom Clancy's Rainbow Six: Vegas
+れがしーおぶけいんそうるりーゔぁー	Legacy of Kain: Soul Reaver
+れごいんでぃじょーんず	Lego Indiana Jones: The Original Adventures
+れごしてぃあんだーかばー	Lego City Undercover
+れごすたーうぉーず	Lego Star Wars: The Complete Saga
+れごにんじゃごーざむーびーびでおげーむ	The Lego Ninjago Movie Video Game
+れっどしーずぷろふぁいる	Deadly Premonition
+れっどでっどりでんぷしょん	Red Dead Redemption
+れなうんどえくすぷろーらーず	Renowned Explorers
+れむにすげーと	Lemnis Gate
+れるむおゔざまっどごっど	Realm of the Mad God
+ろけっとありーな	Rocket Arena
+ろけっとりーぐ	Rocket League
+ろすとあーく	Lost Ark
+ろすといんらんだむ	Lost in Random
+ろすとでぃめんしょん	Lost Dimension
+ろすとるーいんず	Lost Ruins
+ろっくおぶえいじす	Rock of Ages
+ろっくおぶえいじず	Rock of Ages II: Bigger & Boulder
+ろっくおぶえいじず	Rock of Ages III: Make & Break
+ろっくまんえぐぜあどばんすどこれくしょん	Mega Man Battle Network Legacy Collection
+ろっくまんくらしっくすこれくしょん	Mega Man Legacy Collection
+ろっくまんざぱわーばとる	Mega Man: The Power Battle
+ろまんしんぐさが	Romancing SaGa
+ろみおいずあでっどまん	Romeo Is a Dead Man
+ろろぱずみくす	PuzzMiX
+ろろろろ	Death Squared
+ろーぐ	Rogue
+ろーぐれがしー	Rogue Legacy
+ろーぐれがしー	Rogue Legacy 2
+ろーずおんらいん	ROSE Online
+ろーどおぶざふぉーるん	Lords of the Fallen
+ろーどおぶざりんぐすおんらいん	The Lord of the Rings Online
+ろーどもばいる	Lords Mobile
+ろーどらっしゅ	Road Rash
+ろーらーちゃんぴおんず	Roller Champions
+ろーらーどろーむ	Rollerdrome
+ろーりんぐすかい	Rolling Sky
+わいずまんずわーるどりとらい	WiZmans World Re:Try
+わいるどすぴーどくろすろーど	Fast & Furious Crossroads
+わいるどめたるかんとりー	Wild Metal Country
+わがままはいすぺっく	Wagamama High Spec
+わくちんけーす	Vaccine Case
+わくふ	Wakfu
+わんないとすたんど	One Night Stand
+わんぴーすおでっせい	One Piece Odyssey
+わんぴーすばーにんぐぶらっど	One Piece: Burning Blood
+わーどまん	Typoman
+わーむすあるまげどん	Worms Armageddon
+わーむすわーるどぱーてぃー	Worms World Party
+わーむず	Worms
+わーるずえんどくらぶ	World's End Club
+わーるどいんこんふりくと	World in Conflict
+わーるどおぶふぁいなるふぁんたじー	World of Final Fantasy
+ゔぁるきりーえりゅしおん	Valkyrie Elysium
+ゔぁるへいむ	Valheim
+ゔぁんがーどぷりんせす	Vanguard Princess
+ゔぁーみりおん	Sword of Vermilion
+ゔぃくたーゔらん	Victor Vran
+ゔぃまな	Vimana
+ゔぃらくたる	Viractal
+ゔぇっせる	Vessel

@@ -42,6 +42,32 @@ cargo run --release -p dictionary --features build --bin affinity-build -- <表�
 
 Mozc と azooKey の辞書に無い語です（`よみ<TAB>表記`、`#` で始まる行は注）。新しい作品名など、元の辞書にまだ入っていない固有名詞を足します。品詞と点数はどの語も同じで、語ごとに決めません。元の辞書に同じ読みと表記が入ったら、そちらが使われます。
 
+## english.tsv
+
+片仮名の読みで引く英単語です（`よみ<TAB>表記`、CC BY-SA 4.0）。手で直さず、`scripts/english.ts` で作り直します。JMdict の外来語のうち訳語の発音が読みに近いものを抜き出し、無い語は、英単語を `scripts/english-readings`（e2k）で片仮名にして足します。英単語は頻度表の上位 50,000 行と、それより後ろで SCOWL の 80 まで（`english`・`american`・`british` の `-words.N`。固有名詞の一覧は使わない）に載っている語です。同じ読みでは片仮名より後ろに並ぶ点数（`dictionary-build.rs` の `ENGLISH_COST`）です。
+
+- [JMdict_e.gz](http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz): 2026-12-16 に取得。SHA-256 は `a013cb152c73a45d324b9eaa503d8a7563929140bf55b2ade6f445bc4a746873`。毎日更新されるので、EDRDG の利用条件に合わせてときどき作り直します
+- [FrequencyWords の en_full.txt](https://raw.githubusercontent.com/hermitdave/FrequencyWords/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/en/en_full.txt): SHA-256 は `7fea67ab954e2c01df6c608c9826e594cf36f8823b3243554f88245fb75dc506`
+- [SCOWL 2020.12.07](https://downloads.sourceforge.net/wordlist/scowl-2020.12.07.tar.gz): SHA-256 は `5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc`。条文（展開先の `Copyright`）は `scowl-LICENSE.txt` に写し、`Dictionary\LICENSE.txt` にも入れます
+- e2k: `v0.8.2`（`scripts/english-readings/Cargo.lock` で固定）
+
+```powershell
+./scripts/Build-Dictionary.ps1
+bun --no-env-file crates/dictionary/scripts/english.ts <JMdict_e.gz> <en_full.txt> <scowl-2020.12.07/final> target/dictionary-source/src/data
+```
+
+## game-titles.tsv
+
+片仮名の日本語名で引くゲームタイトルです（`よみ<TAB>表記`）。手で直さず、`scripts/game-titles.ts` で作り直します。元は [Wikidata](https://www.wikidata.org/)（CC0）の、Steam のアプリ ID（P1733）を持つ項目の日本語と英語のラベルで、2026-12-17 に取得しました。日本語名が片仮名だけのものを使い、読みが 20 字（変換エンジンが 1 語として引ける長さ）を超えるものは入れません。「バイオハザード → Resident Evil」のように、日本語名と英語名の音が違う組も入ります。点数は `english.tsv` と同じです。
+
+```powershell
+bun --no-env-file crates/dictionary/scripts/game-titles.ts
+```
+
+## english-extra.tsv
+
+`english.tsv` に無い英単語（ゲームの用語など）を手で足します。点数は `english.tsv` と同じです。片仮名より先に出したい固有名詞は `extra-words.tsv` に書きます。
+
 ## cid-to-mozc.txt
 
 今の品詞 ID（行番号 - 1）ごとの、接続の点数を借りる Mozc の品詞 ID です。`mozc_cids.rs` と一緒に `scripts/part-of-speech.ts` で作ります。

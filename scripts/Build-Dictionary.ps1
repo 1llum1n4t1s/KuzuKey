@@ -100,12 +100,26 @@ KuzuKey の変換辞書（Dictionary フォルダー）
    - FineWeb-2（https://huggingface.co/datasets/HuggingFaceFW/fineweb-2）の jpn_Jpan。
      Contains information from FineWeb-2, which is made available under the ODC Attribution License
      (ODC-By) v1.0（https://opendatacommons.org/licenses/by/1-0/）。元の Web の文章は Common Crawl のものです。
+4. 片仮名の読みで引く英単語
+   次の 4 つから作りました。このデータは CC BY-SA 4.0（https://creativecommons.org/licenses/by-sa/4.0/）で
+   利用できます。
+   - JMdict（https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project、CC BY-SA 4.0）。
+     This product uses the JMdict/EDICT dictionary files. These files are the property of the Electronic
+     Dictionary Research and Development Group, and are used in conformance with the Group's licence.
+   - FrequencyWords（https://github.com/hermitdave/FrequencyWords、CC BY-SA 4.0）
+   - SCOWL 2020.12.07（http://wordlist.aspell.net/、Copyright 2000-2018 by Kevin Atkinson）。含まれる
+     UK Advanced Cryptics Dictionary は Copyright (c) J Ross Beresford 1993-1999. All Rights Reserved.
+   - e2k（https://github.com/Patchethium/e2k、Unlicense）
 
-1 と 2 の条文は、この下にあります。
+5. 片仮名の日本語名で引くゲームタイトル
+   Wikidata（https://www.wikidata.org/、CC0 1.0）から作りました。
+
+1 と 2、4 の SCOWL の条文は、この下にあります。
 "@
     "1. Mozc`n`n" + (Get-Content -LiteralPath (Join-Path $source 'LICENSE') -Raw)
     "1. Mozc の辞書（src/data/dictionary_oss/README.txt）`n`n" + (Get-Content -LiteralPath (Join-Path $source 'src/data/dictionary_oss/README.txt') -Raw)
     "2. azooKey の辞書`n`n" + (Get-Content -LiteralPath (Join-Path $azookey 'LICENSE') -Raw)
+    "4. SCOWL`n`n" + (Get-Content -LiteralPath (Join-Path $data 'scowl-LICENSE.txt') -Raw)
 ) -join $rule
 Set-Content -LiteralPath (Join-Path $work 'Dictionary/LICENSE.txt') -Value $license -Encoding utf8BOM
 if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }

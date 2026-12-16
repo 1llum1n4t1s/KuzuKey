@@ -5,10 +5,17 @@ use kana_kanji_converter::converter_api::width_transform::fullwidth_to_halfwidth
 use super::*;
 
 impl Engine {
-    /// 候補に使えない文字を含むものを除く。
+    /// 候補に使えない文字を含むものと、英単語の切れ目がおかしいものを除く。
     pub(super) fn usable(&self, mut candidates: Vec<Candidate>) -> Vec<Candidate> {
         let charset = self.settings.charset;
-        candidates.retain(|candidate| charset.allows(&candidate.text));
+        candidates.retain(|candidate| {
+            // 英単語のすぐ後の「ー」「ン」「ッ」（computerー、meatyン具）は、読みの途中で英単語に区切ったもの
+            let cut = candidate.data.windows(2).any(|pair| {
+                pair[0].word.ends_with(|c: char| c.is_ascii_alphabetic())
+                    && pair[1].word.starts_with(['ー', 'ン', 'ッ'])
+            });
+            !cut && charset.allows(&candidate.text)
+        });
         candidates
     }
 

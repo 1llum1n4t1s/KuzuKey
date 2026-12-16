@@ -38,6 +38,10 @@ const SCORING: &str = r#"{"format":3,"threshold":-19.0,"eos":true,"affinity":{"c
 /// `data/extra-words.tsv` の語の品詞（Mozc の「名詞,固有名詞,一般」）と、Mozc の単位での点数。
 const EXTRA_MOZC_ID: usize = 1920;
 const EXTRA_COST: f32 = 4000.0;
+/// `data/english.tsv` の英単語の、Mozc の単位での点数。同じ読みの片仮名より後に並ぶ大きさにする
+const ENGLISH_COST: f32 = 9200.0;
+/// 英単語を足す読みに一緒に足す、片仮名の語の点数。英単語と同じ品詞で、英単語より前に並ぶ大きさにする
+const ENGLISH_KATAKANA_COST: f32 = 8900.0;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -148,6 +152,51 @@ fn extra_rows(rows: &[Row]) -> Result<Vec<Row>, Box<dyn Error>> {
     Ok(extra)
 }
 
+/// `data/english-extra.tsv`・`data/english.tsv`・`data/game-titles.tsv` の英単語とゲームタイトルのうち、同じ読みに無いもの（大文字と小文字の違いは同じ語とする）を足す。
+/// 英単語を足す読みには片仮名の語も足し、片仮名が英単語より後に並ばないようにする。
+fn add_english(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
+    let cid = *CIDData::from_mozc()
+        .get(EXTRA_MOZC_ID)
+        .ok_or("unknown Mozc id")?;
+    let mut known: HashSet<(String, String)> = rows
+        .iter()
+        .filter(|row| row.word.starts_with(|c: char| c.is_ascii_alphabetic()))
+        .map(|row| (row.ruby.clone(), row.word.to_lowercase()))
+        .collect();
+    let mut with_katakana = HashSet::new();
+    let row = |ruby: &str, word: &str, cost: f32| Row {
+        ruby: ruby.into(),
+        word: word.into(),
+        lcid: cid,
+        rcid: cid,
+        mid: DEFAULT_MID,
+        value: -cost / COST_UNIT,
+    };
+    // 手で足す語を先に読み、同じ語は 1 つにする
+    let lines = include_str!("../../data/english-extra.tsv")
+        .lines()
+        .chain(include_str!("../../data/english.tsv").lines())
+        .chain(include_str!("../../data/game-titles.tsv").lines());
+    for line in lines {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (ruby, word) = line
+            .split_once('\t')
+            .ok_or("english.tsv: expected <reading>\\t<word>")?;
+        let ruby = to_katakana(ruby);
+        if !known.insert((ruby.clone(), word.to_lowercase())) {
+            continue;
+        }
+        // 辞書にある片仮名の語は、品詞によって英単語より後になるので、あっても足す
+        if with_katakana.insert(ruby.clone()) {
+            rows.push(row(&ruby, &ruby, ENGLISH_KATAKANA_COST));
+        }
+        rows.push(row(&ruby, word, ENGLISH_COST));
+    }
+    Ok(())
+}
+
 fn write_words(
     mozc: &Path,
     azookey: &Path,
@@ -194,6 +243,12 @@ fn write_words(
                 ..row
             }),
     );
+    for row in &mut rows {
+        let (left, right) = word_key(&row.word, row.lcid, row.rcid);
+        row.value += scores.get(left, right);
+    }
+    // 両方の辞書にある英単語の点数は変えないように、混ぜた後で足す。並びの順が変わらないように words.bin も足さない
+    add_english(&mut rows)?;
 
     // 学習とユーザー辞書もこの番号で保存しているので、読みの文字の番号は変えない
     let characters = fs::read(azookey.join("louds/charID.chid"))?;
@@ -215,14 +270,13 @@ fn write_words(
     let elements: Vec<DicdataElement> = rows
         .into_iter()
         .map(|row| {
-            let (left, right) = word_key(&row.word, row.lcid, row.rcid);
             DicdataElement::new(
                 row.word,
                 row.ruby,
                 row.lcid,
                 row.rcid,
                 row.mid,
-                row.value + scores.get(left, right),
+                row.value,
                 0.0,
                 DicdataElementMetadata::EMPTY,
             )
