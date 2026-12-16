@@ -15,6 +15,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Card, LoadState, Page, Section } from "@/components/page";
+import { DocumentWords } from "@/components/document-words";
 import { DictionaryTransfer, type Word } from "@/components/dictionary-transfer";
 import { describeError, enqueue } from "@/lib/config";
 
@@ -308,7 +309,12 @@ export const UserDictionary = () => {
             </Section>
             <Section
                 title={`単語の一覧（総数: ${entries.length} 個）`}
-                actions={<DictionaryTransfer count={entries.length} onImported={show} />}
+                actions={
+                    <div className="flex gap-2">
+                        <DocumentWords onAdded={show} />
+                        <DictionaryTransfer count={entries.length} onImported={show} />
+                    </div>
+                }
             >
                 <div className="flex items-center justify-between gap-3">
                     <p className="text-xs text-muted-foreground">行を選ぶと編集、Delete キーで削除します</p>

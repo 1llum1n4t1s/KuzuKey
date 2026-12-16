@@ -42,6 +42,7 @@ pub enum WindowAction {
         candidates: Vec<String>,
         learned: Vec<bool>,
         readings: Vec<String>,
+        notes: Vec<String>,
     },
     SetInputMode(String),
 }
@@ -103,6 +104,7 @@ impl WindowServiceProto for WindowService {
                 candidates: request.candidates,
                 learned: request.learned,
                 readings: request.readings,
+                notes: request.notes,
             })
             .await?;
 

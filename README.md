@@ -27,7 +27,9 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 - 配色・フォントの変更
 - キー設定（Microsoft IME / ATOK / macOS）
 - 辞書のインポート・エクスポート
+- 文書からの単語の追加（テキスト・Word）
 - 予測変換（変換候補に混ぜて表示）
+- 校正支援（ら抜き言葉・れ足す言葉・さ入れ言葉・二重敬語・助詞の重なりを直した候補を表示）
 
 各機能の使い方は [docs/settings.md](docs/settings.md)、変更点は [CHANGELOG.md](CHANGELOG.md) を参照してください。
 
@@ -43,10 +45,11 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 
 - [azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows) — MIT
 - [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) — MIT
+- 変換辞書: [Mozc](https://github.com/google/mozc) の辞書（IPAdic などを含む）— BSD 3-Clause、[azooKey の辞書](https://github.com/ensan-hcl/azooKey_dictionary_storage) — Apache 2.0、[日本語版 Wikipedia](https://ja.wikipedia.org/) と [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By 1.0）から数えた単語と相性の点数 — **CC BY-SA 4.0**。インストーラーに同梱します
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
 - Zenzai モデル [zenz-v3.5-xsmall](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
-- [Wiktionary 日本語版](https://ja.wiktionary.org/) から作った語釈データ — **CC BY-SA 4.0**。インストーラーに同梱します
+- [Wiktionary 日本語版](https://ja.wiktionary.org/)・[日本語 WordNet](https://bond-lab.github.io/wnja/)・[Wikipedia 日本語版](https://ja.wikipedia.org/) から作った語釈データ — **CC BY-SA 4.0**（日本語 WordNet の部分は NICT のライセンス）。インストーラーに同梱します
 - [IBM Plex Sans JP](https://github.com/IBM/plex) — SIL OFL 1.1
 
 ## プライバシー
@@ -54,6 +57,8 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 変換は PC の中で行います。KuzuKey は、キー入力・変換履歴・テレメトリを外部に送信しません。
 
 - 設定・ユーザー辞書・入力履歴は `%APPDATA%\KuzuKey\` に保存します。入力履歴の学習は設定アプリでオフにでき、内容も消去できます。
+- 不具合を調べるためのログを `%APPDATA%\KuzuKey\logs\` に残します（部品ごとに 1 ファイル 256 KB まで、古い分を 1 つ）。起動、変換サーバーの終了、警告、エラー、異常終了した場所だけで、入力した文字や変換候補は記録しません。管理者として動くアプリやサンドボックス内のアプリで起きたことは、残らないことがあります。
+- 設定アプリの「バージョン」の「お問い合わせフォームを開く」から送ったときだけ、入力したお名前・メールアドレス・種別・内容と、KuzuKey と Windows の版を [Kagayoi Support](https://support.kagayoi.com) へ送ります。「ログを添付する」をオンにした場合は、KuzuKey の動作ログも送ります（オフが初期値で、送る前に中身を確認できます）。入力履歴は付けません。
 - インストーラーは追加のファイルをダウンロードしません。
 - 画面表示に使う Microsoft Edge WebView2 の動作は、Microsoft の定めに従います。
 

@@ -7,6 +7,7 @@ use super::super::registered_node::RegisteredNode;
 use super::super::trap::{at_ref, to_index};
 use super::super::zenzai::PrefixConstraint;
 use crate::PValue;
+use crate::dictionary_management::affinity::{LeftWords, carry};
 use crate::dictionary_management::dicdata_store::IndexRange;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::dictionary_management::entry::DicdataElementMetadata;
@@ -150,6 +151,7 @@ impl Kana2Kanji {
                         ) {
                             continue;
                         }
+                        let value = value + self.dicdata_store.get_eos_value(node_guard.data.rcid);
                         let new_node = node_guard.get_registered_node(0, value, Some(match_state));
                         let mut result_guard = result.lock();
                         match result_guard.prevs.first_mut() {
@@ -163,9 +165,20 @@ impl Kana2Kanji {
                     }
 
                     let cc_latter = self.dicdata_store.get_cc_latter(node_guard.data.rcid);
+                    let left_words = carry(previous.left_words(), &node_guard.data);
                     for next_node in &lattice.at(next_index) {
                         let mut next_guard = next_node.lock();
-                        let new_value = value + cc_latter.get(to_index(next_guard.data.lcid));
+                        let new_value = value
+                            + cc_latter.get(to_index(next_guard.data.lcid))
+                            + self
+                                .dicdata_store
+                                .get_neighbor_value(node_guard.role(), next_guard.role())
+                            + self
+                                .dicdata_store
+                                .get_affinity_value(&left_words, next_guard.role())
+                            + self
+                                .dicdata_store
+                                .get_far_value(&left_words, next_guard.homophone());
                         if let Some(current) = next_guard.prevs.first()
                             && current.total_value() >= new_value
                         {
@@ -255,6 +268,7 @@ impl Kana2Kanji {
                             )
                         })
                         .collect();
+                    let eos_value = self.dicdata_store.get_eos_value(node_guard.data.rcid);
                     for index in 0..node_guard.prevs.len() {
                         let (matched, total) = *at_ref(&mt_per_prev, index);
                         // 学習データやユーザ辞書由来の場合は素通しする
@@ -273,7 +287,7 @@ impl Kana2Kanji {
                         } else if !matches_fixed_prefix(matched, total, fixed_byte_count) {
                             continue;
                         }
-                        let value = *at_ref(&node_guard.values, index);
+                        let value = *at_ref(&node_guard.values, index) + eos_value;
                         let newnode = node_guard.get_registered_node(
                             index,
                             value,
@@ -307,14 +321,37 @@ impl Kana2Kanji {
                         .collect();
                     let cc_latter = self.dicdata_store.get_cc_latter(node_guard.data.rcid);
                     let node_values: Vec<PValue> = node_guard.values.clone();
+                    let left_words: Vec<LeftWords> = node_guard
+                        .prevs
+                        .iter()
+                        .map(|prev| carry(prev.left_words(), &node_guard.data))
+                        .collect();
                     // nodeの繋がる次にあり得る全てのnextnodeに対して
                     for nextnode in &lattice.at(next_index) {
                         let mut next_guard = nextnode.lock();
                         // クラスの連続確率を計算する。
-                        let cc_value: PValue = cc_latter.get(to_index(next_guard.data.lcid));
+                        let cc_value: PValue = cc_latter.get(to_index(next_guard.data.lcid))
+                            + self
+                                .dicdata_store
+                                .get_neighbor_value(node_guard.role(), next_guard.role());
                         // nodeの持っている全てのprevnodeに対して
                         for (index, &value) in node_values.iter().enumerate() {
-                            let new_value: PValue = cc_value + value;
+                            let left = at_ref(&left_words, index);
+                            let mut new_value: PValue = cc_value
+                                + value
+                                + self
+                                    .dicdata_store
+                                    .get_affinity_value(left, next_guard.role());
+                            // 離れた語の得点は減点だけなので、足す前から入らないものは引かない
+                            if next_guard
+                                .prevs
+                                .get(n_best.wrapping_sub(1))
+                                .is_none_or(|prev| prev.total_value() < new_value)
+                            {
+                                new_value += self
+                                    .dicdata_store
+                                    .get_far_value(left, next_guard.homophone());
+                            }
                             // 追加すべきindexを取得する
                             let lastindex: usize = next_guard
                                 .prevs

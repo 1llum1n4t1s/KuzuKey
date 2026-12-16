@@ -220,10 +220,14 @@ impl TextServiceFactory {
                         Ok((preceding, following))
                     }
                 }),
-            )?;
-
-            let Some((preceding_text, following_text)) = surrounding else {
-                return Ok(());
+            );
+            // 読めないときも空で送る。送らないと、server は前に読んだ別の場所の文章を使い続ける
+            let (preceding_text, following_text) = match surrounding {
+                Ok(surrounding) => surrounding.unwrap_or_default(),
+                Err(error) => {
+                    tracing::warn!("Failed to read the surrounding text: {error:?}");
+                    Default::default()
+                }
             };
             text_service.borrow_mut_composition()?.following = following_text.clone();
 

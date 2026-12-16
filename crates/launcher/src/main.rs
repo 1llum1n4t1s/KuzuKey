@@ -62,19 +62,23 @@ fn run_resident() {
     let Some(_instance) = single_instance(w!("Local\\KuzuKeyLauncher")) else {
         return;
     };
+    // 昇格して動く更新係は記録しない（install.log と state.json がある）
+    shared::log::start("launcher");
     wait_for_setup();
 
     // 設定ファイルが無ければ既定の内容で作る（読み込みは使う各プロセスが行う）。
     // 読めないファイルは書き換えずに起動を続ける（直すか消すかは利用者が決める。設定アプリが理由を出す）
     if let Err(error) = AppConfig::try_read().and_then(|config| config.try_write()) {
-        eprintln!("{error}");
+        shared::log_error!("{error}");
     }
 
     let mut server = start_server();
     let ui = start_ui();
     reopen_settings();
 
-    let _ = server.wait();
+    if let Ok(status) = server.wait() {
+        shared::log::write("INFO", &format_args!("kuzukey-server.exe ended: {status}"));
+    }
     if let Some(ui) = ui {
         // SAFETY: ハンドルは ui が持っている間有効。
         unsafe { WaitForSingleObject(ui.as_raw_handle(), INFINITE) };
@@ -108,7 +112,7 @@ fn reopen_settings() {
         .arg("--updated")
         .spawn()
     {
-        eprintln!("Failed to start kuzukey-settings.exe: {error}");
+        shared::log_error!("Failed to start kuzukey-settings.exe: {error}");
     }
 }
 
@@ -163,7 +167,10 @@ fn start_server() -> Child {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .unwrap_or_else(|error| panic!("Failed to start kuzukey-server.exe: {error}"));
+        .unwrap_or_else(|error| {
+            shared::log_error!("Failed to start kuzukey-server.exe: {error}");
+            panic!("Failed to start kuzukey-server.exe: {error}")
+        });
 
     let stdout = child.stdout.take().expect("Failed to capture stdout");
     let stdout_reader = BufReader::new(stdout);
@@ -208,7 +215,7 @@ fn start_ui() -> Option<OwnedHandle> {
         // コンソールアプリなので、窓を隠して起動する
         info.nShow = SW_HIDE;
         if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
-            eprintln!(
+            shared::log_error!(
                 "Failed to start ui.exe: {}",
                 std::io::Error::last_os_error()
             );

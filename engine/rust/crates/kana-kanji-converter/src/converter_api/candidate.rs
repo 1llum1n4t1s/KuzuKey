@@ -8,6 +8,7 @@ use swift_utils::{characters, nfc};
 use super::template_data::{DateTemplateLiteral, RandomTemplateLiteral, TemplateLiteralProtocol};
 use crate::PValue;
 use crate::conversion_algorithms::LatticeRange;
+use crate::dictionary_management::affinity::LeftWords;
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::input_management::ComposingCount;
@@ -71,13 +72,19 @@ pub struct CandidateData {
     /// `ClausesUnit = (clause: ClauseDataUnit, value: PValue)` の列
     pub clauses: Vec<(ClauseDataUnit, PValue)>,
     pub data: Vec<DicdataElement>,
+    /// 最初の語の左にある内容語（本家に無い。ADR-038・ADR-039）
+    pub left_words: LeftWords,
 }
 
 impl CandidateData {
     /// `init(clauses:data:)`
     #[must_use]
     pub fn new(clauses: Vec<(ClauseDataUnit, PValue)>, data: Vec<DicdataElement>) -> Self {
-        Self { clauses, data }
+        Self {
+            clauses,
+            data,
+            left_words: LeftWords::EMPTY,
+        }
     }
 
     /// `lastClause`

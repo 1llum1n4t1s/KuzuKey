@@ -11,9 +11,10 @@ use super::lattice::LatticeRange;
 use super::trap::{at_ref, sub, to_index};
 use crate::PValue;
 use crate::converter_api::{Candidate, CandidateData, ClauseDataUnit, ZenzaiVersionDependentMode};
+use crate::dictionary_management::affinity::{LeftWords, Role, carry, homophone, role};
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
-use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
+use crate::dictionary_management::entry::{CIDData, DicdataElement};
 use crate::input_management::{
     ComposingCount, ComposingText, InputStyle, InputStyleManager, InputTable, InputTableID,
 };
@@ -328,7 +329,7 @@ impl Kana2Kanji {
                 "",
                 0.0,
                 ComposingCount::InputCount(0),
-                MIDData::Eos.mid(),
+                self.dicdata_store.left_mid(),
                 Vec::new(),
             )
         } else {
@@ -346,7 +347,29 @@ impl Kana2Kanji {
             last_candidate.composing_count.clone(),
             ComposingCount::SurfaceCount(last_ruby_count as isize),
         );
-        let ignore_cc_value: PValue = self.dicdata_store.get_cc_value(last_rcid, next_lcid);
+        // `prepart` の値には、捨てた文節の先頭の語への接続と相性が入っているので、どちらも引く
+        // 前の部分が空なら、左の文の分は `get_left_value` で足す
+        let before = if datas.is_empty() {
+            LeftWords::EMPTY
+        } else {
+            prepart.left_words
+        };
+        let left_words = datas.iter().fold(before, carry);
+        let last_role = datas
+            .last()
+            .map_or(Role::Break, |last| role(&last.word, last.lcid));
+        let affinity_value = |store: &DicdataStore, next: &DicdataElement| {
+            let next_role = role(&next.word, next.lcid);
+            store.get_affinity_value(&left_words, next_role)
+                + store.get_far_value(&left_words, homophone(next))
+                + store.get_neighbor_value(last_role, next_role)
+        };
+        let ignore_affinity_value: PValue = prepart
+            .data
+            .get(datas.len())
+            .map_or(0.0, |next| affinity_value(&self.dicdata_store, next));
+        let ignore_cc_value: PValue =
+            self.dicdata_store.get_cc_value(last_rcid, next_lcid) + ignore_affinity_value;
 
         let input_style = composing_text
             .input()
@@ -405,7 +428,15 @@ impl Kana2Kanji {
             } else {
                 0.0
             };
-            let cc_value: PValue = cc_latter.get(to_index(data.lcid));
+            let cc_value: PValue = cc_latter.get(to_index(data.lcid))
+                + affinity_value(&self.dicdata_store, data)
+                // 前の部分が空なら、確定した文の続きになる
+                + if datas.is_empty() {
+                    self.dicdata_store.get_left_value(data)
+                } else {
+                    0.0
+                }
+                + self.dicdata_store.get_eos_value(data.rcid);
             // 文字数差をペナルティとする
             let penalty: PValue = -(characters(&data.ruby).len().wrapping_sub(last_ruby_count)
                 as isize as PValue)

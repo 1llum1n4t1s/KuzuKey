@@ -310,7 +310,11 @@ mod tests {
             cache_key_for("1.0.1", CHAR_ID, &words, &shortcuts),
             "3ab301b9c36738d6b32bcdd3907b9f01"
         );
-        assert_ne!(cache_key_for("1.0.2", CHAR_ID, &words, &shortcuts), key);
+        // アプリの版が変わると、鍵も変わる（今の版とは比べない。版を上げたときに落ちるため）
+        assert_ne!(
+            cache_key_for("1.0.1", CHAR_ID, &words, &shortcuts),
+            cache_key_for("1.0.2", CHAR_ID, &words, &shortcuts)
+        );
     }
 
     #[test]

@@ -1,7 +1,9 @@
 pub mod candidate;
+pub mod charset;
 pub mod clauses;
 mod digits;
 pub mod engine;
+pub mod proofread;
 mod selections;
 pub mod service;
 pub mod settings;

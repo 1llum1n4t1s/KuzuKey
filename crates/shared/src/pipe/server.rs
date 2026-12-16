@@ -113,7 +113,7 @@ impl TonicNamedPipeServer {
 
 /// パイプを作れない理由を出す。tonic は stream のエラーを捨てて serve を正常終了させる。
 fn report(error: &io::Error) {
-    eprintln!("named pipe: {error}");
+    crate::log_error!("named pipe: {error}");
 }
 
 /// サンドボックス内のアプリからも接続できる権利の指定。

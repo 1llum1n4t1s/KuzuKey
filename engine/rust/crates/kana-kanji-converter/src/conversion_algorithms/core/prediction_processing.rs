@@ -112,8 +112,10 @@ impl Kana2Kanji {
                 .get_prediction_louds_dicdata(&total_ruby, dicdata_store_state, false)
                 .into_iter()
                 .filter(|data| {
-                    *at_ref(DicdataStore::prediction_usable(), to_index(data.rcid))
-                        && has_prefix(&characters(&data.word), &total_word_chars)
+                    *at_ref(
+                        DicdataStore::prediction_usable(),
+                        to_index(CIDData::base(data.rcid)),
+                    ) && has_prefix(&characters(&data.word), &total_word_chars)
                 })
                 .collect();
 

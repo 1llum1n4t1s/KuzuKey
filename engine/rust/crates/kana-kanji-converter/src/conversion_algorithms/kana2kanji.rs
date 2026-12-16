@@ -4,7 +4,6 @@ use super::trap::unwrap_or_trap;
 use crate::PValue;
 use crate::converter_api::{Candidate, CandidateData};
 use crate::dictionary_management::dicdata_store::DicdataStore;
-use crate::dictionary_management::entry::MIDData;
 use crate::input_management::ComposingCount;
 
 /// `struct Kana2Kanji`
@@ -27,7 +26,7 @@ impl Kana2Kanji {
     #[must_use]
     pub fn process_clause_candidate(&self, data: &CandidateData) -> Candidate {
         let mut mm_value: PValue = 0.0;
-        let mut mm_mid: i64 = MIDData::Eos.mid();
+        let mut mm_mid: i64 = self.dicdata_store.left_mid();
         for (clause, _) in &data.clauses {
             mm_value += self.dicdata_store.get_mm_value(mm_mid, clause.mid);
             mm_mid = clause.mid;

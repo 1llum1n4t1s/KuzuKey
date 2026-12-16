@@ -116,6 +116,11 @@ jobs:
         npm ci
         npm run build
 
+    # server のテストは、配布するものと同じ変換辞書を使う
+    - name: Build dictionary
+      shell: pwsh
+      run: ./scripts/Build-Dictionary.ps1
+
     - name: Test
       run: cargo test --locked
 

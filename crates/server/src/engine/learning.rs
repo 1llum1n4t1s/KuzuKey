@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// 1 回の「忘れる」で、同じ表記の別の区切りを探し直す回数の上限。
+const FORGET_LIMIT: usize = 4;
+
 impl Engine {
     pub(super) fn learning_directory(&self) -> Option<PathBuf> {
         self.data_directory()
@@ -12,11 +15,16 @@ impl Engine {
         self.settings.learning && self.learning_directory().is_some()
     }
 
-    /// 直前に返した候補のうち、確定した文字列のものを学習する。見つからなければ何もしない。
+    /// 直前に返した候補のうち、確定した文字列のものを学習して、その単語を返す。見つからなければ空。
     /// `index` は、確定した候補の位置。同じ文字列の候補が複数あっても、選んだものを学習する。
-    pub(super) fn learn(&mut self, committed_text: &str, offset: Option<i32>, index: i32) {
-        if committed_text.is_empty() || !self.learning_enabled() {
-            return;
+    pub(super) fn learn(
+        &mut self,
+        committed_text: &str,
+        offset: Option<i32>,
+        index: i32,
+    ) -> Vec<DicdataElement> {
+        if committed_text.is_empty() {
+            return Vec::new();
         }
         let chosen = usize::try_from(index)
             .ok()
@@ -34,9 +42,13 @@ impl Engine {
                     .find(|(text, _, _)| text == committed_text)
             })
             .map(|(_, _, candidate)| candidate.clone());
-        if let Some(candidate) = found {
+        let Some(candidate) = found else {
+            return Vec::new();
+        };
+        if self.learning_enabled() {
             self.memorize(&candidate, &mut Vec::new());
         }
+        candidate.data
     }
 
     /// 確定した語を覚える。回数は語（読みと表記）ごとに数え、覚える回数に届いた語だけを覚える。
@@ -78,7 +90,7 @@ impl Engine {
             }
             self.memorize_part(candidate, std::mem::take(&mut run));
             // 覚えない語の前後を、つなげて覚えないようにする
-            self.converter.stop_composition();
+            self.stop_composition();
         }
         self.memorize_part(candidate, run);
     }
@@ -119,16 +131,12 @@ impl Engine {
         let Some(mut candidate) = candidate else {
             return false;
         };
-        // エンジンは語をつないだもの（「紙を」）も覚えるので、候補全体をつないだ語も忘れる
-        let whole = (candidate.data.len() > 1).then(|| {
-            let (word, ruby) = candidate
-                .data
-                .iter()
-                .fold((String::new(), String::new()), |(word, ruby), element| {
-                    (word + &element.word, ruby + &element.ruby)
-                });
-            DicdataElement::new(word, ruby, 0, 0, 0, 0.0, 0.0, DicdataElementMetadata::EMPTY)
-        });
+        let (word, ruby) = candidate
+            .data
+            .iter()
+            .fold((String::new(), String::new()), |(word, ruby), element| {
+                (word + &element.word, ruby + &element.ruby)
+            });
         // 覚えた語だけを忘れる（「今日は」の「は」のような、覚えていない語は残す）
         candidate.data.retain(|element| {
             element
@@ -138,12 +146,47 @@ impl Engine {
         if candidate.data.is_empty() {
             return false;
         }
+        // エンジンは語をつないだもの（「紙を」）も覚えるので、候補全体をつないだ語も忘れる
         let mut forgotten = candidate.clone();
-        forgotten.data.extend(whole);
+        forgotten.data.push(DicdataElement::new(
+            word.clone(),
+            ruby.clone(),
+            0,
+            0,
+            0,
+            0.0,
+            0.0,
+            DicdataElementMetadata::EMPTY,
+        ));
         self.converter.forget_memory(&forgotten);
         // 前の変換の途中結果は覚えた語の評価を持ったままなので、使い回させない
-        self.converter.stop_composition();
+        self.stop_composition();
         self.correction = None;
+        // 同じ表記を別の区切り（「紙を」に対する「紙」＋「を」）でも覚えていれば、それも忘れる
+        let reading = ruby.to_hiragana();
+        let mut options = self.options();
+        options.require_japanese_prediction = PredictionMode::Disabled;
+        options.zenzai_mode = ZenzaiMode::off();
+        for _ in 0..FORGET_LIMIT {
+            let mut rest: Vec<DicdataElement> = self
+                .convert_apart(&reading, &options)
+                .into_iter()
+                .filter(|other| other.text == word)
+                .flat_map(|other| other.data)
+                .filter(|element| {
+                    element
+                        .metadata
+                        .contains(DicdataElementMetadata::IS_LEARNED)
+                })
+                .collect();
+            if rest.is_empty() {
+                break;
+            }
+            let mut other = candidate.clone();
+            other.data.clone_from(&rest);
+            self.converter.forget_memory(&other);
+            candidate.data.append(&mut rest);
+        }
         for element in &candidate.data {
             self.selections.forget(&element.ruby, &element.word);
         }
@@ -185,7 +228,7 @@ impl Engine {
         {
             // 前の文節を覚えたままだと、エンジンは 2 つの文節をつないだ語も学習し、
             // 次の文節変換で 1 文節にまとまってしまうので、文節ごとに切り離す
-            self.converter.stop_composition();
+            self.stop_composition();
             self.memorize(candidate, &mut counted);
         }
     }
@@ -226,6 +269,6 @@ impl Engine {
         self.converter.reset_memory();
         self.selections.clear();
         self.learning_unsaved = false;
-        self.converter.stop_composition();
+        self.stop_composition();
     }
 }

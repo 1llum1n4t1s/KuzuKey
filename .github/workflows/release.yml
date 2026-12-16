@@ -124,7 +124,7 @@ jobs:
           KUZUKEY_SIGN: '1'
         run: |
           # 署名の step と同じタスクを使う（コマンドがずれると、そこで作り直される）。
-          foreach ($task in 'build_x64', 'build_x86', 'build_tauri', 'fetch_zenz', 'fetch_fonts', 'fetch_gloss') {
+          foreach ($task in 'build_x64', 'build_x86', 'build_tauri', 'fetch_zenz', 'fetch_fonts', 'fetch_gloss', 'fetch_dictionary') {
             cargo make $task --release
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

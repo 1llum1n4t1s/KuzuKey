@@ -7,6 +7,15 @@ use tonic::transport::Server;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    shared::log::start("server");
+    let result = run().await;
+    if let Err(error) = &result {
+        shared::log::write("ERROR", error);
+    }
+    result
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("KuzuKeyServer started");
     shared::priority::raise_for_input();
     // 辞書は実行ファイルと同じフォルダーにある
@@ -18,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine = match Engine::new(paths) {
         Ok(engine) => engine,
         Err(error) => {
-            eprintln!("{error}");
+            shared::log_error!("{error}");
             std::process::exit(1);
         }
     };

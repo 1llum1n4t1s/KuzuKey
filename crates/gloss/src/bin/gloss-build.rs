@@ -1,20 +1,36 @@
-//! Wiktionary 日本語版のダンプ（`jawiktionary-<日付>-pages-articles.xml.bz2`）から、語釈ファイルを作る。
+//! 語釈ファイルを作る。
 //!
-//! 使い方: `gloss-build <ダンプ> <出力フォルダー> <日付>`。出力フォルダーに `gloss.bin` と `LICENSE.txt` を書く。
+//! - `gloss-build <Wiktionary のダンプ> <日本語 WordNet の XML> <wikipedia.tsv.bz2> <出力フォルダー> <日付>`:
+//!   出力フォルダーに `gloss.bin` と `LICENSE.txt` を書く。
+//! - `gloss-build wikipedia <Wikipedia のダンプ> <Mozc の dictionary_oss> <出力する wikipedia.tsv.bz2>`:
+//!   変換辞書にある語の記事の書き出しを集める。ダンプが約 5 GB あるので、結果を `crates/gloss/data` に置いておく。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [dump, out_dir, date] = args.as_slice() else {
-        eprintln!("usage: gloss-build <dump.xml.bz2> <output dir> <dump date>");
-        return ExitCode::from(2);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        ["wikipedia", dump, words, out] => {
+            collect_wikipedia(Path::new(dump), Path::new(words), Path::new(out))
+        }
+        [wiktionary, wnja, wikipedia, out_dir, date] => build(
+            Path::new(wiktionary),
+            Path::new(wnja),
+            Path::new(wikipedia),
+            Path::new(out_dir),
+            date,
+        ),
+        _ => {
+            eprintln!("usage: gloss-build <wiktionary.xml.bz2> <wnja.xml> <wikipedia.tsv.bz2> <output dir> <dump date>\n       gloss-build wikipedia <wikipedia.xml.bz2> <dictionary_oss> <output.tsv.bz2>");
+            return ExitCode::from(2);
+        }
     };
-    match run(Path::new(dump), Path::new(out_dir), date) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("gloss-build: {error}");
@@ -23,10 +39,24 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(dump: &Path, out_dir: &Path, date: &str) -> std::io::Result<()> {
-    let reader = BufReader::new(bzip2::read::BzDecoder::new(File::open(dump)?));
-    let mut entries = read_entries(reader)?;
-    gloss::wikitext::resolve_kanji_forms(&mut entries);
+fn build(
+    wiktionary: &Path,
+    wnja: &Path,
+    wikipedia: &Path,
+    out_dir: &Path,
+    date: &str,
+) -> std::io::Result<()> {
+    let mut entries = read_wiktionary(open(wiktionary)?)?;
+    println!("wiktionary: {}", entries.len());
+    let words = gloss::wnja::extract(&std::fs::read_to_string(wnja)?);
+    println!("wnja: +{}", fill(&mut entries, words));
+    let mut articles = String::new();
+    open(wikipedia)?.read_to_string(&mut articles)?;
+    let articles = articles.lines().filter_map(|line| {
+        let (word, value) = line.split_once('\t')?;
+        Some((word.to_string(), value.to_string()))
+    });
+    println!("wikipedia: +{}", fill(&mut entries, articles));
     let bytes = gloss::encode(&entries);
     std::fs::create_dir_all(out_dir)?;
     std::fs::write(out_dir.join("gloss.bin"), &bytes)?;
@@ -35,18 +65,136 @@ fn run(dump: &Path, out_dir: &Path, date: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// ダンプを 1 行ずつ読み、標準名前空間の（転送でない）項目から語釈を集める。
-fn read_entries(mut reader: impl BufRead) -> std::io::Result<BTreeMap<String, String>> {
+fn open(path: &Path) -> std::io::Result<impl BufRead> {
+    Ok(BufReader::new(bzip2::read::MultiBzDecoder::new(
+        File::open(path)?,
+    )))
+}
+
+/// まだ無い語だけを足し、足した数を返す。
+fn fill(
+    entries: &mut BTreeMap<String, String>,
+    more: impl IntoIterator<Item = (String, String)>,
+) -> usize {
+    let before = entries.len();
+    for (word, value) in more {
+        entries.entry(word).or_insert(value);
+    }
+    entries.len() - before
+}
+
+/// Wiktionary の項目から語釈を集める。
+fn read_wiktionary(reader: impl BufRead) -> std::io::Result<BTreeMap<String, String>> {
     let mut entries = BTreeMap::new();
+    let mut homonyms = Vec::new();
+    let mut characters = Vec::new();
+    let mut redirects = Vec::new();
+    read_pages(reader, |page| match page.redirect {
+        Some(target) => redirects.push((page.title, target)),
+        None => {
+            homonyms.extend(gloss::wikitext::homonyms(&page.title, &page.text));
+            if let Some(value) = gloss::wikitext::extract(&page.title, &page.text) {
+                entries.insert(page.title, value);
+            } else if let Some(value) = gloss::wikitext::character_meanings(&page.title, &page.text)
+            {
+                characters.push((page.title, value));
+            }
+        }
+    })?;
+    gloss::wikitext::resolve_kanji_forms(&mut entries);
+    // 同じ表記が読みの違う 2 つの項目にあるときは、両方を残す
+    let mut described = BTreeMap::<String, Vec<String>>::new();
+    for (word, line) in homonyms {
+        let lines = described.entry(word).or_default();
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    let described = described
+        .into_iter()
+        .map(|(word, lines)| (word, lines.join("\n")));
+    fill(&mut entries, described);
+    let redirected: Vec<(String, String)> = redirects
+        .into_iter()
+        .filter_map(|(title, target)| Some((title, entries.get(&target)?.clone())))
+        .collect();
+    fill(&mut entries, redirected);
+    fill(&mut entries, characters);
+    Ok(entries)
+}
+
+/// 変換辞書にある語の、Wikipedia の記事の書き出しを集める。転送の語には、転送先の題を添える。
+fn collect_wikipedia(dump: &Path, words: &Path, out: &Path) -> std::io::Result<()> {
+    let mut wanted = HashSet::new();
+    for file in std::fs::read_dir(words)? {
+        let path = file?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with("dictionary") && name.ends_with(".txt") {
+            for line in std::fs::read_to_string(&path)?.lines() {
+                // 1 文字の語は、記事が字そのものの説明になる
+                wanted.extend(
+                    line.split('\t')
+                        .nth(4)
+                        .filter(|word| word.chars().count() > 1)
+                        .map(str::to_string),
+                );
+            }
+        }
+    }
+    let mut articles = HashMap::new();
+    let mut redirects = Vec::new();
+    read_pages(open(dump)?, |page| match page.redirect {
+        Some(target) => {
+            if wanted.contains(&page.title) {
+                redirects.push((page.title, target));
+            }
+        }
+        None => {
+            if let Some(value) = gloss::wikipedia::extract(&page.title, &page.text) {
+                articles.insert(page.title, value);
+            }
+        }
+    })?;
+    let mut found: BTreeMap<&String, String> = redirects
+        .iter()
+        .filter_map(|(title, target)| {
+            let gloss = articles.get(target)?.splitn(3, '\t').nth(2)?;
+            Some((title, format!("\t名詞\t→ {target}。{gloss}")))
+        })
+        .collect();
+    found.extend(
+        articles
+            .iter()
+            .filter(|(title, _)| wanted.contains(*title))
+            .map(|(title, value)| (title, value.clone())),
+    );
+    let mut encoder = bzip2::write::BzEncoder::new(File::create(out)?, bzip2::Compression::best());
+    for (title, value) in &found {
+        writeln!(encoder, "{title}\t{value}")?;
+    }
+    encoder.finish()?;
+    println!("{} of {} words", found.len(), wanted.len());
+    Ok(())
+}
+
+struct Page {
+    title: String,
+    /// 転送先。
+    redirect: Option<String>,
+    text: String,
+}
+
+/// ダンプを 1 行ずつ読み、標準名前空間の項目を渡す。
+fn read_pages(mut reader: impl BufRead, mut visit: impl FnMut(Page)) -> std::io::Result<()> {
     let mut title = String::new();
     let mut namespace = String::new();
-    let mut redirect = false;
+    let mut redirect = None;
     let mut text: Option<String> = None;
     let mut buffer = Vec::new();
     loop {
         buffer.clear();
         if reader.read_until(b'\n', &mut buffer)? == 0 {
-            break;
+            return Ok(());
         }
         let line = String::from_utf8_lossy(&buffer);
         let line = line.trim_end_matches(['\n', '\r']);
@@ -56,13 +204,15 @@ fn read_entries(mut reader: impl BufRead) -> std::io::Result<BTreeMap<String, St
         } else if line.contains("<page>") {
             title.clear();
             namespace.clear();
-            redirect = false;
+            redirect = None;
         } else if let Some(value) = tag_value(line, "title") {
-            title = unescape(value);
+            title = gloss::unescape(value);
         } else if let Some(value) = tag_value(line, "ns") {
             namespace = value.to_string();
-        } else if line.trim_start().starts_with("<redirect") {
-            redirect = true;
+        } else if let Some(rest) = line.trim_start().strip_prefix("<redirect title=\"") {
+            redirect = rest
+                .split_once('"')
+                .map(|(target, _)| gloss::unescape(target));
         } else if let Some(start) = line.find("<text") {
             let rest = &line[start..];
             // `<text ... xml:space="preserve">` の後ろから本文が始まる（`<text ... />` は本文が無い）
@@ -74,20 +224,21 @@ fn read_entries(mut reader: impl BufRead) -> std::io::Result<BTreeMap<String, St
             }
             text = Some(rest[open_end + 1..].to_string());
         }
-        if let Some(body) = text.as_mut() {
-            if let Some(end) = body.find("</text>") {
+        // 閉じるタグは、本文の最後の行にだけある
+        if text.is_some() && line.contains("</text>") {
+            let mut body = text.take().unwrap_or_default();
+            if let Some(end) = body.rfind("</text>") {
                 body.truncate(end);
-                let wikitext = unescape(body);
-                if namespace == "0" && !redirect && !title.is_empty() {
-                    if let Some(value) = gloss::wikitext::extract(&title, &wikitext) {
-                        entries.insert(title.clone(), value);
-                    }
-                }
-                text = None;
+            }
+            if namespace == "0" && !title.is_empty() {
+                visit(Page {
+                    title: title.clone(),
+                    redirect: redirect.take(),
+                    text: gloss::unescape(&body),
+                });
             }
         }
     }
-    Ok(entries)
 }
 
 /// `<tag>値</tag>` の 1 行から値を取る。
@@ -97,42 +248,55 @@ fn tag_value<'a>(line: &'a str, tag: &str) -> Option<&'a str> {
         .strip_suffix(&format!("</{tag}>"))
 }
 
-fn unescape(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-}
-
 fn license(date: &str) -> String {
     format!(
         "KuzuKey の語釈データ（gloss.bin）\r\n\
          \r\n\
-         出典: Wiktionary 日本語版（https://ja.wiktionary.org/）のダンプ {date}\r\n\
+         次の 3 つを、この順で合わせたものです（前のものに無い語だけを、後のもので補っています）。\r\n\
+         このファイル（gloss.bin）は CC BY-SA 4.0 で利用できます。KuzuKey のプログラムのライセンスには影響しません。\r\n\
+         \r\n\
+         1. Wiktionary 日本語版（https://ja.wiktionary.org/）のダンプ {date}\r\n\
          各項目の執筆者は、各項目の履歴（https://ja.wiktionary.org/wiki/<見出し語>?action=history）にあります。\r\n\
          ライセンス: Creative Commons 表示-継承 4.0 国際（CC BY-SA 4.0）\r\n\
          https://creativecommons.org/licenses/by-sa/4.0/deed.ja\r\n\
+         変更: 日本語の語釈だけを取り出し、リンクとテンプレートを文字に直し、1 項目につき 16 語義まで（1 つの読みにつき 5 まで）・\r\n\
+         1 語義につき 100 文字までに切り詰め、読みの項目から漢字表記の項目へ語義を移しました。\r\n\
          \r\n\
-         変更: 日本語の節にある品詞の見出しの下の語釈だけを取り出し、リンクとテンプレートを文字に直し、\r\n\
-         1 項目につき 16 語義まで（1 つの読みにつき 5 まで）・1 語義につき 100 文字までに切り詰め、読みの項目から漢字表記の項目へ語義を移しました。\r\n\
-         このファイル（gloss.bin）は、同じ CC BY-SA 4.0 で利用できます。KuzuKey のプログラムのライセンスには影響しません。\r\n"
+         2. 日本語 WordNet 2.1（https://bond-lab.github.io/wnja/）\r\n\
+         変更: 語ごとに、概念の日本語の語釈を、1 つの読みにつき 5 まで取り出しました。条文は、この下にあります。\r\n\
+         \r\n\
+         3. Wikipedia 日本語版（https://ja.wikipedia.org/）のダンプ {WIKIPEDIA_DATE}\r\n\
+         各記事の執筆者は、各記事の履歴（https://ja.wikipedia.org/wiki/<題>?action=history）にあります。\r\n\
+         ライセンス: Creative Commons 表示-継承 4.0 国際（CC BY-SA 4.0）\r\n\
+         変更: 変換辞書にある語の記事から、最初の文だけを取り出し、100 文字までに切り詰めました。\r\n\
+         \r\n\
+         {line}\r\n\
+         \r\n\
+         {wnja}",
+        line = "=".repeat(79),
+        wnja = include_str!("../../data/wnja-LICENSE.txt")
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n"),
     )
 }
+
+/// `data/wikipedia.tsv.bz2` を作ったダンプの日付。
+const WIKIPEDIA_DATE: &str = "20261201";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn reads_only_non_redirect_main_namespace_pages() {
+    fn reads_main_namespace_pages_and_follows_redirects() {
         let dump = "<mediawiki>\n\
   <page>\n    <title>辞書</title>\n    <ns>0</ns>\n    <revision>\n      <text bytes=\"1\" xml:space=\"preserve\">=={{L|ja}}==\n==={{noun}}===\n#言葉を集めた[[本]]。&lt;br&gt;\n==English==</text>\n    </revision>\n  </page>\n\
   <page>\n    <title>辞典</title>\n    <ns>0</ns>\n    <redirect title=\"辞書\" />\n    <revision>\n      <text bytes=\"1\" xml:space=\"preserve\">#REDIRECT [[辞書]]</text>\n    </revision>\n  </page>\n\
   <page>\n    <title>Wiktionary:案内</title>\n    <ns>4</ns>\n    <revision>\n      <text bytes=\"1\" xml:space=\"preserve\">=={{L|ja}}==\n==={{noun}}===\n#名前空間が違う。</text>\n    </revision>\n  </page>\n\
 </mediawiki>\n";
-        let entries = read_entries(dump.as_bytes()).expect("reads");
-        assert_eq!(entries.len(), 1);
+        let entries = read_wiktionary(dump.as_bytes()).expect("reads");
+        assert_eq!(entries.len(), 2);
         assert_eq!(entries["辞書"], "\t名詞\t言葉を集めた本。");
+        assert_eq!(entries["辞典"], entries["辞書"]);
     }
 }

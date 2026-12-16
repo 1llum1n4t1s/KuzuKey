@@ -23,8 +23,16 @@ export type AppConfig = {
         live_conversion: boolean;
         roman_recovery: boolean;
         typo_correction: boolean;
+        proofreading: boolean;
         initial_mode: string;
         app_modes: { app: string; mode: string }[];
+    };
+    candidates: {
+        hiragana: boolean;
+        katakana: boolean;
+        half_katakana: boolean;
+        romaji: boolean;
+        charset: string;
     };
     learning: { enable: boolean; threshold: number };
     update: { auto_update: boolean };

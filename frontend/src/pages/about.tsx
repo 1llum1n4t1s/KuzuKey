@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/page";
+import { SupportDialog } from "@/components/support-dialog";
 import appIcon from "../../src-tauri/icons/128x128.png";
 import iconLicense from "@/assets/icons/LICENSE.txt?raw";
 import license from "../../../LICENSE?raw";
@@ -126,6 +127,13 @@ export const About = () => {
             </header>
 
             <VersionCard />
+
+            <Card asChild className="space-y-3 p-4">
+                <section aria-label="お問い合わせ">
+                    <p className="text-sm">KuzuKey について Kagayoi Support へお問い合わせいただけます</p>
+                    <SupportDialog />
+                </section>
+            </Card>
 
             <Card asChild className="space-y-3 p-4">
                 <section aria-label="不具合の報告と説明">

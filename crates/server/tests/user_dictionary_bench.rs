@@ -17,11 +17,8 @@ use kana_kanji_converter::dictionary_management::learning_type::LearningType;
 use kana_kanji_converter::input_management::{ComposingText, InputStyle};
 use kuzukey_server::user_dictionary_cache;
 
-fn dictionary_directory() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-        "../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage/Dictionary",
-    )
-}
+mod common;
+use common::dictionary_directory;
 
 /// 決まった乱数（線形合同法）。
 struct Random(u64);

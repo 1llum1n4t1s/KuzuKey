@@ -3,25 +3,18 @@
 
 #![cfg(feature = "zenzai")]
 
-use std::path::PathBuf;
 use std::time::Instant;
 
-use kuzukey_server::engine::{Engine, EnginePaths};
+use kuzukey_server::engine::Engine;
+use shared::proto::edit_clauses_request::Action;
+
+mod common;
 
 fn engine(zenz: &str, enable: bool) -> Engine {
-    let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
     let settings = std::env::temp_dir().join(format!("kuzukey-zenzai-test-{enable}.json"));
     let json = format!(r#"{{"zenzai":{{"enable":{enable},"profile":"","backend":"cpu"}}}}"#);
     std::fs::write(&settings, json).unwrap();
-    let mut engine = Engine::new(EnginePaths {
-        dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
-        emoji_dictionary_file: storage
-            .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
-        zenzai_weight_file: PathBuf::from(zenz),
-        settings_file: Some(settings),
-    })
-    .unwrap();
+    let mut engine = Engine::new(common::paths(zenz, Some(settings))).unwrap();
     engine.load_config();
     engine
 }
@@ -48,22 +41,20 @@ fn zenzai_changes_conversion_with_the_real_model() {
     let mut on = engine(&zenz, true);
     let mut off = engine(&zenz, false);
 
-    let mut differs = false;
     for (romaji, expected) in [
         ("kyouhaiitenkidesune", "今日はいい天気ですね"),
         ("watasinonamaehanakamuradesu", "私の名前は中村です"),
         ("hashiwohashinowatatteiku", "橋を橋の渡っていく"),
     ] {
         let (with_zenzai, seconds) = top(&mut on, romaji);
-        let (without_zenzai, _) = top(&mut off, romaji);
-        eprintln!("{romaji} {seconds:.3}s on={with_zenzai:?} off={without_zenzai:?}");
+        eprintln!("{romaji} {seconds:.3}s {with_zenzai:?}");
         assert_eq!(with_zenzai.first().map(String::as_str), Some(expected));
         // 1 入力ごとの変換は、CPU で人が打つ速さに十分間に合う（余裕を見て 1 秒）
         assert!(seconds < 1.0, "{romaji}: {seconds}s");
-        differs |= with_zenzai != without_zenzai;
     }
     // モデルが本当に使われていれば、候補の並びが Zenzai なしと変わる
-    assert!(differs);
+    let homophones = "kisyanokisyagakisyadekisyasita";
+    assert_ne!(top(&mut on, homophones).0, top(&mut off, homophones).0);
 
     // 1 打鍵ずつ打っても、途中の読みで選んだ表記（「いいて」）に固定されない（ADR-032）
     on.clear_text();
@@ -98,5 +89,52 @@ fn zenzai_changes_conversion_with_the_real_model() {
                 .cloned();
         }
         assert_eq!(typed.map(|s| s.text).as_deref(), Some(expected));
+    }
+}
+
+/// モデルが選んだ先頭の候補と合わない区切りの文も、候補に残る。
+#[test]
+fn keeps_sentences_the_model_did_not_choose() {
+    let Ok(zenz) = std::env::var("KUZUKEY_ZENZ_GGUF") else {
+        return;
+    };
+    let mut engine = engine(&zenz, true);
+    for (romaji, expected) in [
+        ("toukatuyosugite", "透過強すぎて"),
+        ("kasanakunatta", "傘無くなった"),
+    ] {
+        engine.clear_text();
+        let suggestions = engine.append_text(romaji).suggestions;
+        let at = suggestions.iter().position(|s| s.text == expected);
+        assert!(at.is_some_and(|at| at > 0), "{romaji}: {at:?}");
+    }
+}
+
+/// モデルが短い語をつないだカタカナの語も、辞書に 1 語としてあれば 1 つの文節にして、その表記を選べる。
+#[test]
+fn joins_katakana_clauses_that_make_one_word() {
+    let Ok(zenz) = std::env::var("KUZUKEY_ZENZ_GGUF") else {
+        return;
+    };
+    let mut engine = engine(&zenz, true);
+    for (keys, expected) in [
+        ("aーkureidaーsu", "ARC Raiders"),
+        ("whoーdoggusu", "WARDOGS"),
+        ("whoーdoggusuwokau", "WARDOGSを"),
+    ] {
+        engine.clear_text();
+        let mut shown = String::new();
+        for key in keys.chars() {
+            let typed = engine.append_text(&key.to_string());
+            shown = typed.suggestions[0].text.clone();
+        }
+        let response = engine.edit_clauses(Action::Start, 1);
+        let text: String = response.clauses.iter().map(|c| c.text.as_str()).collect();
+        eprintln!("{shown} {:?} {:?}", response.clauses, response.candidates);
+        assert_eq!(text, shown);
+        assert!(
+            response.candidates.iter().any(|text| text == expected),
+            "{keys}"
+        );
     }
 }

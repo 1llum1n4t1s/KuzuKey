@@ -73,6 +73,8 @@ pub struct Composition {
 
     pub state: CompositionState,
     pub tip_composition: Option<ITfComposition>,
+    /// 次の書き込みで composition を始める
+    pub starting: bool,
 }
 
 /// 候補一覧を開いているときに、現在ページの番号の候補を選んで確定する。
@@ -754,6 +756,7 @@ impl TextServiceFactory {
             texts.clone(),
             candidates.learned.clone(),
             candidates.readings.clone(),
+            candidates.notes.clone(),
         )?;
         // 一覧を開いていない間は、ui に選択と番号を出させない
         ipc_service.set_selection(-1)?;
@@ -827,20 +830,26 @@ impl TextServiceFactory {
             .context("ipc_service is None")?;
         let mut transition = transition;
 
-        // 左文脈は、server が使う操作を含むときだけ、文書から読んで送る
+        // 前後の文章は、server が使う操作を含むときだけ、文書から読んで送る
         if actions.iter().any(ClientAction::uses_context)
-            && !super::settings::get(&mut ipc_service).skip_context
+            && (actions.contains(&ClientAction::StartComposition)
+                || !super::settings::get(&mut ipc_service).context_at_start)
         {
             self.update_context()?;
         }
 
+        let mut started = false;
         // 処理の途中で次の操作を足すことがあるので、順に取り出す
         let mut queue: VecDeque<ClientAction> = actions.iter().cloned().collect();
         while let Some(action) = queue.pop_front() {
             match &action {
                 ClientAction::StartComposition => {
                     self.start_composition()?;
-                    self.update_pos()?;
+                    // 候補ウィンドウを開く前に場所を伝える。取れなくても、入力は始める
+                    if let Err(error) = self.update_pos_at_selection() {
+                        tracing::warn!("Failed to locate the selection: {error:?}");
+                    }
+                    started = true;
                     manual = !super::settings::get(&mut ipc_service).live_conversion;
                     overridden = false;
                     self.candidate_ui_open(&[], 0)?;
@@ -848,6 +857,8 @@ impl TextServiceFactory {
                 ClientAction::EndComposition => {
                     // 入力全体を確定するときだけ、確定した候補を server に伝える（学習に使う）
                     let committed = committed_text(&preview, &suffix, overridden, &clauses);
+                    // 取り消しのときは、先に空になっている
+                    let unknown = committed.is_empty() && !preview.is_empty();
                     clauses.clear();
                     // 文書への確定に失敗しても、候補一覧は必ず閉じる
                     let closed = self.candidate_ui_close();
@@ -862,8 +873,8 @@ impl TextServiceFactory {
                     raw_hiragana.clear();
                     after_cursor.clear();
                     clause_list_open = false;
-                    ipc_service.set_candidates(vec![], vec![], vec![])?;
-                    ipc_service.clear_text(committed, committed_index)?;
+                    ipc_service.set_candidates(vec![], vec![], vec![], vec![])?;
+                    ipc_service.clear_text(committed, committed_index, unknown)?;
                 }
                 ClientAction::AppendText(text) => {
                     clauses.clear();
@@ -876,15 +887,26 @@ impl TextServiceFactory {
                     overridden = false;
                     clause_list_open = false;
 
-                    (preview, suffix) = self.show_input(
+                    let shown = self.show_input(
                         &mut ipc_service,
                         &candidates,
                         manual,
                         !after_cursor.is_empty(),
-                    )?;
+                    );
+                    if started && shown.is_err() {
+                        // 文書に書けなかった文字を、次の入力に混ぜない
+                        self.candidate_ui_close()?;
+                        ipc_service.set_candidates(vec![], vec![], vec![], vec![])?;
+                        ipc_service.clear_text(String::new(), 0, false)?;
+                    }
+                    (preview, suffix) = shown?;
                     raw_input = candidates.input.clone();
                     raw_hiragana = candidates.hiragana.clone();
                     after_cursor = candidates.after_cursor.clone();
+                    // 選んだ文字列が消えて、場所が変わることがある
+                    if std::mem::take(&mut started) {
+                        self.update_pos()?;
+                    }
                 }
                 ClientAction::CancelText => {
                     // 入力中の文字を文書へ書き込まずに捨てる（EndComposition が確定する前に空にする）。
@@ -1044,7 +1066,7 @@ impl TextServiceFactory {
                         clause_list_open = false;
                         clauses.clear();
                         transition = CompositionState::None;
-                        ipc_service.set_candidates(vec![], vec![], vec![])?;
+                        ipc_service.set_candidates(vec![], vec![], vec![], vec![])?;
                         break;
                     }
                     // server はカーソルを末尾へ戻してから分ける
@@ -1091,6 +1113,7 @@ impl TextServiceFactory {
                     candidates.set_clause_candidates(
                         response.candidates,
                         response.learned,
+                        response.notes,
                         clauses
                             .get(focus)
                             .map_or("", |clause| clause.reading.as_str()),
@@ -1111,6 +1134,7 @@ impl TextServiceFactory {
                         candidates.texts.clone(),
                         candidates.learned.clone(),
                         candidates.readings.clone(),
+                        candidates.notes.clone(),
                     )?;
                     ipc_service.set_selection(if clause_list_open {
                         selection_index
@@ -1149,7 +1173,7 @@ impl TextServiceFactory {
                     raw_hiragana.clear();
                     after_cursor.clear();
                     clause_list_open = false;
-                    ipc_service.clear_text(String::new(), 0)?;
+                    ipc_service.clear_text(String::new(), 0, false)?;
                     clauses.clear();
                 }
                 ClientAction::SetSelection(selection) => {
@@ -1195,7 +1219,8 @@ impl TextServiceFactory {
                 ClientAction::ShrinkText(text) | ClientAction::CommitAndType(text) => {
                     if matches!(action, ClientAction::CommitAndType(_)) {
                         let committed = committed_text(&preview, &suffix, overridden, &clauses);
-                        ipc_service.clear_text(committed, selection_index)?;
+                        let unknown = committed.is_empty();
+                        ipc_service.clear_text(committed, selection_index, unknown)?;
                         manual = !super::settings::get(&mut ipc_service).live_conversion;
                         clause_list_open = false;
                     } else {
@@ -1248,6 +1273,7 @@ impl TextServiceFactory {
                             candidates.texts.clone(),
                             candidates.learned.clone(),
                             candidates.readings.clone(),
+                            candidates.notes.clone(),
                         )?;
                         ipc_service.set_selection(selection_index)?;
                     }
@@ -1284,6 +1310,7 @@ impl TextServiceFactory {
                     candidates.set_clause_candidates(
                         response.candidates,
                         response.learned,
+                        response.notes,
                         clauses
                             .get(focus)
                             .map_or("", |clause| clause.reading.as_str()),
@@ -1335,6 +1362,7 @@ impl TextServiceFactory {
                     candidates.set_clause_candidates(
                         response.candidates,
                         response.learned,
+                        response.notes,
                         clauses
                             .get(focus)
                             .map_or("", |clause| clause.reading.as_str()),

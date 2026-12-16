@@ -7,6 +7,7 @@ pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/window.rs"));
 }
 
+pub mod log;
 pub mod pipe;
 pub mod priority;
 pub mod user_dictionary;
@@ -167,6 +168,8 @@ pub struct InputConfig {
     pub roman_recovery: bool,
     /// 打ち間違いの補正。true なら、読みにアルファベットが残ったとき、直した読みの変換も候補に出す。
     pub typo_correction: bool,
+    /// 校正支援。true なら、先頭の候補にら抜き言葉などを見つけたとき、直した候補も出す。
+    pub proofreading: bool,
     /// アプリで最初に使う入力モード。"latin"（半角英数）か "kana"（ひらがな）。
     pub initial_mode: String,
     /// アプリごとの、最初の入力モード。`initial_mode` より優先する。
@@ -189,8 +192,37 @@ impl Default for InputConfig {
             live_conversion: true,
             roman_recovery: true,
             typo_correction: true,
+            proofreading: true,
             initial_mode: "latin".to_string(),
             app_modes: Vec::new(),
+        }
+    }
+}
+
+/// 変換候補の一覧に含めるもの。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct CandidateConfig {
+    /// 読みをそのまま、ひらがなで書いた候補を出す。
+    pub hiragana: bool,
+    /// 全角カタカナの候補を出す。
+    pub katakana: bool,
+    /// 半角カタカナの候補を出す。
+    pub half_katakana: bool,
+    /// 打ったローマ字の候補を出す。
+    pub romaji: bool,
+    /// 候補に使う文字の範囲。`all`・`no-ivs`・`no-surrogate`・`shift-jis`・`jis-x-0208`・`print-standard`。
+    pub charset: String,
+}
+
+impl Default for CandidateConfig {
+    fn default() -> Self {
+        CandidateConfig {
+            hiragana: true,
+            katakana: true,
+            half_katakana: true,
+            romaji: false,
+            charset: "no-ivs".to_string(),
         }
     }
 }
@@ -253,6 +285,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub input: InputConfig,
     #[serde(default)]
+    pub candidates: CandidateConfig,
+    #[serde(default)]
     pub learning: LearningConfig,
     #[serde(default)]
     pub update: UpdateConfig,
@@ -270,6 +304,7 @@ impl Default for AppConfig {
             appearance: AppearanceConfig::default(),
             keys: KeyConfig::default(),
             input: InputConfig::default(),
+            candidates: CandidateConfig::default(),
             learning: LearningConfig::default(),
             update: UpdateConfig::default(),
         }
@@ -397,6 +432,7 @@ mod tests {
         assert_eq!(config.keys, KeyConfig::default());
         assert_eq!(config.input, InputConfig::default());
         assert!(config.input.live_conversion);
+        assert_eq!(config.candidates, CandidateConfig::default());
         assert!(config.learning.enable);
         assert!(config.update.auto_update);
         assert!(config.zenzai.enable);

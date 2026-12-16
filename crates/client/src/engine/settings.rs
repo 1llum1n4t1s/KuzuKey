@@ -20,8 +20,8 @@ const CACHE_LIFETIME: Duration = Duration::from_secs(2);
 pub struct ClientConfig {
     pub live_conversion: bool,
     pub keys: KeyConfig,
-    /// server が左文脈を使わないので、送らなくてよい
-    pub skip_context: bool,
+    /// 前後の文章は、入力を始めるときだけ送ればよい
+    pub context_at_start: bool,
     /// このアプリの最初の入力モードが「ひらがな」
     pub start_in_kana: bool,
     /// server から受け取った（false は、尋ねられなかったときの代わりの値）
@@ -53,7 +53,7 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
         Ok(response) => ClientConfig {
             live_conversion: response.live_conversion,
             keys: keymap::parse_keys_json(&response.keys_json),
-            skip_context: response.skip_context,
+            context_at_start: response.context_at_start,
             start_in_kana: response.start_in_kana,
             from_server: true,
         },
@@ -63,8 +63,8 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
             ClientConfig {
                 live_conversion,
                 keys,
-                // server が文脈を使うか分からないときは送る
-                skip_context: false,
+                // server の使い方が分からないときは、変換のたびに送る
+                context_at_start: false,
                 start_in_kana: false,
                 from_server: false,
             }

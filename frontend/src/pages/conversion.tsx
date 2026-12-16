@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { History, Repeat, RotateCcw, SpellCheck, Zap } from "lucide-react";
-import { buttonVariants } from "@/components/ui/button";
+import { Check, Highlighter, History, Languages, ListFilter, Repeat, RotateCcw, SpellCheck, Zap } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
     AlertDialog,
@@ -24,6 +24,22 @@ const thresholdOptions = (current: number) =>
     [...new Set([1, 2, 3, 5, current])]
         .sort((a, b) => a - b)
         .map((count) => ({ value: String(count), label: count === 1 ? "1 回目（すぐ覚える）" : `${count} 回目` }));
+
+const KINDS = [
+    { key: "hiragana", label: "ひらがな" },
+    { key: "katakana", label: "全角カタカナ" },
+    { key: "half_katakana", label: "半角カタカナ" },
+    { key: "romaji", label: "ローマ字" },
+] as const;
+
+const CHARSETS = [
+    { value: "all", label: "すべて" },
+    { value: "no-ivs", label: "IVS を除く" },
+    { value: "no-surrogate", label: "サロゲート ペアを除く" },
+    { value: "shift-jis", label: "Shift JIS のみ" },
+    { value: "jis-x-0208", label: "JIS X 0208 のみ" },
+    { value: "print-standard", label: "印刷標準字体のみ" },
+];
 
 export const Conversion = () => {
     const { config, error, reload, save } = useConfig();
@@ -95,6 +111,76 @@ export const Conversion = () => {
                                 onCheckedChange={(value) =>
                                     save((data) => {
                                         data.input = { ...data.input, typo_correction: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<Highlighter />}
+                        title="校正支援"
+                        description="ら抜き・れ足す・さ入れ言葉、二重敬語、助詞の重なりを見つけたとき、直した候補を 2 番目に出します。打ったとおりの候補は変えません"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.input.proofreading}
+                                onCheckedChange={(value) =>
+                                    save((data) => {
+                                        data.input = { ...data.input, proofreading: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                </Card>
+            </Section>
+            <Section title="変換候補">
+                <Card>
+                    <SettingRow
+                        icon={<Languages />}
+                        title="文字の種類"
+                        description="読みをそのまま書いた候補のうち、一覧に含めるものを選びます"
+                    >
+                        {(label) => (
+                            <div {...label} role="group" className="grid shrink-0 grid-cols-2 gap-2">
+                                {KINDS.map(({ key, label }) => {
+                                    const on = config.candidates[key];
+                                    return (
+                                        <Button
+                                            key={key}
+                                            size="sm"
+                                            variant={on ? "default" : "outline"}
+                                            aria-pressed={on}
+                                            className="justify-start"
+                                            onClick={() =>
+                                                save((data) => {
+                                                    data.candidates = { ...data.candidates, [key]: !on };
+                                                })
+                                            }
+                                        >
+                                            <Check className={on ? undefined : "invisible"} />
+                                            {label}
+                                        </Button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<ListFilter />}
+                        title="文字セット"
+                        description="選んだ範囲に無い文字を含む候補を、一覧に出しません"
+                    >
+                        {(label) => (
+                            <OptionSelect
+                                {...label}
+                                className="w-56"
+                                value={config.candidates.charset}
+                                options={CHARSETS}
+                                onValueChange={(value) =>
+                                    save((data) => {
+                                        data.candidates = { ...data.candidates, charset: value };
                                     })
                                 }
                             />

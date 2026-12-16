@@ -134,11 +134,11 @@ foreach ($f in $files) {
 }
 """
 
-# 候補ウィンドウの語釈（Wiktionary 日本語版のダンプ、CC BY-SA 4.0）。ダンプは日付と SHA-256 で固定し、
+# 候補ウィンドウの語釈（Wiktionary 日本語版のダンプ・日本語 WordNet・Wikipedia 日本語版）。取得するものは SHA-256 で固定し、
 # crates/gloss の gloss-build で target/gloss/gloss.bin に変換する。Wikimedia は古いダンプを消すので、
-# 取得に失敗したら $date と $sha を新しいダンプ（https://dumps.wikimedia.org/jawiktionary/）に更新する。
+# 取得に失敗したら $date と $downloads の SHA-256 を新しいダンプ（https://dumps.wikimedia.org/jawiktionary/）に更新する。
 [tasks.fetch_gloss]
-description = "Download the Wiktionary dump and build the gloss file into target/gloss"
+description = "Download the Wiktionary dump and the Japanese WordNet, and build the gloss file into target/gloss"
 script_runner = "pwsh"
 script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
 script_extension = "ps1"
@@ -146,30 +146,42 @@ script = """
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $date = "20261201"
-$sha = "DE60673011AA3E08BE55AF2A90F550B817BA7069F5DBB19DE718E82D5B180E9F"
 $dir = "target/gloss"
 $dumpDir = "target/gloss-dump"
 $dump = "$dumpDir/jawiktionary-$date-pages-articles.xml.bz2"
-# 変換の結果は、ダンプの日付と変換のソースで決まる。どちらも同じなら作り直さない
-$sources = Get-ChildItem crates/gloss/src -Recurse -File | Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName).Hash }
+$wnja = "$dumpDir/wnja-2.1.xml"
+$downloads = @(
+    @("$dump", "https://dumps.wikimedia.org/jawiktionary/$date/jawiktionary-$date-pages-articles.xml.bz2", "DE60673011AA3E08BE55AF2A90F550B817BA7069F5DBB19DE718E82D5B180E9F"),
+    @("$wnja", "https://github.com/bond-lab/wnja/releases/download/v2.1/wnja-2.1.xml", "0E08760CD3FD82AC583B846D210A7DB25282378AF28E8D6C1612AAAC51139919")
+)
+# 変換の結果は、取得するものと、変換のソースとデータで決まる。どれも同じなら作り直さない
+$sources = Get-ChildItem crates/gloss/src, crates/gloss/data -Recurse -File | Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName).Hash }
 $bytes = [System.Text.Encoding]::UTF8.GetBytes(($sources -join ""))
-$stamp = "$date " + [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes))
+$stamp = "$($downloads[0][2]) $($downloads[1][2]) " + [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes))
 if ((Test-Path "$dir/gloss.bin") -and (Test-Path "$dir/stamp.txt") -and ((Get-Content "$dir/stamp.txt" -Raw).Trim() -eq $stamp)) { exit 0 }
-if (-not ((Test-Path $dump) -and ((Get-FileHash $dump).Hash -eq $sha))) {
-    New-Item -ItemType Directory -Force $dumpDir | Out-Null
-    Invoke-WebRequest -Uri "https://dumps.wikimedia.org/jawiktionary/$date/jawiktionary-$date-pages-articles.xml.bz2" -OutFile "$dump.part"
-    if ((Get-FileHash "$dump.part").Hash -ne $sha) {
-        Remove-Item "$dump.part" -Force
-        Write-Error "SHA-256 of the downloaded Wiktionary dump does not match"
+New-Item -ItemType Directory -Force $dumpDir | Out-Null
+foreach ($d in $downloads) {
+    $file = $d[0]
+    if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $d[2])) { continue }
+    Invoke-WebRequest -Uri $d[1] -OutFile "$file.part"
+    if ((Get-FileHash "$file.part").Hash -ne $d[2]) {
+        Remove-Item "$file.part" -Force
+        Write-Error "SHA-256 of the downloaded $file does not match"
         exit 1
     }
-    Move-Item -Force "$dump.part" $dump
+    Move-Item -Force "$file.part" $file
 }
 if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-cargo run --release -p gloss --features build --bin gloss-build -- $dump $dir $date
+cargo run --release -p gloss --features build --bin gloss-build -- $dump $wnja crates/gloss/data/wikipedia.tsv.bz2 $dir $date
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Set-Content -Path "$dir/stamp.txt" -Value $stamp -NoNewline
 """
+
+# 変換辞書（Mozc と azooKey の辞書から作る）。server のテストも同じものを使う。
+[tasks.fetch_dictionary]
+description = "Build the conversion dictionary into target/dictionary"
+command = "pwsh"
+args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts/Build-Dictionary.ps1"]
 
 [tasks.post_build]
 description = "Copy necessary files"
@@ -215,7 +227,7 @@ cp target/gloss/LICENSE.txt build/Gloss
 
 $dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
 cp -Recurse -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary build
-cp -Recurse -Force $dictRoot/azooKey_dictionary_storage/Dictionary build
+cp -Recurse -Force target/dictionary/Dictionary build
 
 icacls build/kuzukey_windows.dll /grant "*S-1-15-2-1:(RX)"
 icacls build/x86/kuzukey_windows.dll /grant "*S-1-15-2-1:(RX)"
@@ -233,6 +245,7 @@ dependencies = [
     "fetch_zenz",
     "fetch_fonts",
     "fetch_gloss",
+    "fetch_dictionary",
     "post_build",
     "sign_binaries",
     "build_installer"

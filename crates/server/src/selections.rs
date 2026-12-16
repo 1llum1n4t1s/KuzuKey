@@ -60,7 +60,7 @@ impl Selections {
         };
         match serde_json::from_slice(&bytes) {
             Ok(entries) => self.entries = entries,
-            Err(error) => eprintln!("Failed to parse the selection counts: {error}"),
+            Err(error) => shared::log_error!("Failed to parse the selection counts: {error}"),
         }
     }
 
@@ -78,7 +78,7 @@ impl Selections {
             .and_then(|bytes| std::fs::write(&temporary, bytes))
             .and_then(|()| std::fs::rename(&temporary, path));
         if let Err(error) = written {
-            eprintln!("Failed to save the selection counts: {error}");
+            shared::log_error!("Failed to save the selection counts: {error}");
             // 入力した語を含むので、書きかけを残さない
             let _ = std::fs::remove_file(&temporary);
         }
@@ -101,7 +101,7 @@ impl Selections {
             for path in [path.clone(), path.with_extension("tmp")] {
                 if let Err(error) = std::fs::remove_file(path) {
                     if error.kind() != std::io::ErrorKind::NotFound {
-                        eprintln!("Failed to remove the selection counts: {error}");
+                        shared::log_error!("Failed to remove the selection counts: {error}");
                     }
                 }
             }

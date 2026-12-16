@@ -20,18 +20,22 @@ use swift_utils::{
     Character, StringUtils, character_count, characters, debug, has_prefix_string, nfc,
 };
 
+use super::affinity::{Affinity, LeftWords, Role};
 use super::data_structure::{
     DictionaryBuilder, Louds, Loudstxt3Builder, MovingTowardPrefixSearchHelper,
 };
 use super::dicdata_store_state::DicdataStoreState;
 use super::dicdata_tables::{NOT_PREDICTION_USABLE, WEAK_RELATING_SYMBOL_GROUPS};
 use super::entry::{CIDData, DicdataElement, DicdataElementMetadata, MIDData};
+use super::learning_memory::LongTermLearningMemory;
+use super::left_context::LeftContext;
 use super::numeric_table::NUMERIC_RANGES;
+use super::scoring::Scoring;
 use super::spell_out::spell_out;
 use super::trap::{at, at_mut, at_ref, sub, sub_from, to_index, unwrap_or_trap};
 use super::typo_correction::{ProcessRange, TypoCorrectionGenerator, TypoGeneratorItem};
 use crate::PValue;
-use crate::conversion_algorithms::{LatticeIndex, LatticeNode, LatticeRange, RegisteredNode};
+use crate::conversion_algorithms::{LatticeIndex, LatticeNode, LatticeRange};
 use crate::converter_api::KeyboardLanguage;
 use crate::input_management::ComposingText;
 use swift_utils::data_utils::to_array;
@@ -180,6 +184,16 @@ pub struct DicdataStore {
     cid_count: usize,
 
     dictionary_url: PathBuf,
+    /// 文末につながる点数を足すか（ADR-035）
+    eos: bool,
+    /// 単語どうしの相性（ADR-036）
+    affinity: Affinity,
+    /// 学習した語に足す点数（ADR-037）
+    learned: PValue,
+    /// いま変換している読みの左にある、確定した文の終わり（ADR-038）
+    pub(super) left: Option<Arc<LeftContext>>,
+    /// 直前に計算した `left`。同じ文の続きを変換する間、使い回す
+    pub(super) last_left: Option<Arc<LeftContext>>,
 }
 
 /// 辞書のキー（`String` の `==` は正規等価なので NFC にそろえる）
@@ -191,8 +205,9 @@ impl DicdataStore {
     /// `init(dictionaryURL:preloadDictionary:)`
     #[must_use]
     pub fn new(dictionary_url: &Path, preload_dictionary: bool) -> Self {
+        let scoring = Scoring::load(dictionary_url);
         let mut store = Self {
-            cc_parsed: vec![false; 1319],
+            cc_parsed: vec![false; CIDData::extended_count()],
             cc_lines: HashMap::new(),
             mm_value: Vec::new(),
             loudses: HashMap::new(),
@@ -200,10 +215,15 @@ impl DicdataStore {
             imported_loudses: HashSet::new(),
             chars_id: HashMap::new(),
             maxlength: 20,
-            threshold: -17.0,
+            threshold: scoring.threshold,
             mid_count: 502,
-            cid_count: 1319,
+            cid_count: CIDData::extended_count(),
             dictionary_url: dictionary_url.to_path_buf(),
+            eos: scoring.eos,
+            affinity: scoring.affinity,
+            learned: scoring.learned,
+            left: None,
+            last_left: None,
         };
         store.setup(preload_dictionary);
         store
@@ -285,7 +305,9 @@ impl DicdataStore {
     /// `prepareState()`
     #[must_use]
     pub fn prepare_state(&self) -> DicdataStoreState {
-        DicdataStoreState::new(&self.dictionary_url)
+        let mut state = DicdataStoreState::new(&self.dictionary_url);
+        state.learning_memory_manager.counts_once = self.uses_scoring();
+        state
     }
 
     /// ユーザー辞書の語を、LOUDS のファイルに書ける語と書けない語に分ける（どちらも元の順）。
@@ -482,6 +504,23 @@ impl DicdataStore {
         louds.search_node_index(char_ids).into_iter().collect()
     }
 
+    /// 標準の辞書で、読み（カタカナ）が `ruby` と同じ語（本家に無い）
+    pub fn standard_words(
+        &mut self,
+        ruby: &str,
+        state: &mut DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        let chars = characters(ruby);
+        let Some(first) = chars.first() else {
+            return Vec::new();
+        };
+        let ids: Vec<u8> = chars.iter().map(|c| self.character2char_id(c)).collect();
+        let indices = self.perfect_matching_search(first.as_str(), &ids, state);
+        let mut words = self.get_dicdata_from_loudstxt3(first.as_str(), &indices, state);
+        words.retain(|word| word.ruby == ruby);
+        words
+    }
+
     /// ユーザショートカット辞書から、rubyと完全一致するエントリを抽出して`DicdataElement`列を返す
     pub fn get_perfect_matched_user_shortcuts_dicdata(
         &mut self,
@@ -593,7 +632,7 @@ impl DicdataStore {
                         // 元の実装では、ペナルティが0のとき、この後の調整済みの追加と合わせて2回追加される
                         dynamic_dicdata.entry(depth).or_default().push(data.clone());
                     }
-                    let ratio = at(Self::penalty_ratio(), to_index(data.lcid));
+                    let ratio = at(Self::penalty_ratio(), to_index(CIDData::base(data.lcid)));
                     let p_unit: PValue = Self::get_penalty(&data) / 2.0; // 負の値
                     let adjust = p_unit * info.1 * ratio;
                     if self
@@ -631,7 +670,7 @@ impl DicdataStore {
                     if info.1 == 0.0 {
                         dynamic_dicdata.entry(depth).or_default().push(data);
                     } else {
-                        let ratio = at(Self::penalty_ratio(), to_index(data.lcid));
+                        let ratio = at(Self::penalty_ratio(), to_index(CIDData::base(data.lcid)));
                         let p_unit: PValue = Self::get_penalty(&data) / 2.0; // 負の値
                         let adjust = p_unit * info.1 * ratio;
                         if self.should_be_removed_value(
@@ -909,7 +948,8 @@ impl DicdataStore {
         let mut lattice_nodes: Vec<LatticeNode> = Vec::new();
         let need_bos = input_range.is_some_and(|range| range.0 == 0)
             || surface_range.is_some_and(|range| range.0 == 0);
-        let append_node = |lattice_nodes: &mut Vec<LatticeNode>,
+        let append_node = |this: &mut Self,
+                           lattice_nodes: &mut Vec<LatticeNode>,
                            element: DicdataElement,
                            end_index: LatticeIndex| {
             let range = match end_index {
@@ -924,7 +964,7 @@ impl DicdataStore {
             };
             let mut node = LatticeNode::new(element, range);
             if need_bos {
-                node.prevs.push(RegisteredNode::bos_node());
+                node.prevs.push(this.start_node(&node));
             }
             lattice_nodes.push(node);
         };
@@ -938,7 +978,7 @@ impl DicdataStore {
             if penalty == 0.0 {
                 return Some(element);
             }
-            let ratio = at(Self::penalty_ratio(), to_index(element.lcid));
+            let ratio = at(Self::penalty_ratio(), to_index(CIDData::base(element.lcid)));
             let p_unit: PValue = Self::get_penalty(&element) / 2.0; // 負の値
             let adjust = p_unit * penalty * ratio;
             if this.should_be_removed_value(element.value() + adjust, ruby_count) {
@@ -987,7 +1027,7 @@ impl DicdataStore {
             };
             if let Some(element) = penaltized_element_if_feasible(self, element, ruby_count, info.1)
             {
-                append_node(&mut lattice_nodes, element, info.0);
+                append_node(self, &mut lattice_nodes, element, info.0);
             }
         }
 
@@ -1001,7 +1041,7 @@ impl DicdataStore {
                 if let Some(element) =
                     penaltized_element_if_feasible(self, element, ruby_count, info.1)
                 {
-                    append_node(&mut lattice_nodes, element, info.0);
+                    append_node(self, &mut lattice_nodes, element, info.0);
                 }
             }
         }
@@ -1025,17 +1065,52 @@ impl DicdataStore {
                     state.keyboard_language,
                 );
                 for element in result {
-                    append_node(&mut lattice_nodes, element, LatticeIndex::Surface(i));
+                    append_node(self, &mut lattice_nodes, element, LatticeIndex::Surface(i));
                 }
             }
         }
+        let mut nodes: Vec<&mut LatticeNode> = lattice_nodes
+            .iter_mut()
+            .filter(|node| {
+                node.data
+                    .metadata
+                    .contains(DicdataElementMetadata::IS_LEARNED)
+            })
+            .collect();
+        let memory: Vec<&DicdataElement> = nodes.iter().map(|node| &node.data).collect();
+        let one_off = self.one_off_katakana(&memory, state);
+        for (node, one_off) in nodes.iter_mut().zip(one_off) {
+            if !one_off {
+                node.data.adjust += self.learned;
+                node.values = vec![node.data.value()];
+            }
+        }
+        if let Some(surface_range) = surface_range
+            && surface_range.0 == 0
+        {
+            lattice_nodes.extend(self.nodes_across_left(composing_text, surface_range, state));
+        }
         lattice_nodes
+    }
+
+    /// 覚えた語のうち、`learned` を足さない 1 度だけのカタカナ（ADR-040）。本家の辞書では無い
+    fn one_off_katakana(
+        &self,
+        learned: &[&DicdataElement],
+        state: &DicdataStoreState,
+    ) -> Vec<bool> {
+        if self.learned == 0.0 || !state.weak_one_off_katakana {
+            return vec![false; learned.len()];
+        }
+        LongTermLearningMemory::one_off_katakana(learned)
     }
 
     /// `getZeroHintPredictionDicdata(lastRcid:)`
     #[must_use]
     pub fn get_zero_hint_prediction_dicdata(&self, last_rcid: i64) -> Vec<DicdataElement> {
-        let path = self.dictionary_url.join(format!("p/pc_{last_rcid}.csv"));
+        let path = self
+            .dictionary_url
+            .join(format!("p/pc_{}.csv", CIDData::base(last_rcid)));
         match crate::file_system::read_to_string_utf8(&path) {
             Ok(csv_string) => {
                 // `split(separator: "\n")` は Character 単位（"\r\n" は 1 文字なので "\n" とは別）で、空の断片は捨てる
@@ -1096,7 +1171,12 @@ impl DicdataStore {
         result.extend(
             self.get_dicdata_from_loudstxt3(&first, &unique_in_order(&prefix_indices), state)
                 .into_iter()
-                .filter(|element| at(Self::prediction_usable(), to_index(element.rcid))),
+                .filter(|element| {
+                    at(
+                        Self::prediction_usable(),
+                        to_index(CIDData::base(element.rcid)),
+                    )
+                }),
         );
         let mut user_dict_indices =
             self.starting_from_prefix_search("user", &char_ids, i64::MAX, max_count, state);
@@ -1115,16 +1195,35 @@ impl DicdataStore {
                 memory_dict_indices
                     .extend(self.perfect_matching_search("memory", &char_ids, state));
             }
-            result.extend(self.get_dicdata_from_loudstxt3(
+            let mut memory = self.get_dicdata_from_loudstxt3(
                 "memory",
                 &unique_in_order(&memory_dict_indices),
                 state,
-            ));
-            result.extend(
+            );
+            memory.extend(
                 state
                     .learning_memory_manager
                     .temporary_prefix_match(&char_ids),
             );
+            // 読みがちょうど同じ語は予測に出さないときも、確定した回数を比べるために数える
+            let exact = if include_exact_match {
+                Vec::new()
+            } else {
+                let indices = self.perfect_matching_search("memory", &char_ids, state);
+                self.get_dicdata_from_loudstxt3("memory", &indices, state)
+            };
+            // 予測は文の変換と同じ点数で並べるので、こちらにも足す
+            let one_off =
+                self.one_off_katakana(&memory.iter().chain(&exact).collect::<Vec<_>>(), state);
+            for (mut element, one_off) in memory.into_iter().zip(one_off) {
+                if !one_off {
+                    element.adjust += self.learned;
+                } else if !include_exact_match && element.ruby == key {
+                    // 保存した語と違い、まだ保存していない語は読みがちょうど同じでも予測に出て、文の変換より点が高くなる
+                    continue;
+                }
+                result.push(element);
+            }
         }
         result
     }
@@ -1180,7 +1279,10 @@ impl DicdataStore {
             result.extend(entries.into_iter().filter(|element| {
                 query == "user"
                     || query == "memory"
-                    || at(Self::prediction_usable(), to_index(element.rcid))
+                    || at(
+                        Self::prediction_usable(),
+                        to_index(CIDData::base(element.rcid)),
+                    )
             }));
         }
         if state.learning_memory_manager.enabled() {
@@ -1523,6 +1625,40 @@ impl DicdataStore {
         }
     }
 
+    /// 文末につながる点数（ADR-035）。本家の辞書では足さないので0
+    pub fn get_eos_value(&mut self, former: i64) -> PValue {
+        if self.eos {
+            self.get_cc_value(former, CIDData::Eos.cid())
+        } else {
+            0.0
+        }
+    }
+
+    /// 配布する辞書の点数（`scoring.json`）で変換しているか。本家の辞書では偽
+    pub(super) fn uses_scoring(&self) -> bool {
+        self.eos
+    }
+
+    /// 左の内容語の後ろに `next` が続くときの、単語どうしの相性（ADR-036）。本家の辞書では0
+    #[must_use]
+    pub fn get_affinity_value(&self, left: &LeftWords, next: Role) -> PValue {
+        self.affinity.bonus(left, next)
+    }
+
+    /// 離れた内容語と合わない単語の減点（ADR-039）。0 以下で、本家の辞書では0
+    ///
+    /// `homophone` は単語の `affinity::homophone`
+    #[must_use]
+    pub fn get_far_value(&self, left: &LeftWords, homophone: u32) -> PValue {
+        self.affinity.far(left, homophone)
+    }
+
+    /// すぐ隣り合う 2 語の点数（ADR-037）。本家の辞書では0
+    #[must_use]
+    pub fn get_neighbor_value(&self, left: Role, right: Role) -> PValue {
+        self.affinity.neighbor(left, right)
+    }
+
     /// meaning idから意味連接尤度を得る関数
     #[must_use]
     pub fn get_mm_value(&self, former: i64, latter: i64) -> PValue {
@@ -1546,11 +1682,11 @@ impl DicdataStore {
     #[must_use]
     pub fn is_clause(former: i64, latter: i64) -> bool {
         // EOSが基本多いので、この順の方がヒット率が上がると思われる。
-        let latter_wordtype = at(Self::word_types(), to_index(latter));
+        let latter_wordtype = at(Self::word_types(), to_index(CIDData::base(latter)));
         if latter_wordtype == 3 {
             return false;
         }
-        let former_wordtype = at(Self::word_types(), to_index(former));
+        let former_wordtype = at(Self::word_types(), to_index(CIDData::base(former)));
         if former_wordtype == 3 {
             return false;
         }
@@ -1601,17 +1737,17 @@ impl DicdataStore {
     /// `includeMMValueCalculation(_:)`
     #[must_use]
     pub fn include_mm_value_calculation(data: &DicdataElement) -> bool {
+        let (lcid, rcid) = (CIDData::base(data.lcid), CIDData::base(data.rcid));
         // 非自立動詞
-        if (895..=1280).contains(&data.lcid) || (895..=1280).contains(&data.rcid) {
+        if (895..=1280).contains(&lcid) || (895..=1280).contains(&rcid) {
             return true;
         }
         // 非自立名詞
-        if (1297..=1305).contains(&data.lcid) || (1297..=1305).contains(&data.rcid) {
+        if (1297..=1305).contains(&lcid) || (1297..=1305).contains(&rcid) {
             return true;
         }
         // 内容語かどうか
-        at(Self::word_types(), to_index(data.lcid)) == 1
-            || at(Self::word_types(), to_index(data.rcid)) == 1
+        at(Self::word_types(), to_index(lcid)) == 1 || at(Self::word_types(), to_index(rcid)) == 1
     }
 
     /// `penaltyRatio`
@@ -1649,23 +1785,24 @@ impl DicdataStore {
     /// 学習を有効にする語彙を決める。
     #[must_use]
     pub fn need_w_value_memory(data: &DicdataElement) -> bool {
+        let lcid = CIDData::base(data.lcid);
         // 助詞、助動詞
-        if (147..=554).contains(&data.lcid) {
+        if (147..=554).contains(&lcid) {
             return false;
         }
         // 接頭辞
-        if (557..=560).contains(&data.lcid) {
+        if (557..=560).contains(&lcid) {
             return false;
         }
         // 接尾名詞を除去
-        if (1297..=1305).contains(&data.lcid) {
+        if (1297..=1305).contains(&lcid) {
             return false;
         }
         // 記号を除去
-        if (6..=9).contains(&data.lcid) {
+        if (6..=9).contains(&lcid) {
             return false;
         }
-        if data.lcid == 0 || data.lcid == 1316 {
+        if lcid == 0 || lcid == 1316 {
             return false;
         }
 

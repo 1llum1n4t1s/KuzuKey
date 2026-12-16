@@ -7,6 +7,7 @@ use super::KeyboardLanguage;
 use super::kana_kanji_converter::KanaKanjiConverter;
 use super::replacer::TextReplacer;
 use super::special_conversion::SpecialCandidateProvider;
+use crate::dictionary_management::entry::DicdataElement;
 use crate::dictionary_management::learning_type::LearningType;
 
 /// `ConvertRequestOptions.PredictionMode`
@@ -269,6 +270,12 @@ pub struct ConvertRequestOptions {
     pub metadata: Option<Metadata>,
     /// プライベートAPI
     pub request_query: RequestQuery,
+    /// 変換する読みのすぐ左に確定した単語（本家に無い。ADR-038）。空なら文頭から始まるとみなす。
+    /// Zenzai で変換するときは使わない
+    pub left_words: Vec<DicdataElement>,
+    /// 1 度しか覚えさせていないカタカナを弱く扱うか（本家に無い。ADR-040。既定は真）。
+    /// 決めた回数に届くまで覚えさせない使い方では、偽にする
+    pub weak_one_off_katakana: bool,
 }
 
 impl std::fmt::Debug for ConvertRequestOptions {
@@ -337,6 +344,8 @@ impl ConvertRequestOptions {
             typo_correction_mode,
             metadata,
             request_query: RequestQuery::Default,
+            left_words: Vec::new(),
+            weak_one_off_katakana: true,
         }
     }
 

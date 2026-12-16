@@ -106,7 +106,7 @@ pub fn anyhow(_: TokenStream, input: TokenStream) -> TokenStream {
                     } else {
                         "unknown panic".to_string()
                     };
-                    tracing::error!("Panic: {}", message);
+                    tracing::debug!("Panic: {}", message);
                     Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
                 }
             }

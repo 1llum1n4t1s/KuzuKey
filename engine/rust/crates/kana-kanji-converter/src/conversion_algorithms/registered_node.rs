@@ -6,6 +6,7 @@ use super::lattice::LatticeRange;
 use super::trap::at_ref;
 use crate::PValue;
 use crate::converter_api::{Candidate, CandidateData, ClauseDataUnit};
+use crate::dictionary_management::affinity::{LeftWords, carry};
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::entry::{CIDData, DicdataElement, DicdataElementMetadata};
 
@@ -40,6 +41,8 @@ pub struct RegisteredNode {
     total_value: PValue,
     candidate_utf8_count: u16,
     constraint_matched_utf8_count: u16,
+    /// 次の単語との相性を見るための、左の内容語
+    left_words: LeftWords,
 }
 
 impl RegisteredNode {
@@ -55,7 +58,14 @@ impl RegisteredNode {
             .as_ref()
             .map_or(0, |node| usize::from(node.candidate_utf8_count))
             + data.word.len();
+        let left_words = carry(
+            registered
+                .as_ref()
+                .map_or(LeftWords::EMPTY, |node| node.left_words),
+            &data,
+        );
         Self {
+            left_words,
             payload: Arc::new(RegisteredNodePayload::new(data, range)),
             prev: registered.map(Arc::new),
             total_value,
@@ -81,7 +91,14 @@ impl RegisteredNode {
             },
             |(_, total)| total,
         );
+        let left_words = carry(
+            registered
+                .as_ref()
+                .map_or(LeftWords::EMPTY, |node| node.left_words),
+            &payload.data,
+        );
         Self {
+            left_words,
             payload,
             prev: registered.map(Arc::new),
             total_value,
@@ -96,6 +113,12 @@ impl RegisteredNode {
     #[must_use]
     pub fn data(&self) -> &DicdataElement {
         &self.payload.data
+    }
+
+    /// 次の単語から見た、左の内容語
+    #[must_use]
+    pub fn left_words(&self) -> LeftWords {
+        self.left_words
     }
 
     /// `prev`: 1つ前のノードのデータ
@@ -132,6 +155,16 @@ impl RegisteredNode {
     #[must_use]
     pub fn bos_node() -> Self {
         Self::new(DicdataElement::bos_data(), None, 0.0, LatticeRange::zero())
+    }
+
+    /// 確定した文の続きを変換するときの始点ノード（ADR-038）。`value` は、文頭から始めるときとの点数の差
+    #[must_use]
+    pub fn after_left(value: PValue, left_words: LeftWords) -> Self {
+        Self {
+            total_value: value,
+            left_words,
+            ..Self::bos_node()
+        }
     }
 
     /// `static func fromLastCandidate(_:)`: 入力中、確定した部分を考慮した始点ノードを生成する関数
@@ -226,6 +259,9 @@ impl RegisteredNode {
             }
         }
         clauses.push((last_clause, last_value));
-        CandidateData::new(clauses, data)
+        CandidateData {
+            left_words: head.left_words(),
+            ..CandidateData::new(clauses, data)
+        }
     }
 }

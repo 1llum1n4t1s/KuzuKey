@@ -18,7 +18,7 @@ pub fn raise_for_input() {
     // SAFETY: 自分のプロセスの擬似ハンドルで、state は呼び出しの間生きていて、大きさも合っている。
     unsafe {
         if SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) == 0 {
-            eprintln!(
+            crate::log_error!(
                 "Failed to raise the priority: {}",
                 std::io::Error::last_os_error()
             );

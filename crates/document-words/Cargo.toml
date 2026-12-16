@@ -1,0 +1,18 @@
+[package]
+name = "document-words"
+version = "1.0.2"
+edition = "2021"
+
+[dependencies]
+dictionary = { path = "../dictionary" }
+kana-kanji-converter = { path = "../../engine/rust/crates/kana-kanji-converter" }
+
+quick-xml = "0.42"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+panic = "deny"

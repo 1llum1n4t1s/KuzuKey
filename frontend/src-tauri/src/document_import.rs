@@ -1,0 +1,88 @@
+//! 文書から、ユーザー辞書に足す言葉を探す。言葉の拾い方と読みの付け方は `crates/document-words`。
+//!
+//! ここはファイルの選択と読み込みには触れない（変換辞書は読む）。それは lib.rs のコマンドが行う。
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use document_words::{docx, Finder, FoundWord};
+use serde::Serialize;
+use shared::user_dictionary::UserWord;
+
+use crate::dictionary_transfer::decode;
+
+/// 1 度に調べる文字数の上限。多いと待ち時間が長くなる
+const MAX_CHARS: usize = 1_000_000;
+/// 画面に出す言葉の数の上限。回数の多い順
+const MAX_WORDS: usize = 300;
+
+/// 追加する前に、画面で確かめる内容。
+#[derive(Debug, Serialize)]
+pub struct DocumentPreview {
+    pub words: Vec<DocumentWord>,
+    /// `words` に出す数の上限。
+    pub max: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DocumentWord {
+    pub word: String,
+    pub reading: String,
+    pub count: usize,
+    /// 読みが違うかもしれない。
+    pub uncertain: bool,
+}
+
+/// ファイルの中身を文章にする。`docx` 以外はテキストとして読む。
+pub fn text(name: &str, bytes: &[u8]) -> Result<String, String> {
+    let text = if name.to_ascii_lowercase().ends_with(".docx") {
+        docx::text(bytes)
+    } else {
+        decode(bytes).map(|(text, _)| text).ok_or_else(|| {
+            "文字コードを判別できませんでした。UTF-8・UTF-16（BOM 付き）・Shift_JIS のファイルを選んでください"
+                .to_string()
+        })
+    };
+    text.map_err(|reason| format!("{name}: {reason}"))
+}
+
+/// 文章から言葉を探す。登録済みの言葉は除く。
+pub fn preview(
+    text: &str,
+    current: &[UserWord],
+    dictionary: &Path,
+) -> Result<DocumentPreview, String> {
+    if text.chars().count() > MAX_CHARS {
+        return Err(format!(
+            "文章が長すぎます。1 度に調べられるのは {} 万字までです",
+            MAX_CHARS / 10_000
+        ));
+    }
+    let mut finder = Finder::load(dictionary).map_err(|error| {
+        eprintln!("Failed to load the dictionary: {error}");
+        "変換辞書を読めませんでした。KuzuKey をインストールし直してください".to_string()
+    })?;
+    let registered: HashSet<&str> = current.iter().map(|word| word.word.as_str()).collect();
+    let words = finder
+        .find(text, MAX_WORDS, |word| !registered.contains(word))
+        .into_iter()
+        .map(|found| {
+            let FoundWord {
+                word,
+                reading,
+                count,
+                uncertain,
+            } = found;
+            DocumentWord {
+                word,
+                reading,
+                count,
+                uncertain,
+            }
+        })
+        .collect();
+    Ok(DocumentPreview {
+        words,
+        max: MAX_WORDS,
+    })
+}

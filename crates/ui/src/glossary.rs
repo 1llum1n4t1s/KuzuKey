@@ -1,6 +1,6 @@
 //! 候補ウィンドウに出す語釈。
 //!
-//! 辞書は exe の隣の `Gloss\gloss.bin`（Wiktionary 日本語版から作ったもの。`crates/gloss`）。
+//! 辞書は exe の隣の `Gloss\gloss.bin`（`crates/gloss` の `gloss-build` が作ったもの）。
 //! 最初に必要になったときに読み、無い・壊れているときは語釈を出さない（候補の表示には影響しない）。
 
 use gloss::Gloss;

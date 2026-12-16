@@ -45,6 +45,8 @@ pub struct DicdataStoreState {
     /// 学習記憶のシャード（`memory{N}.loudstxt3`）のバイト列。`memory_louds` と同じ寿命で捨てる。
     memory_shards: Mutex<HashMap<String, Arc<[u8]>>>,
     static_conversion_cache_eligibility: Option<bool>,
+    /// [`ConvertRequestOptions::weak_one_off_katakana`](crate::converter_api::ConvertRequestOptions)
+    pub(crate) weak_one_off_katakana: bool,
 }
 
 impl DicdataStoreState {
@@ -77,6 +79,7 @@ impl DicdataStoreState {
             memory_louds: None,
             memory_shards: Mutex::new(HashMap::new()),
             static_conversion_cache_eligibility: None,
+            weak_one_off_katakana: true,
         }
     }
 
@@ -324,6 +327,12 @@ impl DicdataStoreState {
             return;
         }
         if let Some(previous) = previous {
+            if self.learning_memory_manager.counts_once {
+                // 前の語はもう覚えているので、つないで覚えるときにだけ使う
+                self.learning_memory_manager
+                    .update_with_part(std::slice::from_ref(previous), &candidate.data);
+                return;
+            }
             let data: Vec<DicdataElement> = std::iter::once(previous.clone())
                 .chain(candidate.data.iter().cloned())
                 .collect();

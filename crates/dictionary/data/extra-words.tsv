@@ -1,0 +1,3 @@
+# Mozc と azooKey の辞書に無い語。`よみ<TAB>表記`。品詞は固有名詞、点数はどの語も同じ（dictionary-build.rs の EXTRA_COST）
+あーくれいだーす	ARC Raiders
+うぉーどっぐす	WARDOGS

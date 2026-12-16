@@ -17,7 +17,7 @@ impl Kana2Kanji {
     /// `previous_result` は `(inputData, lattice)`。
     #[must_use]
     pub fn kana2lattice_no_change(
-        &self,
+        &mut self,
         _n_best: usize,
         previous_result: (&ComposingText, &Lattice),
     ) -> (LatticeNodeRef, Lattice) {
@@ -43,7 +43,7 @@ impl Kana2Kanji {
                         continue;
                     }
                 }
-                Self::update_result_node(node, &result);
+                self.update_result_node(node, &result);
             }
         }
 

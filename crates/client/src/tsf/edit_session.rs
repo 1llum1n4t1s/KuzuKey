@@ -16,7 +16,7 @@ use windows::{
 
 use std::{cell::Cell, mem::ManuallyDrop, rc::Rc, time::Instant};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 
 use crate::{
     engine::state::IMEState,
@@ -96,46 +96,22 @@ impl<T: 'static> ITfEditSession_Impl for EditSession_Impl<T> {
 }
 
 impl TextServiceFactory {
+    /// 次の書き込み（`write_composition`）で composition を始める。
+    ///
+    /// ここでは文書に触れない。文字列を選んだまま composition だけを先に始めると、Chromium は選んだ
+    /// 文字列を入力中の文字列として扱い、選択を自分で消すエディターでは、後ろの文字を置き換えてしまう。
+    /// 開始と最初の文字列を 1 回の書き換えで行えば、選択の置き換えとして扱われる。
     #[tracing::instrument]
     pub fn start_composition(&self) -> Result<()> {
-        tracing::debug!("start_composition");
-
-        let text_service = self.borrow()?;
-        let context = text_service.context()?;
-        let context_composition = text_service.context::<ITfContextComposition>()?;
-        let sink = text_service.this::<ITfCompositionSink>()?;
-        let insert = text_service.context::<ITfInsertAtSelection>()?;
-
-        let tip_exists = {
-            let composition = text_service.borrow_composition()?;
-            composition.tip_composition.is_some()
-        };
-
+        let tip_exists = self
+            .borrow()?
+            .borrow_composition()?
+            .tip_composition
+            .is_some();
         if tip_exists {
             self.end_composition()?;
-            return Ok(());
         }
-
-        let composition = edit_session::<ITfComposition>(
-            text_service.tid,
-            context,
-            TF_ES_SYNC | TF_ES_READWRITE,
-            Rc::new({
-                move |cookie| unsafe {
-                    let range = insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])?;
-                    let composition =
-                        context_composition.StartComposition(cookie, &range, &sink)?;
-
-                    Ok(composition)
-                }
-            }),
-        )?;
-
-        tracing::debug!("Composition started {composition:?}");
-        let mut current = text_service.borrow_mut_composition()?;
-        current.tip_composition = composition;
-        current.caret = 0;
-
+        self.borrow()?.borrow_mut_composition()?.starting = true;
         Ok(())
     }
 
@@ -178,6 +154,7 @@ impl TextServiceFactory {
 
         let mut current = text_service.borrow_mut_composition()?;
         current.tip_composition = None;
+        current.starting = false;
         // 次の入力で読めなかったときに、この入力の後ろの文章を使わない
         current.following.clear();
 
@@ -251,13 +228,30 @@ impl TextServiceFactory {
     ) -> Result<()> {
         let text_service = self.borrow()?;
 
-        // if let の条件式で借りると本体の終わりまで返らず、下で書き換えられない
-        let tip = text_service.borrow_composition()?.tip_composition.clone();
-        if let Some(composition) = tip {
-            edit_session(
+        let (tip, starting) = {
+            let composition = text_service.borrow_composition()?;
+            (composition.tip_composition.clone(), composition.starting)
+        };
+        if tip.is_some() || starting {
+            let start = if tip.is_none() {
+                Some((
+                    text_service.context::<ITfInsertAtSelection>()?,
+                    text_service.context::<ITfContextComposition>()?,
+                    text_service.this::<ITfCompositionSink>()?,
+                ))
+            } else {
+                None
+            };
+            // 始めた composition を受け取るので、始めるときは同期で行う
+            let flags = if start.is_some() {
+                TF_ES_SYNC | TF_ES_READWRITE
+            } else {
+                TF_ES_READWRITE
+            };
+            let written = edit_session::<ITfComposition>(
                 text_service.tid,
                 text_service.context()?,
-                TF_ES_READWRITE,
+                flags,
                 Rc::new({
                     // TSF の文字数は UTF-16 の単位
                     let mut end = 0;
@@ -278,53 +272,82 @@ impl TextServiceFactory {
                     let text = text.as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
 
-                    move |cookie| unsafe {
-                        let mut range = composition.GetRange()?;
-                        range.SetText(cookie, 0, &text)?;
+                    let write = move |cookie: u32,
+                                      composition: &ITfComposition|
+                          -> windows::core::Result<()> {
+                        unsafe {
+                            let mut range = composition.GetRange()?;
+                            range.SetText(cookie, 0, &text)?;
 
-                        let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                        // 前の表示の属性（太い下線など）が残らないようにする
-                        if !text.is_empty() {
-                            prop.Clear(cookie, &range)?;
-                        }
-                        if committed_len > 0 {
-                            let start = range.Clone()?;
-                            start.Collapse(cookie, TF_ANCHOR_START)?;
-                            let mut shifted: i32 = 0;
-                            start.ShiftStart(
-                                cookie,
-                                committed_len,
-                                &mut shifted,
-                                std::ptr::null(),
-                            )?;
-                            composition.ShiftStart(cookie, &start)?;
-                            range = composition.GetRange()?;
-                        }
-                        for &(start, end, atom) in &attributes {
-                            let span = range.Clone()?;
-                            span.Collapse(cookie, TF_ANCHOR_START)?;
-                            let mut shifted: i32 = 0;
-                            span.ShiftEnd(cookie, end, &mut shifted, std::ptr::null())?;
-                            span.ShiftStart(cookie, start, &mut shifted, std::ptr::null())?;
-                            let pvar = VARIANT::from(atom as i32);
-                            prop.SetValue(cookie, &span, &pvar)?;
-                        }
-
-                        match caret {
-                            Some(caret) => {
-                                range.Collapse(cookie, TF_ANCHOR_START)?;
-                                let mut moved: i32 = 0;
-                                range.ShiftEnd(cookie, caret, &mut moved, std::ptr::null())?;
-                                range.Collapse(cookie, TF_ANCHOR_END)?;
+                            let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
+                            // 前の表示の属性（太い下線など）が残らないようにする
+                            if !text.is_empty() {
+                                prop.Clear(cookie, &range)?;
                             }
-                            None => range.Collapse(cookie, TF_ANCHOR_END)?,
-                        }
-                        set_selection(&context, cookie, range)?;
+                            if committed_len > 0 {
+                                let start = range.Clone()?;
+                                start.Collapse(cookie, TF_ANCHOR_START)?;
+                                let mut shifted: i32 = 0;
+                                start.ShiftStart(
+                                    cookie,
+                                    committed_len,
+                                    &mut shifted,
+                                    std::ptr::null(),
+                                )?;
+                                composition.ShiftStart(cookie, &start)?;
+                                range = composition.GetRange()?;
+                            }
+                            for &(start, end, atom) in &attributes {
+                                let span = range.Clone()?;
+                                span.Collapse(cookie, TF_ANCHOR_START)?;
+                                let mut shifted: i32 = 0;
+                                span.ShiftEnd(cookie, end, &mut shifted, std::ptr::null())?;
+                                span.ShiftStart(cookie, start, &mut shifted, std::ptr::null())?;
+                                let pvar = VARIANT::from(atom as i32);
+                                prop.SetValue(cookie, &span, &pvar)?;
+                            }
 
-                        Ok(())
+                            match caret {
+                                Some(caret) => {
+                                    range.Collapse(cookie, TF_ANCHOR_START)?;
+                                    let mut moved: i32 = 0;
+                                    range.ShiftEnd(cookie, caret, &mut moved, std::ptr::null())?;
+                                    range.Collapse(cookie, TF_ANCHOR_END)?;
+                                }
+                                None => range.Collapse(cookie, TF_ANCHOR_END)?,
+                            }
+                            set_selection(&context, cookie, range)
+                        }
+                    };
+
+                    move |cookie| unsafe {
+                        if let Some(composition) = &tip {
+                            write(cookie, composition)?;
+                            return Ok(composition.clone());
+                        }
+                        let (insert, context, sink) = start.as_ref().context("no composition")?;
+                        // 文字列を選んでいれば、選んだ範囲が返る
+                        let range = insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])?;
+                        let composition = context.StartComposition(cookie, &range, sink)?;
+                        if let Err(error) = write(cookie, &composition) {
+                            // 持ち主のいない composition を残さない
+                            composition.EndComposition(cookie)?;
+                            return Err(error.into());
+                        }
+                        Ok(composition)
                     }
                 }),
-            )?;
+            );
+            if starting {
+                let mut current = text_service.borrow_mut_composition()?;
+                // 書き込みの途中でアプリが終わらせたときは、`drop_terminated_composition` が下ろしている
+                let alive = std::mem::take(&mut current.starting);
+                let composition = written?.context("Failed to start a composition")?;
+                anyhow::ensure!(alive, "The app terminated the new composition");
+                current.tip_composition = Some(composition);
+            } else {
+                written?;
+            }
             let length = || {
                 spans
                     .iter()
@@ -413,7 +436,14 @@ impl TextServiceFactory {
         terminated: Option<&ITfComposition>,
     ) -> Result<bool> {
         let text_service = self.borrow()?;
-        let tip = text_service.borrow_composition()?.tip_composition.clone();
+        let tip = {
+            let mut composition = text_service.borrow_mut_composition()?;
+            if composition.tip_composition.is_none() {
+                // 始めている途中なら、終わったことを `write_composition` に伝える
+                composition.starting = false;
+            }
+            composition.tip_composition.clone()
+        };
         let (Some(tip), Some(terminated)) = (tip, terminated) else {
             return Ok(false);
         };

@@ -9,6 +9,8 @@ message Suggestion {
   bool learned = 4; // 学習で覚えた語を含む（候補ウィンドウで記憶を消せる）
   // この候補が表す読み（ひらがな）。語釈を同じ表記の別の語から選ぶのに使う。分からなければ空
   string reading = 5;
+  // 校正支援が足した候補の、説明（「ら抜きの訂正」など。候補ウィンドウに添える）。それ以外は空
+  string note = 6;
 }
 
 // ComposingText represents the text and its associated suggestions.
@@ -68,6 +70,9 @@ message ClearTextRequest {
   string committed_text = 1;
   // 確定した候補の、候補一覧での位置（ShrinkTextRequest と同じ）。
   int32 committed_index = 2;
+  // 候補に無い文字列（F6〜F10 の表示など）で確定した。committed_text は空で、
+  // server は、前に確定した単語を次の入力の左の文として使わない（取り消しのときは false）。
+  bool unknown_text = 3;
 }
 
 // Response message for ClearText.
@@ -97,11 +102,13 @@ message GetClientConfigResponse {
   bool live_conversion = 1;
   // settings.json の `keys`（JSON の文字列。設定が無ければ空）
   string keys_json = 2;
-  // server が前後の文章を使わないので、SetContext を送らなくてよい。
-  // false は送る（この項目を知らない server の応答も false になる）
-  bool skip_context = 3;
+  // skip_context（SetContext をまったく送らない）だった番号
+  reserved 3;
   // このアプリの最初の入力モードを「ひらがな」にする
   bool start_in_kana = 4;
+  // server は前後の文章を入力の始まりでしか使わないので、SetContext は入力を始めるときだけでよい。
+  // false は変換のたびに送る（この項目を知らない server の応答も false になる）
+  bool context_at_start = 5;
 }
 
 
@@ -149,6 +156,7 @@ message EditClausesResponse {
   int32 selection = 4;            // 注目文節で選んでいる位置
   ComposingText composing_text = 5; // CANCEL のときだけ（入力中の表示に戻すため）
   repeated bool learned = 6;        // candidates と同じ順。学習で覚えた語を含むか
+  repeated string notes = 7;        // candidates と同じ順。校正支援が足した候補の説明（Suggestion.note と同じ。無ければ空）
 }
 
 // いま出している候補一覧の index 番目（文字列が text のとき）の、学習で覚えた語を忘れる。

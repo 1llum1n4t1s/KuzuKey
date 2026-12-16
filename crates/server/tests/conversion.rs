@@ -2,32 +2,25 @@
 
 use std::path::PathBuf;
 
-use kuzukey_server::engine::{Engine, EnginePaths};
+use kuzukey_server::engine::Engine;
 use kuzukey_server::service::MyKuzukeyService;
 use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
     AppendTextRequest, ClearTextRequest, ComposingText, EditClausesRequest, EditClausesResponse,
-    ForgetCandidateRequest, MoveCursorRequest, RemoveTextRequest, ShrinkTextRequest, Suggestion,
-    UpdateConfigRequest,
+    ForgetCandidateRequest, MoveCursorRequest, RemoveTextRequest, SetContextRequest,
+    ShrinkTextRequest, Suggestion, UpdateConfigRequest,
 };
 use tonic::Request;
+
+mod common;
 
 fn service() -> MyKuzukeyService {
     service_with(None)
 }
 
 fn service_with(settings_file: Option<PathBuf>) -> MyKuzukeyService {
-    let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
-    let engine = Engine::new(EnginePaths {
-        dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
-        emoji_dictionary_file: storage
-            .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
-        zenzai_weight_file: PathBuf::new(),
-        settings_file,
-    })
-    .unwrap();
+    let engine = Engine::new(common::paths("", settings_file)).unwrap();
     MyKuzukeyService::new(engine)
 }
 
@@ -74,6 +67,7 @@ async fn commit(service: &MyKuzukeyService, text: String) {
         .clear_text(Request::new(ClearTextRequest {
             committed_text: text,
             committed_index: 0,
+            unknown_text: false,
         }))
         .await
         .unwrap();
@@ -215,13 +209,15 @@ async fn learns_the_choices_of_committed_clauses() {
         .chars()
         .map(|c| char::from_u32(u32::from(c) + 0x60).unwrap())
         .collect();
-    // 区切ったときの文字列でもかなでもない候補を選ぶ
+    // 区切ったときの文字列でもかなでもなく、助詞を残した候補を選ぶ。助詞の無い候補（「教派」）は、
+    // 相性の点数に負けて先頭に出ないことがある（ADR-037）
+    let particle = first.reading.chars().last().unwrap();
     let index = started
         .candidates
         .iter()
         .enumerate()
         .skip(1)
-        .find(|(_, text)| **text != first.reading && **text != katakana)
+        .find(|(_, text)| **text != first.reading && **text != katakana && text.ends_with(particle))
         .map(|(index, _)| index)
         .unwrap();
     let selected = edit(&service, Action::Select, index as i32).await;
@@ -244,6 +240,107 @@ async fn learns_the_choices_of_committed_clauses() {
     let started = edit(&service, Action::Start, 0).await;
     assert_eq!(started.clauses.len(), selected.clauses.len());
     assert_eq!(started.clauses[0].text, chosen);
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// 何度も確定した語があるとき、1 度だけのカタカナでは順位を入れ替えない。2 度目からは普通に覚える。
+#[tokio::test]
+async fn a_single_katakana_commit_does_not_beat_a_repeated_word() {
+    for (keys, usual, katakana) in [
+        ("tokusimatarou", "徳島太郎", "トクシマタロウ"),
+        ("ringo", "林檎", "リンゴ"),
+    ] {
+        let (service, directory) = learning_service("katakana");
+        let choose = async |word: &str| {
+            append(&service, keys).await;
+            commit(&service, word.to_string()).await;
+        };
+        let first = async || {
+            let text = append(&service, keys).await.suggestions[0].text.clone();
+            commit(&service, String::new()).await;
+            text
+        };
+        choose(usual).await;
+        choose(usual).await;
+        // ファイルに保存した回数も、まだ保存していない回数と合わせて数える
+        tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+        choose(katakana).await;
+        assert_eq!(first().await, usual);
+        choose(katakana).await;
+        assert_eq!(first().await, katakana);
+
+        drop(service);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+/// 1 度の確定は、品詞の違う語をつないだ文でも、部分確定でも、1 度と数える。
+#[tokio::test]
+async fn counts_each_commit_once() {
+    let (service, directory) = learning_service("count-once");
+    let choose = async |keys: &str, word: &str| {
+        append(&service, keys).await;
+        commit(&service, word.to_string()).await;
+    };
+    let first = async |keys: &str| {
+        let text = append(&service, keys).await.suggestions[0].text.clone();
+        commit(&service, String::new()).await;
+        text
+    };
+    // 1 度しか確定していない漢字には、1 度のカタカナが勝つ
+    choose("tokusimatarou", "徳島太郎").await;
+    choose("tokusimatarou", "トクシマタロウ").await;
+    assert_eq!(first("tokusimatarou").await, "トクシマタロウ");
+
+    choose("ringo", "林檎").await;
+    choose("ringo", "林檎").await;
+    let typed = append(&service, "ringowotaberu").await;
+    let part = typed
+        .suggestions
+        .iter()
+        .find(|s| s.text == "リンゴ")
+        .unwrap();
+    service
+        .shrink_text(Request::new(ShrinkTextRequest {
+            offset: part.corresponding_count,
+            committed_text: part.text.clone(),
+            committed_index: 0,
+        }))
+        .await
+        .unwrap();
+    commit(&service, "を食べる".to_string()).await;
+    assert_eq!(first("ringo").await, "林檎");
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// 2 回目で覚える設定では、カタカナも 2 回目から先頭に出る。
+#[tokio::test]
+async fn learns_katakana_on_the_configured_commit() {
+    let (service, directory) = learning_service("katakana-threshold");
+    drop(service);
+    std::fs::write(
+        directory.join("settings.json"),
+        r#"{"learning":{"enable":true,"threshold":2}}"#,
+    )
+    .unwrap();
+    let service = service_with(Some(directory.join("settings.json")));
+    for (word, shown) in [
+        ("林檎", None),
+        ("林檎", None),
+        ("林檎", Some("林檎")),
+        ("リンゴ", Some("林檎")),
+        ("リンゴ", Some("リンゴ")),
+    ] {
+        append(&service, "ringo").await;
+        commit(&service, word.to_string()).await;
+        let text = append(&service, "ringo").await.suggestions[0].text.clone();
+        commit(&service, String::new()).await;
+        assert!(shown.is_none_or(|shown| shown == text), "{word}: {text}");
+    }
 
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
@@ -276,7 +373,13 @@ async fn learns_after_the_configured_number_of_commits() {
             .clear_text(Request::new(ClearTextRequest {
                 committed_text: chosen.clone(),
                 committed_index: index as i32,
+                unknown_text: false,
             }))
+            .await
+            .unwrap();
+        // 確定した語の続きではない場所に、打ち直す
+        service
+            .set_context(Request::new(SetContextRequest::default()))
             .await
             .unwrap();
         let suggestions = append(&service, "kanji").await.suggestions;
@@ -372,6 +475,7 @@ async fn learns_a_typed_clause_word_on_the_configured_commit() {
             .clear_text(Request::new(ClearTextRequest {
                 committed_text: "幹事".to_string(),
                 committed_index: index as i32,
+                unknown_text: false,
             }))
             .await
             .unwrap();
@@ -387,7 +491,11 @@ async fn learns_a_typed_clause_word_on_the_configured_commit() {
 #[tokio::test]
 async fn shows_a_conversion_of_the_typed_reading_first() {
     let service = service();
-    for (keys, expected) in [("kanji", "感じ"), ("kikai", "機会"), ("otukare", "お疲れ")] {
+    for (keys, expected) in [
+        ("kanji", "感じ"),
+        ("kikai", "機会"),
+        ("otukaresama", "お疲れ様"),
+    ] {
         for key in keys.chars() {
             append(&service, &key.to_string()).await;
         }
@@ -432,6 +540,7 @@ async fn does_not_learn_words_beyond_the_typed_reading() {
             .clear_text(Request::new(ClearTextRequest {
                 committed_text: text,
                 committed_index: index as i32,
+                unknown_text: false,
             }))
             .await
             .unwrap();
@@ -765,6 +874,7 @@ async fn forgets_a_learned_candidate() {
         .clear_text(Request::new(ClearTextRequest {
             committed_text: "幹事".to_string(),
             committed_index: original as i32,
+            unknown_text: false,
         }))
         .await
         .unwrap();
@@ -821,6 +931,7 @@ async fn forgotten_words_do_not_come_back() {
             .clear_text(Request::new(ClearTextRequest {
                 committed_text: word.to_string(),
                 committed_index: index as i32,
+                unknown_text: false,
             }))
             .await
             .unwrap();
@@ -976,43 +1087,51 @@ fn pinned(
 
 /// 同じ辞書で LOUDS の経路と動的の経路が返す候補の違い (入力, 何打鍵目か)。
 ///
-/// どれも、打ち間違いの補正（「hog」を「ほご」と読むなど）で出る候補がある打鍵で、
+/// 打ち間違いの補正（「hog」を「ほご」と読むなど）で出る候補がある打鍵での、
 /// 1. 補正で当たったユーザー語の評価が、動的では減点され LOUDS では減点されない
 /// 2. 同点のときの並びが、動的は全ノードの前、LOUDS は先頭文字の辞書の後
 ///
-/// に当たる差だけである（ADR-033）。上の 2 つ以外の打鍵では、候補列は完全に一致する。
+/// と、打ちかけのローマ字がある打鍵（「kawas」「kawasak」）での、
+/// 3. LOUDS は打ちかけのローマ字からもユーザー語を予測し、動的は予測しない
+///
+/// に当たる差だけである（ADR-033）。それ以外の打鍵では、候補列は完全に一致する。
 fn known_differences() -> Vec<((&'static str, usize), Difference)> {
     vec![
-        (("hogefugapiyopiyo", 2), pinned(&[], &["保護/3/"], None)),
-        (("hogefugapiyopiyo", 3), pinned(&[], &["歩げ/4/"], None)),
         (
             ("hogefugapiyopiyo", 4),
-            pinned(&[], &[], Some(("穂毛試験/4/f", "ホゲf/5/"))),
+            pinned(&[], &[], Some(("穂毛試験/4/f", "ほげf/5/"))),
         ),
         (
             ("hogefugapiyopiyo", 7),
-            pinned(&[], &["穂毛試験婦/6/が", "穂毛試験府/6/が"], None),
+            pinned(&[], &["穂毛試験婦画/8/"], None),
         ),
         (
             ("hogefugapiyopiyo", 8),
-            pinned(&[], &["穂毛試験付がp/9/", "穂毛試験婦がp/9/"], None),
+            pinned(&[], &["穂毛試験付がp/9/"], None),
         ),
         (
-            ("kawasaki", 2),
-            pinned(&["河試験/3/"], &["火を/3/", "買う/3/"], None),
+            ("kawasaki", 4),
+            pinned(&[], &[], Some(("川s/5/", "交わす/5/"))),
         ),
         (
-            ("kawasaki", 3),
-            pinned(&[], &[], Some(("飼わ/4/", "カワ/4/"))),
+            ("kawasaki", 6),
+            pinned(&[], &[], Some(("川崎試験/7/", "川崎/7/"))),
         ),
-        (("kawasaki", 7), pinned(&[], &["皮先/8/"], None)),
+        (
+            ("mogeramogera", 11),
+            pinned(
+                &[],
+                &[],
+                Some(("もげら試験モゲラ/12/", "モゲラもげら試験/12/")),
+            ),
+        ),
         (
             ("kuzukiーboーdo", 2),
-            pinned(&[], &["クズ/3/"], Some(("クz/3/", "9時/3/"))),
+            pinned(&[], &["クズ/3/"], Some(("くz/3/", "くじ/3/"))),
         ),
         (
             ("tesuto", 5),
-            pinned(&[], &["手すと/6/"], Some(("TEST試験/6/", "テスト試験/6/"))),
+            pinned(&[], &[], Some(("TEST試験/6/", "テスト試験/6/"))),
         ),
     ]
 }
@@ -1175,4 +1294,40 @@ async fn reloading_the_user_dictionary_replaces_words_and_the_old_cache() {
 
     drop(service);
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// 候補に無い文字列（F6〜F10 の表示）を確定したら、その前に確定した語の続きにしない。
+/// 取り消しでは、前に確定した語の続きのまま。
+#[tokio::test]
+async fn forgets_the_left_when_an_unknown_text_is_committed() {
+    let service = service();
+    for (unknown_text, partial, expected) in [
+        (false, false, "行こう"),
+        (true, false, "以降"),
+        (false, true, "以降"),
+    ] {
+        service
+            .set_context(Request::new(SetContextRequest::default()))
+            .await
+            .unwrap();
+        assert_eq!(
+            commit_first_suggestion(&service, "ryokouni").await,
+            "旅行に"
+        );
+        append(&service, "toukyou").await;
+        if partial {
+            shrink(&service, 7).await;
+        } else {
+            service
+                .clear_text(Request::new(ClearTextRequest {
+                    unknown_text,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap();
+        }
+        let found = append(&service, "ikou").await.suggestions;
+        assert_eq!(found[0].text, expected, "{unknown_text} {partial}");
+        commit(&service, String::new()).await;
+    }
 }

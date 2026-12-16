@@ -39,7 +39,7 @@ pub enum ClientAction {
 }
 
 impl ClientAction {
-    /// server が左文脈（Zenzai）を使って変換する操作か。
+    /// server が前後の文章を使って変換する操作か。
     ///
     /// server の `list_choices` は Zenzai を切るので、文節の候補を選ぶだけの操作は使わない。
     /// そちらで Zenzai を有効にするなら、ここも直すこと。

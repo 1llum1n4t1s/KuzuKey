@@ -1,6 +1,7 @@
 //! `ConverterAPI/KanaKanjiConverter.swift` の `processResult`・`convertToLattice`・`requestCandidates` など
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use swift_utils::StringUtils;
 
@@ -19,7 +20,7 @@ use crate::conversion_algorithms::post_composition_prediction_candidate::{
     PostCompositionPredictionCandidate, PredictionType,
 };
 use crate::dictionary_management::dicdata_store::DicdataStore;
-use crate::dictionary_management::entry::{CIDData, MIDData};
+use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::dictionary_management::learning_memory::LearningConfig;
 use crate::input_management::{ComposingCount, ComposingText, InputStyle};
 
@@ -34,6 +35,7 @@ fn less_by_ruby_count_then_value(a: &Candidate, b: &Candidate) -> bool {
 impl KanaKanjiConverter {
     /// `DicdataStoreState.updateIfRequired(options:)`
     fn update_if_required(&mut self, options: &ConvertRequestOptions) {
+        self.dicdata_store_state.weak_one_off_katakana = options.weak_one_off_katakana;
         self.dicdata_store_state
             .update_keyboard_language(options.keyboard_language);
         self.dicdata_store_state
@@ -583,15 +585,47 @@ impl KanaKanjiConverter {
         self.update_if_required(options);
         let need_typo_correction = Self::is_classic_typo_correction_enabled(options);
 
-        let Some(result) = self.convert_to_lattice(
-            input_data,
-            options.n_best,
-            &options.zenzai_mode,
-            need_typo_correction,
-        ) else {
-            return Self::empty_result();
+        let left_words: &[DicdataElement] = if options.zenzai_mode.enabled {
+            &[]
+        } else {
+            &options.left_words
         };
-        self.process_result(input_data, result, options)
+        self.converter
+            .dicdata_store
+            .set_left(left_words, &mut self.dicdata_store_state);
+        self.discard_result_for_other_left();
+        let result = self
+            .convert_to_lattice(
+                input_data,
+                options.n_best,
+                &options.zenzai_mode,
+                need_typo_correction,
+            )
+            .map_or_else(Self::empty_result, |result| {
+                self.process_result(input_data, result, options)
+            });
+        // ほかの呼び出し（確定後の予測など）には効かせない
+        self.converter.dicdata_store.clear_left();
+        result
+    }
+
+    /// 左の文が前の変換と違えば、前の変換の途中結果を使い回さない（先頭の単語の点数が変わるため）
+    fn discard_result_for_other_left(&mut self) {
+        let left = self.converter.dicdata_store.left();
+        self.update_current_session_state(|state| {
+            let same = match (&state.left, &left) {
+                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                state.left = left;
+                state.previous_input_data = None;
+                state.lattice = Lattice::default();
+                state.completed_data = None;
+                state.stable_prediction_candidate_cache = None;
+            }
+        });
     }
 
     /// `isClassicTypoCorrectionEnabled(_:)`（iOS 以外では `automatic` は無効）

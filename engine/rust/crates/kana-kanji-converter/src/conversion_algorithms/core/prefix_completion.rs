@@ -94,7 +94,7 @@ impl Kana2Kanji {
                 if next_index.input_index() == Some(input_count)
                     || next_index.surface_index() == Some(surface_count)
                 {
-                    Self::update_result_node(node, &result);
+                    self.update_result_node(node, &result);
                 } else {
                     self.update_next_nodes(node, &lattice.at(next_index), n_best);
                 }

@@ -27,6 +27,8 @@ pub struct Candidates {
     pub learned: Vec<bool>,
     /// 各候補が表す読み（texts と同じ順。ひらがな。分からなければ空）
     pub readings: Vec<String>,
+    /// 校正支援が足した候補の説明（texts と同じ順。無ければ空）
+    pub notes: Vec<String>,
     /// カーソルより後の読み。空ならカーソルは末尾
     pub after_cursor: String,
     /// 打った文字
@@ -35,11 +37,18 @@ pub struct Candidates {
 
 impl Candidates {
     /// 文節変換の応答の候補へ詰め替える（先頭の候補以外に続きは無い）。
-    pub fn set_clause_candidates(&mut self, texts: Vec<String>, learned: Vec<bool>, reading: &str) {
+    pub fn set_clause_candidates(
+        &mut self,
+        texts: Vec<String>,
+        learned: Vec<bool>,
+        notes: Vec<String>,
+        reading: &str,
+    ) {
         self.sub_texts = vec![String::new(); texts.len()];
         self.corresponding_count = vec![0; texts.len()];
         self.readings = vec![reading.to_string(); texts.len()];
         self.learned = learned;
+        self.notes = notes;
         self.texts = texts;
     }
 }
@@ -57,6 +66,7 @@ pub fn candidates_from(
         corresponding_count: suggestions.iter().map(|s| s.corresponding_count).collect(),
         learned: suggestions.iter().map(|s| s.learned).collect(),
         readings: suggestions.iter().map(|s| s.reading.clone()).collect(),
+        notes: suggestions.iter().map(|s| s.note.clone()).collect(),
         hiragana: composing_text.hiragana,
         after_cursor: composing_text.after_cursor,
         input: composing_text.input,
@@ -194,10 +204,17 @@ impl IPCService {
     }
 
     #[tracing::instrument]
-    pub fn clear_text(&mut self, committed_text: String, index: i32) -> anyhow::Result<()> {
+    /// `unknown_text` は、候補に無い文字列を確定したとき（`committed_text` は空）だけ真にする。
+    pub fn clear_text(
+        &mut self,
+        committed_text: String,
+        index: i32,
+        unknown_text: bool,
+    ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::ClearTextRequest {
             committed_text,
             committed_index: index,
+            unknown_text,
         });
         let _response = self
             .runtime
@@ -291,11 +308,13 @@ impl IPCService {
         candidates: Vec<String>,
         learned: Vec<bool>,
         readings: Vec<String>,
+        notes: Vec<String>,
     ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetCandidateRequest {
             candidates,
             learned,
             readings,
+            notes,
         });
         self.runtime
             .clone()

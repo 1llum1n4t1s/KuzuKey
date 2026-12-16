@@ -154,7 +154,7 @@ impl Kana2Kanji {
                 };
                 let next_index = index_map.dual_index(end_index);
                 if next_index.surface_index() == Some(surface_count) {
-                    Self::update_result_node(node, &result);
+                    self.update_result_node(node, &result);
                 } else {
                     self.update_next_nodes(node, &terminal_nodes.at(next_index), n_best);
                 }

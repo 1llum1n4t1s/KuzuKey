@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use kana_kanji_converter::converter_api::convert_request_options::{Metadata, ZenzaiMode};
 use kana_kanji_converter::converter_api::replacer::TextReplacer;
 use kana_kanji_converter::converter_api::{
-    Candidate, ConvertRequestOptions, KanaKanjiConverter, KeyboardLanguage, PredictionMode,
-    TypoCorrectionMode, ZenzaiV3DependentMode, ZenzaiVersionDependentMode,
+    Candidate, ConversionSessionID, ConvertRequestOptions, KanaKanjiConverter, KeyboardLanguage,
+    PredictionMode, TypoCorrectionMode, ZenzaiV3DependentMode, ZenzaiVersionDependentMode,
 };
 use kana_kanji_converter::dictionary_management::learning_memory::LearningConfig;
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
@@ -28,16 +28,22 @@ use crate::clauses::{
     divide, joined, learned, reads_as, split_clauses, Choice, ClauseConversion, Unit,
 };
 use crate::digits::{self, Widths};
+use crate::proofread;
 use crate::selections::Selections;
 use crate::settings::ZenzaiSettings;
 use crate::typo;
 use kana_kanji_converter::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
 
+mod alternatives;
 mod clause_edit;
 mod correction;
+mod kinds;
 mod learning;
+mod left;
+mod proofreading;
 
 use correction::Correction;
+use kinds::{has_kana, is_kana, romaji};
 
 /// server が起動時に読むファイルの場所。
 #[derive(Clone, Debug)]
@@ -67,6 +73,8 @@ pub struct Engine {
     composing_text: ComposingText,
     context: String,
     right_context: String,
+    /// 入力中の読みのすぐ左に確定した単語（新しいものほど後ろ）。左の文章と合わなくなったら捨てる
+    left: Vec<DicdataElement>,
     settings: ZenzaiSettings,
     text_replacer: TextReplacer,
     paths: EnginePaths,
@@ -76,6 +84,8 @@ pub struct Engine {
     correction: Option<(String, Option<Correction>)>,
     /// 補正した候補を先頭に出しているときの、直した読み
     corrected_reading: Option<String>,
+    /// ほかの区切り方の候補を求める変換のセッション
+    alternatives_session: Option<ConversionSessionID>,
     /// 文節変換の状態。入力が変わったら捨てる
     clauses: Option<ClauseConversion>,
     /// まだファイルに書いていない学習があるか
@@ -113,7 +123,7 @@ impl Engine {
             ));
         }
         if !paths.emoji_dictionary_file.is_file() {
-            eprintln!(
+            shared::log_error!(
                 "emoji dictionary not found: {}",
                 paths.emoji_dictionary_file.display()
             );
@@ -127,6 +137,7 @@ impl Engine {
             composing_text: ComposingText::default(),
             context: String::new(),
             right_context: String::new(),
+            left: Vec::new(),
             settings: ZenzaiSettings::default(),
             text_replacer: text_replacer_with_emoji_dictionary_file(
                 paths.emoji_dictionary_file.clone(),
@@ -135,6 +146,7 @@ impl Engine {
             last_candidates: Vec::new(),
             correction: None,
             corrected_reading: None,
+            alternatives_session: None,
             clauses: None,
             learning_unsaved: false,
             save_requested: false,
@@ -144,7 +156,7 @@ impl Engine {
         engine.selections = Selections::new(engine.learning_directory().as_deref());
         if let Some(directory) = engine.learning_directory() {
             if let Err(error) = std::fs::create_dir_all(&directory) {
-                eprintln!("Failed to create the learning directory: {error}");
+                shared::log_error!("Failed to create the learning directory: {error}");
             }
         }
         engine.load_config();
@@ -223,17 +235,21 @@ impl Engine {
     /// 文節変換の結果をそのまま確定したときは、文節ごとに選んだ候補を学習する。
     pub fn commit_text(&mut self, committed_text: &str, index: i32) {
         let widths = Widths::of(self.composing_text.input());
-        match self
+        let words = match self
             .clauses
             .take()
             .filter(|clauses| clauses.text(&widths) == committed_text)
         {
-            Some(clauses) => self.learn_clauses(&clauses),
+            Some(clauses) => {
+                self.learn_clauses(&clauses);
+                clauses.words()
+            }
             None => self.learn(committed_text, None, index),
-        }
+        };
+        self.extend_left(committed_text, words);
         // 学習した内容が、同じ入力の次の変換に反映されるよう、前の変換の結果を捨てる
         if !committed_text.is_empty() && self.learning_enabled() {
-            self.converter.stop_composition();
+            self.stop_composition();
         }
         self.clear_text();
     }
@@ -251,7 +267,12 @@ impl Engine {
         index: i32,
     ) -> proto::ComposingText {
         self.clauses = None;
-        self.learn(committed_text, Some(offset), index);
+        // 候補に無い文字列（F6〜F10 の表示）を確定すると、空で来る
+        if committed_text.is_empty() {
+            self.forget_left();
+        }
+        let words = self.learn(committed_text, Some(offset), index);
+        self.extend_left(committed_text, words);
         let count = shrink_count(
             self.last_candidates
                 .iter()
@@ -275,24 +296,26 @@ impl Engine {
             .rfind(|s| !s.is_empty())
             .unwrap_or_default()
             .to_string();
+        left::keep_matching(&mut self.left, context);
     }
 
     pub fn load_config(&mut self) {
-        let used_context = self.uses_context();
+        let used_zenzai = self.uses_zenzai();
         if let Some(path) = &self.paths.settings_file {
             self.settings.load(path);
         }
         self.correction = None;
         // 切り替わる前の文脈は、別の文書のものかもしれないので使わない
-        if self.uses_context() != used_context {
+        if self.uses_zenzai() != used_zenzai {
             self.context.clear();
             self.right_context.clear();
         }
         self.load_user_dictionary();
+        self.forget_alternatives();
     }
 
-    /// 左文脈を使うか（Zenzai で変換するか）。
-    pub fn uses_context(&self) -> bool {
+    /// Zenzai で変換するか。
+    pub fn uses_zenzai(&self) -> bool {
         cfg!(feature = "zenzai") && self.settings.enable && shared::cpu_supports_zenzai()
     }
 
@@ -313,13 +336,13 @@ impl Engine {
             Ok(bytes) => match shared::user_dictionary::UserDictionary::parse(&bytes) {
                 Some(dictionary) => dictionary,
                 None => {
-                    eprintln!("Failed to parse the user dictionary");
+                    shared::log_error!("Failed to parse the user dictionary");
                     return;
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(error) => {
-                eprintln!("Failed to read the user dictionary: {error}");
+                shared::log_error!("Failed to read the user dictionary: {error}");
                 return;
             }
         };
@@ -380,7 +403,7 @@ impl Engine {
                 Some(directory)
             }
             Err(error) => {
-                eprintln!("Failed to cache the user dictionary: {error}");
+                shared::log_error!("Failed to cache the user dictionary: {error}");
                 None
             }
         }
@@ -389,11 +412,12 @@ impl Engine {
     /// 途中で panic して中身が半端になったかもしれない状態を捨てる。
     pub fn reset_after_panic(&mut self) {
         self.clear_text();
-        self.converter.stop_composition();
+        self.left.clear();
+        self.stop_composition();
     }
 
     fn options(&self) -> ConvertRequestOptions {
-        let zenzai_mode = if self.uses_context() {
+        let zenzai_mode = if self.uses_zenzai() {
             ZenzaiMode::on(
                 self.paths.zenzai_weight_file.clone(),
                 1,
@@ -411,14 +435,14 @@ impl Engine {
             ZenzaiMode::off()
         };
 
-        ConvertRequestOptions::new(
+        let mut options = ConvertRequestOptions::new(
             10,
             PredictionMode::AutoMix,
             PredictionMode::Disabled,
             KeyboardLanguage::JaJP,
             false,
             false,
-            false,
+            self.settings.half_katakana,
             if self.learning_enabled() {
                 LearningType::InputAndOutput
             } else {
@@ -436,7 +460,17 @@ impl Engine {
             false,
             TypoCorrectionMode::Automatic,
             Some(Metadata::new("KuzuKey for Windows")),
-        )
+        );
+        // 2 回目以降で覚える設定では、届いた回数だけ確定した語しか覚えない
+        options.weak_one_off_katakana = self.settings.learning_threshold <= 1;
+        options
+    }
+
+    /// 入力中の読み全体を変換するときの設定。直前に確定した文の続きとして変換する。
+    fn sentence_options(&self) -> ConvertRequestOptions {
+        let mut options = self.options();
+        options.left_words = self.left_words();
+        options
     }
 
     fn convert(&mut self) -> proto::ComposingText {
@@ -462,10 +496,15 @@ impl Engine {
             };
         }
 
-        let options = self.options();
+        let options = self.sentence_options();
         let result = self
             .converter
-            .request_candidates(&self.composing_text, &options);
+            .request_candidates(&self.composing_text, &options)
+            .main_results;
+        let first = result.first().map(|candidate| candidate.text.clone());
+        let result = self.usable(result);
+        // 先頭の候補が、使えない文字のために消えたか
+        let first_dropped = first.as_ref() != result.first().map(|candidate| &candidate.text);
 
         let mut suggestions: Vec<proto::Suggestion> = Vec::new();
         self.last_candidates.clear();
@@ -474,7 +513,6 @@ impl Engine {
         // 読みに収まる候補の後ろへ回し、打っていない語は学習の対象から外す
         let length = characters(&hiragana).len();
         let (within, beyond): (Vec<_>, Vec<_>) = result
-            .main_results
             .iter()
             .map(|candidate| (candidate, fitting_count(candidate, length)))
             .partition(|(candidate, fitting)| *fitting == candidate.data.len());
@@ -501,13 +539,22 @@ impl Engine {
                 corresponding_count,
                 learned,
                 reading: candidate_reading(candidate, fitting),
+                note: String::new(),
             });
         }
 
+        self.add_alternatives(&hiragana, &mut suggestions);
+        if first_dropped {
+            self.lead_with_a_sentence(&hiragana, &mut suggestions);
+        }
         if self.settings.typo_correction {
             self.add_correction(&input, &hiragana, &mut suggestions);
         }
+        if self.settings.proofreading {
+            self.add_proofreading(&mut suggestions);
+        }
         self.restore_widths(&widths, &hiragana, &mut suggestions);
+        self.apply_kinds(&input, &hiragana, &shown, &mut suggestions);
 
         proto::ComposingText {
             hiragana: shown,

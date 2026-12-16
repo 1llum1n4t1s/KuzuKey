@@ -18,6 +18,6 @@ pub async fn forget(index: i32, text: String) {
     }
     .await;
     if let Err(error) = result {
-        eprintln!("Failed to forget the candidate: {error:?}");
+        shared::log_error!("Failed to forget the candidate: {error:?}");
     }
 }

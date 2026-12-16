@@ -1,12 +1,10 @@
 //! ローマ字立ち直り（`input.roman_recovery`）の打鍵ごとの読み。
 
-use std::path::PathBuf;
+use kuzukey_server::engine::Engine;
 
-use kuzukey_server::engine::{Engine, EnginePaths};
+mod common;
 
 fn readings(recovery: bool, inputs: &[&str]) -> Vec<String> {
-    let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
     let data = std::env::temp_dir().join(format!(
         "kuzukey-roman-test-{}-{recovery}",
         std::process::id()
@@ -15,14 +13,7 @@ fn readings(recovery: bool, inputs: &[&str]) -> Vec<String> {
     let settings = data.join("settings.json");
     let json = format!(r#"{{"input":{{"roman_recovery":{recovery}}}}}"#);
     std::fs::write(&settings, json).unwrap();
-    let mut engine = Engine::new(EnginePaths {
-        dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
-        emoji_dictionary_file: storage
-            .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
-        zenzai_weight_file: data.join("zenz.gguf"),
-        settings_file: Some(settings),
-    })
-    .unwrap();
+    let mut engine = Engine::new(common::paths(data.join("zenz.gguf"), Some(settings))).unwrap();
 
     let readings = inputs
         .iter()

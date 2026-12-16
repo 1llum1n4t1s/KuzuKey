@@ -1,10 +1,11 @@
 mod engine;
+mod error_log;
 mod extension;
 mod globals;
 mod guard;
 mod macros;
 mod register;
-// ログは debug ビルドだけで出す
+// 開発用の詳しいログは debug ビルドだけで出す（配布版に残すのは `error_log`）
 // 開発用のログなので、panic しうる書き方を許す
 #[cfg(debug_assertions)]
 #[allow(
@@ -26,7 +27,7 @@ mod tsf;
 
 // ログだけが使う依存。release で未使用の依存として警告させない
 #[cfg(not(debug_assertions))]
-use {chrono as _, tracing_subscriber as _};
+use chrono as _;
 
 use std::{ffi::c_void, sync::Mutex};
 

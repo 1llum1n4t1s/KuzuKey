@@ -1,24 +1,15 @@
 //! ライブ変換中の最初の Space（文節変換の開始）で、表示している文字列が変わらないことを確かめる。
 
-use std::path::PathBuf;
-
-use kuzukey_server::engine::{Engine, EnginePaths};
+use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 
+mod common;
+
 fn engine(zenz: &str) -> Engine {
-    let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
     let settings = std::env::temp_dir().join("kuzukey-clause-start-test.json");
     let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"}}"#;
     std::fs::write(&settings, json).unwrap();
-    let mut engine = Engine::new(EnginePaths {
-        dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
-        emoji_dictionary_file: storage
-            .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
-        zenzai_weight_file: PathBuf::from(zenz),
-        settings_file: Some(settings),
-    })
-    .unwrap();
+    let mut engine = Engine::new(common::paths(zenz, Some(settings))).unwrap();
     engine.load_config();
     engine
 }

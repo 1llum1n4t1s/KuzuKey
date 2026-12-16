@@ -79,6 +79,7 @@ impl Engine {
                 corresponding_count: wire,
                 learned,
                 reading: correction.reading.clone(),
+                note: String::new(),
             },
         );
         if first {
@@ -120,11 +121,13 @@ impl Engine {
             }
         }
 
-        let mut options = self.options();
+        let mut options = self.sentence_options();
         options.require_japanese_prediction = PredictionMode::Disabled;
         options.n_best = 1;
+        // 下の点数の下限は文頭から始まる文のものなので、左の文を使わずに選ぶ
         let mut plain = options.clone();
         plain.zenzai_mode = ZenzaiMode::off();
+        plain.left_words.clear();
         let mut best: Option<(String, Candidate)> = None;
         for kana in readings {
             // 打ちかけのアルファベットは含めずに変換する
@@ -143,9 +146,9 @@ impl Engine {
             let length = u16::try_from(characters(typo::body(kana)).len()).unwrap_or(u16::MAX);
             candidate.value >= MINIMUM_VALUE_PER_CHARACTER * f32::from(length)
         })?;
-        // 表示する文字列は、ほかの候補と同じ設定（Zenzai）で変換する
+        // 表示する文字列は、ほかの候補と同じ設定（Zenzai か左の文）で変換する
         let fixed = typo::body(&kana);
-        if self.uses_context() {
+        if self.uses_zenzai() || !options.left_words.is_empty() {
             candidate = self.convert_whole(fixed, &options).unwrap_or(candidate);
         }
         Some(Correction {

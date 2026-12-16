@@ -5,6 +5,8 @@
 
 /// 1 つの項目に残す語義の数。
 const MAX_SENSES: usize = 16;
+/// かな見出しの項目から、漢字表記の項目へ移す前に残しておく語義の数。
+const MAX_KANA_SENSES: usize = 64;
 /// 1 つの読みに残す語義の数（漢字 1 字の項目は、読みごとに語義が並ぶ）。
 const MAX_SENSES_PER_READING: usize = 5;
 /// 1 つの語義に残す文字数。超えたら「…」で切る。
@@ -18,6 +20,8 @@ const MAX_GLOSS_CHARS: usize = 100;
 ///
 /// かな見出しの項目の見出しが `{{verb}}：書く・描く` のとき、語釈が `（書く）…` で始まる語義の読みは `かく@書く` にする
 /// （`@` の後は、その語義が表す漢字表記。`resolve_kanji_forms` が、漢字表記の項目へ移すときに使う）。
+/// 見出しごとに漢字表記が違う項目（`{{verb}}：書く・描く` と `{{verb}}：搔く`）では、表記を示さない語義にも、その見出しの
+/// 漢字表記を付ける。
 pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     let page_reading = kana_reading(title).or_else(|| sort_key(wikitext));
     let title_is_kana = kana_reading(title).is_some();
@@ -27,6 +31,13 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     let mut expect_head = false;
     let mut forms: Vec<String> = Vec::new();
     let mut senses: Vec<(String, String, String)> = Vec::new();
+    // 品詞の見出しごとの漢字表記と、その見出しの最初の語義の位置
+    let mut sections: Vec<(usize, Vec<String>)> = Vec::new();
+    let limit = if title_is_kana {
+        MAX_KANA_SENSES
+    } else {
+        MAX_SENSES
+    };
     for raw in wikitext.lines() {
         let line = raw.trim();
         if let Some((level, text)) = heading(line) {
@@ -39,8 +50,10 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
                 forms = heading_forms(text);
                 // `===和語の漢字表記===` だけの項目は、読みの項目への案内（`{{wagokanji of}}` と同じ）
                 if pos.is_none() && !title_is_kana && text.trim() == "和語の漢字表記" {
+                    let rest = line_rest(wikitext, raw);
                     if let Some(found) = category_reading(wikitext)
-                        .or_else(|| link_reading(line_rest(wikitext, raw)))
+                        .or_else(|| pointer_reading(rest))
+                        .or_else(|| link_reading(rest))
                     {
                         senses.push((
                             found.clone(),
@@ -51,6 +64,9 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
                 }
             }
             expect_head = in_japanese && pos.is_some();
+            if expect_head {
+                sections.push((senses.len(), forms.clone()));
+            }
             reading = page_reading.clone().unwrap_or_default();
             continue;
         }
@@ -61,7 +77,16 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
         if expect_head && !line.is_empty() {
             if line.starts_with('#') {
                 expect_head = false;
-            } else if let Some(found) = head_reading(line).filter(|_| !title_is_kana) {
+            } else if title_is_kana {
+                for form in head_forms(line) {
+                    if !forms.contains(&form) {
+                        forms.push(form);
+                    }
+                }
+                if let Some((_, section)) = sections.last_mut() {
+                    section.clone_from(&forms);
+                }
+            } else if let Some(found) = head_reading(line) {
                 reading = found;
                 expect_head = false;
             }
@@ -69,7 +94,7 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
         let Some(body) = line.strip_prefix('#') else {
             continue;
         };
-        if body.starts_with(['#', '*', ':', ';']) || senses.len() >= MAX_SENSES {
+        if body.starts_with(['#', '*', ':', ';']) || senses.len() >= limit {
             continue;
         }
         let mut gloss = clean(body);
@@ -79,7 +104,7 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
                 sense_reading = readings.join(",");
                 gloss = rest;
             }
-        } else if let Some((matched, rest)) = leading_forms(&gloss, &forms) {
+        } else if let Some((matched, rest)) = leading_forms(&gloss, &forms, title) {
             sense_reading = format!("{reading}@{}", matched.join(","));
             gloss = rest;
         }
@@ -90,6 +115,12 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
                 .any(|(seen_reading, _, seen)| *seen == gloss && *seen_reading == sense_reading)
             || senses
                 .iter()
+                // かな見出しの項目は、見出しごとに別の語
+                .skip(if title_is_kana {
+                    sections.last().map_or(0, |(start, _)| *start)
+                } else {
+                    0
+                })
                 .filter(|(seen_reading, _, _)| *seen_reading == sense_reading)
                 .count()
                 >= MAX_SENSES_PER_READING
@@ -101,6 +132,9 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     if senses.is_empty() {
         return None;
     }
+    if title_is_kana {
+        mark_section_forms(&mut senses, &sections);
+    }
     let lines: Vec<String> = senses
         .into_iter()
         .map(|(reading, pos, gloss)| format!("{reading}\t{pos}\t{gloss}"))
@@ -108,16 +142,160 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// 品詞の見出し `{{verb}}：書く・描く` の、「：」の後の漢字表記。
+/// 漢字表記を並べるときの区切り。
+const FORM_SEPARATORS: [char; 7] = ['・', '･', '、', '，', ',', '/', '／'];
+
+/// 見出しごとに漢字表記が違うとき、表記を示さない語義に、その見出しの漢字表記を付ける。見出しも表記を示さないときは
+/// `@` だけを付ける（ほかのどの語義にも無い表記の語にだけ移す）。
+fn mark_section_forms(senses: &mut [(String, String, String)], sections: &[(usize, Vec<String>)]) {
+    let mut kinds: Vec<&Vec<String>> = sections
+        .iter()
+        .map(|(_, forms)| forms)
+        .filter(|forms| !forms.is_empty())
+        .collect();
+    kinds.dedup();
+    if kinds.len() < 2 {
+        return;
+    }
+    for (index, (start, forms)) in sections.iter().enumerate() {
+        let end = sections
+            .get(index + 1)
+            .map_or(senses.len(), |(next, _)| *next);
+        for (reading, _, _) in senses.get_mut(*start..end).unwrap_or_default() {
+            if !reading.contains('@') {
+                *reading = format!("{reading}@{}", forms.join(","));
+            }
+        }
+    }
+}
+
+/// 品詞の見出し `{{verb}}：書く・描く`・`{{verb}}・越、超` の、品詞の後の漢字表記。
 fn heading_forms(text: &str) -> Vec<String> {
-    text.split_once(['：', ':'])
-        .map(|(_, rest)| {
-            rest.split(['・', '/', '／'])
-                .map(|form| form.trim().to_string())
-                .filter(|form| !form.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
+    let rest = match text.split_once(['：', ':']) {
+        Some((_, rest)) => rest,
+        None => text
+            .split_once(['・', '･'])
+            .map_or("", |(_, rest)| rest)
+            .trim_start(),
+    };
+    rest.split(FORM_SEPARATORS)
+        .map(str::trim)
+        .filter(|form| is_kanji_form(form) && pos_of(form).is_none())
+        .map(str::to_string)
+        .collect()
+}
+
+/// `焼（き）芋` は、かっこの中を省いた表記と入れた表記にする。`取る（一般的用字）` のような後ろのかっこは注なので読まない。
+fn without_parens(text: &str) -> Vec<String> {
+    let parts: Vec<&str> = text.split(['（', '）', '(', ')']).map(str::trim).collect();
+    match parts.as_slice() {
+        [before, inside, after] if !after.is_empty() => {
+            vec![
+                format!("{before}{after}"),
+                format!("{before}{inside}{after}"),
+            ]
+        }
+        [before, ..] => vec![before.to_string()],
+        [] => Vec::new(),
+    }
+}
+
+/// 漢字で始まる、漢字とかなだけの表記か。
+fn is_kanji_form(text: &str) -> bool {
+    text.chars().next().is_some_and(is_kanji)
+        && text
+            .chars()
+            .all(|c| is_kanji(c) || matches!(c, '\u{3041}'..='\u{30FA}' | 'ー'))
+}
+
+fn is_kanji(c: char) -> bool {
+    matches!(c, '々' | '〆' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
+}
+
+/// かな見出しの品詞の下の行（`{{ja-verb|越える|超える}}`・`{{ja-verb}}【[[書]]く・[[描]]く】`）にある漢字表記。
+fn head_forms(line: &str) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    let mut rest = line;
+    if let Some((inner, after)) = line
+        .strip_prefix("{{ja-")
+        .and_then(|inner| split_balanced(inner, "{{", "}}"))
+    {
+        texts.extend(
+            split_top(inner)
+                .into_iter()
+                .skip(1)
+                .filter(|arg| !is_named(arg))
+                .map(render),
+        );
+        rest = after;
+    }
+    let rendered = render(rest);
+    if let Some((inner, _)) = rendered
+        .find('【')
+        .and_then(|at| leading_paren(&rendered[at..]))
+    {
+        texts.extend(inner.split(FORM_SEPARATORS).map(str::to_string));
+    }
+    texts
+        .iter()
+        .flat_map(|text| without_parens(text))
+        .filter(|text| is_kanji_form(text))
+        .collect()
+}
+
+/// 同音異義のページ（`こうみょう`）の `*【[[高名]]】：高い評価を…` から、表記と `読み<TAB>名詞<TAB>語釈` の行を取り出す。
+pub fn homonyms(title: &str, wikitext: &str) -> Vec<(String, String)> {
+    let Some(reading) = kana_reading(title) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for line in wikitext.lines() {
+        let Some(body) = line.trim().strip_prefix('*').map(str::trim) else {
+            continue;
+        };
+        if !body.starts_with('【') {
+            continue;
+        }
+        let gloss = clean(body);
+        let Some((words, gloss)) = leading_paren(&gloss) else {
+            continue;
+        };
+        let gloss = gloss.trim_start_matches(['：', ':', ' ']);
+        if gloss.chars().count() < 2 || is_label_only(gloss) {
+            continue;
+        }
+        for word in words.split(FORM_SEPARATORS).map(str::trim) {
+            if is_kanji_form(word) {
+                found.push((word.to_string(), format!("{reading}\t名詞\t{gloss}")));
+            }
+        }
+    }
+    found
+}
+
+/// 漢字 1 字の項目の「意義」（字の意味）の行。日本語の語釈が無い字に使う。
+pub fn character_meanings(title: &str, wikitext: &str) -> Option<String> {
+    let mut characters = title.chars();
+    if !characters.next().is_some_and(is_kanji) || characters.next().is_some() {
+        return None;
+    }
+    let mut inside = false;
+    let mut lines: Vec<String> = Vec::new();
+    for line in wikitext.lines().map(str::trim) {
+        if let Some((_, text)) = heading(line) {
+            inside = text == "意義";
+        } else if let Some(body) = line.strip_prefix('#').filter(|_| inside) {
+            let gloss = clean(body);
+            if !body.starts_with(['#', '*', ':', ';'])
+                && gloss.chars().count() >= 2
+                && !is_label_only(&gloss)
+                && lines.len() < MAX_SENSES_PER_READING
+            {
+                lines.push(format!("\t漢字\t{gloss}"));
+            }
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// 語釈の先頭の `（A、B）` を取り出す。中身と、それより後ろの文字を返す。
@@ -158,20 +336,32 @@ fn leading_readings(gloss: &str, title_chars: usize) -> Option<(Vec<String>, Str
         .then(|| (readings, rest.to_string()))
 }
 
-/// 語釈が `（書く）…` のように、見出しの漢字表記から始まるとき、その表記と残りの語釈。
-fn leading_forms(gloss: &str, forms: &[String]) -> Option<(Vec<String>, String)> {
+/// 語釈が `（書く）…` のように漢字表記から始まるとき、その表記と残りの語釈。`title` は、かなの見出し。
+///
+/// 見出しに無い表記でも、見出しと同じ送り仮名で終わる（`かける` の `（懸ける）`）なら、表記とみなす。それは見出しの表記の
+/// 別の書き方なので、見出しの表記も一緒に返す。
+fn leading_forms(gloss: &str, forms: &[String], title: &str) -> Option<(Vec<String>, String)> {
     let (inner, rest) = leading_paren(gloss)?;
     if rest.is_empty() {
         return None;
     }
-    let matched: Vec<String> = inner
-        .split(['、', '，', ',', '・'])
+    let mut matched: Vec<String> = inner
+        .split(FORM_SEPARATORS)
         .map(|part| part.trim().to_string())
         .collect();
-    matched
-        .iter()
-        .all(|form| forms.iter().any(|listed| form.starts_with(listed.as_str())))
-        .then(|| (matched, rest.to_string()))
+    let listed = |form: &String| forms.iter().any(|listed| form.starts_with(listed.as_str()));
+    if matched.iter().all(listed) {
+        return Some((matched, rest.to_string()));
+    }
+    let same_ending = |form: &String| {
+        let kana = form.trim_start_matches(is_kanji);
+        !kana.is_empty() && kana.len() < form.len() && title.ends_with(kana)
+    };
+    if forms.is_empty() || !matched.iter().all(|form| listed(form) || same_ending(form)) {
+        return None;
+    }
+    matched.extend(forms.iter().cloned());
+    Some((matched, rest.to_string()))
 }
 
 /// 見出し語のテンプレート（`{{ja-noun|[[じしょ]]}}`）の最初の引数が、かなならその読み。
@@ -206,6 +396,12 @@ fn category_reading(wikitext: &str) -> Option<String> {
     kana_reading(rest[..rest.find("]]")?].trim())
 }
 
+/// 読みの項目への案内 `{{wagokanji of|よみ}}` の読み。
+fn pointer_reading(text: &str) -> Option<String> {
+    let (_, rest) = text.split_once("{{wagokanji of|")?;
+    kana_reading(rest[..rest.find(['}', '|'])?].trim())
+}
+
 /// `text` の最初の `[[かな]]` のリンクの読み。
 fn link_reading(text: &str) -> Option<String> {
     let mut rest = text;
@@ -233,7 +429,7 @@ fn sort_key(wikitext: &str) -> Option<String> {
 }
 
 /// かな（ひらがな・カタカナ・長音符）だけの文字列を、ひらがなにして返す。
-fn kana_reading(text: &str) -> Option<String> {
+pub(crate) fn kana_reading(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;
     }
@@ -279,11 +475,27 @@ pub fn resolve_kanji_forms(entries: &mut std::collections::BTreeMap<String, Stri
         for reading in readings {
             // 読みの項目も漢字表記だけのとき（連鎖）は移さない
             if let Some(source) = entries.get(reading).filter(|v| kanji_form_of(v).is_empty()) {
+                // どの語義にも無い表記には、表記を示さない見出しの語義を移す
+                let listed = source.lines().any(|line| names_form(line, &key));
                 for line in source.lines() {
-                    if let Some(line) = for_form(line, &key) {
-                        if !moved.contains(&line) {
-                            moved.push(line);
+                    let Some((reading, rest)) = line.split_once('\t') else {
+                        continue;
+                    };
+                    let line = match reading.split_once('@') {
+                        // 「「点てる」とも書き」のように、語釈の中で示していることもある
+                        Some((reading, forms))
+                            if !listed && (forms.is_empty() || rest.contains(key.as_str())) =>
+                        {
+                            format!("{reading}\t{rest}")
                         }
+                        Some((reading, _)) if names_form(line, &key) => {
+                            format!("{reading}\t{rest}")
+                        }
+                        Some(_) => continue,
+                        None => line.to_string(),
+                    };
+                    if !moved.contains(&line) {
+                        moved.push(line);
                     }
                 }
             }
@@ -299,22 +511,23 @@ pub fn resolve_kanji_forms(entries: &mut std::collections::BTreeMap<String, Stri
             entries.insert(key, merged);
         }
     }
+    for value in entries.values_mut() {
+        if let Some((end, _)) = value.match_indices('\n').nth(MAX_SENSES - 1) {
+            value.truncate(end);
+        }
+    }
 }
 
-/// 読みの項目の語義 `line` を、漢字表記 `form` の項目へ移す。別の表記だけの語義（読みが `かく@描く`）は `None`。
-/// 移すときは `@` 以降を外す。
-fn for_form(line: &str, form: &str) -> Option<String> {
-    let mut fields = line.splitn(3, '\t');
-    let reading = fields.next()?;
-    let Some((reading, forms)) = reading.split_once('@') else {
-        return Some(line.to_string());
-    };
-    if !forms.split(',').any(|candidate| candidate == form) {
-        return None;
-    }
-    Some(match line.split_once('\t') {
-        Some((_, rest)) => format!("{reading}\t{rest}"),
-        None => line.to_string(),
+/// 読みの項目の語義 `line` の読み（`かく@書く`）が、漢字表記 `form` を示しているか。
+fn names_form(line: &str, form: &str) -> bool {
+    let reading = line.split('\t').next().unwrap_or_default();
+    let forms = reading.split_once('@').map_or("", |(_, forms)| forms);
+    // 見出しは、送り仮名を省いて漢字だけで示すことがある（`越` → `越える`）
+    forms.split(',').any(|candidate| {
+        !candidate.is_empty()
+            && form.strip_prefix(candidate).is_some_and(|rest| {
+                rest.is_empty() || candidate.chars().all(is_kanji) && kana_reading(rest).is_some()
+            })
     })
 }
 
@@ -350,14 +563,19 @@ fn pos_of(text: &str) -> Option<String> {
     // `{{verb}}：書く・描く`・`{{verb}}:聞/聴/訊` の「：」以降は、漢字表記の案内
     let text = text.split(['：', ':']).next()?;
     let mut names = Vec::new();
-    for part in text.split('・') {
+    for part in text.split(['・', '･']) {
         let part = part.trim().trim_end_matches(|c: char| c.is_ascii_digit());
         let name = match part
             .strip_prefix("{{")
             .and_then(|rest| rest.strip_suffix("}}"))
         {
             Some(template) => template_pos(template.split('|').next()?.trim())?,
-            None => plain_pos(part)?,
+            None => match plain_pos(part) {
+                Some(name) => name,
+                // `{{verb}}・越、超` の「・」以降は、漢字表記の案内
+                None if !names.is_empty() && part.chars().next().is_some_and(is_kanji) => break,
+                None => return None,
+            },
         };
         names.push(name);
     }
@@ -419,6 +637,7 @@ fn plain_pos(text: &str) -> Option<&'static str> {
     match text {
         "人称代名詞" => return Some("代名詞"),
         "依存名詞" => return Some("名詞"),
+        "サ変動詞" => return Some("動詞"),
         "人名" => return Some("固有名詞"),
         "成句" => return Some("慣用句"),
         _ => {}
@@ -426,16 +645,26 @@ fn plain_pos(text: &str) -> Option<&'static str> {
     WORDS.iter().copied().find(|word| *word == text)
 }
 
-/// 語釈の 1 行を、読める文字だけにして整える。
+/// 語釈の 1 行を、読める文字だけにして整え、長さをそろえる。
 fn clean(text: &str) -> String {
+    shorten(&plain(text))
+}
+
+/// wikitext の 1 行を、読める文字だけにして整える。
+pub(crate) fn plain(text: &str) -> String {
     let rendered = render(text).replace("'''", "").replace("''", "");
     let joined = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
-    let joined = joined
+    joined
         .replace("（）", "")
         .replace("()", "")
+        .trim_end_matches(['→', ' '])
         .trim()
-        .to_string();
-    let mut chars = joined.chars();
+        .to_string()
+}
+
+/// 長すぎる語釈を「…」で切る。
+pub(crate) fn shorten(text: &str) -> String {
+    let mut chars = text.chars();
     let head: String = chars.by_ref().take(MAX_GLOSS_CHARS).collect();
     if chars.next().is_some() {
         format!("{head}…")
@@ -552,7 +781,11 @@ fn entity(rest: &str) -> Option<(&'static str, &str)> {
 }
 
 /// `open` の直後から始まる `s` で、対応する `close` までの中身と、その後ろを返す（入れ子を数える）。
-fn split_balanced<'a>(s: &'a str, open: &str, close: &str) -> Option<(&'a str, &'a str)> {
+pub(crate) fn split_balanced<'a>(
+    s: &'a str,
+    open: &str,
+    close: &str,
+) -> Option<(&'a str, &'a str)> {
     let bytes = s.as_bytes();
     let mut depth = 1usize;
     let mut i = 0;
@@ -955,6 +1188,94 @@ mod tests {
             entries["描く"],
             "かく\t動詞\t絵を表現する。\nかく\t動詞\t線を引く。\nかく\t動詞\tすべてに当てはまる。"
         );
+    }
+
+    #[test]
+    fn senses_belong_to_the_forms_of_their_heading() {
+        use std::collections::BTreeMap;
+        let kaku = "=={{L|ja}}==\n==={{verb}}：書く・描く===\n{{ja-verb}}【[[書]]く・[[描]]く】\n#（書く）記す。\n==={{verb}}：搔く===\n{{ja-verb}}【[[搔]]く】\n#引っ張る。\n==={{verb}}・欠===\n{{ja-verb|欠く}}\n#足りない。\n";
+        let koeru = "=={{L|ja}}==\n==={{verb}}・越、超===\n{{ja-verb|越える|超える}}\n#【越】通り過ぎる。\n#【超、越】上回る。\n==={{verb}}・肥===\n{{ja-verb|肥える}}\n#太る。\n";
+        let kakeru = "=={{L|ja}}==\n==={{verb}}===\n\'\'\'{{PAGENAME}}\'\'\'【[[掛]]ける（一般的用字）】\n#（懸ける）取り付ける。\n#使う。\n#渡す。「架ける」とも書く。\n==={{verb}}:賭===\n#差し出す。\n==={{conjunction}}===\n#乗じた結果。\n";
+        let pointer = |reading: &str| format!("{reading}\t和語\t「{reading}」の漢字表記");
+        let mut entries = BTreeMap::from([
+            ("かく".to_string(), extract("かく", kaku).expect("かく")),
+            (
+                "こえる".to_string(),
+                extract("こえる", koeru).expect("こえる"),
+            ),
+            (
+                "かける".to_string(),
+                extract("かける", kakeru).expect("かける"),
+            ),
+        ]);
+        for form in ["書く", "描く", "欠く", "掻く"] {
+            entries.insert(form.to_string(), pointer("かく"));
+        }
+        for form in ["越える", "超える", "肥える"] {
+            entries.insert(form.to_string(), pointer("こえる"));
+        }
+        let yakiimo = "=={{L|ja}}==\n==={{noun}}:料理===\n{{ja-noun}}【[[焼]]（き）[[芋]]】\n#焼いた芋。\n==={{noun}}:貝===\n{{ja-noun|芋貝}}\n#貝の一種。\n";
+        entries.insert(
+            "やきいも".to_string(),
+            extract("やきいも", yakiimo).expect("やきいも"),
+        );
+        for form in ["焼き芋", "焼芋"] {
+            entries.insert(form.to_string(), pointer("やきいも"));
+        }
+        for form in ["掛ける", "懸ける", "賭ける", "翔ける", "架ける"] {
+            entries.insert(form.to_string(), pointer("かける"));
+        }
+        resolve_kanji_forms(&mut entries);
+        assert_eq!(entries["書く"], "かく\t動詞\t記す。");
+        assert_eq!(entries["欠く"], "かく\t動詞\t足りない。");
+        // どの見出しの表記でもない語には、別の語の語釈を出さない
+        assert!(!entries.contains_key("描く"));
+        assert_eq!(entries["焼き芋"], "やきいも\t名詞\t焼いた芋。");
+        assert_eq!(entries["焼芋"], entries["焼き芋"]);
+        assert_eq!(
+            entries["架ける"],
+            "かける\t動詞\t渡す。「架ける」とも書く。\nかける\t接続詞\t乗じた結果。"
+        );
+        assert_eq!(entries["賭ける"], "かける\t動詞\t差し出す。");
+        assert_eq!(
+            entries["掛ける"],
+            "かける\t動詞\t取り付ける。\nかける\t動詞\t使う。\nかける\t動詞\t渡す。「架ける」とも書く。"
+        );
+        assert_eq!(entries["懸ける"], "かける\t動詞\t取り付ける。");
+        assert_eq!(entries["翔ける"], "かける\t接続詞\t乗じた結果。");
+        assert!(!entries.contains_key("掻く"));
+        assert_eq!(
+            entries["越える"],
+            "こえる\t動詞\t通り過ぎる。\nこえる\t動詞\t上回る。"
+        );
+        assert_eq!(entries["超える"], "こえる\t動詞\t上回る。");
+        assert_eq!(entries["肥える"], "こえる\t動詞\t太る。");
+    }
+
+    #[test]
+    fn homonym_pages_describe_each_word() {
+        let text = "=={{ja}}==\n==={{homonym}}===\n{{head|jpn|同音異義}}\n*【[[高名]]】：高い[[評価]]。\n*【[[巧妙]]・[[功名]]】：手柄。\n*【[[光明]]】\n* [[関連語]]\n";
+        assert_eq!(
+            homonyms("こうみょう", text),
+            [
+                ("高名", "こうみょう\t名詞\t高い評価。"),
+                ("巧妙", "こうみょう\t名詞\t手柄。"),
+                ("功名", "こうみょう\t名詞\t手柄。"),
+            ]
+            .map(|(word, line)| (word.to_string(), line.to_string()))
+        );
+        assert!(homonyms("高名", text).is_empty());
+    }
+
+    #[test]
+    fn single_characters_fall_back_to_their_meanings() {
+        let text = "==漢字==\n===字源===\n# 字源の行\n===意義===\n# [[鳥]]の鳴き声。\n## 下位の行\n=={{ja}}==\n# 別の行\n";
+        assert_eq!(
+            character_meanings("哳", text).as_deref(),
+            Some("\t漢字\t鳥の鳴き声。")
+        );
+        assert_eq!(character_meanings("哳哳", text), None);
+        assert_eq!(character_meanings("あ", text), None);
     }
 
     #[test]

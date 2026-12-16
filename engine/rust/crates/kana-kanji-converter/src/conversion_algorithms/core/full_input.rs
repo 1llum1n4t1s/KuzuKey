@@ -4,6 +4,7 @@ use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{DualIndex, Lattice, LatticeDualIndexMap, LatticeNodeArray};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
 use crate::PValue;
+use crate::dictionary_management::affinity::{LeftWords, carry};
 use crate::dictionary_management::dicdata_store::IndexRange;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::input_management::ComposingText;
@@ -109,7 +110,7 @@ impl Kana2Kanji {
                 let next_index = index_map.dual_index(end_index);
                 // 文字数がcountと等しい場合登録する
                 if next_index.surface_index() == Some(surface_count) {
-                    Self::update_result_node(node, &result);
+                    self.update_result_node(node, &result);
                 } else {
                     self.update_next_nodes(node, &lattice.at(next_index), n_best);
                 }
@@ -119,10 +120,11 @@ impl Kana2Kanji {
     }
 
     /// `updateResultNode(with:resultNode:)`
-    pub fn update_result_node(node: &LatticeNodeRef, result_node: &LatticeNodeRef) {
+    pub fn update_result_node(&mut self, node: &LatticeNodeRef, result_node: &LatticeNodeRef) {
         let mut node = node.lock();
         for index in 0..node.prevs.len() {
-            let value = *super::super::trap::at_ref(&node.values, index);
+            let value = *super::super::trap::at_ref(&node.values, index)
+                + self.dicdata_store.get_eos_value(node.data.rcid);
             let newnode = node.get_registered_node(index, value, None);
             result_node.lock().prevs.push(newnode);
         }
@@ -138,6 +140,12 @@ impl Kana2Kanji {
         let mut node = node.lock();
         let cc_latter = self.dicdata_store.get_cc_latter(node.data.rcid);
         let values: Vec<PValue> = node.values.clone();
+        let role = node.role();
+        let left_words: Vec<LeftWords> = node
+            .prevs
+            .iter()
+            .map(|prev| carry(prev.left_words(), &node.data))
+            .collect();
         for nextnode in next_nodes {
             let mut next = nextnode.lock();
             if self
@@ -146,11 +154,23 @@ impl Kana2Kanji {
             {
                 continue;
             }
+            let next_role = next.role();
             // クラスの連続確率を計算する。
-            let cc_value: PValue = cc_latter.get(super::super::trap::to_index(next.data.lcid));
+            let cc_value: PValue = cc_latter.get(super::super::trap::to_index(next.data.lcid))
+                + self.dicdata_store.get_neighbor_value(role, next_role);
             // nodeの持っている全てのprevnodeに対して
             for (index, &value) in values.iter().enumerate() {
-                let new_value: PValue = cc_value + value;
+                let left = super::super::trap::at_ref(&left_words, index);
+                let mut new_value: PValue =
+                    cc_value + value + self.dicdata_store.get_affinity_value(left, next_role);
+                // 離れた語の得点は減点だけなので、足す前から入らないものは引かない
+                if next
+                    .prevs
+                    .get(n_best.wrapping_sub(1))
+                    .is_none_or(|prev| prev.total_value() < new_value)
+                {
+                    new_value += self.dicdata_store.get_far_value(left, next.homophone());
+                }
                 // 追加すべきindexを取得する
                 let lastindex: usize = next
                     .prevs

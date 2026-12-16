@@ -1,0 +1,30 @@
+[package]
+name = "dictionary"
+version = "1.0.2"
+edition = "2021"
+
+[features]
+# 配布する辞書と相性の表を作る道具。配信物には入らないので、通常のビルドでは付けない。
+build = ["dep:kana-kanji-converter", "dep:crawdad", "dep:rayon"]
+
+[dependencies]
+kana-kanji-converter = { path = "../../engine/rust/crates/kana-kanji-converter", optional = true }
+crawdad = { version = "0.4", optional = true }
+rayon = { version = "1", optional = true }
+
+[[bin]]
+name = "dictionary-build"
+path = "src/bin/dictionary-build.rs"
+required-features = ["build"]
+
+[[bin]]
+name = "affinity-build"
+path = "src/bin/affinity-build.rs"
+required-features = ["build"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+panic = "deny"

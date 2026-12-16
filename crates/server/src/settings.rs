@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::charset::Charset;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZenzaiSettings {
     pub enable: bool,
@@ -18,6 +20,15 @@ pub struct ZenzaiSettings {
     pub roman_recovery: bool,
     /// 打ち間違いの補正（`input.typo_correction`）。設定が無いときは有効。
     pub typo_correction: bool,
+    /// 校正支援（`input.proofreading`）。設定が無いときは有効。
+    pub proofreading: bool,
+    /// 読みをそのまま書いた候補を、種類ごとに出すか（`candidates`）。設定が無いときはローマ字だけ出さない。
+    pub hiragana: bool,
+    pub katakana: bool,
+    pub half_katakana: bool,
+    pub romaji: bool,
+    /// 候補に使う文字の範囲（`candidates.charset`）。
+    pub charset: Charset,
 }
 
 impl Default for ZenzaiSettings {
@@ -29,6 +40,12 @@ impl Default for ZenzaiSettings {
             learning_threshold: 1,
             roman_recovery: true,
             typo_correction: true,
+            proofreading: true,
+            hiragana: true,
+            katakana: true,
+            half_katakana: true,
+            romaji: false,
+            charset: Charset::default(),
         }
     }
 }
@@ -39,7 +56,7 @@ impl ZenzaiSettings {
         let value: Value = match serde_json::from_slice(shared::strip_bom(json)) {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("Failed to parse settings: {error}");
+                shared::log_error!("Failed to parse settings: {error}");
                 return;
             }
         };
@@ -63,12 +80,29 @@ impl ZenzaiSettings {
         if let Some(typo_correction) = value["input"]["typo_correction"].as_bool() {
             self.typo_correction = typo_correction;
         }
+        if let Some(proofreading) = value["input"]["proofreading"].as_bool() {
+            self.proofreading = proofreading;
+        }
+        let candidates = &value["candidates"];
+        for (name, item) in [
+            ("hiragana", &mut self.hiragana),
+            ("katakana", &mut self.katakana),
+            ("half_katakana", &mut self.half_katakana),
+            ("romaji", &mut self.romaji),
+        ] {
+            if let Some(show) = candidates[name].as_bool() {
+                *item = show;
+            }
+        }
+        if let Some(charset) = candidates["charset"].as_str().and_then(Charset::parse) {
+            self.charset = charset;
+        }
     }
 
     pub fn load(&mut self, path: &Path) {
         match std::fs::read(path) {
             Ok(json) => self.apply_json(&json),
-            Err(error) => eprintln!("Failed to read settings: {error}"),
+            Err(error) => shared::log_error!("Failed to read settings: {error}"),
         }
     }
 }
@@ -136,6 +170,8 @@ mod tests {
             learning_threshold: 3,
             roman_recovery: false,
             typo_correction: true,
+            proofreading: false,
+            ..ZenzaiSettings::default()
         }
     }
 
@@ -156,6 +192,8 @@ mod tests {
             learning_threshold: 3,
             roman_recovery: false,
             typo_correction: true,
+            proofreading: false,
+            ..ZenzaiSettings::default()
         };
         assert_eq!(applied(json), expected);
         assert_eq!(applied(&format!("\u{FEFF}{json}")), expected);
@@ -181,6 +219,33 @@ mod tests {
         settings.apply_json(br#"{"input":{"roman_recovery":false}}"#);
         assert!(!settings.roman_recovery);
         assert!(ZenzaiSettings::default().roman_recovery);
+    }
+
+    #[test]
+    fn reads_proofreading_switch() {
+        let mut settings = current();
+        settings.apply_json(br#"{"input":{"proofreading":true}}"#);
+        assert!(settings.proofreading);
+        settings.apply_json(br#"{"input":{"proofreading":false}}"#);
+        assert!(!settings.proofreading);
+        assert!(ZenzaiSettings::default().proofreading);
+    }
+
+    #[test]
+    fn reads_candidate_items() {
+        let mut settings = ZenzaiSettings::default();
+        let kinds = |s: &ZenzaiSettings| (s.hiragana, s.katakana, s.half_katakana, s.romaji);
+        assert_eq!(kinds(&settings), (true, true, true, false));
+        assert_eq!(settings.charset, Charset::NoIvs);
+        settings.apply_json(
+            br#"{"candidates":{"hiragana":false,"half_katakana":false,"romaji":true,"charset":"shift-jis"}}"#,
+        );
+        assert_eq!(kinds(&settings), (false, true, false, true));
+        assert_eq!(settings.charset, Charset::ShiftJis);
+        // 知らない範囲では、今の値を保つ
+        settings.apply_json(br#"{"candidates":{"katakana":false,"charset":"x"}}"#);
+        assert_eq!(kinds(&settings), (false, false, false, true));
+        assert_eq!(settings.charset, Charset::ShiftJis);
     }
 
     #[test]

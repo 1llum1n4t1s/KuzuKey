@@ -1,6 +1,8 @@
 mod dictionary_transfer;
+mod document_import;
 mod fonts;
 mod ipc;
+mod support;
 mod update;
 
 use shared::AppConfig;
@@ -168,6 +170,35 @@ async fn read_user_dictionary_import(
     let bytes = read_import_file(&path)?;
     let current = shared::user_dictionary::read()?;
     dictionary_transfer::preview(name, &bytes, &current.entries).map(Some)
+}
+
+/// 文書を選んで、ユーザー辞書に足す言葉を探す。辞書は変えない。取り消したら `None`。
+/// 文書はこの PC の中だけで調べる。
+#[tauri::command]
+async fn find_words_in_documents(
+    window: tauri::WebviewWindow,
+) -> Result<Option<document_import::DocumentPreview>, String> {
+    let picked = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("文書", &["txt", "md", "csv", "tsv", "docx"])
+        .blocking_pick_files();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let mut text = String::new();
+    for file in picked {
+        let (path, name) = chosen(file)?;
+        let bytes = read_import_file(&path).map_err(|reason| format!("{name}: {reason}"))?;
+        text.push_str(&document_import::text(&name, &bytes)?);
+        text.push('\n');
+    }
+    let current = shared::user_dictionary::read()?;
+    let dictionary = shared::install_dir()
+        .ok_or("KuzuKey の導入先が見つかりません")?
+        .join("Dictionary");
+    document_import::preview(&text, &current.entries, &dictionary).map(Some)
 }
 
 #[derive(serde::Serialize)]
@@ -364,6 +395,7 @@ pub fn run() {
             show_running_window(app, arguments)
         }))
         .manage(app_state)
+        .manage(support::Support::default())
         .setup(|app| {
             // 起動直後の色。画面の読み込みが済んだら、画面側が改めて指定する
             if let Some(window) = app.get_webview_window("main") {
@@ -399,6 +431,7 @@ pub fn run() {
             check_user_word,
             save_user_dictionary,
             read_user_dictionary_import,
+            find_words_in_documents,
             add_user_dictionary_words,
             export_user_dictionary,
             reset_learning,
@@ -407,6 +440,9 @@ pub fn run() {
             bundled_font,
             update::check_update,
             update::update_now,
+            support::request_support_code,
+            support::read_support_logs,
+            support::submit_support_inquiry,
             set_window_theme
         ])
         .run(tauri::generate_context!())

@@ -222,6 +222,53 @@ impl LongTermLearningMemory {
         (-1.0 - 4.0 / ruby_count - 3.0 * d.powf(3.0)) as PValue
     }
 
+    /// [`Self::value_for_data`] の逆。覚えた語の点数から、確定した回数を求める
+    fn count_of(learned: &DicdataElement) -> f64 {
+        let ruby_count = characters(&learned.ruby).len() as f64;
+        let d = (-1.0 - 4.0 / ruby_count - f64::from(learned.value())) / 3.0;
+        (255.0 * (1.0 - d.cbrt())).round()
+    }
+
+    /// 1 度しか確定していないカタカナの語で、カタカナの少ない表記を 2 度以上確定しているもの。
+    /// `learned` は覚えた語（点数を足す前のもの）。保存した分とまだ保存していない分の回数は合計する
+    pub(super) fn one_off_katakana(learned: &[&DicdataElement]) -> Vec<bool> {
+        let katakana = |data: &DicdataElement| {
+            data.word
+                .chars()
+                .filter(|c| matches!(c, 'ァ'..='ヴ' | 'ｦ'..='ﾝ'))
+                .count()
+        };
+        // まだ保存していない語は、検索の結果に同じものが 2 つ入る
+        let mut seen = HashSet::new();
+        // 読みごとの、語と確定した回数。同じ表記を別の品詞で覚えたものは、1 度の確定で両方に入るので分けて数える
+        let mut words: HashMap<&str, Vec<(&DicdataElement, f64)>> = HashMap::new();
+        for &data in learned {
+            if !seen.insert((data, data.base_value.to_bits(), data.adjust.to_bits())) {
+                continue;
+            }
+            let same = words.entry(&data.ruby).or_default();
+            let count = Self::count_of(data);
+            let found = same.iter_mut().find(|(word, _)| {
+                TemporalLearningMemoryTrie::same_dicdata_if_ruby_is_equal(word, data)
+            });
+            match found {
+                Some(found) => found.1 += count,
+                None => same.push((data, count)),
+            }
+        }
+        learned
+            .iter()
+            .map(|data| {
+                let letters = katakana(data);
+                let same = words.get(data.ruby.as_str()).map_or(&[][..], Vec::as_slice);
+                let mut repeated = same.iter().filter(|(_, count)| *count >= 2.0);
+                letters > 0
+                    && repeated.clone().all(|(word, _)| word.word != data.word)
+                    && repeated.any(|(word, _)| katakana(word) < letters)
+            })
+            .collect()
+    }
+
     /// 関連するファイルを全て削除する
     ///
     /// # Errors
@@ -690,6 +737,12 @@ impl TemporalLearningMemoryTrie {
         if !Loudstxt3Builder::is_valid_text(&dicdata_element.ruby, &dicdata_element.word) {
             return;
         }
+        // 前の版でも読めるように、足した品詞は元の品詞に直して保存する（ADR-035）
+        let dicdata_element = &DicdataElement {
+            lcid: CIDData::base(dicdata_element.lcid),
+            rcid: CIDData::base(dicdata_element.rcid),
+            ..dicdata_element.clone()
+        };
         let index = self.find_or_create_node(chars);
         let day = today();
         let found = self.node(index).data_indices.iter().copied().find(|&i| {
@@ -920,6 +973,9 @@ pub struct LearningManager {
     config: LearningConfig,
     memory_collapsed: bool,
     clock: Clock,
+    /// 1 度の確定で、同じ語を 1 度だけ数えるか（ADR-040）。本家は、2 つの文節だけの文を文節の組と全体とで、
+    /// 続けて確定した前の語を次の確定でも数える
+    pub(super) counts_once: bool,
 }
 
 impl LearningManager {
@@ -952,6 +1008,7 @@ impl LearningManager {
             config: LearningConfig::default(),
             memory_collapsed: false,
             clock,
+            counts_once: false,
         }
     }
 
@@ -1091,6 +1148,7 @@ impl LearningManager {
             return;
         }
         // 文節単位bigram
+        let mut last_pair = None;
         {
             let mut first_clause: Option<DicdataElement> = None;
             let mut second_clause: Option<DicdataElement> = None;
@@ -1145,6 +1203,7 @@ impl LearningManager {
                 let element = Self::joined(first_clause, second_clause);
                 if let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) {
                     self.temporary_memory.memorize_with(&element, &chars, day);
+                    last_pair = Some(element);
                 }
             }
         }
@@ -1171,6 +1230,18 @@ impl LearningManager {
             0.0,
             DicdataElementMetadata::EMPTY,
         );
+        // 文節の組として覚えたものと同じなら、1 度の確定を 2 度と数えない（ADR-040）
+        if self.counts_once
+            && last_pair.is_some_and(|pair| {
+                // 覚えるときと同じく、足した品詞は元の品詞に直して比べる
+                pair.ruby == element.ruby
+                    && same_string(&pair.word, &element.word)
+                    && CIDData::base(pair.lcid) == CIDData::base(element.lcid)
+                    && CIDData::base(pair.rcid) == CIDData::base(element.rcid)
+            })
+        {
+            return;
+        }
         let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) else {
             return;
         };

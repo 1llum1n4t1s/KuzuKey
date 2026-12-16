@@ -81,6 +81,21 @@ const PAGE: &str = r##"                <style>
                     li[data-selected] span.width {
                         color: var(--kz-on-accent);
                     }
+                    /* 校正支援が足した候補の説明（「ら抜きの訂正」） */
+                    li span.note {
+                        flex: none;
+                        margin-left: auto;
+                        padding-left: 0.75rem;
+                        color: var(--kz-accent);
+                        font-size: calc(var(--kz-size) * 0.83);
+                    }
+                    li span.width + span.note,
+                    li span.note + span.width {
+                        margin-left: 0;
+                    }
+                    li[data-selected] span.note {
+                        color: var(--kz-on-accent);
+                    }
                     /* 覚えた候補の記憶を消すボタン。指したときだけ出す */
                     li button.forget {
                         display: none;
@@ -100,7 +115,7 @@ const PAGE: &str = r##"                <style>
                         align-items: center;
                         justify-content: center;
                     }
-                    li:not(:has(span.width)) button.forget {
+                    li:not(:has(span.width, span.note)) button.forget {
                         margin-left: auto;
                     }
                     li:hover button.forget {
@@ -219,6 +234,8 @@ const PAGE: &str = r##"                <style>
                     let learned = [];
                     // 各候補の語釈（`品詞<TAB>語釈` の行を並べた文章。載っていなければ空）。1 つも載っていなければ空の配列
                     let glosses = [];
+                    // 各候補に添える、校正支援の説明（「ら抜きの訂正」。無ければ空）。1 つも無ければ空の配列
+                    let notes = [];
                     // 設定の「語釈を表示」
                     let glossEnabled = true;
                     // 負の値は、選択モードではない（ライブ変換の入力中は数字キーが入力になる）
@@ -260,6 +277,12 @@ const PAGE: &str = r##"                <style>
                                 width.className = 'width';
                                 width.textContent = label;
                                 li.appendChild(width);
+                            }
+                            if (index < total && notes[index]) {
+                                const note = document.createElement('span');
+                                note.className = 'note';
+                                note.textContent = notes[index];
+                                li.appendChild(note);
                             }
                             if (index < total && learned[index]) {
                                 li.appendChild(forgetButton(index));
@@ -377,10 +400,11 @@ const PAGE: &str = r##"                <style>
                         }));
                     }
 
-                    function updateCandidates(next, nextLearned, nextGlosses, id) {
+                    function updateCandidates(next, nextLearned, nextGlosses, nextNotes, id) {
                         candidates = next;
                         learned = nextLearned;
                         glosses = nextGlosses;
+                        notes = nextNotes;
                         selection = -1;
                         seq = id;
                         render();

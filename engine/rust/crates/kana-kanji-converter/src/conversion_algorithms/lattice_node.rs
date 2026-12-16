@@ -9,6 +9,7 @@ use super::registered_node::{RegisteredNode, RegisteredNodePayload};
 use super::trap::at_ref;
 use crate::PValue;
 use crate::converter_api::CandidateData;
+use crate::dictionary_management::affinity::{Role, homophone, role};
 use crate::dictionary_management::entry::DicdataElement;
 
 /// ラティスのノード。これを用いて計算する。
@@ -30,6 +31,8 @@ pub struct LatticeNode {
     registered_node_payload: Option<Arc<RegisteredNodePayload>>,
     /// `data.word` の書記素数。`data` は構築後に変わらないので、ペナルティ計算のために1回だけ数える。
     word_count: usize,
+    role: Role,
+    homophone: u32,
 }
 
 impl LatticeNode {
@@ -40,6 +43,8 @@ impl LatticeNode {
         let word_count = character_count(&data.word);
         Self {
             word_count,
+            role: role(&data.word, data.lcid),
+            homophone: homophone(&data),
             data,
             prevs: Vec::new(),
             values,
@@ -52,6 +57,18 @@ impl LatticeNode {
     #[must_use]
     pub fn word_count(&self) -> usize {
         self.word_count
+    }
+
+    /// 相性の計算での役割
+    #[must_use]
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// 離れた内容語との相性を見るための鍵（`affinity::homophone`）
+    #[must_use]
+    pub fn homophone(&self) -> u32 {
+        self.homophone
     }
 
     /// `static var EOSNode`: `EOS`に対応するノード。

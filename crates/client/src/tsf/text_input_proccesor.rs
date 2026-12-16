@@ -219,6 +219,7 @@ fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::result::Result<(
 impl ITfTextInputProcessor_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn Activate(&self, ptim: Ref<ITfThreadMgr>, tid: u32) -> Result<()> {
+        crate::error_log::setup();
         tracing::debug!("Activated with tid: {tid}");
 
         let result = self.activate(ptim, tid);

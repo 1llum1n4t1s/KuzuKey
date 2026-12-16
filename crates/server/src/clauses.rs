@@ -25,6 +25,8 @@ pub(crate) struct Choice {
     pub candidate: Option<Candidate>,
     /// F6〜F10 などで指定した文字列。数字の幅を、打ったときの幅に直さない
     pub literal: bool,
+    /// 校正支援が足した候補の説明（`proofread::Kind::label`）。それ以外は空
+    pub note: &'static str,
 }
 
 pub(crate) struct Unit {
@@ -68,8 +70,45 @@ impl Unit {
         }
     }
 
+    /// 校正支援の候補を、0 番目（区切ったときの文字列）のすぐ後ろに置く。同じ文字列の候補が
+    /// あれば、それを動かして印を付ける。選んでいる候補は変えない。
+    pub fn insert_note(&mut self, mut choice: Choice) {
+        if self.choices.is_empty() {
+            return;
+        }
+        let chosen = self.selected;
+        let existing = self
+            .choices
+            .iter()
+            .position(|other| other.text == choice.text && !other.literal);
+        // 0 番目と同じ文字列なら、直すところが無い
+        if existing == Some(0) {
+            return;
+        }
+        if let Some(at) = existing {
+            let note = choice.note;
+            choice = self.choices.remove(at);
+            choice.note = note;
+            if chosen == at {
+                self.selected = 1;
+            } else if (1..at).contains(&chosen) {
+                self.selected = chosen + 1;
+            }
+        } else if chosen >= 1 {
+            self.selected = chosen + 1;
+        }
+        self.choices.insert(1, choice);
+    }
+
     pub fn chosen(&self) -> Option<&Choice> {
         self.choices.get(self.selected)
+    }
+
+    /// 選んだ候補の単語。かなのままの候補など、単語が分からなければ空。
+    pub fn words(&self) -> Vec<DicdataElement> {
+        self.chosen()
+            .and_then(|choice| choice.candidate.as_ref())
+            .map_or_else(Vec::new, |candidate| candidate.data.clone())
     }
 
     /// 全角で打った数字があるときは、候補を見える文字列にそろえる。同じ表記は 1 つにまとめ、
@@ -102,6 +141,7 @@ impl Unit {
                     text: digits::other_width(&choice.text)?,
                     candidate: choice.candidate.clone(),
                     literal: true,
+                    note: "",
                 })
             })
             .collect();
@@ -117,6 +157,11 @@ pub(crate) struct ClauseConversion {
 }
 
 impl ClauseConversion {
+    /// 各文節の選んでいる候補の単語をつないだもの。
+    pub fn words(&self) -> Vec<DicdataElement> {
+        self.units.iter().flat_map(Unit::words).collect()
+    }
+
     /// 各文節の選んでいる文字列をつないだもの（表示と同じ数字の幅）。
     pub fn text(&self, widths: &Widths) -> String {
         self.response(widths)
@@ -168,6 +213,11 @@ impl ClauseConversion {
                 .into_iter()
                 .flat_map(|unit| &unit.choices)
                 .map(|choice| choice.candidate.as_ref().is_some_and(learned))
+                .collect(),
+            notes: focused
+                .into_iter()
+                .flat_map(|unit| &unit.choices)
+                .map(|choice| choice.note.to_string())
                 .collect(),
         }
     }
@@ -226,6 +276,7 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
             text: text.clone(),
             candidate: None,
             literal: false,
+            note: "",
         };
         Unit::new(text, Some(choice))
     };
@@ -240,6 +291,7 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
             text: candidate.text.clone(),
             candidate: Some(candidate.clone()),
             literal: false,
+            note: "",
         }];
         return vec![unit];
     }
@@ -269,6 +321,7 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
                 text,
                 candidate: Some(learned),
                 literal: false,
+                note: "",
             }),
         ));
     }
@@ -337,6 +390,70 @@ mod tests {
             .iter()
             .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
             .collect()
+    }
+
+    fn unit(texts: &[&str], selected: usize) -> Unit {
+        let mut unit = Unit::new(String::new(), None);
+        unit.choices = texts.iter().map(|text| choice(text, "")).collect();
+        unit.selected = selected;
+        unit
+    }
+
+    fn choice(text: &str, note: &'static str) -> Choice {
+        Choice {
+            text: text.to_string(),
+            candidate: None,
+            literal: false,
+            note,
+        }
+    }
+
+    fn noted(unit: &Unit) -> Vec<(&str, &str)> {
+        unit.choices
+            .iter()
+            .map(|choice| (choice.text.as_str(), choice.note))
+            .collect()
+    }
+
+    #[test]
+    fn inserts_a_noted_choice_second_and_keeps_the_selection() {
+        // 新しい候補は 2 番目に入り、選んでいる候補は同じものを指し続ける
+        for (selected, expected) in [(0, 0), (1, 2), (2, 3)] {
+            let mut unit = unit(&["見れる", "みれる", "ミレル"], selected);
+            unit.insert_note(choice("見られる", "ら抜き"));
+            assert_eq!(
+                noted(&unit),
+                [
+                    ("見れる", ""),
+                    ("見られる", "ら抜き"),
+                    ("みれる", ""),
+                    ("ミレル", "")
+                ]
+            );
+            assert_eq!(unit.selected, expected);
+        }
+        // すでにある候補は、動かして印を付ける
+        for (selected, expected) in [(0, 0), (1, 2), (2, 1), (3, 3)] {
+            let mut unit = unit(&["見れる", "みれる", "見られる", "ミレル"], selected);
+            unit.insert_note(choice("見られる", "ら抜き"));
+            assert_eq!(
+                noted(&unit),
+                [
+                    ("見れる", ""),
+                    ("見られる", "ら抜き"),
+                    ("みれる", ""),
+                    ("ミレル", "")
+                ]
+            );
+            assert_eq!(unit.selected, expected);
+        }
+        // 0 番目と同じ文字列・候補の無い文節では、何もしない
+        let mut same = unit(&["見られる"], 0);
+        same.insert_note(choice("見られる", "ら抜き"));
+        assert_eq!(noted(&same), [("見られる", "")]);
+        let mut empty = unit(&[], 0);
+        empty.insert_note(choice("見られる", "ら抜き"));
+        assert!(empty.choices.is_empty());
     }
 
     #[test]

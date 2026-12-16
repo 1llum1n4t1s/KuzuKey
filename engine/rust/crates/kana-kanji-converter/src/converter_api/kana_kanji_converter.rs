@@ -37,10 +37,12 @@ use crate::conversion_algorithms::zenzai::zenz::zenzai_typo_candidate_generator:
     ZenzaiTypoCandidateGenerator, ZenzaiTypoGenerationCache, ZenzaiTypoGenerationMetrics,
 };
 use crate::conversion_algorithms::zenzai::{PrefixConstraint, ZenzaiCache};
+use crate::dictionary_management::affinity::role;
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::dictionary_management::entry::DicdataElement;
 use crate::dictionary_management::learning_memory::LearningConfig;
+use crate::dictionary_management::left_context::LeftContext;
 use crate::input_management::{ComposingText, InputStyle};
 use efficient_ngram::{EfficientNGram, ZenzTokenizer};
 
@@ -78,6 +80,8 @@ pub(crate) struct ConversionSessionState {
     pub(crate) predictive_input_cache: Option<PredictiveInputCacheEntry>,
     pub(crate) stable_prediction_candidate_cache: Option<StablePredictionCandidateCacheEntry>,
     pub(crate) last_data: Option<DicdataElement>,
+    /// `lattice` を作ったときの、左の文の終わり（ADR-038）
+    pub(crate) left: Option<Arc<LeftContext>>,
 }
 
 fn default_session_id() -> ConversionSessionID {
@@ -132,6 +136,21 @@ impl KanaKanjiConverter {
     #[must_use]
     pub fn with_dictionary_url(dictionary_url: &Path, preload_dictionary: bool) -> Self {
         Self::new(DicdataStore::new(dictionary_url, preload_dictionary))
+    }
+
+    /// 標準の辞書で、読み（カタカナ）が `ruby` と同じ語（本家に無い。server の校正支援が活用の種類を調べる）
+    pub fn standard_words(&mut self, ruby: &str) -> Vec<DicdataElement> {
+        self.converter
+            .dicdata_store
+            .standard_words(ruby, &mut self.dicdata_store_state)
+    }
+
+    /// すぐ隣り合う 2 語の点数（ADR-037。本家に無い）。文章で見込みより多く続く組は正、少ない組は負、表に無い組は 0
+    #[must_use]
+    pub fn neighbor_value(&self, left: &DicdataElement, right: &DicdataElement) -> crate::PValue {
+        self.converter
+            .dicdata_store
+            .get_neighbor_value(role(&left.word, left.rcid), role(&right.word, right.lcid))
     }
 
     /// `withoutDictionary()`

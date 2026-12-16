@@ -155,3 +155,24 @@ fn test_coarse_forget() {
     assert!(trie.forget(&element1, &char_ids));
     assert!(trie.perfect_match(&char_ids).is_empty());
 }
+
+/// 足した品詞（ADR-035）は、前の版でも読める元の品詞で覚える。もう一度覚えても同じ語として数える。
+#[test]
+fn test_memorize_stores_the_original_part_of_speech() {
+    let mut trie = TemporalLearningMemoryTrie::new();
+    let mut element = element("読ま", "ヨマ", CIDData::一般名詞, -5.0, 0.0);
+    element.lcid = CIDData::FIRST_EXTENDED;
+    element.rcid = CIDData::FIRST_EXTENDED + 1;
+    let chars = chars("ヨマ");
+    trie.memorize(&element, &chars, DAY);
+    trie.memorize(&element, &chars, DAY);
+    let stored = trie.perfect_match(&chars);
+    assert_eq!(stored.len(), 1);
+    assert!(
+        stored
+            .iter()
+            .all(|e| e.lcid < CIDData::TOTAL_COUNT && e.rcid < CIDData::TOTAL_COUNT)
+    );
+    assert!(trie.forget(&element, &chars));
+    assert!(trie.perfect_match(&chars).is_empty());
+}

@@ -210,6 +210,7 @@ impl Engine {
             text: text.to_string(),
             candidate: None,
             literal,
+            note: "",
         });
         if let Some(index) = unit
             .choices
@@ -240,32 +241,52 @@ impl Engine {
             .take(clauses.focus)
             .map(|unit| digits::count(&unit.reading))
             .sum();
+        let keys = self.clause_keys(&clauses);
         if let Some(unit) = clauses.units.get_mut(clauses.focus) {
             self.list_choices(unit);
             unit.settle_widths(&widths, skip);
+            let typed = keys.get(clauses.focus).filter(|keys| !keys.is_empty());
+            if let Some(keys) = typed.filter(|_| self.settings.romaji && has_kana(&unit.reading)) {
+                let text = romaji(keys);
+                if unit.choices.iter().all(|choice| choice.text != text) {
+                    unit.push(Choice {
+                        text,
+                        candidate: None,
+                        literal: true,
+                        note: "",
+                    });
+                }
+            }
         }
         let mut response = clauses.response(&widths);
-        // 打った文字を、文節の読みの長さで順に切り分ける
-        let input = self.composing_text.input();
-        let (mut start, mut surface) = (0, 0);
-        let count = response.clauses.len();
-        for (index, clause) in response.clauses.iter_mut().enumerate() {
-            surface += characters(&clause.reading).len();
-            let end = if index + 1 == count {
-                input.len()
-            } else {
-                input_boundary(input, surface).max(start)
-            };
-            let keys = input.get(start..end).map(typed_keys).unwrap_or_default();
+        for (clause, keys) in response.clauses.iter_mut().zip(keys) {
             clause.input = if keys.is_empty() {
                 clause.reading.clone()
             } else {
                 keys
             };
-            start = end;
         }
         self.clauses = Some(clauses);
         response
+    }
+
+    /// 各文節の打った文字。打った文字を、文節の読みの長さで順に切り分ける。
+    fn clause_keys(&self, clauses: &ClauseConversion) -> Vec<String> {
+        let input = self.composing_text.input();
+        let (mut start, mut surface) = (0, 0);
+        let count = clauses.units.len();
+        let mut keys = Vec::with_capacity(count);
+        for (index, unit) in clauses.units.iter().enumerate() {
+            surface += characters(&unit.reading).len();
+            let end = if index + 1 == count {
+                input.len()
+            } else {
+                input_boundary(input, surface).max(start)
+            };
+            keys.push(input.get(start..end).map(typed_keys).unwrap_or_default());
+            start = end;
+        }
+        keys
     }
 
     /// 先頭の文節を学習して取り除く。文節が 1 つのときは何もしない（client が全体を確定する）。
@@ -285,9 +306,11 @@ impl Engine {
             return;
         }
         let length = characters(&first.reading).len();
+        let text = first.chosen().map_or(&first.reading, |choice| &choice.text);
+        self.extend_left(text, first.words());
         if let Some(candidate) = first.chosen().and_then(|choice| choice.candidate.as_ref()) {
             if self.learning_enabled() {
-                self.converter.stop_composition();
+                self.stop_composition();
                 self.memorize(candidate, &mut Vec::new());
             }
         }
@@ -327,16 +350,18 @@ impl Engine {
             .clone()
             .filter(|candidate| reads_as(candidate, &reading));
         let found = complete.or_else(|| {
-            let options = self.options();
+            let options = self.sentence_options();
             // 予測候補を避けて、読みの全体と一致する候補で区切る
-            self.converter
+            let candidates = self
+                .converter
                 .request_candidates(&self.composing_text, &options)
-                .main_results
+                .main_results;
+            self.usable(candidates)
                 .into_iter()
                 .find(|candidate| reads_as(candidate, &reading))
         });
         let reading = characters(&reading);
-        let mut units = self.divide_reading(&reading, found.as_ref());
+        let mut units = self.divide_reading(&reading, found.as_ref(), &self.left_words());
         // 学習の記憶を使わない区切りが表示と違う文字列になるなら、表示している候補で区切る
         if let Some(shown) = shown {
             let kept = divide(&reading, Some(&shown));
@@ -344,22 +369,71 @@ impl Engine {
                 units = kept;
             }
         }
+        self.join_katakana_word(&mut units);
         Some(ClauseConversion { units, focus: 0 })
+    }
+
+    /// カタカナの続く文節（「ウォー」+「ドッグスを」）の読みが、合わせて辞書の 1 語（`うぉーどっぐす`）なら、
+    /// 1 つの文節にする。Zenzai は辞書の 1 語も短い語をつないで作るので、分けたままではその語を選べない。
+    /// 表示する文字列は変えない。
+    fn join_katakana_word(&mut self, units: &mut Vec<Unit>) {
+        let mut start = 0;
+        while start + 1 < units.len() {
+            let runs = katakana_runs(units.get(start..).unwrap_or_default());
+            let mut options = self.options();
+            options.zenzai_mode = ZenzaiMode::off();
+            options.require_japanese_prediction = PredictionMode::Disabled;
+            // 長いものから試す
+            let count = runs.into_iter().rev().find_map(|(count, reading)| {
+                self.convert_apart(&reading, &options)
+                    .iter()
+                    .any(|candidate| candidate.data.len() == 1 && reads_as(candidate, &reading))
+                    .then_some(count)
+            });
+            if let Some(joined) = count.and_then(|count| units.get(start..start + count)) {
+                let reading: String = joined.iter().map(|unit| unit.reading.as_str()).collect();
+                let text: String = joined
+                    .iter()
+                    .filter_map(|unit| unit.chosen().map(|choice| choice.text.as_str()))
+                    .collect();
+                let data: Vec<DicdataElement> = joined.iter().flat_map(Unit::words).collect();
+                let count = joined.len();
+                let length = characters(&reading).len();
+                let candidate = Candidate::new(
+                    text.clone(),
+                    0.0,
+                    ComposingCount::SurfaceCount(isize::try_from(length).unwrap_or(isize::MAX)),
+                    data.last().map_or(501, |element| element.mid),
+                    data,
+                    true,
+                    true,
+                );
+                let choice = Choice {
+                    text,
+                    candidate: Some(candidate),
+                    literal: false,
+                    note: "",
+                };
+                units.splice(start..start + count, [Unit::new(reading, Some(choice))]);
+            }
+            start += 1;
+        }
     }
 
     /// `reading` 全体を文節に分ける。`learned` は、学習を反映した読み全体の候補。
     /// エンジンは文節をつないだ語も学習して 1 文節にまとめるので、学習の記憶を参照しない区切りの
-    /// ほうが文節が多ければ、そちらで分ける。
+    /// ほうが文節が多ければ、そちらで分ける。`left` は、読みの左に確定した単語。
     pub(super) fn divide_reading(
         &mut self,
         reading: &[Character],
         learned: Option<&Candidate>,
+        left: &[DicdataElement],
     ) -> Vec<Unit> {
         if !self.learning_enabled() {
             return divide(reading, learned);
         }
         let whole: String = reading.iter().map(Character::as_str).collect();
-        let plain = self.convert_without_learning(&whole);
+        let plain = self.convert_without_learning(&whole, left);
         let count = |candidate: Option<&Candidate>| {
             candidate.map_or(1, |candidate| split_clauses(&candidate.data).len())
         };
@@ -369,8 +443,10 @@ impl Engine {
         let mut units = divide(reading, plain.as_ref());
         // 全体の文字列が同じなら、どの文節にも学習で変わるところは無い
         if learned.map(|candidate| &candidate.text) != plain.as_ref().map(|c| &c.text) {
-            let options = self.options();
+            let mut options = self.options();
+            let mut left = left.to_vec();
             for unit in &mut units {
+                options.left_words.clone_from(&left);
                 let found = self
                     .convert_apart(&unit.reading, &options)
                     .into_iter()
@@ -380,8 +456,14 @@ impl Engine {
                         text: candidate.text.clone(),
                         candidate: Some(candidate),
                         literal: false,
+                        note: "",
                     }];
                 }
+                let words = unit.words();
+                if words.is_empty() {
+                    left.clear();
+                }
+                left.extend(words);
             }
         }
         units
@@ -389,8 +471,13 @@ impl Engine {
 
     /// 学習の記憶を参照せずに `reading` を変換し、読み全体と一致する最初の候補を返す。
     /// 記憶を参照しない設定に切り替えても、まだ保存していない学習は消えない。
-    pub(super) fn convert_without_learning(&mut self, reading: &str) -> Option<Candidate> {
-        let original = self.options();
+    pub(super) fn convert_without_learning(
+        &mut self,
+        reading: &str,
+        left: &[DicdataElement],
+    ) -> Option<Candidate> {
+        let mut original = self.options();
+        original.left_words = left.to_vec();
         let mut options = original.clone();
         options.learning_type = LearningType::Nothing;
         let candidates = self.convert_apart(reading, &options);
@@ -438,7 +525,7 @@ impl Engine {
             let found = candidates
                 .iter()
                 .find(|candidate| reads_as(candidate, &reading));
-            units.extend(self.divide_reading(tail, found));
+            units.extend(self.divide_reading(tail, found, &[]));
         }
         clauses.units.truncate(focus);
         clauses.units.extend(units);
@@ -461,6 +548,7 @@ impl Engine {
                     text: candidate.text.clone(),
                     candidate: Some(candidate),
                     literal: false,
+                    note: "",
                 });
             }
         }
@@ -469,7 +557,17 @@ impl Engine {
                 text,
                 candidate: None,
                 literal: false,
+                note: "",
             });
+        }
+        // 0 番目は区切ったときの文字列なので、かなのままでも残す
+        let mut index = 0;
+        unit.choices.retain(|choice| {
+            index += 1;
+            index == 1 || !self.is_hidden_kana(&choice.text, &unit.reading)
+        });
+        if self.settings.proofreading {
+            self.proofread_clause(unit);
         }
         unit.listed = true;
     }
@@ -490,8 +588,30 @@ impl Engine {
                 .main_results
         });
         self.converter.remove_session(&session);
-        result.unwrap_or_default()
+        self.usable(result.unwrap_or_default())
     }
+}
+
+/// `units` の先頭から続くカタカナの語のうち、2 つ以上の文節にまたがるもの。返すのは (文節の数, 読み)。
+/// 最後の文節は、後ろに助詞などが付いていてもよい。
+fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {
+    let mut runs = Vec::new();
+    let mut reading = String::new();
+    for (index, unit) in units.iter().enumerate() {
+        let words = unit.words();
+        let katakana = words
+            .iter()
+            .take_while(|word| word.word == word.ruby)
+            .inspect(|word| reading.push_str(&word.ruby.to_hiragana()))
+            .count();
+        if katakana > 0 && index > 0 {
+            runs.push((index + 1, reading.clone()));
+        }
+        if katakana == 0 || katakana < words.len() {
+            break;
+        }
+    }
+    runs
 }
 
 /// `index` 番目の文節の読みが、変換対象の何字目で終わるか。

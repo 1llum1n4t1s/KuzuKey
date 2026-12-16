@@ -27,8 +27,8 @@ pub struct MyKuzukeyService {
     engine: Arc<Mutex<Engine>>,
     // client に渡す設定は、変換や学習の保存を待たずに読む（engine のロックを取らない）
     settings_file: Option<PathBuf>,
-    // engine が左文脈を使わないか。推論中でも client に答えられるよう、ロックの外に持つ
-    skip_context: Arc<AtomicBool>,
+    // engine が前後の文章を入力の始まりでしか使わないか。推論中でも client に答えられるよう、ロックの外に持つ
+    context_at_start: Arc<AtomicBool>,
 }
 
 /// エンジンが panic して poison になっていたら、入力中の状態を捨てて使い続ける。
@@ -45,7 +45,7 @@ impl MyKuzukeyService {
     pub fn new(engine: Engine) -> Self {
         Self {
             settings_file: engine.settings_file(),
-            skip_context: Arc::new(AtomicBool::new(!engine.uses_context())),
+            context_at_start: Arc::new(AtomicBool::new(!engine.uses_zenzai())),
             engine: Arc::new(Mutex::new(engine)),
         }
     }
@@ -68,7 +68,7 @@ impl MyKuzukeyService {
             tokio::time::sleep(SAVE_DELAY).await;
             let saved = tokio::task::spawn_blocking(move || lock(&engine).save_learning()).await;
             if let Err(error) = saved {
-                eprintln!("Failed to save the learning data: {error}");
+                shared::log_error!("Failed to save the learning data: {error}");
             }
         });
     }
@@ -118,9 +118,13 @@ impl KuzukeyService for MyKuzukeyService {
         let ClearTextRequest {
             committed_text,
             committed_index,
+            unknown_text,
         } = request.into_inner();
         let save = self
             .run(move |engine| {
+                if unknown_text {
+                    engine.forget_left();
+                }
                 engine.commit_text(&committed_text, committed_index);
                 engine.request_save()
             })
@@ -182,7 +186,7 @@ impl KuzukeyService for MyKuzukeyService {
         Ok(Response::new(GetClientConfigResponse {
             live_conversion: settings.live_conversion,
             keys_json: settings.keys_json,
-            skip_context: self.skip_context.load(Ordering::Relaxed),
+            context_at_start: self.context_at_start.load(Ordering::Relaxed),
             start_in_kana: settings.start_in_kana,
         }))
     }
@@ -192,10 +196,10 @@ impl KuzukeyService for MyKuzukeyService {
         request: Request<UpdateConfigRequest>,
     ) -> Result<Response<UpdateConfigResponse>, Status> {
         let reset_learning = request.into_inner().reset_learning;
-        let skip_context = Arc::clone(&self.skip_context);
+        let context_at_start = Arc::clone(&self.context_at_start);
         self.run(move |engine| {
             engine.load_config();
-            skip_context.store(!engine.uses_context(), Ordering::Relaxed);
+            context_at_start.store(!engine.uses_zenzai(), Ordering::Relaxed);
             if reset_learning {
                 engine.reset_learning();
             }
@@ -277,18 +281,18 @@ mod tests {
         MyKuzukeyService::new(engine)
     }
 
-    async fn skip_context(service: &MyKuzukeyService) -> bool {
+    async fn context_at_start(service: &MyKuzukeyService) -> bool {
         service
             .get_client_config(Request::new(GetClientConfigRequest::default()))
             .await
             .unwrap()
             .into_inner()
-            .skip_context
+            .context_at_start
     }
 
-    // Zenzai を含むビルド（`--features zenzai-cpu`）では切り替えを、含まないビルドでは常に送らないことを確かめる
+    // Zenzai を含むビルド（`--features zenzai-cpu`）では切り替えを、含まないビルドでは常に始めだけでよいことを確かめる
     #[tokio::test]
-    async fn skips_context_unless_zenzai_is_used() {
+    async fn wants_context_only_at_the_start_unless_zenzai_is_used() {
         let directory =
             std::env::temp_dir().join(format!("kuzukey-context-test-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -301,7 +305,7 @@ mod tests {
 
         write(false);
         let service = service(Some(settings.clone()));
-        assert!(skip_context(&service).await);
+        assert!(context_at_start(&service).await);
 
         for enable in [true, false] {
             service
@@ -313,7 +317,7 @@ mod tests {
                 .update_config(Request::new(UpdateConfigRequest::default()))
                 .await
                 .unwrap();
-            assert_eq!(skip_context(&service).await, !(zenzai && enable));
+            assert_eq!(context_at_start(&service).await, !(zenzai && enable));
             let context = service
                 .run(|engine| engine.context().to_string())
                 .await

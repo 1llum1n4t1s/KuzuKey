@@ -1,6 +1,6 @@
 //! 候補ウィンドウに出す語釈の辞書。
 //!
-//! 出典は Wiktionary 日本語版（CC BY-SA）。ダンプから `gloss-build` が作った 1 つのファイル（`Gloss/gloss.bin`）を、
+//! 出典は Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版の順（前のものに無い語だけ、後のもので補う）。`gloss-build` が作った 1 つのファイル（`Gloss/gloss.bin`）を、
 //! ui が起動後の最初の候補で読み込み、候補の表記で引く。ファイルの形は次のとおり。
 //!
 //! ```text
@@ -15,7 +15,9 @@
 //! 読みは `,` で複数並べることがあり、`かく@書く` の `@` 以降は、その語義が表す漢字表記）。
 
 pub mod deinflect;
+pub mod wikipedia;
 pub mod wikitext;
+pub mod wnja;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -192,6 +194,15 @@ fn senses_with_reading(value: &str, reading: &str) -> String {
         .map(|(_, rest)| rest)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// XML の文字の参照を戻す。
+pub fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {

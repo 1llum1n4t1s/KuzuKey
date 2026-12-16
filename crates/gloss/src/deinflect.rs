@@ -175,14 +175,6 @@ const A_RESTS: &[&str] = &[
     "なきゃ",
     "ず",
     "ずに",
-    "れる",
-    "れた",
-    "れて",
-    "れない",
-    "せる",
-    "せた",
-    "せて",
-    "せない",
 ];
 const I_RESTS: &[&str] = &[
     "",
@@ -314,14 +306,6 @@ const ICHIDAN_RESTS: &[&str] = &[
     "よう",
     "ろ",
     "よ",
-    "られる",
-    "られた",
-    "られて",
-    "られない",
-    "させる",
-    "させた",
-    "させて",
-    "させない",
     "ちゃう",
     "ちゃった",
     "れ",
@@ -454,13 +438,6 @@ const NOUN_TAILS: &[&str] = &[
     "していて",
     "しています",
     "していました",
-    "される",
-    "された",
-    "されて",
-    "され",
-    "させる",
-    "させた",
-    "させて",
     "せず",
     "しよう",
     "しろ",
@@ -490,12 +467,31 @@ fn follows(tail: &str, head: &str, rests: &[&str]) -> bool {
         .is_some_and(|rest| rests.contains(&rest))
 }
 
+/// 一段動詞の語幹のあとの語尾として自然か。
+fn ichidan_matches(tail: &str) -> bool {
+    ICHIDAN_RESTS.contains(&tail)
+        || follows(tail, "る", PLAIN_RESTS)
+        || voice_matches(tail, "られ", "させ")
+}
+
+/// 受け身・使役の語尾か。「られる」「させる」は、それ自体が一段動詞と同じに活用する（`られ`+`ます`・`せ`+`られた`）。
+/// 変換が文節の途中で区切る、語幹だけの形（`食べられ`+`まし`）も含む。
+fn voice_matches(tail: &str, passive: &str, causative: &str) -> bool {
+    [passive, causative].into_iter().any(|voice| {
+        tail.strip_prefix(voice)
+            .is_some_and(|rest| rest.is_empty() || ichidan_matches(rest))
+    })
+}
+
 fn godan_matches(tail: &str, row: &Godan) -> bool {
     // 変換が文節の途中で区切る、語尾だけの形（`言っ`+`た`・`言わ`+`ない`・`思お`+`う`）
     tail == row.a
         || tail == row.o
         || tail == row.te.trim_end_matches(['て', 'で'])
         || follows(tail, row.a, A_RESTS)
+        || tail
+            .strip_prefix(row.a)
+            .is_some_and(|rest| voice_matches(rest, "れ", "せ"))
         || follows(tail, row.i, I_RESTS)
         || follows(tail, row.e, E_RESTS)
         || follows(tail, row.te, TE_RESTS)
@@ -535,13 +531,13 @@ pub fn lemmas(surface: &str) -> Vec<Lemma> {
         if stem.ends_with('行') && godan_matches(&tail, &IKU) && !godan_matches(&tail, &GODAN[1]) {
             push(IKU.ending, Kind::Verb);
         }
-        if ICHIDAN_RESTS.contains(&tail.as_str()) || follows(&tail, "る", PLAIN_RESTS) {
+        if ichidan_matches(&tail) {
             push("る", Kind::Verb);
         }
         if ADJECTIVE_TAILS.contains(&tail.as_str()) || follows(&tail, "い", PLAIN_RESTS) {
             push("い", Kind::Adjective);
         }
-        if NOUN_TAILS.contains(&tail.as_str()) {
+        if NOUN_TAILS.contains(&tail.as_str()) || voice_matches(&tail, "され", "させ") {
             push("", Kind::Noun);
         }
     }
@@ -571,6 +567,26 @@ mod tests {
         assert!(texts("食べて").contains(&"食べる".to_string()));
         assert!(texts("来た").contains(&"来る".to_string()));
         assert!(texts("見ている").contains(&"見る".to_string()));
+    }
+
+    #[test]
+    fn passives_and_causatives_inflect_like_verbs() {
+        for (surface, lemma) in [
+            ("食べられる", "食べる"),
+            ("食べられます", "食べる"),
+            ("食べられませんでした", "食べる"),
+            ("食べさせられました", "食べる"),
+            ("見られ", "見る"),
+            ("書かれます", "書く"),
+            ("書かれています", "書く"),
+            ("読ませています", "読む"),
+            ("行かせられた", "行く"),
+            ("勉強させます", "勉強"),
+            ("利用されています", "利用"),
+        ] {
+            assert!(texts(surface).contains(&lemma.to_string()), "{surface}");
+        }
+        assert!(!texts("書られます").contains(&"書く".to_string()));
     }
 
     #[test]

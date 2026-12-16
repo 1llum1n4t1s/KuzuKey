@@ -66,6 +66,8 @@ struct CandidateState {
     learned: String,
     /// 各候補の語釈（JSON。載っている候補が無ければ空の配列）。
     glosses: String,
+    /// 各候補に添える、校正支援の説明（JSON。どの候補にも無ければ空の配列）。
+    notes: String,
     /// 最新の選択位置。負の値は、選択モードではない。
     selection: i32,
     /// 最後にページへ送った内容の番号。
@@ -90,8 +92,8 @@ impl CandidateState {
     fn content_script(&self) -> String {
         let seq = self.sent_seq;
         let mut script = format!(
-            "updateCandidates({},{},{},{seq});updateSelection({},{seq});",
-            self.candidates, self.learned, self.glosses, self.selection
+            "updateCandidates({},{},{},{},{seq});updateSelection({},{seq});",
+            self.candidates, self.learned, self.glosses, self.notes, self.selection
         );
         if self.max_width < f64::MAX {
             script.push_str(&format!("setMaxWidth({});", self.max_width));
@@ -131,6 +133,15 @@ fn scale_factor_at(window: &Window, caret: &RECT) -> f64 {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    shared::log::start("ui");
+    let result = run().await;
+    if let Err(error) = &result {
+        shared::log::write("ERROR", &format_args!("{error:#}"));
+    }
+    result
+}
+
+async fn run() -> anyhow::Result<()> {
     shared::priority::raise_for_input();
     // WebView2 はこれらの環境変数を引数より優先して、実行ファイルや引数を差し替える。ui は UIAccess を
     // 持つので、利用者が設定できる値を受け取らない
@@ -153,7 +164,7 @@ async fn main() -> anyhow::Result<()> {
 
     // 配信版はマニフェストで UIAccess を持つ。開発版は昇格していないと得られないので、無いまま動く
     if let Err(error) = prepare_uiaccess_token() {
-        eprintln!("UIAccess unavailable: {error:#}");
+        shared::log_error!("UIAccess unavailable: {error:#}");
         let _ = unsafe { windows::Win32::Security::RevertToSelf() };
     }
 
@@ -226,6 +237,7 @@ async fn main() -> anyhow::Result<()> {
         candidates: "[]".to_string(),
         learned: "[]".to_string(),
         glosses: "[]".to_string(),
+        notes: "[]".to_string(),
         selection: -1,
         sent_seq: 0,
         applied_seq: 0,
@@ -375,6 +387,7 @@ async fn main() -> anyhow::Result<()> {
                             candidates,
                             learned,
                             readings,
+                            notes,
                         } => {
                             let serialized = serde_json::to_string(&candidates)
                                 .context("Failed to serialize candidates")
@@ -390,11 +403,21 @@ async fn main() -> anyhow::Result<()> {
                             let glosses = serde_json::to_string(&glosses)
                                 .context("Failed to serialize glosses")
                                 .unwrap();
+                            // どの候補にも説明が無ければ、空の配列にする（語釈と同じ）
+                            let notes = if notes.iter().all(String::is_empty) {
+                                Vec::new()
+                            } else {
+                                notes
+                            };
+                            let notes = serde_json::to_string(&notes)
+                                .context("Failed to serialize notes")
+                                .unwrap();
                             // 文節変換では Space のたびに同じ一覧が届く。描き直すと選択の無い
                             // 1 ページ目が一瞬出てちらつくので、同じ一覧なら選択の更新だけを待つ
                             if serialized == state.candidates
                                 && learned == state.learned
                                 && glosses == state.glosses
+                                && notes == state.notes
                             {
                                 state.sync_visibility(&candidate_window);
                                 return;
@@ -403,13 +426,14 @@ async fn main() -> anyhow::Result<()> {
                             state.candidates = serialized;
                             state.learned = learned;
                             state.glosses = glosses;
+                            state.notes = notes;
                             state.selection = -1;
 
                             let seq = state.next_seq();
                             candidate_webview
                                 .evaluate_script(&format!(
-                                    "updateCandidates({},{},{},{seq})",
-                                    state.candidates, state.learned, state.glosses
+                                    "updateCandidates({},{},{},{},{seq})",
+                                    state.candidates, state.learned, state.glosses, state.notes
                                 ))
                                 .unwrap();
                             state.sync_visibility(&candidate_window);

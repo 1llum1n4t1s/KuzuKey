@@ -25,7 +25,7 @@ fn run<T>(f: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(value) => Some(value),
         Err(payload) => {
-            tracing::error!("Panic: {}", message(payload.as_ref()));
+            tracing::debug!("Panic: {}", message(payload.as_ref()));
             None
         }
     }
