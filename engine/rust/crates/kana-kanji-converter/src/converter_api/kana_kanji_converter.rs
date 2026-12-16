@@ -41,7 +41,7 @@ use crate::dictionary_management::affinity::role;
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::dictionary_management::entry::DicdataElement;
-use crate::dictionary_management::learning_memory::LearningConfig;
+use crate::dictionary_management::learning_memory::{LearningConfig, LearningMemoryError};
 use crate::dictionary_management::left_context::LeftContext;
 use crate::input_management::{ComposingText, InputStyle};
 use efficient_ngram::{EfficientNGram, ZenzTokenizer};
@@ -724,18 +724,27 @@ impl KanaKanjiConverter {
     }
 
     /// `commitUpdateLearningData()`
-    pub fn commit_update_learning_data(&mut self) {
-        self.dicdata_store_state.save_memory();
+    ///
+    /// # Errors
+    /// 学習を保存できないとき。
+    pub fn commit_update_learning_data(&mut self) -> Result<(), LearningMemoryError> {
+        self.dicdata_store_state.save_memory()
     }
 
     /// `forgetMemory(_:)`
-    pub fn forget_memory(&mut self, candidate: &Candidate) {
-        self.dicdata_store_state.forget_memory(candidate);
+    ///
+    /// # Errors
+    /// 長期記憶を書き直せないとき。
+    pub fn forget_memory(&mut self, candidate: &Candidate) -> Result<(), LearningMemoryError> {
+        self.dicdata_store_state.forget_memory(candidate)
     }
 
     /// `resetMemory()`
-    pub fn reset_memory(&mut self) {
-        self.dicdata_store_state.reset_memory();
+    ///
+    /// # Errors
+    /// 学習データを消せないとき。
+    pub fn reset_memory(&mut self) -> std::io::Result<()> {
+        self.dicdata_store_state.reset_memory()
     }
 
     /// `mergeCandidates(_:_:)`: 2つの連続する`Candidate`をマージする

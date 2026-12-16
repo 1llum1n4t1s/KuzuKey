@@ -6,7 +6,7 @@
 mod all_zenzai;
 pub mod zenz;
 
-pub use all_zenzai::{ZenzaiCache, katakana_word_split_by_latin};
+pub use all_zenzai::{ZenzaiCache, word_split_by_model};
 
 /// `Kana2Kanji.PrefixConstraint.FixedPrefix`: 先頭の決まっている部分。
 /// モデルはこの表記を左文脈、この読みを入力済みとして扱い、評価しない。

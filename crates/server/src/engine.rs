@@ -247,8 +247,9 @@ impl Engine {
             None => self.learn(committed_text, None, index),
         };
         self.extend_left(committed_text, words);
-        // 学習した内容が、同じ入力の次の変換に反映されるよう、前の変換の結果を捨てる
-        if !committed_text.is_empty() && self.learning_enabled() {
+        // 学習した内容が、同じ入力の次の変換に反映されるよう、前の変換の結果を捨てる。
+        // 取り消しと次の入力の始まり（空の文字列）では、前に覚えた語と次の語をつなげないために捨てる
+        if committed_text.is_empty() || self.learning_enabled() {
             self.stop_composition();
         }
         self.clear_text();
@@ -272,6 +273,10 @@ impl Engine {
             self.forget_left();
         }
         let words = self.learn(committed_text, Some(offset), index);
+        // 覚える候補が無い文字列を挟んで、前後の語をつなげて覚えないようにする
+        if words.is_empty() {
+            self.stop_composition();
+        }
         self.extend_left(committed_text, words);
         let count = shrink_count(
             self.last_candidates
@@ -292,7 +297,7 @@ impl Engine {
             .unwrap_or_default()
             .to_string();
         self.context = context
-            .split('\r')
+            .split(['\r', '\n'])
             .rfind(|s| !s.is_empty())
             .unwrap_or_default()
             .to_string();
@@ -625,4 +630,114 @@ fn typed_keys(input: &[InputElement]) -> String {
             InputPiece::CompositionSeparator => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 学習を 1 回で覚える一時の設定を使うエンジン。
+    fn learning_engine(name: &str) -> (Engine, PathBuf) {
+        let directory =
+            std::env::temp_dir().join(format!("kuzukey-{name}-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let settings = directory.join("settings.json");
+        std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":1}}"#).unwrap();
+        let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
+        let engine = Engine::new(EnginePaths {
+            dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
+            emoji_dictionary_file: storage
+                .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
+            zenzai_weight_file: PathBuf::new(),
+            settings_file: Some(settings),
+        })
+        .unwrap();
+        (engine, directory)
+    }
+
+    fn type_keys(engine: &mut Engine, keys: &str) -> Vec<proto::Suggestion> {
+        keys.chars()
+            .map(|key| engine.append_text(&key.to_string()).suggestions)
+            .last()
+            .unwrap()
+    }
+
+    fn find(suggestions: &[proto::Suggestion], text: &str) -> (i32, i32) {
+        let index = suggestions.iter().position(|s| s.text == text).unwrap();
+        (index as i32, suggestions[index].corresponding_count)
+    }
+
+    fn commit(engine: &mut Engine, keys: &str, text: &str) {
+        let (index, _) = find(&type_keys(engine, keys), text);
+        engine.commit_text(text, index);
+    }
+
+    /// 「旅行に行こう」を打って「旅行に」だけを確定し、残りの候補を返す。
+    fn commit_head(engine: &mut Engine) -> Vec<proto::Suggestion> {
+        let (index, offset) = find(&type_keys(engine, "ryokouniikou"), "旅行に");
+        engine.shrink_text(offset, "旅行に", index).suggestions
+    }
+
+    /// 学習を保存して、覚えた語に `word` を含むものがあるか。
+    ///
+    /// 覚えた「に東京」は、変換の候補では「に」と「東京」の組と同じ表記なので区別できない。
+    /// 保存したファイル（語を UTF-8 で持つ）を調べる。
+    fn memorized(engine: &mut Engine, word: &str) -> bool {
+        engine.save_learning();
+        let learning = engine.learning_directory().unwrap();
+        std::fs::read_dir(learning).unwrap().any(|entry| {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            bytes
+                .windows(word.len())
+                .any(|window| window == word.as_bytes())
+        })
+    }
+
+    #[test]
+    fn joins_the_words_of_one_input_when_learning() {
+        let (mut engine, directory) = learning_engine("join");
+        let (index, offset) = find(&type_keys(&mut engine, "ryokounitoukyou"), "旅行に");
+        let rest = engine.shrink_text(offset, "旅行に", index).suggestions;
+        let (index, _) = find(&rest, "東京");
+        engine.commit_text("東京", index);
+        assert!(memorized(&mut engine, "に東京"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn does_not_join_words_across_a_cancel() {
+        let (mut engine, directory) = learning_engine("cancel");
+        commit_head(&mut engine);
+        engine.commit_text("", 0);
+        commit(&mut engine, "toukyou", "東京");
+        assert!(memorized(&mut engine, "東京"));
+        assert!(!memorized(&mut engine, "に東京"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn does_not_join_words_across_an_unknown_text() {
+        let (mut engine, directory) = learning_engine("unknown");
+        commit_head(&mut engine);
+        // 残りの「いこう」を、候補に無い表示（F7 など）で確定する
+        engine.shrink_text(4, "", 0);
+        commit(&mut engine, "toukyou", "東京");
+        assert!(memorized(&mut engine, "東京"));
+        assert!(!memorized(&mut engine, "に東京"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_context_across_an_empty_commit() {
+        let (mut engine, directory) = learning_engine("empty-commit");
+        engine.set_context("前の文", "");
+        engine.commit_text("", 0);
+        assert_eq!(engine.context(), "前の文");
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 }

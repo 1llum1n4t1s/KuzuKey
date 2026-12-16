@@ -25,9 +25,9 @@ fn typed(engine: &mut Engine, romaji: &str) -> (Vec<String>, f64) {
     engine.clear_text();
     let mut slowest = 0.0_f64;
     let mut top = Vec::new();
-    for index in 0..romaji.len() {
+    for key in romaji.chars() {
         let start = Instant::now();
-        let composing = engine.append_text(&romaji[index..index + 1]);
+        let composing = engine.append_text(&key.to_string());
         slowest = slowest.max(start.elapsed().as_secs_f64());
         top = composing
             .suggestions
@@ -82,6 +82,10 @@ fn corrects_only_mistyped_input() {
         );
         assert_eq!(top[1], typed(&mut off, romaji).0[0], "{romaji}");
     }
+
+    // 長音などの全角の打鍵より後の打ち間違いも直す
+    let (top, _) = typed(&mut on, "koーhiー、arigatpu");
+    assert_eq!(top[0], "コーヒー、ありがとう");
 
     // 打ちかけの子音は、直した候補でも残る
     let (top, _) = typed(&mut on, "arigatpuk");

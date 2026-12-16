@@ -360,7 +360,8 @@ impl KanaKanjiConverter {
                 5,
                 &mut self.dicdata_store_state,
             );
-            swift_utils::stdout::print_line(&format!("{} {:?}", full_clause.text, predictions));
+            // 入力中の本文と候補なので、debug feature のときだけ出す
+            swift_utils::debug!(full_clause.text, format!("{:?}", predictions));
             candidates.extend(predictions);
         }
         // 辞書の予測は最後の文節を読みで引き直すため、先頭の表記を含まない候補が出る。それは除く

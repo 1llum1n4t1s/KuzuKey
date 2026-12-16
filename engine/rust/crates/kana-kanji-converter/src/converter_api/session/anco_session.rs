@@ -421,8 +421,11 @@ impl AncoSession {
             AncoSessionRequest::Save => {
                 self.composing_text.stop_composition();
                 self.converter.stop_composition();
-                self.converter.commit_update_learning_data();
-                let message = if self
+                let saved = self.converter.commit_update_learning_data();
+                let message = if let Err(error) = saved {
+                    swift_utils::debug!("LearningManager save failed", error);
+                    "failed to save"
+                } else if self
                     .request_options_state
                     .learning_type
                     .need_update_memory()

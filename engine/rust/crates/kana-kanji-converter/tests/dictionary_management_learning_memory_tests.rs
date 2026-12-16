@@ -19,7 +19,7 @@ use kana_kanji_converter::dictionary_management::learning_memory::{
     LearningConfig, LearningManager, LongTermLearningMemory,
 };
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
-use kana_kanji_converter::input_management::ComposingCount;
+use kana_kanji_converter::input_management::{ComposingCount, ComposingText, InputStyle};
 use swift_utils::{Character, characters};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -90,13 +90,13 @@ fn test_tabs_are_not_learned_as_words_or_combined_entries() {
     let invalid_ruby = element("テスト", "テ\tスト", CIDData::一般名詞, -10.0);
     manager.update(std::slice::from_ref(&invalid_word));
     manager.update(std::slice::from_ref(&invalid_ruby));
-    assert!(!manager.save());
+    assert!(!manager.save().expect("save"));
 
     manager.update(&[valid.clone(), invalid_word, valid.clone()]);
-    assert!(manager.save());
+    assert!(manager.save().expect("save"));
     // Re-merge the saved data to check numeric rows and metadata stay aligned.
     manager.update(std::slice::from_ref(&valid));
-    assert!(manager.save());
+    assert!(manager.save().expect("save"));
     let data = fs::read(dir.path().join("memory0.loudstxt3")).expect("read");
     let parsed = parse_all(&data);
     assert_eq!(
@@ -119,13 +119,13 @@ fn test_save_keeps_later_shards_when_earlier_shard_is_missing() {
     let lost = element("消える語", "テスト", CIDData::一般名詞, -11.0);
     manager.update(std::slice::from_ref(&old));
     manager.update(std::slice::from_ref(&lost));
-    assert!(manager.save());
+    assert!(manager.save().expect("save"));
     assert!(dir.path().join("memory1.loudstxt3").exists());
     fs::remove_file(dir.path().join("memory0.loudstxt3")).expect("remove");
 
     let new = element("テスター", "テスター", CIDData::一般名詞, -12.0);
     manager.update(std::slice::from_ref(&new));
-    assert!(manager.save());
+    assert!(manager.save().expect("save"));
     let mut parsed: Vec<DicdataElement> = Vec::new();
     for shard in 0..=1 {
         let data = fs::read(dir.path().join(format!("memory{shard}.loudstxt3"))).expect("read");
@@ -149,7 +149,7 @@ fn test_save_discards_corrupt_stored_entries() {
         let _ = manager.update_config(get_config_for_memory_test(dir.path()));
         let old = element("テスト", "テスト", CIDData::一般名詞, -10.0);
         manager.update(std::slice::from_ref(&old));
-        assert!(manager.save());
+        assert!(manager.save().expect("save"));
         let url = dir.path().join("memory0.loudstxt3");
         let mut data = fs::read(&url).expect("read");
         let count = Louds::loudstxt3_entry_count(&data).expect("entry count");
@@ -168,7 +168,7 @@ fn test_save_discards_corrupt_stored_entries() {
         fs::write(&url, &data).expect("write");
         let new = element("テスター", "テスター", CIDData::一般名詞, -12.0);
         manager.update(std::slice::from_ref(&new));
-        assert!(manager.save(), "{corruption}");
+        assert!(manager.save().expect("save"), "{corruption}");
         let saved = fs::read(&url).expect("read");
         let parsed = parse_all(&saved);
         assert_eq!(
@@ -190,12 +190,12 @@ fn test_save_skips_when_no_pending_memory() {
     let mut manager = LearningManager::new(&resource_url());
     let _ = manager.update_config(get_config_for_memory_test(dir.path()));
 
-    assert!(!manager.save());
+    assert!(!manager.save().expect("save"));
 
     let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
     manager.update(&[element]);
-    assert!(manager.save());
-    assert!(!manager.save());
+    assert!(manager.save().expect("save"));
+    assert!(!manager.save().expect("save"));
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn test_pause_file_is_cleared_on_init() {
 
     let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
     manager.update(&[element]);
-    manager.save();
+    manager.save().expect("save");
 
     // ポーズファイルを設置
     let pause_url = dir.path().join(".pause");
@@ -231,7 +231,7 @@ fn test_memory_files_create_and_remove() {
 
     let element = element("テスト", "テスト", CIDData::一般名詞, -10.0);
     manager.update(&[element]);
-    manager.save();
+    manager.save().expect("save");
 
     let files: Vec<String> = fs::read_dir(dir.path())
         .expect("read dir")
@@ -242,7 +242,7 @@ fn test_memory_files_create_and_remove() {
     assert!(files.iter().any(|f| f == "memory.memorymetadata"));
     assert!(files.iter().any(|f| f.ends_with(".loudstxt3")));
 
-    manager.reset_memory();
+    manager.reset_memory().expect("reset");
     let files_after: Vec<_> = fs::read_dir(dir.path()).expect("read dir").collect();
     assert!(files_after.is_empty());
 }
@@ -287,7 +287,7 @@ fn test_forget_memory() {
     state
         .learning_memory_manager
         .update(std::slice::from_ref(&element));
-    state.learning_memory_manager.save();
+    state.learning_memory_manager.save().expect("save");
 
     let ids = char_ids(&dicdata_store, "テスト");
     let dicdata = learned(&mut dicdata_store, &mut state, &ids);
@@ -298,7 +298,9 @@ fn test_forget_memory() {
             .any(|d| d.word == element.word && d.ruby == element.ruby)
     );
 
-    state.forget_memory(&forget_candidate(&element));
+    state
+        .forget_memory(&forget_candidate(&element))
+        .expect("forget");
     let dicdata2 = learned(&mut dicdata_store, &mut state, &ids);
     assert!(
         !dicdata2
@@ -321,7 +323,7 @@ fn test_memory_shard_cache_is_refreshed_by_save_and_forget() {
     state
         .learning_memory_manager
         .update(std::slice::from_ref(&first));
-    state.save_memory();
+    state.save_memory().expect("save");
 
     let ids = char_ids(&dicdata_store, "テスト");
     let has = |dicdata: &[DicdataElement], target: &DicdataElement| {
@@ -337,15 +339,45 @@ fn test_memory_shard_cache_is_refreshed_by_save_and_forget() {
     state
         .learning_memory_manager
         .update(std::slice::from_ref(&second));
-    state.save_memory();
+    state.save_memory().expect("save");
     let dicdata = learned(&mut dicdata_store, &mut state, &ids);
     assert!(has(&dicdata, &first));
     assert!(has(&dicdata, &second));
 
     // 忘れたあとに、その語が見えなくなる。
-    state.forget_memory(&forget_candidate(&second));
+    state
+        .forget_memory(&forget_candidate(&second))
+        .expect("forget");
     let dicdata = learned(&mut dicdata_store, &mut state, &ids);
     assert!(!has(&dicdata, &second));
+}
+
+/// 保存前の学習語は、今回足した字で終わるものも引ける（1 字ずつの入力。ADR-043）。
+#[test]
+fn test_unsaved_word_ending_at_the_new_character_is_looked_up() {
+    let dir = TmpDir::new("LearningManagerUnsaved");
+    let mut dicdata_store = DicdataStore::new(&resource_url(), false);
+
+    let mut state = dicdata_store.prepare_state();
+    let _ = state
+        .learning_memory_manager
+        .update_config(get_config_for_memory_test(dir.path()));
+    let element = element("未保存の語", "テスト", CIDData::一般名詞, -10.0);
+    state
+        .learning_memory_manager
+        .update(std::slice::from_ref(&element));
+
+    let mut composing_text = ComposingText::default();
+    composing_text.insert_str_at_cursor_position("てすと", &InputStyle::Direct);
+    // 「てす」までは前の打鍵で引いてあり、今回は 3 字目で終わる語だけを引く
+    let nodes = dicdata_store.lookup_dicdata(
+        &composing_text,
+        None,
+        Some(&(0, Some(2..3))),
+        false,
+        &mut state,
+    );
+    assert!(nodes.iter().any(|node| node.data.word == element.word));
 }
 
 #[test]
@@ -365,7 +397,7 @@ fn test_coarse_forget_memory() {
     state
         .learning_memory_manager
         .update(&[different_cid_element]);
-    state.learning_memory_manager.save();
+    state.learning_memory_manager.save().expect("save");
 
     let ids = char_ids(&dicdata_store, "テスト");
     let dicdata = learned(&mut dicdata_store, &mut state, &ids);
@@ -378,7 +410,9 @@ fn test_coarse_forget_memory() {
         2
     );
 
-    state.forget_memory(&forget_candidate(&element));
+    state
+        .forget_memory(&forget_candidate(&element))
+        .expect("forget");
 
     let dicdata2 = learned(&mut dicdata_store, &mut state, &ids);
     assert!(

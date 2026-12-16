@@ -1,8 +1,9 @@
 //! 前の打鍵で選んだ候補を、次の変換の制約へ引き継ぐ範囲（ADR-032。本家と違う挙動）
 
-use kana_kanji_converter::conversion_algorithms::zenzai::katakana_word_split_by_latin;
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz_candidate_evaluator::KeptKatakanaWord;
-use kana_kanji_converter::conversion_algorithms::zenzai::{PrefixConstraint, ZenzaiCache};
+use kana_kanji_converter::conversion_algorithms::zenzai::{
+    PrefixConstraint, ZenzaiCache, word_split_by_model,
+};
 use kana_kanji_converter::converter_api::Candidate;
 use kana_kanji_converter::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
 use kana_kanji_converter::input_management::{ComposingCount, ComposingText};
@@ -40,13 +41,13 @@ fn test_last_word_is_not_carried() {
     assert_eq!(carried(&words[..1], "きょうは"), "");
 }
 
-/// カタカナに戻した表記（切っていないなら `None`）
+/// `draft` の語に戻した表記（切っていないなら `None`）
 fn kept(
     draft: &[(&str, &str)],
     carried: &[(&str, &str)],
     metadata: DicdataElementMetadata,
 ) -> Option<String> {
-    katakana_word_split_by_latin(
+    word_split_by_model(
         &candidate(draft, DicdataElementMetadata::EMPTY),
         &candidate(carried, metadata),
     )
@@ -87,6 +88,26 @@ fn test_latin_word_must_not_split_katakana_word() {
     let cable = [("ラン", "ラン"), ("ケーブル", "ケーブル")];
     let lan_cable = [("LAN", "ラン"), ("ケーブル", "ケーブル")];
     assert_eq!(kept(&cable, &lan_cable, none), None);
+}
+
+#[test]
+fn test_latin_word_must_not_split_kanji_word() {
+    let draft = [("敬具", "ケイグ")];
+    let none = DicdataElementMetadata::EMPTY;
+    for latin in ["K.", "KEI"] {
+        let split = [(latin, "ケイ"), ("具", "グ")];
+        assert_eq!(kept(&draft, &split, none), Some("敬具".to_string()));
+    }
+    // 読みのままのカタカナが語の途中で切れても戻す
+    let katakana = [("ケイ", "ケイ"), ("具", "グ")];
+    assert_eq!(kept(&draft, &katakana, none), Some("敬具".to_string()));
+    // 読み全体のカタカナと、漢字どうしの切り直しは、モデルの選択に任せる
+    assert_eq!(kept(&draft, &[("ケイグ", "ケイグ")], none), None);
+    assert_eq!(kept(&draft, &[("系", "ケイ"), ("具", "グ")], none), None);
+    // 切れ目が違うだけで表記が同じなら戻さない
+    let runtime = [("ランタイム", "ランタイム")];
+    let pieces = [("ラン", "ラン"), ("タイム", "タイム")];
+    assert_eq!(kept(&runtime, &pieces, none), None);
 }
 
 #[test]

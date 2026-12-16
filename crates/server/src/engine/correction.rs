@@ -92,11 +92,11 @@ impl Engine {
         if !typo::is_suspicious(keys, reading) {
             return None;
         }
-        // アルファベットが残ると分かる打鍵まで
-        let stuck = (1..=keys.len()).find(|&end| {
-            keys.get(..end)
+        // アルファベットが残ると分かる打鍵まで（バイト数ではなく打鍵の数。全角の打鍵もある）
+        let stuck = keys.char_indices().position(|(start, key)| {
+            keys.get(..start + key.len_utf8())
                 .is_some_and(|head| typo::is_suspicious(head, &kana(head)))
-        })?;
+        })? + 1;
         let pending = reading
             .strip_prefix(typo::body(reading))
             .unwrap_or_default();

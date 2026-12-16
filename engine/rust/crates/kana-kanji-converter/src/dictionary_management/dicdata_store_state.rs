@@ -15,7 +15,7 @@ use swift_utils::nfc;
 
 use super::data_structure::Louds;
 use super::entry::{DicdataElement, DicdataElementMetadata};
-use super::learning_memory::{Clock, LearningConfig, LearningManager};
+use super::learning_memory::{Clock, LearningConfig, LearningManager, LearningMemoryError};
 use super::learning_type::LearningType;
 use crate::conversion_algorithms::{PostCompositionPredictionCandidate, PredictionType};
 use crate::converter_api::{Candidate, KeyboardLanguage};
@@ -298,22 +298,36 @@ impl DicdataStoreState {
     }
 
     /// `saveMemory()`
-    pub fn save_memory(&mut self) {
-        if self.learning_memory_manager.save() {
+    ///
+    /// # Errors
+    /// 保存できないとき。
+    pub fn save_memory(&mut self) -> Result<(), LearningMemoryError> {
+        let saved = self.learning_memory_manager.save();
+        // 失敗しても、ファイルは書き換わっていることがある
+        if !matches!(saved, Ok(false)) {
             self.reset_memory_louds_cache();
         }
+        saved.map(|_| ())
     }
 
     /// `resetMemory()`
-    pub fn reset_memory(&mut self) {
-        self.learning_memory_manager.reset_memory();
+    ///
+    /// # Errors
+    /// 消せないとき。
+    pub fn reset_memory(&mut self) -> std::io::Result<()> {
+        let reset = self.learning_memory_manager.reset_memory();
         self.reset_memory_louds_cache();
+        reset
     }
 
     /// `forgetMemory(_:)`
-    pub fn forget_memory(&mut self, candidate: &Candidate) {
-        self.learning_memory_manager.forget_memory(&candidate.data);
+    ///
+    /// # Errors
+    /// 長期記憶を書き直せないとき。
+    pub fn forget_memory(&mut self, candidate: &Candidate) -> Result<(), LearningMemoryError> {
+        let forgotten = self.learning_memory_manager.forget_memory(&candidate.data);
         self.reset_memory_louds_cache();
+        forgotten
     }
 
     /// 学習を反映する（`updateLearningData(_:with: DicdataElement?)`）

@@ -272,10 +272,15 @@ impl LongTermLearningMemory {
     /// 関連するファイルを全て削除する
     ///
     /// # Errors
-    /// フォルダーを読めないとき、またはファイルを消せないとき。
+    /// フォルダーを読めないとき、またはファイルを消せないとき。フォルダーやファイルが無いのは失敗にしない。
     pub fn reset(directory_url: &Path) -> io::Result<()> {
+        let files = match Self::contents_of_directory(directory_url) {
+            // まだ何も覚えていない
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            files => files?,
+        };
         // 全削除する
-        for file in Self::contents_of_directory(directory_url)? {
+        for file in files {
             let path = file.to_string_lossy();
             if path.ends_with(".loudstxt3")
                 || path.ends_with(".loudschars2")
@@ -288,7 +293,10 @@ impl LongTermLearningMemory {
                 || path.ends_with(".pause")
                 || path.ends_with("learningMemory.txt")
             {
-                Self::remove_item(&file)?;
+                match Self::remove_item(&file) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    removed => removed?,
+                }
             }
         }
         Ok(())
@@ -1263,9 +1271,12 @@ impl LearningManager {
     }
 
     /// データに含まれる語彙の学習をリセットする関数
-    pub fn forget_memory(&mut self, data: &[DicdataElement]) {
+    ///
+    /// # Errors
+    /// 長期記憶を書き直せないとき（本家と違う挙動。ADR-042）。
+    pub fn forget_memory(&mut self, data: &[DicdataElement]) -> Result<(), LearningMemoryError> {
         if !self.config.learning_type.need_update_memory() {
-            return;
+            return Ok(());
         }
         // 1. temporary memoryを削除する
         for element in data {
@@ -1275,7 +1286,7 @@ impl LearningManager {
             self.temporary_memory.forget(element, &chars);
         }
         let Some(memory_url) = self.config.memory_url.clone() else {
-            return;
+            return Ok(());
         };
         // 2. longterm memoryを削除する
         let result = LongTermLearningMemory::merge(
@@ -1286,33 +1297,30 @@ impl LearningManager {
             &self.char2_u8,
             || self.today(),
         );
-        match result {
-            // マージが済んだので、temporaryMemoryを空にする
-            Ok(()) => self.temporary_memory = TemporalLearningMemoryTrie::new(),
-            // アップデートに失敗した場合、そのまま諦める。
-            Err(error) => {
-                swift_utils::debug!(
-                    "LearningManager resetLearning: Failed to save LongTermLearningMemory",
-                    error
-                );
-            }
+        // マージが済んだので、temporaryMemoryを空にする。失敗した場合はそのまま諦める
+        if result.is_ok() {
+            self.temporary_memory = TemporalLearningMemoryTrie::new();
         }
         // 状態を更新する
         self.memory_collapsed = LongTermLearningMemory::memory_collapsed(&memory_url);
+        result
     }
 
-    /// `save()`: 保存を試みたら `true`（保存に失敗しても `true`）。
-    pub fn save(&mut self) -> bool {
+    /// `save()`: 保存を試みたら `Ok(true)`、保存するものが無ければ `Ok(false)`。
+    ///
+    /// # Errors
+    /// 保存を試みて失敗したとき（本家と違う挙動。ADR-042）。
+    pub fn save(&mut self) -> Result<bool, LearningMemoryError> {
         let Some(memory_url) = self
             .config
             .memory_url
             .clone()
             .filter(|_| self.config.learning_type.need_update_memory())
         else {
-            return false;
+            return Ok(false);
         };
         if self.temporary_memory.is_empty() {
-            return false;
+            return Ok(false);
         }
         let result = LongTermLearningMemory::merge(
             self.temporary_memory.clone(),
@@ -1322,30 +1330,24 @@ impl LearningManager {
             &self.char2_u8,
             || self.today(),
         );
-        match result {
-            // マージが済んだので、temporaryMemoryを空にする
-            Ok(()) => self.temporary_memory = TemporalLearningMemoryTrie::new(),
-            // アップデートに失敗した場合、そのまま諦める。
-            Err(error) => {
-                swift_utils::debug!(
-                    "LearningManager save: Failed to save LongTermLearningMemory",
-                    error
-                );
-            }
+        // マージが済んだので、temporaryMemoryを空にする。失敗した場合はそのまま諦める
+        if result.is_ok() {
+            self.temporary_memory = TemporalLearningMemoryTrie::new();
         }
         // 状態を更新する
         self.memory_collapsed = LongTermLearningMemory::memory_collapsed(&memory_url);
-        true
+        result.map(|()| true)
     }
 
     /// `resetMemory()`
-    pub fn reset_memory(&mut self) {
+    ///
+    /// # Errors
+    /// 長期記憶のファイルを消せないとき（本家と違う挙動。ADR-042）。
+    pub fn reset_memory(&mut self) -> io::Result<()> {
         self.temporary_memory = TemporalLearningMemoryTrie::new();
         let Some(memory_url) = self.config.memory_url.as_deref() else {
-            return;
+            return Ok(());
         };
-        if let Err(error) = LongTermLearningMemory::reset(memory_url) {
-            swift_utils::debug!("LearningManager reset failed", error);
-        }
+        LongTermLearningMemory::reset(memory_url)
     }
 }

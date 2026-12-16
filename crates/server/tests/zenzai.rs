@@ -138,3 +138,21 @@ fn joins_katakana_clauses_that_make_one_word() {
         );
     }
 }
+
+/// 推論を使い切った下書きが、辞書の 1 語を途中からカタカナや英字にしない。改行の後も同じ。
+#[test]
+fn keeps_a_dictionary_word_the_model_only_split() {
+    let Ok(zenz) = std::env::var("KUZUKEY_ZENZ_GGUF") else {
+        return;
+    };
+    for context in ["", "AAAAA", "AAAAA\r\n", "\r\n"] {
+        let mut engine = engine(&zenz, true);
+        engine.set_context(context, "");
+        let (texts, _) = top(&mut engine, "keigu");
+        assert_eq!(
+            texts.first().map(String::as_str),
+            Some("敬具"),
+            "{context:?}"
+        );
+    }
+}

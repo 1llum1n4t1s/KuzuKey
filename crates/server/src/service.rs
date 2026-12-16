@@ -201,10 +201,14 @@ impl KuzukeyService for MyKuzukeyService {
             engine.load_config();
             context_at_start.store(!engine.uses_zenzai(), Ordering::Relaxed);
             if reset_learning {
-                engine.reset_learning();
+                engine.reset_learning()
+            } else {
+                Ok(())
             }
         })
-        .await?;
+        .await?
+        // 理由は engine がログに残す
+        .map_err(|_| Status::internal("failed to reset the learning data"))?;
         Ok(Response::new(UpdateConfigResponse {}))
     }
 

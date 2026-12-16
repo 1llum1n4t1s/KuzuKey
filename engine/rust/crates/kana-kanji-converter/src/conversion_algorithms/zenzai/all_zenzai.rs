@@ -312,9 +312,17 @@ fn restored_lattice(head: &ZenzResolvedLatticeHead, lattice_input_data: &Composi
     )
 }
 
-/// 英字だけの表記か
+/// 英字で始まる ASCII の表記か（「K.」のような記号を含むものも）
 fn is_latin_word(word: &str) -> bool {
-    !word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic())
+    word.starts_with(|c: char| c.is_ascii_alphabetic()) && word.is_ascii()
+}
+
+/// かなか漢字を含む表記の語か
+fn is_japanese_word(element: &DicdataElement) -> bool {
+    element
+        .word
+        .chars()
+        .any(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | '一'..='龯' | '々'))
 }
 
 /// 読みのままのカタカナの語か
@@ -327,20 +335,26 @@ fn is_katakana_word(element: &DicdataElement) -> bool {
             .all(|c| matches!(c, 'ァ'..='ヺ' | 'ー'))
 }
 
-/// 制約なしの変換 `draft` のカタカナの 1 語を、`carried` が途中で切って英字の語にしていれば、その語までを
-/// カタカナに戻した表記を返す（「ランタイム」に対する「LAN」+「タイム」なら「ランタイム」まで）。
-/// 本家には無い判定（ADR-034）。
+/// モデルが辞書の 1 語を途中で切る語として選びうる、読みのままのカタカナか英字の語
+fn can_split_word(element: &DicdataElement) -> bool {
+    (is_latin_word(&element.word) || is_katakana_word(element)) && !is_user_word(element)
+}
+
+/// 制約なしの変換 `draft` の日本語の 1 語を、`carried` が途中で切って英字か読みのままのカタカナの語に
+/// していれば、その語までを `draft` の表記に戻して返す（「ランタイム」に対する「LAN」+「タイム」なら
+/// 「ランタイム」まで、「敬具」に対する「ケイ」+「具」なら「敬具」まで）。本家には無い判定（ADR-034、ADR-041）。
 ///
-/// カタカナの語より前は `carried` の表記にする（辞書だけの変換より、モデルが選んだ表記を残す）。
-/// 読み全体を置き換える英字の語（「ウィンドウズ」に対する「Windows」）と、ユーザー辞書の語・学習した語は対象にしない。
+/// その語より前は `carried` の表記にする（辞書だけの変換より、モデルが選んだ表記を残す）。
+/// 語の切れ目が違うだけで表記が同じもの、読み全体を置き換える語（「ウィンドウズ」に対する「Windows」、
+/// 「敬具」に対する「ケイグ」）、ユーザー辞書の語・学習した語は対象にしない。
 #[must_use]
-pub fn katakana_word_split_by_latin(draft: &Candidate, carried: &Candidate) -> Option<String> {
-    let mut katakana_words: Vec<(usize, usize, &str)> = Vec::new();
+pub fn word_split_by_model(draft: &Candidate, carried: &Candidate) -> Option<String> {
+    let mut japanese_words: Vec<(usize, usize, &str)> = Vec::new();
     let mut start = 0_usize;
     for element in &draft.data {
         let end = start + characters(&element.ruby).len();
-        if is_katakana_word(element) {
-            katakana_words.push((start, end, &element.word));
+        if is_japanese_word(element) {
+            japanese_words.push((start, end, &element.word));
         }
         start = end;
     }
@@ -348,13 +362,17 @@ pub fn katakana_word_split_by_latin(draft: &Candidate, carried: &Candidate) -> O
     let mut start = 0_usize;
     for element in &carried.data {
         let end = start + characters(&element.ruby).len();
-        if is_latin_word(&element.word)
-            && !is_user_word(element)
-            && let Some(&(_, _, word)) = katakana_words
+        if can_split_word(element)
+            && let Some(&(_, _, word)) = japanese_words
                 .iter()
                 .find(|&&(word_start, word_end, _)| word_start == start && end < word_end)
         {
-            return Some(text + word);
+            let restored = format!("{text}{word}");
+            let original: String = carried.data.iter().map(|item| item.word.as_str()).collect();
+            // 表記が変わらないなら戻さない（戻すと同じ候補を作り直し続ける）
+            if !original.starts_with(&restored) {
+                return Some(restored);
+            }
         }
         text += &element.word;
         start = end;
@@ -520,29 +538,11 @@ impl Kana2Kanji {
         };
         let mut inference_limit = inference_limit;
         let mut draft_iteration: usize = 0;
-        // 引き継いだ英字が、カタカナの語を途中で切っていないかを確かめるための比べる相手（ADR-034）
+        // 英字やカタカナが日本語の語を途中で切っていないかを確かめるための比べる相手（ADR-034、ADR-041）。
+        // そういう語がある候補が出たときだけ作る
         let mut unconstrained_draft: Option<Candidate> = None;
-        if constraint.constraint.iter().any(u8::is_ascii_alphabetic) {
-            // 前の打鍵から引き継いだ英字も、打ち途中のカタカナ語の前半（「らんたい」の「LAN」）のことがある。
-            let preprocessed_lattice = zenzai_cache.and_then(|cache| {
-                cache.get_preprocessed_lattice(&lattice_input_data, self, dicdata_store_state)
-            });
-            let (draft_result, draft_lattice) = self.kana2lattice_all(
-                &lattice_input_data,
-                1,
-                false,
-                preprocessed_lattice,
-                dicdata_store_state,
-            );
-            let drafts: Vec<Candidate> = draft_result
-                .lock()
-                .get_candidate_data()
-                .iter()
-                .map(|data| self.process_clause_candidate(data))
-                .collect();
-            unconstrained_draft = best_candidate(&drafts).map(|(_, draft)| draft);
-            lattice = draft_lattice;
-        }
+        // 前の推論の後に採った戻し。戻しは推論の回数を減らさないので、同じものは次の推論まで採らない
+        let mut restored_since_inference: Vec<Vec<u8>> = Vec::new();
         // Only reuse an evaluated prefix within this search. Prediction can evaluate the
         // same reading under a different constraint using the same model context.
         let mut previous_evaluation_prompt: Option<String> = None;
@@ -662,15 +662,39 @@ impl Kana2Kanji {
                     lattice_is_complete = true;
                     continue 'search;
                 }
-                if let Some(draft) = unconstrained_draft.take()
-                    && let Some(kept) = katakana_word_split_by_latin(&draft, &candidate)
+                // 前の打鍵から引き継いだ語も、モデルが今回求めた語も比べる。モデルが推論で同じ表記を求め直しても
+                // 戻す。停止は、推論の回数に限りがあることと、推論の間に同じ戻しを二度採らないことで保証する
+                let may_split_word = candidate.data.iter().any(can_split_word);
+                if may_split_word && unconstrained_draft.is_none() {
+                    let (draft_result, _) = self.kana2lattice_all(
+                        &lattice_input_data,
+                        1,
+                        false,
+                        None,
+                        dicdata_store_state,
+                    );
+                    let drafts: Vec<Candidate> = draft_result
+                        .lock()
+                        .get_candidate_data()
+                        .iter()
+                        .map(|data| self.process_clause_candidate(data))
+                        .collect();
+                    unconstrained_draft = best_candidate(&drafts).map(|(_, draft)| draft);
+                }
+                if may_split_word
+                    && let Some(draft) = &unconstrained_draft
+                    && let Some(kept) = word_split_by_model(draft, &candidate)
                     && constraint.fixed_prefix.is_none_or(|fixed| {
                         constraint
                             .constraint
                             .get(..fixed.byte_count)
                             .is_some_and(|fixed| kept.as_bytes().starts_with(fixed))
                     })
+                    && !restored_since_inference
+                        .iter()
+                        .any(|restored| restored.as_slice() == kept.as_bytes())
                 {
+                    restored_since_inference.push(kept.as_bytes().to_vec());
                     constraint.constraint = kept.into_bytes();
                     constraint.has_eos = false;
                     if !lattice_is_complete {
@@ -730,6 +754,7 @@ impl Kana2Kanji {
                     &mut previous_evaluation_prompt,
                 );
                 inference_limit -= 1;
+                restored_since_inference.clear();
                 let next_action = Self::review(index, &candidates, review_result, &mut constraint);
                 match next_action {
                     NextAction::Return {

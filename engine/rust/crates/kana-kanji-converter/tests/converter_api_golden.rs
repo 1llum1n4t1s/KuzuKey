@@ -320,7 +320,7 @@ fn run_case(c: &ApiCaseJ, dictionary: &Path, emoji_file: &Path) -> Vec<ApiRunJ> 
     {
         converter.set_completed_data(top.clone());
         converter.update_learning_data(top);
-        converter.commit_update_learning_data();
+        converter.commit_update_learning_data().expect("save");
         let r2 = converter.request_candidates(&composing, &options);
         runs.push(record(&r2));
     }

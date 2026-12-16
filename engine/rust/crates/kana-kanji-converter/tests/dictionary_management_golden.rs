@@ -357,14 +357,16 @@ impl MemoryRunner {
                 self.manager.update_with_part(&data, &part);
                 None
             }
-            "save" => Some(self.manager.save()),
+            // 本家の `save()` は、失敗しても保存を試みたら true
+            "save" => Some(!matches!(self.manager.save(), Ok(false))),
             "forget" => {
-                self.manager
+                let _ = self
+                    .manager
                     .forget_memory(&Self::elements(op.data.as_ref()));
                 None
             }
             "reset" => {
-                self.manager.reset_memory();
+                let _ = self.manager.reset_memory();
                 None
             }
             "mkdir" => {

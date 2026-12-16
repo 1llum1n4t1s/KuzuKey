@@ -158,7 +158,7 @@ impl Engine {
             0.0,
             DicdataElementMetadata::EMPTY,
         ));
-        self.converter.forget_memory(&forgotten);
+        self.forget_memory(&forgotten);
         // 前の変換の途中結果は覚えた語の評価を持ったままなので、使い回させない
         self.stop_composition();
         self.correction = None;
@@ -184,7 +184,7 @@ impl Engine {
             }
             let mut other = candidate.clone();
             other.data.clone_from(&rest);
-            self.converter.forget_memory(&other);
+            self.forget_memory(&other);
             candidate.data.append(&mut rest);
         }
         for element in &candidate.data {
@@ -213,6 +213,13 @@ impl Engine {
             }
         }
         true
+    }
+
+    /// エンジンの記憶から忘れる。長期記憶を書き直せなければ、ログに残す。
+    fn forget_memory(&mut self, candidate: &Candidate) {
+        if let Err(error) = self.converter.forget_memory(candidate) {
+            shared::log_error!("Failed to forget the learned words: {error}");
+        }
     }
 
     /// 各文節の選んだ候補を、前から順に学習する。
@@ -245,7 +252,9 @@ impl Engine {
     pub fn save_learning(&mut self) {
         self.save_requested = false;
         if std::mem::take(&mut self.learning_unsaved) {
-            self.converter.commit_update_learning_data();
+            if let Err(error) = self.converter.commit_update_learning_data() {
+                shared::log_error!("Failed to save the learning data: {error}");
+            }
         }
         self.selections.save();
     }
@@ -256,9 +265,12 @@ impl Engine {
     }
 
     /// 学習した入力履歴を消す。
-    pub fn reset_learning(&mut self) {
+    ///
+    /// # Errors
+    /// 消せないファイルがあるとき。
+    pub fn reset_learning(&mut self) -> std::io::Result<()> {
         let Some(directory) = self.learning_directory() else {
-            return;
+            return Ok(());
         };
         // まだ一度も変換していないと、エンジンは記憶の場所を知らない
         self.converter.update_learning_config(LearningConfig {
@@ -266,9 +278,15 @@ impl Engine {
             max_memory_count: MAX_MEMORY_COUNT,
             memory_url: Some(directory),
         });
-        self.converter.reset_memory();
-        self.selections.clear();
+        // 片方が失敗しても、もう片方は消す
+        let memory = self.converter.reset_memory();
+        let selections = self.selections.clear();
         self.learning_unsaved = false;
         self.stop_composition();
+        let reset = memory.and(selections);
+        if let Err(error) = &reset {
+            shared::log_error!("Failed to reset the learning data: {error}");
+        }
+        reset
     }
 }

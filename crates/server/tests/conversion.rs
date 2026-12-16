@@ -170,6 +170,34 @@ fn learning_service(name: &str) -> (MyKuzukeyService, PathBuf) {
     (service_with(Some(settings)), directory)
 }
 
+/// 入力履歴を消せなかったときは、成功を返さない。
+#[cfg(windows)]
+#[tokio::test]
+async fn reports_a_history_that_cannot_be_removed() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (service, directory) = learning_service("reset-failure");
+    let file = directory.join("learning/memory.louds");
+    std::fs::write(&file, []).unwrap();
+    // 共有を許さずに開くと、消せない
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .unwrap();
+    let reset = || {
+        service.update_config(Request::new(UpdateConfigRequest {
+            reset_learning: true,
+        }))
+    };
+    assert_eq!(reset().await.unwrap_err().code(), tonic::Code::Internal);
+    drop(held);
+    reset().await.unwrap();
+
+    drop(service);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 /// 打った読みを、先頭の候補のまま通常の確定をする。確定した文字列を返す。
 async fn commit_first_suggestion(service: &MyKuzukeyService, keys: &str) -> String {
     let text = append(service, keys).await.suggestions[0].text.clone();

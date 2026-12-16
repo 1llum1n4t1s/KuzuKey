@@ -50,22 +50,33 @@ impl Selections {
         self.unsaved
     }
 
-    /// ファイルは最初に数えるときに読む。読めない・壊れているときは、空から数え直す。
+    /// ファイルは最初に数えるときに読む。壊れているときは、空から数え直す。
+    /// 読めないときは未読込のままにして、次に数えるときに読み直す（その間は保存しない）。
     fn load(&mut self) {
-        if std::mem::replace(&mut self.loaded, true) {
+        if self.loaded {
             return;
         }
-        let Some(bytes) = self.path.as_ref().and_then(|path| std::fs::read(path).ok()) else {
-            return;
-        };
-        match serde_json::from_slice(&bytes) {
-            Ok(entries) => self.entries = entries,
-            Err(error) => shared::log_error!("Failed to parse the selection counts: {error}"),
+        if let Some(path) = &self.path {
+            match std::fs::read(path) {
+                Ok(bytes) => match serde_json::from_slice(&bytes) {
+                    Ok(entries) => self.entries = entries,
+                    Err(error) => {
+                        shared::log_error!("Failed to parse the selection counts: {error}")
+                    }
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    shared::log_error!("Failed to read the selection counts: {error}");
+                    return;
+                }
+            }
         }
+        self.loaded = true;
     }
 
     pub fn save(&mut self) {
-        if !std::mem::take(&mut self.unsaved) {
+        // 読めていないファイルを、少ない件数で上書きしない
+        if !self.loaded || !std::mem::take(&mut self.unsaved) {
             return;
         }
         let Some(path) = &self.path else {
@@ -81,6 +92,8 @@ impl Selections {
             shared::log_error!("Failed to save the selection counts: {error}");
             // 入力した語を含むので、書きかけを残さない
             let _ = std::fs::remove_file(&temporary);
+            // 次の予約で書き直す
+            self.unsaved = true;
         }
     }
 
@@ -92,20 +105,22 @@ impl Selections {
         self.unsaved |= self.entries.len() != before;
     }
 
-    /// 数えた回数を消す。
-    pub fn clear(&mut self) {
+    /// 数えた回数を消す。ファイルを消せなければ、最初の失敗を返す（残りも消す）。
+    pub fn clear(&mut self) -> std::io::Result<()> {
         self.entries.clear();
         self.loaded = true;
         self.unsaved = false;
+        let mut cleared = Ok(());
         if let Some(path) = &self.path {
             for path in [path.clone(), path.with_extension("tmp")] {
                 if let Err(error) = std::fs::remove_file(path) {
                     if error.kind() != std::io::ErrorKind::NotFound {
-                        shared::log_error!("Failed to remove the selection counts: {error}");
+                        cleared = cleared.and(Err(error));
                     }
                 }
             }
         }
+        cleared
     }
 }
 
@@ -130,8 +145,61 @@ mod tests {
         let mut selections = Selections::new(Some(&directory));
         assert!(selections.reaches("カミ", "髪", 3));
         assert!(selections.reaches("カミ", "髪", 3));
-        selections.clear();
+        selections.clear().unwrap();
         assert!(!Selections::new(Some(&directory)).reaches("カミ", "髪", 2));
+
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    fn test_directory(name: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "kuzukey-selections-{name}-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn a_failed_save_is_tried_again() {
+        let directory = test_directory("retry");
+        // 書きかけの名前にフォルダーを置いて、書けなくする
+        let blocker = directory.join("selections.tmp");
+        std::fs::create_dir(&blocker).unwrap();
+
+        let mut selections = Selections::new(Some(&directory));
+        assert!(!selections.reaches("カミ", "髪", 2));
+        selections.save();
+        assert!(selections.unsaved());
+
+        std::fs::remove_dir(&blocker).unwrap();
+        selections.save();
+        assert!(!selections.unsaved());
+        assert!(Selections::new(Some(&directory)).reaches("カミ", "髪", 2));
+
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_file_is_not_overwritten() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let directory = test_directory("unreadable");
+        let path = directory.join(FILENAME);
+        std::fs::write(&path, r#"[["カミ","紙",2]]"#).unwrap();
+        // 共有を許さずに開くと、ほかからは読めない
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+
+        let mut selections = Selections::new(Some(&directory));
+        assert!(!selections.reaches("カミ", "髪", 2));
+        drop(held);
+        selections.save();
+        assert!(Selections::new(Some(&directory)).reaches("カミ", "紙", 3));
 
         std::fs::remove_dir_all(&directory).unwrap();
     }

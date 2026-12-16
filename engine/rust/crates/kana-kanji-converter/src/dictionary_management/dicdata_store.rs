@@ -739,7 +739,9 @@ impl DicdataStore {
         let temporary_memory_dicdata = dynamic_dicdata
             .into_iter()
             .flat_map(|(key, value)| {
-                if min_count < key + 1 {
+                // 一時記憶の key は 0 始まりの深さ（語の字数 - 1）。動的ユーザー辞書の key は字数で、
+                // どちらの比べ方でも落ちない。本家は `<` で、今回足した字で終わる学習語が落ちる（ADR-043）
+                if min_count <= key + 1 {
                     value
                 } else {
                     Vec::new()

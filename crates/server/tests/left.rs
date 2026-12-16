@@ -78,6 +78,21 @@ fn continues_the_committed_text() {
     }
 }
 
+/// client は入力を始めるたびに、左の文章を送ってから空の確定を送る。左の単語は残る。
+#[test]
+fn keeps_the_left_across_an_empty_commit() {
+    let mut engine = engine();
+    for (left_keys, left, keys, expected) in CASES {
+        engine.set_context("", "");
+        commit(&mut engine, left_keys, left);
+        engine.set_context(left, "");
+        engine.commit_text("", 0);
+        let found = type_keys(&mut engine, keys);
+        assert_eq!(found[0].text, expected, "{:?}", texts(&found));
+        engine.clear_text();
+    }
+}
+
 /// 確定した文をまとめて 1 語で覚えていても、辞書の単語の並びとして続ける。
 #[test]
 fn continues_the_learned_text() {

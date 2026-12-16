@@ -123,7 +123,7 @@ fn test_forget_with_unrecoverable_pause_fails_before_reading_today() {
     let _ = manager.update_config(config(dir.path()));
     assert!(LongTermLearningMemory::memory_collapsed(dir.path()));
 
-    manager.forget_memory(&[noun("テスト", "テスト")]);
+    assert!(manager.forget_memory(&[noun("テスト", "テスト")]).is_err());
     // 元と同じくエラーで抜け、壊れ状態のまま。
     assert!(LongTermLearningMemory::memory_collapsed(dir.path()));
 }

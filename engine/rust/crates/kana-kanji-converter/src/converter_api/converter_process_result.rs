@@ -579,8 +579,10 @@ impl KanaKanjiConverter {
         if input_data.convert_target().is_empty() {
             return Self::empty_result();
         }
-        if options.should_reset_memory {
-            self.reset_memory();
+        if options.should_reset_memory
+            && let Err(error) = self.reset_memory()
+        {
+            swift_utils::debug!("LearningManager reset failed", error);
         }
         self.update_if_required(options);
         let need_typo_correction = Self::is_classic_typo_correction_enabled(options);
