@@ -3,7 +3,7 @@
 
 #define MyAppName "KuzuKey"
 #define MyAppVersion "1.0.3"
-#define MyAppPublisher "1llum1n4t1s"
+#define MyAppPublisher "Kagayoi"
 #define MyAppURL "https://github.com/1llum1n4t1s/KuzuKey/"
 ; 版リソースには数値の版だけを入れられる（"0.1.0-alpha.1" は "0.1.0"）
 #define MyAppNumericVersion Copy(MyAppVersion, 1, Pos("-", MyAppVersion + "-") - 1)
@@ -14,8 +14,10 @@
 AppId={{6C095DB7-0AB3-40A5-A019-F2AD31F8810D}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-; アプリ一覧の表示名。Inno Setup 7 は既定から「バージョン」を省くので、6 と同じ形を指定する
+; セットアップ画面に出る版付きの名前。Inno Setup 7 は既定から「バージョン」を省くので、6 と同じ形を指定する
 AppVerName={cm:NameAndVersion,{#MyAppName},{#MyAppVersion}}
+; アプリ一覧の表示名（版は一覧の別の欄に出るので付けない）
+UninstallDisplayName={#MyAppName}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
@@ -47,6 +49,8 @@ SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=admin
 SetupIconFile=../crates/client/res/kuzukey.ico
+; 「インストールされているアプリ」の一覧のアイコン（指定しないと未設定のアイコンになる）
+UninstallDisplayIcon={app}\kuzukey-settings.exe
 ; 各ページ右上の絵（設定アプリと同じアイコン）
 WizardSmallImageFile=../frontend/src-tauri/icons/128x128@2x.png
 ; 完了画面の左の絵。枠（164:314）いっぱいに引き伸ばされるので、icon/kuzukey.png を同じ比率の透明な余白で囲んだもの
