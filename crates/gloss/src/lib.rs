@@ -1,6 +1,6 @@
 //! 候補ウィンドウに出す語釈の辞書。
 //!
-//! 出典は Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版の順（前のものに無い語だけ、後のもので補う）。`gloss-build` が作った 1 つのファイル（`Gloss/gloss.bin`）を、
+//! 出典は Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版の順（前のものに無い語だけ、後のもので補う）。どれにも無い語や読みの一部は、AI が書いた `data/supplement.tsv` で補う。`gloss-build` が作った 1 つのファイル（`Gloss/gloss.bin`）を、
 //! ui が起動後の最初の候補で読み込み、候補の表記で引く。ファイルの形は次のとおり。
 //!
 //! ```text

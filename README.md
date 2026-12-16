@@ -49,7 +49,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
 - Zenzai モデル [zenz-v3.5-xsmall](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
-- [Wiktionary 日本語版](https://ja.wiktionary.org/)・[日本語 WordNet](https://bond-lab.github.io/wnja/)・[Wikipedia 日本語版](https://ja.wikipedia.org/) から作った語釈データ — **CC BY-SA 4.0**（日本語 WordNet の部分は NICT のライセンス）。インストーラーに同梱します
+- [Wiktionary 日本語版](https://ja.wiktionary.org/)・[日本語 WordNet](https://bond-lab.github.io/wnja/)・[Wikipedia 日本語版](https://ja.wikipedia.org/) から作った語釈データ — **CC BY-SA 4.0**（日本語 WordNet の部分は NICT のライセンス）。これらに無いよく使う語の一部は AI（Claude）が書いています。インストーラーに同梱します
 - [IBM Plex Sans JP](https://github.com/IBM/plex) — SIL OFL 1.1
 
 ## プライバシー

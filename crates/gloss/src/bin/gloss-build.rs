@@ -1,6 +1,6 @@
 //! 語釈ファイルを作る。
 //!
-//! - `gloss-build <Wiktionary のダンプ> <日本語 WordNet の XML> <wikipedia.tsv.bz2> <出力フォルダー> <日付>`:
+//! - `gloss-build <Wiktionary のダンプ> <日本語 WordNet の XML> <wikipedia.tsv.bz2> <supplement.tsv> <出力フォルダー> <日付>`:
 //!   出力フォルダーに `gloss.bin` と `LICENSE.txt` を書く。
 //! - `gloss-build wikipedia <Wikipedia のダンプ> <Mozc の dictionary_oss> <出力する wikipedia.tsv.bz2>`:
 //!   変換辞書にある語の記事の書き出しを集める。ダンプが約 5 GB あるので、結果を `crates/gloss/data` に置いておく。
@@ -18,15 +18,16 @@ fn main() -> ExitCode {
         ["wikipedia", dump, words, out] => {
             collect_wikipedia(Path::new(dump), Path::new(words), Path::new(out))
         }
-        [wiktionary, wnja, wikipedia, out_dir, date] => build(
+        [wiktionary, wnja, wikipedia, supplement, out_dir, date] => build(
             Path::new(wiktionary),
             Path::new(wnja),
             Path::new(wikipedia),
+            Path::new(supplement),
             Path::new(out_dir),
             date,
         ),
         _ => {
-            eprintln!("usage: gloss-build <wiktionary.xml.bz2> <wnja.xml> <wikipedia.tsv.bz2> <output dir> <dump date>\n       gloss-build wikipedia <wikipedia.xml.bz2> <dictionary_oss> <output.tsv.bz2>");
+            eprintln!("usage: gloss-build <wiktionary.xml.bz2> <wnja.xml> <wikipedia.tsv.bz2> <supplement.tsv> <output dir> <dump date>\n       gloss-build wikipedia <wikipedia.xml.bz2> <dictionary_oss> <output.tsv.bz2>");
             return ExitCode::from(2);
         }
     };
@@ -43,6 +44,7 @@ fn build(
     wiktionary: &Path,
     wnja: &Path,
     wikipedia: &Path,
+    supplement: &Path,
     out_dir: &Path,
     date: &str,
 ) -> std::io::Result<()> {
@@ -57,6 +59,8 @@ fn build(
         Some((word.to_string(), value.to_string()))
     });
     println!("wikipedia: +{}", fill(&mut entries, articles));
+    let written = std::fs::read_to_string(supplement)?;
+    println!("supplement: +{}", add_supplement(&mut entries, &written));
     let bytes = gloss::encode(&entries);
     std::fs::create_dir_all(out_dir)?;
     std::fs::write(out_dir.join("gloss.bin"), &bytes)?;
@@ -81,6 +85,39 @@ fn fill(
         entries.entry(word).or_insert(value);
     }
     entries.len() - before
+}
+
+/// AI が書いた語釈（`表記<TAB>読み<TAB>品詞<TAB>語釈`）を足し、足した・足し加えた語の数を返す。
+/// 上の出典を優先する。同じ表記がすでにあるときは、どの語義も当たらない読みの行だけを足す。
+fn add_supplement(entries: &mut BTreeMap<String, String>, written: &str) -> usize {
+    let mut words = BTreeMap::<&str, Vec<&str>>::new();
+    for (word, line) in written.lines().filter_map(|line| line.split_once('\t')) {
+        words.entry(word).or_default().push(line);
+    }
+    let mut added = 0;
+    for (word, mut lines) in words {
+        if let Some(value) = entries.get(word) {
+            lines.retain(|line| {
+                line.split('\t').next().is_some_and(|readings| {
+                    readings
+                        .split(',')
+                        .all(|reading| gloss::senses_for(value, reading).is_empty())
+                })
+            });
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        let value = entries.entry(word.to_string()).or_default();
+        for line in lines {
+            if !value.is_empty() {
+                value.push('\n');
+            }
+            value.push_str(line);
+        }
+        added += 1;
+    }
+    added
 }
 
 /// Wiktionary の項目から語釈を集める。
@@ -252,7 +289,7 @@ fn license(date: &str) -> String {
     format!(
         "KuzuKey の語釈データ（gloss.bin）\r\n\
          \r\n\
-         次の 3 つを、この順で合わせたものです（前のものに無い語だけを、後のもので補っています）。\r\n\
+         次の 4 つを、この順で合わせたものです（前のものに無い語や読みだけを、後のもので補っています）。\r\n\
          このファイル（gloss.bin）は CC BY-SA 4.0 で利用できます。KuzuKey のプログラムのライセンスには影響しません。\r\n\
          \r\n\
          1. Wiktionary 日本語版（https://ja.wiktionary.org/）のダンプ {date}\r\n\
@@ -270,6 +307,10 @@ fn license(date: &str) -> String {
          ライセンス: Creative Commons 表示-継承 4.0 国際（CC BY-SA 4.0）\r\n\
          変更: 変換辞書にある語の記事から、最初の文だけを取り出し、100 文字までに切り詰めました。\r\n\
          \r\n\
+         4. AI が書いた語釈\r\n\
+         上の 3 つに語釈が無い、よく使う語の一部は、Anthropic の AI「Claude」が書きました。\r\n\
+         人による全件の確認はしていないので、誤りを含むことがあります。\r\n\
+         \r\n\
          {line}\r\n\
          \r\n\
          {wnja}",
@@ -286,6 +327,20 @@ const WIKIPEDIA_DATE: &str = "20261201";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplement_adds_only_missing_words_and_readings() {
+        let mut entries =
+            BTreeMap::from([("市場".to_string(), "しじょう\t名詞\t元。".to_string())]);
+        let written =
+            "市場\tしじょう\t名詞\t捨てる。\n市場\tいちば\t名詞\t足す。\n語\tご\t名詞\t新しい。\n";
+        assert_eq!(add_supplement(&mut entries, written), 2);
+        assert_eq!(
+            entries["市場"],
+            "しじょう\t名詞\t元。\nいちば\t名詞\t足す。"
+        );
+        assert_eq!(entries["語"], "ご\t名詞\t新しい。");
+    }
 
     #[test]
     fn reads_main_namespace_pages_and_follows_redirects() {

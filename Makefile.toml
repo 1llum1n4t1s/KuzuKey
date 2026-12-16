@@ -172,7 +172,7 @@ foreach ($d in $downloads) {
     Move-Item -Force "$file.part" $file
 }
 if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-cargo run --release -p gloss --features build --bin gloss-build -- $dump $wnja crates/gloss/data/wikipedia.tsv.bz2 $dir $date
+cargo run --release -p gloss --features build --bin gloss-build -- $dump $wnja crates/gloss/data/wikipedia.tsv.bz2 crates/gloss/data/supplement.tsv $dir $date
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Set-Content -Path "$dir/stamp.txt" -Value $stamp -NoNewline
 """
