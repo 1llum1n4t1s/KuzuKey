@@ -22,6 +22,9 @@ updates:
       - "/"
       - "/engine/rust"
       - "/engine/rust/app"
+      # 辞書づくりの補助ツール。それぞれ独立した Cargo.lock を持つ
+      - "/prototypes/lexicon-builder"
+      - "/crates/dictionary/scripts/english-readings"
     schedule:
       interval: "weekly"
       day: "monday"
