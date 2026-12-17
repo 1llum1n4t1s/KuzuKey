@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { Check, Highlighter, History, Languages, ListFilter, Repeat, RotateCcw, SpellCheck, Zap } from "lucide-react";
+import { Check, Highlighter, History, Languages, ListFilter, Repeat, RotateCcw, Sparkles, SpellCheck, Zap } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -165,6 +165,23 @@ export const Conversion = () => {
                                     );
                                 })}
                             </div>
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<Sparkles />}
+                        title="予測候補"
+                        description="入力中に、入力履歴と辞書の言葉を一覧の先頭に出します。Tab キーで選びます"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.candidates.prediction}
+                                onCheckedChange={(value) =>
+                                    save((data) => {
+                                        data.candidates = { ...data.candidates, prediction: value };
+                                    })
+                                }
+                            />
                         )}
                     </SettingRow>
                     <SettingRow

@@ -15,6 +15,12 @@
 - 広げたままにする操作は `ClientAction::keeps_expanded_list`、文節の変換で一覧を開いたままにする操作は `ClauseEdit::keeps_list_open` が決める。候補を選ぶ操作を足すときは両方を見直す。漏れると、操作のたびに一覧が 1 列に戻るか、選択が外れる。
 - 修飾キーなしの左右キーは、候補を選んでいる間だけテンプレートより優先して一覧に使う。利用者向けのキーの説明は `docs/settings.md` の「入力中と変換中のキー」にあるので、動きを変えたら合わせる。
 
+## 予測候補
+
+- 一覧の先頭 `ComposingText.prediction_count` 件が予測で、入力中に表示する候補はそのすぐ後。client は `Candidates::live_index()` を「表示中の候補」にする（0 番目を前提にしない）。server は予測を `Engine.predictions` に別に持ち、学習と忘却の index は予測の数を引いて `last_candidates` を引く。
+- 予測を付けるのは打鍵の応答（`append_text`・`remove_text`・`move_cursor`・`shrink_text`）だけ。更新後も古い DLL が各アプリに残るので、`SetContextRequest.predictions` を送った client の入力にだけ付ける。
+- 辞書の予測はエンジンの `request_word_predictions`（`engine/rust/DECISIONS.md` の ADR-046）、入力の履歴は `crates/server/src/history.rs`。
+
 ## 校正支援の説明
 
 - 校正支援が足した候補には、行の右に説明（「ら抜きの訂正」）を `span.note` で添える。server が `Suggestion.note`（文節変換では `EditClausesResponse.notes`）で返し、client が `SetCandidateRequest.notes` で渡す。ui は判定せず、文字列を `textContent` で出すだけにする。

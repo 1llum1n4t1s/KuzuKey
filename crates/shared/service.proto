@@ -21,6 +21,8 @@ message ComposingText {
   string after_cursor = 3;
   // 打った文字（F9・F10 で使う）
   string input = 4;
+  // suggestions の先頭から何件が予測か。0 なら予測は無く、先頭が入力中に表示する候補
+  int32 prediction_count = 5;
 }
 
 // Request message for AppendText.
@@ -83,6 +85,11 @@ message SetContextRequest {
   string context = 1;
   // カーソル（入力中の文字列があれば、その終わり）より右の文章
   string right_context = 2;
+  // client が予測の付いた一覧（ComposingText.prediction_count）に対応している。
+  // 更新の後も古い DLL が各アプリに残るので、無い client には予測を返さない
+  bool predictions = 3;
+  // パスワードの欄など、入力を履歴にも学習にも残さない
+  bool private_input = 4;
 }
 
 message SetContextResponse {}

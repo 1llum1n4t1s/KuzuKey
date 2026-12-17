@@ -3,7 +3,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use swift_utils::StringUtils;
+use swift_utils::array_utils::suffix_while;
+use swift_utils::{Character, StringUtils, characters};
 
 use super::convert_request_options::{ConvertRequestOptions, RequestQuery, TypoCorrectionMode};
 use super::converter_behavior_semantics::ReplacementTarget;
@@ -19,10 +20,13 @@ use crate::conversion_algorithms::lattice_node::LatticeNodeRef;
 use crate::conversion_algorithms::post_composition_prediction_candidate::{
     PostCompositionPredictionCandidate, PredictionType,
 };
+use crate::conversion_algorithms::prediction::is_roman_character;
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::dictionary_management::learning_memory::LearningConfig;
-use crate::input_management::{ComposingCount, ComposingText, InputStyle};
+use crate::input_management::{
+    ComposingCount, ComposingText, InputStyle, InputStyleManager, InputTableID,
+};
 
 fn less_by_ruby_count_then_value(a: &Candidate, b: &Candidate) -> bool {
     if a.ruby_count == b.ruby_count {
@@ -566,6 +570,91 @@ impl KanaKanjiConverter {
         });
 
         Some(result)
+    }
+
+    /// 入力中の読みから予測する語を、点の高い順に `limit` 件まで返す（ADR-046。本家に無い）。
+    /// 打ちかけのローマ字は、続きうるかなに広げて引く。文の変換の状態（ラティス）には触れない
+    pub fn request_word_predictions(
+        &mut self,
+        input_data: &ComposingText,
+        options: &ConvertRequestOptions,
+        limit: usize,
+    ) -> Vec<Candidate> {
+        if input_data.convert_target().is_empty() {
+            return Vec::new();
+        }
+        self.update_if_required(options);
+        let (keys, include_exact) = Self::word_prediction_keys(input_data);
+        let mut words = Vec::new();
+        for key in &keys {
+            words.extend(self.converter.dicdata_store.get_word_predictions(
+                key,
+                &mut self.dicdata_store_state,
+                include_exact,
+                limit,
+            ));
+        }
+        words.sort_by(|(a, left), (b, right)| {
+            b.total_cmp(a)
+                .then_with(|| left.ruby.cmp(&right.ruby))
+                .then_with(|| left.word.cmp(&right.word))
+        });
+        let mut seen = HashSet::new();
+        words.retain(|(_, element)| seen.insert(element.word.clone()));
+        words.truncate(limit);
+        let count = ComposingCount::InputCount(to_isize(input_data.input().len()));
+        words
+            .into_iter()
+            .map(|(value, element)| {
+                Candidate::new(
+                    element.word.clone(),
+                    value,
+                    count.clone(),
+                    element.mid,
+                    vec![element],
+                    true,
+                    true,
+                )
+            })
+            .collect()
+    }
+
+    /// 予測を引く読み（カタカナ）と、読みがちょうど同じ語も含めるか
+    fn word_prediction_keys(input_data: &ComposingText) -> (Vec<String>, bool) {
+        let reading = input_data.convert_target().to_katakana();
+        let style = input_data
+            .input()
+            .last()
+            .map_or(InputStyle::Direct, |element| element.input_style.clone());
+        let table = match &style {
+            InputStyle::Direct => return (vec![reading], false),
+            InputStyle::Roman2Kana => {
+                InputStyleManager::shared().table(&InputTableID::DefaultRomanToKana)
+            }
+            InputStyle::Mapped(id) => InputStyleManager::shared().table(id),
+        };
+        let reading_characters = characters(&reading);
+        let roman = suffix_while(&reading_characters, is_roman_character);
+        if roman.is_empty() {
+            return (vec![reading], false);
+        }
+        let prefix: String = reading_characters
+            .iter()
+            .take(reading_characters.len() - roman.len())
+            .map(Character::as_str)
+            .collect();
+        // かなが 1 字も無いうちは出さない
+        if prefix.is_empty() {
+            return (Vec::new(), true);
+        }
+        let roman: String = roman.iter().map(Character::as_str).collect();
+        let keys = table
+            .possible_nexts(&roman)
+            .unwrap_or_default()
+            .iter()
+            .map(|next| format!("{prefix}{}", next.to_katakana()))
+            .collect();
+        (keys, true)
     }
 
     /// `requestCandidates(_:options:)`: 外部から呼ばれる変換候補を要求する関数。

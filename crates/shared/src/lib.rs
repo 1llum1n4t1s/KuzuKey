@@ -213,6 +213,8 @@ pub struct CandidateConfig {
     pub romaji: bool,
     /// 候補に使う文字の範囲。`all`・`no-ivs`・`no-surrogate`・`shift-jis`・`jis-x-0208`・`print-standard`。
     pub charset: String,
+    /// 入力中に、入力の履歴と辞書の語を一覧の先頭に出す。
+    pub prediction: bool,
 }
 
 impl Default for CandidateConfig {
@@ -223,6 +225,7 @@ impl Default for CandidateConfig {
             half_katakana: true,
             romaji: false,
             charset: "no-ivs".to_string(),
+            prediction: true,
         }
     }
 }

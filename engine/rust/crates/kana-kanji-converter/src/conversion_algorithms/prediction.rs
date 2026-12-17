@@ -200,7 +200,7 @@ struct RomanSuffixInfo {
     possible_nexts: Vec<String>,
 }
 
-fn is_roman_character(character: &Character) -> bool {
+pub(crate) fn is_roman_character(character: &Character) -> bool {
     character.as_str().only_roman_alphabet()
 }
 

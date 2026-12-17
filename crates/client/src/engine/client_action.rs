@@ -69,6 +69,19 @@ impl ClientAction {
         )
     }
 
+    /// server に新しい入力を始めさせる操作か。context_at_start でも、この前には前後の文章を送る。
+    ///
+    /// server は入力が終わる（確定の `ClearText`）と予測の対応と欄の種類を忘れるので、確定してすぐ次を
+    /// 打つ `CommitAndType` でも送り直す。
+    pub fn starts_input(&self) -> bool {
+        matches!(
+            self,
+            ClientAction::StartComposition
+                | ClientAction::Reconvert(_)
+                | ClientAction::CommitAndType(_)
+        )
+    }
+
     /// server が前後の文章を使って変換する操作か。
     ///
     /// server の `list_choices` は Zenzai を切るので、文節の候補を選ぶだけの操作は使わない。

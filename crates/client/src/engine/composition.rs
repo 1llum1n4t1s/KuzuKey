@@ -258,11 +258,25 @@ fn shown_text(candidates: &Candidates, manual: bool) -> (String, String) {
     if manual {
         (candidates.hiragana.clone(), String::new())
     } else {
+        let live = candidates.live_index();
         (
-            candidates.texts.first().cloned().unwrap_or_default(),
-            candidates.sub_texts.first().cloned().unwrap_or_default(),
+            candidates.texts.get(live).cloned().unwrap_or_default(),
+            candidates.sub_texts.get(live).cloned().unwrap_or_default(),
         )
     }
+}
+
+/// 打った直後の選択の位置と、そこで確定する打鍵数。表示中の候補を指す
+fn live_selection(candidates: &Candidates) -> (i32, i32) {
+    let live = candidates.live_index();
+    (
+        i32::try_from(live).unwrap_or(0),
+        candidates
+            .corresponding_count
+            .get(live)
+            .copied()
+            .unwrap_or(0),
+    )
 }
 
 /// 遷移の判断に要る、キーの状態。
@@ -346,7 +360,7 @@ fn decide(
         }
     };
     let open_list = |selection: SetSelectionType| {
-        // Tab・下キーは先頭の候補（ライブ変換で表示しているもの）から。ライブ変換を使わないときと、
+        // Tab・下キーは一覧の先頭（予測があれば予測、なければライブ変換で表示している候補）から。ライブ変換を使わないときと、
         // 読みを表示しているときは、上キーも先頭から
         let selection = if inside
             || composition.manual_conversion
@@ -1030,9 +1044,9 @@ impl TextServiceFactory {
         let (text, sub_text) = shown_text(candidates, manual);
         self.set_text(&text, &sub_text)?;
         if reopen {
-            self.candidate_ui_open(&candidates.texts, 0)?;
+            self.candidate_ui_open(&candidates.texts, live_selection(candidates).0)?;
         }
-        self.refresh_candidates(ipc_service, candidates, 0)?;
+        self.refresh_candidates(ipc_service, candidates, live_selection(candidates).0)?;
         Ok((text, sub_text))
     }
 
@@ -1122,12 +1136,8 @@ impl TextServiceFactory {
 
         // 前後の文章は、server が使う操作を含むときだけ、文書から読んで送る
         if actions.iter().any(ClientAction::uses_context)
-            && (actions.iter().any(|action| {
-                matches!(
-                    action,
-                    ClientAction::StartComposition | ClientAction::Reconvert(_)
-                )
-            }) || !super::settings::get(&mut ipc_service).context_at_start)
+            && (actions.iter().any(ClientAction::starts_input)
+                || !super::settings::get(&mut ipc_service).context_at_start)
         {
             self.update_context()?;
         }
@@ -1265,9 +1275,7 @@ impl TextServiceFactory {
                     let text = typed(&mode, text);
 
                     candidates = ipc_service.append_text(text)?;
-                    selection_index = 0;
-                    corresponding_count =
-                        candidates.corresponding_count.first().copied().unwrap_or(0);
+                    (selection_index, corresponding_count) = live_selection(&candidates);
                     overridden = false;
                     clause_list_open = false;
 
@@ -1311,7 +1319,7 @@ impl TextServiceFactory {
                     self.set_text(&raw_hiragana, "")?;
                     preview = raw_hiragana.clone();
                     suffix.clear();
-                    selection_index = 0;
+                    selection_index = live_selection(&candidates).0;
                     overridden = false;
                     ipc_service.set_selection(-1)?;
                     self.candidate_ui_update(&candidates.texts, selection_index);
@@ -1326,9 +1334,7 @@ impl TextServiceFactory {
                     clauses.clear();
                     candidates = ipc_service.remove_text()?;
                     // 候補が変わるので、選択は先頭に戻す
-                    selection_index = 0;
-                    corresponding_count =
-                        candidates.corresponding_count.first().copied().unwrap_or(0);
+                    (selection_index, corresponding_count) = live_selection(&candidates);
                     overridden = false;
                     clause_list_open = false;
 
@@ -1350,9 +1356,7 @@ impl TextServiceFactory {
                         continue;
                     }
                     candidates = ipc_service.move_cursor(*offset)?;
-                    selection_index = 0;
-                    corresponding_count =
-                        candidates.corresponding_count.first().copied().unwrap_or(0);
+                    (selection_index, corresponding_count) = live_selection(&candidates);
                     overridden = false;
 
                     (preview, suffix) = self.show_input(
@@ -1467,10 +1471,8 @@ impl TextServiceFactory {
                     if *edit == ClauseEdit::Cancel {
                         clauses.clear();
                         candidates = candidates_from(response.composing_text)?;
-                        selection_index = 0;
+                        (selection_index, corresponding_count) = live_selection(&candidates);
                         clause_list_open = false;
-                        corresponding_count =
-                            candidates.corresponding_count.first().copied().unwrap_or(0);
                         (preview, suffix) =
                             self.show_input(&mut ipc_service, &candidates, manual, false)?;
                         raw_input = candidates.input.clone();
@@ -1610,7 +1612,13 @@ impl TextServiceFactory {
 
                     let next_index = match selection {
                         // F6〜F10 で表示を差し替えただけで、候補をまだ出していないときは、先頭から
-                        SetSelectionType::Down if manual && overridden && selection_index == 0 => 0,
+                        SetSelectionType::Down
+                            if manual
+                                && overridden
+                                && selection_index == live_selection(&candidates).0 =>
+                        {
+                            0
+                        }
                         SetSelectionType::Up => step_selection(selection_index, -1, texts.len()),
                         SetSelectionType::Down => step_selection(selection_index, 1, texts.len()),
                         SetSelectionType::Number(number) => *number,
@@ -1670,7 +1678,7 @@ impl TextServiceFactory {
                     clauses.clear();
                     let text = typed(&mode, text);
                     candidates = ipc_service.append_text(text)?;
-                    selection_index = 0;
+                    (selection_index, corresponding_count) = live_selection(&candidates);
 
                     let (text, sub_text) = shown_text(&candidates, manual);
                     // 全体の確定では、文書を書き換える前に再変換の状態の保存も消す。後の処理が
@@ -1681,8 +1689,6 @@ impl TextServiceFactory {
                     }
                     self.shift_start(&preview, &text, &sub_text)?;
 
-                    corresponding_count =
-                        candidates.corresponding_count.first().copied().unwrap_or(0);
                     preview = text.clone();
                     suffix = sub_text.clone();
                     raw_input = candidates.input.clone();
@@ -1859,11 +1865,9 @@ impl TextServiceFactory {
 
                     clauses.clear();
                     candidates = candidates_from(response.composing_text)?;
-                    selection_index = 0;
+                    (selection_index, corresponding_count) = live_selection(&candidates);
                     clause_list_open = false;
                     overridden = false;
-                    corresponding_count =
-                        candidates.corresponding_count.first().copied().unwrap_or(0);
                     (preview, suffix) = shown_text(&candidates, manual);
                     raw_input = candidates.input.clone();
                     raw_hiragana = candidates.hiragana.clone();
@@ -1873,7 +1877,7 @@ impl TextServiceFactory {
                         self.mark_partially_committed(&mut reconversion)?;
                     }
                     self.set_text_after(&first, &preview, &suffix)?;
-                    self.refresh_candidates(&mut ipc_service, &candidates, 0)?;
+                    self.refresh_candidates(&mut ipc_service, &candidates, selection_index)?;
                     self.update_pos()?;
                 }
                 ClientAction::SetTextWithType(_) | ClientAction::CycleKana => {
@@ -2019,6 +2023,67 @@ mod tests {
         composition.candidates.texts = vec!["愛".to_string(), "哀".to_string()];
         composition.candidates.sub_texts = vec![String::new(), String::new()];
         composition
+    }
+
+    #[test]
+    fn commit_and_type_starts_a_new_input() {
+        // 確定して次を打つときも、対応と欄の種類を送り直す
+        assert!(A::CommitAndType("a".to_string()).starts_input());
+        assert!(A::StartComposition.starts_input());
+        assert!(!A::ShrinkText(String::new()).starts_input());
+        assert!(!A::AppendText("a".to_string()).starts_input());
+    }
+
+    #[test]
+    fn predictions_come_before_the_shown_candidate() {
+        let mut list = composition(S::Composing);
+        list.candidates.texts = ["現在の設定", "原因", "下", "元"]
+            .map(String::from)
+            .to_vec();
+        list.candidates.sub_texts = ["", "", "ん", ""].map(String::from).to_vec();
+        list.candidates.corresponding_count = vec![2, 2, 1, 2];
+        list.candidates.prediction_count = 2;
+
+        // 表示と確定は予測の後の候補。↑ はその 1 つ前（予測）
+        assert_eq!(
+            shown_text(&list.candidates, false),
+            ("下".to_string(), "ん".to_string())
+        );
+        assert_eq!(live_selection(&list.candidates), (2, 1));
+        assert_eq!(step_selection(2, -1, 4), 1);
+        // Tab は一覧の 1 番目、Enter は表示している分の確定
+        assert_eq!(
+            ms(&list, UserAction::Tab),
+            some(
+                vec![A::SetSelection(SetSelectionType::Number(0))],
+                S::Previewing
+            )
+        );
+        list.suffix = "ん".to_string();
+        assert_eq!(
+            ms(&list, UserAction::Enter),
+            some(vec![A::ShrinkText(String::new())], S::Composing)
+        );
+        // 入力中の数字は文字。一覧で予測を数字で選ぶと全体の確定
+        assert_eq!(
+            ms(&list, UserAction::Number(1)),
+            some(vec![A::AppendText("1".to_string())], S::Composing)
+        );
+        list.state = S::Previewing;
+        list.selection_index = 0;
+        assert_eq!(
+            ms(&list, UserAction::Number(2)),
+            some(
+                vec![
+                    A::SetSelection(SetSelectionType::Number(1)),
+                    A::EndComposition
+                ],
+                S::None
+            )
+        );
+        // 予測しか無い一覧は、先頭を表示する
+        list.candidates.prediction_count = 4;
+        assert_eq!(live_selection(&list.candidates), (0, 2));
     }
 
     fn key(template: Template, shift: bool) -> KeyContext {

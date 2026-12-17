@@ -26,6 +26,10 @@ pub fn paths(
             "../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt",
         ),
         zenzai_weight_file: zenzai_weight_file.into(),
+        // 利用者のフォルダーには書かず、設定と同じ一時フォルダーに置く
+        history_file: settings_file
+            .as_deref()
+            .map(|file| file.with_file_name("history.json")),
         settings_file,
     }
 }

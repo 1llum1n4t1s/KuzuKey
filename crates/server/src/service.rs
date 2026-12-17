@@ -22,6 +22,9 @@ use crate::engine::Engine;
 /// 確定してから、学習をファイルに書くまでの時間。続けて確定する間は、まとめて 1 回で書く
 const SAVE_DELAY: Duration = Duration::from_secs(5);
 
+/// 予測の温めで、1 字の読みの間に空ける時間
+const WARM_PAUSE: Duration = Duration::from_millis(5);
+
 pub struct MyKuzukeyService {
     // 編集と候補の計算を同じロックの中で行い、間に別の要求が割り込まないようにする
     engine: Arc<Mutex<Engine>>,
@@ -59,6 +62,18 @@ impl MyKuzukeyService {
         tokio::task::spawn_blocking(move || operation(&mut lock(&engine)))
             .await
             .map_err(|error| Status::internal(format!("conversion failed: {error}")))
+    }
+
+    /// 1 字の読みの辞書の予測を、要求を待たせないように 1 つずつ引いて覚えさせる。
+    pub fn warm_predictions_later(&self) {
+        let engine = Arc::clone(&self.engine);
+        tokio::task::spawn_blocking(move || {
+            for reading in 'ぁ'..='ゖ' {
+                lock(&engine).warm_prediction(reading.encode_utf8(&mut [0; 4]));
+                // Mutex は待っている順に渡らないので、間を空けて打鍵の要求に譲る
+                std::thread::sleep(WARM_PAUSE);
+            }
+        });
     }
 
     /// 応答を返した後に、学習をまとめて保存する。
@@ -166,9 +181,14 @@ impl KuzukeyService for MyKuzukeyService {
         let SetContextRequest {
             context,
             right_context,
+            predictions,
+            private_input,
         } = request.into_inner();
-        self.run(move |engine| engine.set_context(&context, &right_context))
-            .await?;
+        self.run(move |engine| {
+            engine.set_client(predictions, private_input);
+            engine.set_context(&context, &right_context);
+        })
+        .await?;
         Ok(Response::new(SetContextResponse {}))
     }
 
@@ -294,6 +314,7 @@ mod tests {
                 .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
             zenzai_weight_file: PathBuf::new(),
             settings_file,
+            history_file: None,
         })
         .unwrap();
         MyKuzukeyService::new(engine)

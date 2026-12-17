@@ -43,9 +43,20 @@ pub struct Candidates {
     pub after_cursor: String,
     /// 打った文字
     pub input: String,
+    /// 先頭の何件が予測か
+    pub prediction_count: usize,
 }
 
 impl Candidates {
+    /// 入力中に表示する候補（予測のすぐ後）の位置。予測しか無ければ 0。
+    pub fn live_index(&self) -> usize {
+        if self.prediction_count < self.texts.len() {
+            self.prediction_count
+        } else {
+            0
+        }
+    }
+
     /// 文節変換の応答の候補へ詰め替える（先頭の候補以外に続きは無い）。
     pub fn set_clause_candidates(
         &mut self,
@@ -60,6 +71,7 @@ impl Candidates {
         self.learned = learned;
         self.notes = notes;
         self.texts = texts;
+        self.prediction_count = 0;
     }
 }
 
@@ -80,6 +92,7 @@ pub fn candidates_from(
         hiragana: composing_text.hiragana,
         after_cursor: composing_text.after_cursor,
         input: composing_text.input,
+        prediction_count: usize::try_from(composing_text.prediction_count).unwrap_or(0),
     })
 }
 
@@ -337,10 +350,18 @@ impl IPCService {
         candidates_from(response.into_inner().composing_text)
     }
 
-    pub fn set_context(&mut self, context: String, right_context: String) -> anyhow::Result<()> {
+    pub fn set_context(
+        &mut self,
+        context: String,
+        right_context: String,
+        private_input: bool,
+    ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetContextRequest {
             context,
             right_context,
+            // この DLL は、予測の付いた一覧を扱える
+            predictions: true,
+            private_input,
         });
         let _response = self
             .runtime

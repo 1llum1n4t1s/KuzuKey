@@ -28,6 +28,7 @@ use crate::clauses::{
     divide, joined, learned, reads_as, split_clauses, Choice, ClauseConversion, Unit,
 };
 use crate::digits::{self, Widths};
+use crate::history::{History, Pending};
 use crate::proofread;
 use crate::selections::Selections;
 use crate::settings::ZenzaiSettings;
@@ -40,8 +41,10 @@ mod correction;
 mod kinds;
 mod learning;
 mod left;
+mod predictions;
 mod proofreading;
 mod reconversion;
+mod volitional;
 
 use correction::Correction;
 use kinds::{has_kana, is_kana, romaji};
@@ -53,6 +56,8 @@ pub struct EnginePaths {
     pub emoji_dictionary_file: PathBuf,
     pub zenzai_weight_file: PathBuf,
     pub settings_file: Option<PathBuf>,
+    /// 入力の履歴。None ならファイルに残さない
+    pub history_file: Option<PathBuf>,
 }
 
 impl EnginePaths {
@@ -65,6 +70,7 @@ impl EnginePaths {
                 .join("emoji_all_E15.1.txt"),
             zenzai_weight_file: directory.join("zenz.gguf"),
             settings_file,
+            history_file: None,
         }
     }
 }
@@ -85,6 +91,8 @@ pub struct Engine {
     correction: Option<(String, Option<Correction>)>,
     /// 補正した候補を先頭に出しているときの、直した読み
     corrected_reading: Option<String>,
+    /// 先頭の候補を「しよう」に並べ直した（`volitional.rs`）
+    volitional: bool,
     /// ほかの区切り方の候補を求める変換のセッション
     alternatives_session: Option<ConversionSessionID>,
     /// 文節変換の状態。入力が変わったら捨てる
@@ -97,6 +105,17 @@ pub struct Engine {
     selections: Selections,
     /// エンジンに渡すユーザー辞書の LOUDS のフォルダー。LOUDS にできないときは `./test`（何も無い場所）
     user_dictionary_url: PathBuf,
+    /// client が予測の付いた一覧に対応している
+    client_predictions: bool,
+    /// パスワードの欄など、入力を覚えない欄
+    private_input: bool,
+    /// 上の 2 つを受け取った後、入力の始まりの `ClearText` がまだ来ていない
+    client_fresh: bool,
+    /// 直前の一覧の先頭に出した予測
+    predictions: Vec<predictions::Prediction>,
+    history: History,
+    /// 確定の途中の入力
+    unit: Pending,
 }
 
 /// ユーザー辞書の LOUDS が無いときにエンジンへ渡す場所（何も置かれていない相対パス）
@@ -147,13 +166,21 @@ impl Engine {
             last_candidates: Vec::new(),
             correction: None,
             corrected_reading: None,
+            volitional: false,
             alternatives_session: None,
             clauses: None,
             learning_unsaved: false,
             save_requested: false,
             selections: Selections::default(),
             user_dictionary_url: PathBuf::from(NO_USER_DICTIONARY),
+            client_predictions: false,
+            private_input: false,
+            client_fresh: false,
+            predictions: Vec::new(),
+            history: History::default(),
+            unit: Pending::default(),
         };
+        engine.history = History::new(engine.paths.history_file.clone());
         engine.selections = Selections::new(engine.learning_directory().as_deref());
         if let Some(directory) = engine.learning_directory() {
             if let Err(error) = std::fs::create_dir_all(&directory) {
@@ -170,7 +197,37 @@ impl Engine {
     pub fn append_text(&mut self, text: &str) -> proto::ComposingText {
         self.clauses = None;
         self.insert_typed(text);
-        self.convert()
+        let response = self.convert();
+        self.with_predictions(response)
+    }
+
+    /// client が予測に対応しているかと、入力を覚えない欄かを受け取る。
+    pub fn set_client(&mut self, predictions: bool, private_input: bool) {
+        self.client_predictions = predictions;
+        self.private_input = private_input;
+        self.client_fresh = true;
+    }
+
+    /// 入力した内容を覚えるか。
+    fn records_learning(&self) -> bool {
+        self.learning_enabled() && !self.private_input
+    }
+
+    /// 確定した分を、途中の入力に足す。覚えない欄の分が混ざる入力は、後で欄が変わっても覚えない。
+    fn push_unit(&mut self, reading: &str, text: &str) {
+        self.unit.push(reading, text);
+        if !self.records_learning() {
+            self.unit.invalidate();
+        }
+    }
+
+    /// 途中の入力を、1 件の履歴にする。
+    fn record_unit(&mut self) {
+        if let Some((reading, text)) = self.unit.take() {
+            if self.records_learning() {
+                self.history.record(reading, text);
+            }
+        }
     }
 
     /// 打った文字をカーソルの位置に入れる。
@@ -209,14 +266,16 @@ impl Engine {
     pub fn remove_text(&mut self) -> proto::ComposingText {
         self.clauses = None;
         self.composing_text.delete_backward_from_cursor_position(1);
-        self.convert()
+        let response = self.convert();
+        self.with_predictions(response)
     }
 
     pub fn move_cursor(&mut self, offset: i32) -> proto::ComposingText {
         self.clauses = None;
         self.composing_text
             .move_cursor_from_cursor_position(offset as isize);
-        self.convert()
+        let response = self.convert();
+        self.with_predictions(response)
     }
 
     pub fn clear_text(&mut self) {
@@ -228,6 +287,7 @@ impl Engine {
     /// 入力が変わったので、前の変換から得た派生状態（候補・打ち間違いの補正）を捨てる。
     fn discard_candidates(&mut self) {
         self.last_candidates.clear();
+        self.predictions.clear();
         self.correction = None;
         self.corrected_reading = None;
     }
@@ -236,6 +296,7 @@ impl Engine {
     /// 文節変換の結果をそのまま確定したときは、文節ごとに選んだ候補を学習する。
     pub fn commit_text(&mut self, committed_text: &str, index: i32) {
         let widths = Widths::of(self.composing_text.input());
+        let reading = self.composing_text.convert_target().to_string();
         let words = match self
             .clauses
             .take()
@@ -243,10 +304,33 @@ impl Engine {
         {
             Some(clauses) => {
                 self.learn_clauses(&clauses);
+                self.push_unit(&reading, committed_text);
+                if !clauses.units.iter().all(Unit::is_candidate) {
+                    self.unit.invalidate();
+                }
                 clauses.words()
             }
-            None => self.learn(committed_text, None, index),
+            None => match self.learn(committed_text, None, index) {
+                Some((predicted, words)) => {
+                    self.push_unit(predicted.as_deref().unwrap_or(&reading), committed_text);
+                    words
+                }
+                None => {
+                    // 空は取り消しで、確定済みの分は覚える
+                    if !committed_text.is_empty() {
+                        self.unit.invalidate();
+                    }
+                    Vec::new()
+                }
+            },
         };
+        self.record_unit();
+        // 始まりの `ClearText` より後は、次に受け取るまで対応していないとみなす
+        // （前後の文章を送らない古い DLL に、予測を返さない）
+        if !std::mem::take(&mut self.client_fresh) {
+            self.client_predictions = false;
+            self.private_input = false;
+        }
         self.extend_left(committed_text, words);
         // 学習した内容が、同じ入力の次の変換に反映されるよう、前の変換の結果を捨てる。
         // 取り消しと次の入力の始まり（空の文字列）では、前に覚えた語と次の語をつなげないために捨てる
@@ -273,7 +357,11 @@ impl Engine {
         if committed_text.is_empty() {
             self.forget_left();
         }
-        let words = self.learn(committed_text, Some(offset), index);
+        let learned = self.learn(committed_text, Some(offset), index);
+        let (predicted, words) = match learned {
+            Some((predicted, words)) => (Some(predicted), words),
+            None => (None, Vec::new()),
+        };
         // 覚える候補が無い文字列を挟んで、前後の語をつなげて覚えないようにする
         if words.is_empty() {
             self.stop_composition();
@@ -286,8 +374,19 @@ impl Engine {
             offset,
             self.composing_text.input().len(),
         );
+        let before = self.composing_text.convert_target().to_string();
         self.composing_text.prefix_complete(&count);
-        self.convert()
+        let consumed = before.strip_suffix(self.composing_text.convert_target());
+        match predicted.and_then(|predicted| predicted.or(consumed.map(str::to_string))) {
+            Some(reading) => self.push_unit(&reading, committed_text),
+            None => self.unit.invalidate(),
+        }
+        // 全体を使う確定（予測を選んで打ち続けたときなど）は、ここで 1 回の入力が終わる
+        if self.composing_text.convert_target().is_empty() {
+            self.record_unit();
+        }
+        let response = self.convert();
+        self.with_predictions(response)
     }
 
     /// カーソルより左の文章のうち最後の段落と、右の文章のうち最初の段落を文脈にする。
@@ -418,6 +517,7 @@ impl Engine {
     /// 途中で panic して中身が半端になったかもしれない状態を捨てる。
     pub fn reset_after_panic(&mut self) {
         self.clear_text();
+        self.unit = Pending::default();
         self.left.clear();
         self.stop_composition();
     }
@@ -487,6 +587,7 @@ impl Engine {
         let shown = widths.apply(&hiragana, 0);
         // カーソルが途中の間は、変換しない（候補はカーソルより後を扱えない）
         self.corrected_reading = None;
+        self.predictions.clear();
         if !self.composing_text.is_at_end_index() {
             self.last_candidates.clear();
             let cursor = self.composing_text.convert_target_cursor_position();
@@ -499,6 +600,7 @@ impl Engine {
                 suggestions: Vec::new(),
                 after_cursor,
                 input,
+                prediction_count: 0,
             };
         }
 
@@ -561,12 +663,14 @@ impl Engine {
         }
         self.restore_widths(&widths, &hiragana, &mut suggestions);
         self.apply_kinds(&input, &hiragana, &shown, &mut suggestions);
+        self.prefer_volitional(&hiragana, &mut suggestions);
 
         proto::ComposingText {
             hiragana: shown,
             suggestions,
             after_cursor: String::new(),
             input,
+            prediction_count: 0,
         }
     }
 
@@ -652,6 +756,7 @@ mod tests {
                 .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
             zenzai_weight_file: PathBuf::new(),
             settings_file: Some(settings),
+            history_file: None,
         })
         .unwrap();
         (engine, directory)

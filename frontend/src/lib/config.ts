@@ -33,6 +33,7 @@ export type AppConfig = {
         half_katakana: boolean;
         romaji: boolean;
         charset: string;
+        prediction: boolean;
     };
     learning: { enable: boolean; threshold: number };
     update: { auto_update: boolean };

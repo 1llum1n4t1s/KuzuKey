@@ -1652,3 +1652,18 @@ fn learns_only_the_reconverted_clauses() {
     drop(engine);
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+/// 内蔵辞書に足した苗字と下の名前（ADR-045）が候補に出る。
+#[tokio::test]
+async fn added_names_are_candidates() {
+    let service = service();
+    for (reading, name) in [("ひまり", "陽葵"), ("ゆいと", "結翔"), ("えま", "咲茉")]
+    {
+        commit(&service, String::new()).await;
+        let composing = append(&service, reading).await;
+        assert!(
+            composing.suggestions.iter().any(|s| s.text == name),
+            "{reading} {name}"
+        );
+    }
+}

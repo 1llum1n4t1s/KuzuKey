@@ -107,6 +107,12 @@ impl Unit {
         self.choices.get(self.selected)
     }
 
+    /// 選んでいるのが変換の候補か。かなのまま・F6〜F10 などの文字列なら false。
+    pub fn is_candidate(&self) -> bool {
+        self.chosen()
+            .is_some_and(|choice| choice.candidate.is_some())
+    }
+
     /// 選んだ候補の単語。かなのままの候補など、単語が分からなければ空。
     pub fn words(&self) -> Vec<DicdataElement> {
         self.chosen()

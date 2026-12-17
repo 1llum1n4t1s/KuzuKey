@@ -3,6 +3,7 @@ pub mod charset;
 pub mod clauses;
 mod digits;
 pub mod engine;
+mod history;
 pub mod proofread;
 pub mod reading;
 mod selections;

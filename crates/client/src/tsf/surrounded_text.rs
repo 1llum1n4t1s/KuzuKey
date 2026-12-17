@@ -1,21 +1,58 @@
 // reference to the original code:
 // https://github.com/google/mozc/blob/master/src/win32/tip/tip_surrounding_text.cc
 
-use std::{mem::ManuallyDrop, rc::Rc};
+use std::{cell::Cell, mem::ManuallyDrop, rc::Rc};
 
 use anyhow::Result;
 use windows::{
     core::{IUnknown, Interface},
-    Win32::UI::TextServices::{
-        ITfCompartmentMgr, ITfContext, ITfDocumentMgr, GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT,
-        TF_ANCHOR_END, TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_SYNC, TF_HALTCOND,
-        TF_HF_OBJECT, TF_SELECTION, TF_TF_MOVESTART, TS_SS_TRANSITORY,
+    Win32::{
+        System::Com::CoTaskMemFree,
+        UI::TextServices::{
+            ITfCompartmentMgr, ITfContext, ITfDocumentMgr, ITfInputScope, ITfRange, InputScope,
+            GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT, GUID_PROP_INPUTSCOPE, IS_ALPHANUMERIC_PIN,
+            IS_ALPHANUMERIC_PIN_SET, IS_NUMERIC_PASSWORD, IS_NUMERIC_PIN, IS_PASSWORD, IS_PRIVATE,
+            TF_ANCHOR_END, TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_SYNC,
+            TF_HALTCOND, TF_HF_OBJECT, TF_SELECTION, TF_TF_MOVESTART, TS_SS_TRANSITORY,
+        },
     },
 };
 
 use crate::engine::state::IMEState;
 
 use super::{edit_session::edit_session, factory::TextServiceFactory};
+
+/// 入力を履歴にも学習にも残さない欄の種類
+const PRIVATE_SCOPES: [InputScope; 6] = [
+    IS_PASSWORD,
+    IS_PRIVATE,
+    IS_NUMERIC_PASSWORD,
+    IS_NUMERIC_PIN,
+    IS_ALPHANUMERIC_PIN,
+    IS_ALPHANUMERIC_PIN_SET,
+];
+
+/// `range` の欄がパスワードなどか。欄の種類を読めなければ、普通の欄とみなす。
+unsafe fn is_private_field(context: &ITfContext, cookie: u32, range: &ITfRange) -> bool {
+    let read = || -> windows::core::Result<bool> {
+        let property = context.GetAppProperty(&GUID_PROP_INPUTSCOPE)?;
+        let value = property.GetValue(cookie, range)?;
+        let scopes = IUnknown::try_from(&value)?.cast::<ITfInputScope>()?;
+        let mut list: *mut InputScope = std::ptr::null_mut();
+        let mut count = 0;
+        scopes.GetInputScopes(&mut list, &mut count)?;
+        if list.is_null() {
+            return Ok(false);
+        }
+        // 配列は呼び出し側が解放する
+        let private = std::slice::from_raw_parts(list, count as usize)
+            .iter()
+            .any(|scope| PRIVATE_SCOPES.contains(scope));
+        CoTaskMemFree(Some(list.cast()));
+        Ok(private)
+    };
+    read().unwrap_or(false)
+}
 
 impl TextServiceFactory {
     fn to_parent_document_if_exists(
@@ -111,6 +148,7 @@ impl TextServiceFactory {
 
             let context = text_service.context::<ITfContext>()?;
             let parent_context = self.to_parent_context_if_exists(Some(context))?;
+            let private_input = Rc::new(Cell::new(false));
 
             let surrounding = edit_session::<(String, String)>(
                 text_service.tid,
@@ -126,6 +164,8 @@ impl TextServiceFactory {
                     };
                     drop(composition);
 
+                    // 文章を読めない欄でも分かるように、欄の種類は別に受け取る
+                    let private_input = Rc::clone(&private_input);
                     move |cookie| {
                         // 2. Get the selection from the parent context.
                         let mut pselection: [TF_SELECTION; 1] = [TF_SELECTION::default()];
@@ -148,6 +188,8 @@ impl TextServiceFactory {
                             Some(range) => range.Clone()?,
                             None => return Ok(Default::default()),
                         };
+
+                        private_input.set(is_private_field(&parent_context, cookie, &range));
 
                         let following = match &following {
                             Some(following) => following.clone(),
@@ -235,7 +277,7 @@ impl TextServiceFactory {
                 return Ok(());
             };
 
-            ipc_service.set_context(preceding_text, following_text)?;
+            ipc_service.set_context(preceding_text, following_text, private_input.get())?;
 
             Ok(())
         })();

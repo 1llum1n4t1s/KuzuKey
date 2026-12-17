@@ -1,6 +1,6 @@
 use kuzukey_server::engine::{Engine, EnginePaths};
 use kuzukey_server::service::MyKuzukeyService;
-use kuzukey_server::settings::default_settings_path;
+use kuzukey_server::settings::{default_history_path, default_settings_path};
 use shared::pipe::TonicNamedPipeServer;
 use shared::proto::kuzukey_service_server::KuzukeyServiceServer;
 use tonic::transport::Server;
@@ -23,7 +23,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let directory = current_exe
         .parent()
         .ok_or("executable has no parent directory")?;
-    let paths = EnginePaths::in_directory(directory, default_settings_path());
+    let mut paths = EnginePaths::in_directory(directory, default_settings_path());
+    paths.history_file = default_history_path();
     let engine = match Engine::new(paths) {
         Ok(engine) => engine,
         Err(error) => {
@@ -33,6 +34,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let service = MyKuzukeyService::new(engine);
+    service.warm_predictions_later();
 
     println!("KuzuKeyServer listening");
 

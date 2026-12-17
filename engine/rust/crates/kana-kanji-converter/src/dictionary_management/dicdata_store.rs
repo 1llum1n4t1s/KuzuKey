@@ -194,7 +194,18 @@ pub struct DicdataStore {
     pub(super) left: Option<Arc<LeftContext>>,
     /// 直前に計算した `left`。同じ文の続きを変換する間、使い回す
     pub(super) last_left: Option<Arc<LeftContext>>,
+    /// 打った読みごとの、標準の辞書の予測（ADR-046）。(読み, 読みがちょうど同じ語も含めるか) で引く
+    word_predictions: HashMap<(String, bool), WordPredictions>,
 }
+
+/// 点の高い順の予測の語
+type WordPredictions = Arc<[(PValue, DicdataElement)]>;
+
+/// 標準の辞書の予測を、読みごとに覚える数
+const WORD_PREDICTION_CACHE_LIMIT: usize = 32;
+
+/// 覚える読みの数の上限。超えたら、引くのが重い 1 字の読みの分だけを残して捨てる
+const WORD_PREDICTION_CACHE_READINGS: usize = 1024;
 
 /// 辞書のキー（`String` の `==` は正規等価なので NFC にそろえる）
 fn key_of(string: &str) -> String {
@@ -224,6 +235,7 @@ impl DicdataStore {
             learned: scoring.learned,
             left: None,
             last_left: None,
+            word_predictions: HashMap::new(),
         };
         store.setup(preload_dictionary);
         store
@@ -1214,20 +1226,171 @@ impl DicdataStore {
                 let indices = self.perfect_matching_search("memory", &char_ids, state);
                 self.get_dicdata_from_loudstxt3("memory", &indices, state)
             };
-            // 予測は文の変換と同じ点数で並べるので、こちらにも足す
-            let one_off =
-                self.one_off_katakana(&memory.iter().chain(&exact).collect::<Vec<_>>(), state);
-            for (mut element, one_off) in memory.into_iter().zip(one_off) {
-                if !one_off {
-                    element.adjust += self.learned;
-                } else if !include_exact_match && element.ruby == key {
-                    // 保存した語と違い、まだ保存していない語は読みがちょうど同じでも予測に出て、文の変換より点が高くなる
-                    continue;
-                }
-                result.push(element);
-            }
+            result.extend(self.add_learned_value(memory, &exact, include_exact_match, key, state));
         }
         result
+    }
+
+    /// 予測に出す学習した語に `learned` を足す。予測は文の変換と同じ点数で並べるので、こちらにも足す。
+    /// `exact` は、予測に出さないが回数を比べる、読みがちょうど同じ語
+    fn add_learned_value(
+        &self,
+        memory: Vec<DicdataElement>,
+        exact: &[DicdataElement],
+        include_exact_match: bool,
+        key: &str,
+        state: &DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        let one_off = self.one_off_katakana(&memory.iter().chain(exact).collect::<Vec<_>>(), state);
+        let mut result = Vec::with_capacity(memory.len());
+        for (mut element, one_off) in memory.into_iter().zip(one_off) {
+            if !one_off {
+                element.adjust += self.learned;
+            } else if !include_exact_match && element.ruby == key {
+                // 保存した語と違い、まだ保存していない語は読みがちょうど同じでも予測に出て、文の変換より点が高くなる
+                continue;
+            }
+            result.push(element);
+        }
+        result
+    }
+
+    /// 打っている途中の読み `key`（カタカナ）から予測する語を、点（語の点 + 文頭からの接続）の高い順に
+    /// `limit` 件まで返す（ADR-046。本家に無い）。読みが `key` より長い語だけで、`include_exact` なら
+    /// 同じ長さの語も含める（打ちかけのローマ字を広げた読みで引くとき）。枝は深さだけで絞って全部見る
+    pub fn get_word_predictions(
+        &mut self,
+        key: &str,
+        state: &mut DicdataStoreState,
+        include_exact: bool,
+        limit: usize,
+    ) -> Vec<(PValue, DicdataElement)> {
+        let count = character_count(key);
+        if count == 0 {
+            return Vec::new();
+        }
+        let first = characters(key)
+            .first()
+            .map_or_else(String::new, |c| c.as_str().to_string());
+        let char_ids = self.char_ids_of(key);
+        // 打った読みより何字先まで見るか
+        let beyond: usize = if count == 1 { 3 } else { 5 };
+        // `prefix_node_indices` の深さは、1 つ下の段が 0
+        let max_depth = beyond as i64 - 1;
+        let within = |element: &DicdataElement| {
+            let length = character_count(&element.ruby);
+            length <= count + beyond && (length > count || (include_exact && length == count))
+        };
+
+        let standard = match self.word_predictions.get(&(key.to_string(), include_exact)) {
+            Some(standard) => Arc::clone(standard),
+            None => {
+                let indices = self.word_prediction_indices(
+                    &first,
+                    &char_ids,
+                    max_depth,
+                    include_exact,
+                    state,
+                );
+                let mut words = self.get_dicdata_from_loudstxt3(&first, &indices, state);
+                words.retain(|element| {
+                    within(element)
+                        && usize::try_from(CIDData::base(element.rcid))
+                            .ok()
+                            .and_then(|cid| Self::prediction_usable().get(cid))
+                            .copied()
+                            .unwrap_or(false)
+                });
+                let ranked: WordPredictions = self
+                    .rank_word_predictions(words, WORD_PREDICTION_CACHE_LIMIT)
+                    .into();
+                if self.word_predictions.len() >= WORD_PREDICTION_CACHE_READINGS {
+                    self.word_predictions
+                        .retain(|(key, _), _| character_count(key) == 1);
+                }
+                self.word_predictions
+                    .insert((key.to_string(), include_exact), Arc::clone(&ranked));
+                ranked
+            }
+        };
+
+        // ユーザー辞書と学習の記憶は変わるので、毎回引く
+        let mut words: Vec<DicdataElement> = standard
+            .iter()
+            .map(|(_, element)| element.clone())
+            .collect();
+        let user = self.word_prediction_indices("user", &char_ids, max_depth, include_exact, state);
+        words.extend(
+            self.get_dicdata_from_loudstxt3("user", &user, state)
+                .into_iter()
+                .filter(within),
+        );
+        words.extend(
+            Self::get_prefix_match_dynamic_user_dict(key, state)
+                .into_iter()
+                .filter(within),
+        );
+        if state.learning_memory_manager.enabled() {
+            let indices =
+                self.word_prediction_indices("memory", &char_ids, max_depth, include_exact, state);
+            let mut memory = self.get_dicdata_from_loudstxt3("memory", &indices, state);
+            memory.extend(
+                state
+                    .learning_memory_manager
+                    .temporary_prefix_match(&char_ids),
+            );
+            memory.retain(&within);
+            let exact = if include_exact {
+                Vec::new()
+            } else {
+                let indices = self.perfect_matching_search("memory", &char_ids, state);
+                self.get_dicdata_from_loudstxt3("memory", &indices, state)
+            };
+            words.extend(self.add_learned_value(memory, &exact, include_exact, key, state));
+        }
+        self.rank_word_predictions(words, limit)
+    }
+
+    /// `key` の下の `max_depth` 段までのノード（`include_exact` なら `key` のノードも）
+    fn word_prediction_indices(
+        &mut self,
+        query: &str,
+        char_ids: &[u8],
+        max_depth: i64,
+        include_exact: bool,
+        state: &mut DicdataStoreState,
+    ) -> Vec<usize> {
+        let mut indices =
+            self.starting_from_prefix_search(query, char_ids, max_depth, i64::MAX, state);
+        if include_exact {
+            indices.extend(self.perfect_matching_search(query, char_ids, state));
+        }
+        indices
+    }
+
+    /// 語の点 + 文頭からの接続の高い順に並べ、同じ表記は最初の 1 つにする
+    fn rank_word_predictions(
+        &mut self,
+        words: Vec<DicdataElement>,
+        limit: usize,
+    ) -> Vec<(PValue, DicdataElement)> {
+        let start = self.get_cc_latter(CIDData::Bos.cid());
+        let mut scored: Vec<(PValue, DicdataElement)> = words
+            .into_iter()
+            .map(|element| {
+                let value = element.value() + start.get(to_index(element.lcid));
+                (value, element)
+            })
+            .collect();
+        scored.sort_by(|(a, left), (b, right)| {
+            b.total_cmp(a)
+                .then_with(|| left.ruby.cmp(&right.ruby))
+                .then_with(|| left.word.cmp(&right.word))
+        });
+        let mut seen = HashSet::new();
+        scored.retain(|(_, element)| seen.insert(element.word.clone()));
+        scored.truncate(limit);
+        scored
     }
 
     /// 英字入力では小文字を対応する大文字にも一致させる。大文字は厳密一致。

@@ -29,6 +29,8 @@ pub struct ZenzaiSettings {
     pub romaji: bool,
     /// 候補に使う文字の範囲（`candidates.charset`）。
     pub charset: Charset,
+    /// 入力中の予測候補（`candidates.prediction`）。設定が無いときは有効。
+    pub prediction: bool,
 }
 
 impl Default for ZenzaiSettings {
@@ -45,6 +47,7 @@ impl Default for ZenzaiSettings {
             katakana: true,
             half_katakana: true,
             romaji: false,
+            prediction: true,
             charset: Charset::default(),
         }
     }
@@ -89,6 +92,7 @@ impl ZenzaiSettings {
             ("katakana", &mut self.katakana),
             ("half_katakana", &mut self.half_katakana),
             ("romaji", &mut self.romaji),
+            ("prediction", &mut self.prediction),
         ] {
             if let Some(show) = candidates[name].as_bool() {
                 *item = show;
@@ -156,6 +160,12 @@ pub fn client_settings(path: Option<&Path>, app: &str) -> ClientSettings {
 
 pub fn default_settings_path() -> Option<PathBuf> {
     shared::settings_path()
+}
+
+/// 入力の履歴の場所（`%LOCALAPPDATA%\KuzuKey\history.json`）。
+pub fn default_history_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|local| PathBuf::from(local).join("KuzuKey").join("history.json"))
 }
 
 #[cfg(test)]

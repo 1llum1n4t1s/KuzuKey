@@ -337,6 +337,10 @@ impl Engine {
         let length = characters(&first.reading).len();
         let text = first.chosen().map_or(&first.reading, |choice| &choice.text);
         self.extend_left(text, first.words());
+        self.push_unit(&first.reading, text);
+        if !first.is_candidate() {
+            self.unit.invalidate();
+        }
         if let Some(candidate) = first.chosen().and_then(|choice| choice.candidate.as_ref()) {
             if self.learning_enabled() {
                 self.stop_composition();
@@ -358,11 +362,12 @@ impl Engine {
             .corrected_reading
             .clone()
             .filter(|_| self.composing_text.is_at_end_index());
-        // カーソルが途中の間は、変換した候補を表示していない
-        let shown = ((keep_shown || corrected.is_some()) && self.composing_text.is_at_end_index())
-            .then(|| self.last_candidates.first())
-            .flatten()
-            .map(|(_, _, candidate)| candidate.clone());
+        // カーソルが途中の間は、変換した候補を表示していない。「しよう」に並べ直した候補も、区切りに使う
+        let shown = ((keep_shown || corrected.is_some() || self.volitional)
+            && self.composing_text.is_at_end_index())
+        .then(|| self.last_candidates.first())
+        .flatten()
+        .map(|(_, _, candidate)| candidate.clone());
         self.composing_text
             .move_cursor_from_cursor_position(isize::MAX);
         let reading = corrected.unwrap_or_else(|| self.composing_text.convert_target().to_string());

@@ -15,22 +15,30 @@ impl Engine {
         self.settings.learning && self.learning_directory().is_some()
     }
 
-    /// 直前に返した候補のうち、確定した文字列のものを学習して、その単語を返す。見つからなければ空。
+    /// 直前に返した候補のうち、確定した文字列のものを学習して、(予測なら予測の読み, その単語) を返す。
+    /// 見つからなければ None。
     /// `index` は、確定した候補の位置。同じ文字列の候補が複数あっても、選んだものを学習する。
     pub(super) fn learn(
         &mut self,
         committed_text: &str,
         offset: Option<i32>,
         index: i32,
-    ) -> Vec<DicdataElement> {
+    ) -> Option<(Option<String>, Vec<DicdataElement>)> {
         if committed_text.is_empty() {
-            return Vec::new();
+            return None;
         }
-        let chosen = usize::try_from(index)
-            .ok()
+        let index = usize::try_from(index).ok();
+        let prediction = |index: usize| {
+            self.predictions
+                .get(index)
+                .filter(|prediction| prediction.text == committed_text)
+        };
+        // 一覧の先頭は予測で、その後ろが `last_candidates`
+        let chosen = index
+            .and_then(|index| index.checked_sub(self.predictions.len()))
             .and_then(|index| self.last_candidates.get(index))
             .filter(|(text, _, _)| text == committed_text);
-        let found = chosen
+        let listed = chosen
             .or_else(|| {
                 self.last_candidates.iter().find(|(text, wire, _)| {
                     text == committed_text && offset.is_none_or(|o| *wire == o)
@@ -41,14 +49,20 @@ impl Engine {
                     .iter()
                     .find(|(text, _, _)| text == committed_text)
             })
-            .map(|(_, _, candidate)| candidate.clone());
-        let Some(candidate) = found else {
-            return Vec::new();
-        };
-        if self.learning_enabled() {
-            self.memorize(&candidate, &mut Vec::new());
-        }
-        candidate.data
+            .map(|(_, _, candidate)| (None, candidate.clone()));
+        let found = index
+            .and_then(prediction)
+            .map(|p| (Some(p.reading.clone()), p.candidate.clone()))
+            .or(listed)
+            .or_else(|| {
+                self.predictions
+                    .iter()
+                    .find(|p| p.text == committed_text)
+                    .map(|p| (Some(p.reading.clone()), p.candidate.clone()))
+            });
+        let (reading, candidate) = found?;
+        self.memorize(&candidate, &mut Vec::new());
+        Some((reading, candidate.data))
     }
 
     /// 確定した語を覚える。回数は語（読みと表記）ごとに数え、覚える回数に届いた語だけを覚える。
@@ -58,8 +72,8 @@ impl Engine {
         candidate: &Candidate,
         counted: &mut Vec<(String, String, bool)>,
     ) {
-        // 打った読みに収まる語が無い候補（予測）
-        if candidate.data.is_empty() {
+        // 打った読みに収まる語が無い候補（予測）と、覚えない入力
+        if candidate.data.is_empty() || !self.records_learning() {
             return;
         }
         let threshold = self.settings.learning_threshold;
@@ -112,6 +126,8 @@ impl Engine {
         let Ok(index) = usize::try_from(index) else {
             return false;
         };
+        // 通常の候補を忘れるときは、同じ表記の入力の履歴も忘れる
+        let mut removed = false;
         let candidate = match &self.clauses {
             Some(clauses) => {
                 let widths = Widths::of(self.composing_text.input());
@@ -122,14 +138,28 @@ impl Engine {
                     .and_then(|unit| unit.choices.get(index))
                     .and_then(|choice| choice.candidate.clone())
             }
-            None => self
-                .last_candidates
-                .get(index)
-                .filter(|(shown, _, _)| shown == text)
-                .map(|(_, _, candidate)| candidate.clone()),
+            // 一覧の先頭は予測で、その後ろが `last_candidates`
+            None => match index.checked_sub(self.predictions.len()) {
+                Some(index) => {
+                    let found = self
+                        .last_candidates
+                        .get(index)
+                        .filter(|(shown, _, _)| shown == text)
+                        .map(|(_, _, candidate)| candidate.clone());
+                    removed = found.is_some() && self.history.remove_text(text);
+                    found
+                }
+                None => match self.predictions.get(index).filter(|p| p.text == text) {
+                    Some(p) if p.history => {
+                        let reading = p.reading.clone();
+                        return self.forget_history(&reading, text);
+                    }
+                    found => found.map(|p| p.candidate.clone()),
+                },
+            },
         };
         let Some(mut candidate) = candidate else {
-            return false;
+            return removed;
         };
         let (word, ruby) = candidate
             .data
@@ -144,7 +174,7 @@ impl Engine {
                 .contains(DicdataElementMetadata::IS_LEARNED)
         });
         if candidate.data.is_empty() {
-            return false;
+            return removed;
         }
         // エンジンは語をつないだもの（「紙を」）も覚えるので、候補全体をつないだ語も忘れる
         let mut forgotten = candidate.clone();
@@ -203,6 +233,9 @@ impl Engine {
         for (_, _, last) in &mut self.last_candidates {
             forget(&mut last.data);
         }
+        for prediction in &mut self.predictions {
+            forget(&mut prediction.candidate.data);
+        }
         if let Some(clauses) = &mut self.clauses {
             for unit in &mut clauses.units {
                 for choice in &mut unit.choices {
@@ -216,7 +249,7 @@ impl Engine {
     }
 
     /// エンジンの記憶から忘れる。長期記憶を書き直せなければ、ログに残す。
-    fn forget_memory(&mut self, candidate: &Candidate) {
+    pub(super) fn forget_memory(&mut self, candidate: &Candidate) {
         if let Err(error) = self.converter.forget_memory(candidate) {
             shared::log_error!("Failed to forget the learned words: {error}");
         }
@@ -242,7 +275,7 @@ impl Engine {
 
     /// 学習の保存を予約する必要があるか。true を返したら、呼び出し側が後で `save_learning` を呼ぶ。
     pub fn request_save(&mut self) -> bool {
-        let unsaved = self.learning_unsaved || self.selections.unsaved();
+        let unsaved = self.learning_unsaved || self.selections.unsaved() || self.history.unsaved();
         let request = unsaved && !self.save_requested;
         self.save_requested |= request;
         request
@@ -257,6 +290,7 @@ impl Engine {
             }
         }
         self.selections.save();
+        self.history.save();
     }
 
     /// 設定ファイルの場所（テストでは None）。
@@ -269,8 +303,11 @@ impl Engine {
     /// # Errors
     /// 消せないファイルがあるとき。
     pub fn reset_learning(&mut self) -> std::io::Result<()> {
+        // 履歴は学習のフォルダーと別の場所にある。片方が失敗しても、残りは消す
+        let history = self.history.clear();
+        self.unit = Pending::default();
         let Some(directory) = self.learning_directory() else {
-            return Ok(());
+            return history;
         };
         // まだ一度も変換していないと、エンジンは記憶の場所を知らない
         self.converter.update_learning_config(LearningConfig {
@@ -283,7 +320,7 @@ impl Engine {
         let selections = self.selections.clear();
         self.learning_unsaved = false;
         self.stop_composition();
-        let reset = memory.and(selections);
+        let reset = memory.and(selections).and(history);
         if let Err(error) = &reset {
             shared::log_error!("Failed to reset the learning data: {error}");
         }

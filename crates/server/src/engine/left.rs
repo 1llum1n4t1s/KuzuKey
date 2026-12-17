@@ -10,9 +10,10 @@ use super::*;
 const LIMIT: usize = 16;
 
 impl Engine {
-    /// 単語の分からない文字列が確定したので、その続きでは左の単語を使わない。
+    /// 単語の分からない文字列が確定したので、その続きでは左の単語を使わず、この入力は履歴にも残さない。
     pub fn forget_left(&mut self) {
         self.left.clear();
+        self.unit.invalidate();
     }
 
     /// 変換に渡す左の単語。Zenzai は左の文章を自分で見るので、使わない。
