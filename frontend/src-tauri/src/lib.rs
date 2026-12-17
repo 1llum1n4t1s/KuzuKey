@@ -182,7 +182,7 @@ async fn find_words_in_documents(
         .dialog()
         .file()
         .set_parent(&window)
-        .add_filter("文書", &["txt", "md", "csv", "tsv", "docx"])
+        .add_filter("文書", document_import::EXTENSIONS)
         .blocking_pick_files();
     let Some(picked) = picked else {
         return Ok(None);

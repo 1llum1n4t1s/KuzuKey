@@ -11,9 +11,9 @@ use shared::proto::{
     AppendTextRequest, AppendTextResponse, ClearTextRequest, ClearTextResponse, EditClausesRequest,
     EditClausesResponse, ForgetCandidateRequest, ForgetCandidateResponse, GetClientConfigRequest,
     GetClientConfigResponse, MoveCursorRequest, MoveCursorResponse, OpenSettingsRequest,
-    OpenSettingsResponse, RemoveTextRequest, RemoveTextResponse, SetContextRequest,
-    SetContextResponse, ShrinkTextRequest, ShrinkTextResponse, UpdateConfigRequest,
-    UpdateConfigResponse,
+    OpenSettingsResponse, ReconvertRequest, RemoveTextRequest, RemoveTextResponse,
+    SetContextRequest, SetContextResponse, ShrinkTextRequest, ShrinkTextResponse,
+    UpdateConfigRequest, UpdateConfigResponse,
 };
 use tonic::{Request, Response, Status};
 
@@ -232,6 +232,20 @@ impl KuzukeyService for MyKuzukeyService {
         if save {
             self.save_learning_later();
         }
+        Ok(Response::new(response))
+    }
+
+    async fn reconvert(
+        &self,
+        request: Request<ReconvertRequest>,
+    ) -> Result<Response<EditClausesResponse>, Status> {
+        let text = request.into_inner().text;
+        // 読みの推定は、engine のロックを取らずに行う
+        let segments = tokio::task::spawn_blocking(move || crate::reading::analyze(&text))
+            .await
+            .map_err(|error| Status::internal(format!("analyzing the reading failed: {error}")))?
+            .unwrap_or_default();
+        let response = self.run(move |engine| engine.reconvert(&segments)).await?;
         Ok(Response::new(response))
     }
 

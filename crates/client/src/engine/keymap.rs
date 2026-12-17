@@ -40,6 +40,7 @@ impl Template {
 
 /// Microsoft IME の入力中・変換中の Ctrl キー（Windows 11 の実機で確かめた動き）。
 /// Ctrl+↑ は実機では未確認で、以前のバージョンの IME のキー設定の表に合わせている。
+/// 変換中の Ctrl+← → は本家（先頭・末尾へ）と違い、文節を 1 つずつ移る（好きな順に候補を選ぶため）。
 fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
         0x55 => UserAction::Function(Function::Six), // Ctrl+U: ひらがな
@@ -47,11 +48,13 @@ fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
         0x4F => UserAction::Function(Function::Eight), // Ctrl+O: 半角カタカナ
         0x50 => UserAction::Function(Function::Nine), // Ctrl+P: 全角英数
         0x54 => UserAction::Function(Function::Ten), // Ctrl+T: 半角英数
-        0x41 | VK_LEFT => UserAction::Home,          // Ctrl+A: 先頭へ
-        0x46 | VK_RIGHT => UserAction::End,          // Ctrl+F: 末尾へ
+        0x41 => UserAction::Home,                    // Ctrl+A: 先頭へ
+        0x46 => UserAction::End,                     // Ctrl+F: 末尾へ
+        VK_LEFT => UserAction::CtrlArrow(Navigation::Left),
+        VK_RIGHT => UserAction::CtrlArrow(Navigation::Right),
         0x53 => UserAction::Navigation(Navigation::Left), // Ctrl+S
         0x44 => UserAction::Navigation(Navigation::Right), // Ctrl+D
-        0x45 => UserAction::Navigation(Navigation::Up), // Ctrl+E: 前の候補
+        0x45 => UserAction::Navigation(Navigation::Up),   // Ctrl+E: 前の候補
         0x58 => UserAction::Navigation(Navigation::Down), // Ctrl+X: 次の候補
         VK_UP => UserAction::HeadOrPrevious,
         0x4B => UserAction::Resize(-1),             // Ctrl+K
@@ -59,7 +62,7 @@ fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
         0x47 => UserAction::Delete,                 // Ctrl+G
         0x48 => UserAction::Backspace,              // Ctrl+H
         0x4D => UserAction::Enter,                  // Ctrl+M
-        0x4E | VK_DOWN => UserAction::CommitClause, // Ctrl+N: 先頭の文節を確定
+        0x4E | VK_DOWN => UserAction::CommitClause, // Ctrl+N: 注目している文節を確定
         0x5A => UserAction::Revert,                 // Ctrl+Z: 読みに戻す
         _ => return None,
     })
@@ -153,6 +156,13 @@ pub fn is_configurable(key: usize, modifiers: Modifiers, composing: bool, kana: 
         || (kana && plain && !modifiers.shift && matches!(key, 0x30..=0x39 | 0x60..=0x69))
 }
 
+/// Ctrl を足した移動・削除のキー。入力中にアプリに渡すと、入力中の文字列や周りの文章が
+/// 動いたり消えたりする（Ctrl+PageUp・PageDown はアプリのタブの切り替えなので含めない）。
+pub fn keeps_from_app(key: usize, modifiers: Modifiers) -> bool {
+    // VK_BACK・VK_END〜VK_DOWN（Home と方向キーを含む）・VK_DELETE
+    modifiers.ctrl && !modifiers.alt && matches!(key, 0x08 | 0x23..=0x28 | 0x2E)
+}
+
 /// ひらがなで打つ数字を全角にするか。「自動」では、テンキーだけ半角。
 pub fn wide_digit(config: &KeyConfig, key: usize) -> bool {
     match config.number_width.as_str() {
@@ -199,9 +209,19 @@ pub fn map(
         return ((config.space_width != "half") != shift).then_some(Mapped::WideSpace);
     }
 
-    // 変換中の Shift + Space は前の候補（割り当てた IME のオンオフがあれば、上でそちらを使う）
-    if composing && shift && !ctrl && key == VK_SPACE {
+    // 変換中の Shift + Space・変換は前の候補（割り当てた IME のオンオフがあれば、上でそちらを使う）
+    if composing && shift && !ctrl && matches!(key, VK_SPACE | VK_CONVERT) {
         return Some(Mapped::Action(UserAction::Navigation(Navigation::Up)));
+    }
+
+    // 入力していないときの変換キーは、選択した文字列の再変換（ATOK は Shift を足しても同じ）。
+    // 割り当てた IME のオンオフがあれば、上でそちらを使う。選択が無ければ、アプリに渡る
+    if !composing
+        && !ctrl
+        && key == VK_CONVERT
+        && (!shift || Template::of(config) == Template::Atok)
+    {
+        return Some(Mapped::Action(UserAction::Reconvert));
     }
 
     if !composing || shift {
@@ -325,6 +345,49 @@ mod tests {
             map(&KeyConfig::default(), VK_CONVERT, PLAIN, true, true),
             next
         );
+        // Shift を足すと前の候補（ATOK でも、入力中は再変換にしない）
+        let atok = KeyConfig {
+            template: "atok".to_string(),
+            ..KeyConfig::default()
+        };
+        let previous = Some(Mapped::Action(UserAction::Navigation(Navigation::Up)));
+        for config in [KeyConfig::default(), atok] {
+            assert_eq!(map(&config, VK_CONVERT, SHIFT, true, true), previous);
+        }
+    }
+
+    #[test]
+    fn henkan_reconverts_when_not_composing() {
+        let reconvert = Some(Mapped::Action(UserAction::Reconvert));
+        for template in ["ms-ime", "atok", "macos"] {
+            let config = KeyConfig {
+                template: template.to_string(),
+                ..KeyConfig::default()
+            };
+            let shifted = (template == "atok").then_some(Mapped::Action(UserAction::Reconvert));
+            for kana in [true, false] {
+                assert_eq!(map(&config, VK_CONVERT, PLAIN, false, kana), reconvert);
+                assert_eq!(map(&config, VK_CONVERT, SHIFT, false, kana), shifted);
+                assert_eq!(map(&config, VK_CONVERT, CTRL, false, kana), None);
+            }
+        }
+
+        // 割り当てた IME のオンオフは、再変換より優先する。「なし」ならテンプレートどおり
+        for (henkan, expected) in [
+            ("ime-on", Some(Mapped::ImeOn)),
+            ("ime-off", Some(Mapped::ImeOff)),
+            (
+                "ime-toggle",
+                Some(Mapped::Action(UserAction::ToggleInputMode)),
+            ),
+            ("none", Some(Mapped::Action(UserAction::Reconvert))),
+        ] {
+            let config = KeyConfig {
+                henkan: henkan.to_string(),
+                ..custom()
+            };
+            assert_eq!(map(&config, VK_CONVERT, PLAIN, false, true), expected);
+        }
     }
 
     #[test]

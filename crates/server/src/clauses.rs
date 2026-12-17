@@ -36,6 +36,8 @@ pub(crate) struct Unit {
     pub selected: usize,
     /// 変換した候補まで並べたか（注目したときに 1 回だけ並べる）
     pub listed: bool,
+    /// 利用者が決定した文節（注目も区切り直しもしない）
+    pub decided: bool,
 }
 
 impl Choice {
@@ -56,6 +58,7 @@ impl Unit {
             choices: first.into_iter().collect(),
             selected: 0,
             listed: false,
+            decided: false,
         }
     }
 
@@ -197,6 +200,7 @@ impl ClauseConversion {
                         .unwrap_or_default(),
                     // 打った文字は Engine が埋める
                     input: String::new(),
+                    decided: unit.decided,
                 })
                 .collect(),
             focus: i32::try_from(self.focus).unwrap_or(i32::MAX),
@@ -219,6 +223,8 @@ impl ClauseConversion {
                 .flat_map(|unit| &unit.choices)
                 .map(|choice| choice.note.to_string())
                 .collect(),
+            // DECIDE のときだけ Engine が埋める
+            committed: 0,
         }
     }
 }

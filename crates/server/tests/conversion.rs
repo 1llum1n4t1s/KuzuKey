@@ -1,8 +1,10 @@
 //! 同梱する辞書を使い、サービスの関数を直接呼ぶ（名前付きパイプは使わない）。
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use kuzukey_server::engine::Engine;
+use kuzukey_server::reading::Segment;
 use kuzukey_server::service::MyKuzukeyService;
 use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
@@ -1376,4 +1378,277 @@ async fn forgets_the_left_when_an_unknown_text_is_committed() {
         assert_eq!(found[0].text, expected, "{unknown_text} {partial}");
         commit(&service, String::new()).await;
     }
+}
+
+fn phrases(phrases: &[(&str, &str)]) -> Vec<Segment> {
+    phrases
+        .iter()
+        .map(|&(text, reading)| Segment {
+            text: text.to_string(),
+            reading: reading.to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn reconverts_a_committed_text() {
+    let mut engine = Engine::new(common::paths("", None)).unwrap();
+    let segments = phrases(&[
+        ("今日は", "きょうは"),
+        ("良い", "いい"),
+        ("天気で", "てんきで"),
+        ("３個", "3こ"),
+    ]);
+    let started = engine.reconvert(&segments);
+    assert_eq!(joined_text(&started), "今日は良い天気で３個");
+    assert_eq!(joined_reading(&started), "きょうはいいてんきで3こ");
+    assert_eq!((started.focus, started.selection), (0, 0));
+    let composing = started.composing_text.unwrap();
+    assert_eq!(composing.hiragana, "きょうはいいてんきで3こ");
+    assert!(!composing.suggestions.is_empty());
+
+    // どの文節も、0 番目が元の表記で、同じ候補は 2 つ無い
+    for (index, segment) in segments.iter().enumerate() {
+        let value = i32::from(index > 0);
+        let focused = engine.edit_clauses(Action::Focus, value);
+        assert_eq!(focused.candidates.first(), Some(&segment.text));
+        assert!(focused.candidates.len() > 1, "{:?}", focused.candidates);
+        let unique: HashSet<&String> = focused.candidates.iter().collect();
+        assert_eq!(
+            unique.len(),
+            focused.candidates.len(),
+            "{:?}",
+            focused.candidates
+        );
+        assert_eq!(joined_text(&focused), "今日は良い天気で３個");
+    }
+
+    let cancelled = engine.edit_clauses(Action::Cancel, 0);
+    assert_eq!(
+        cancelled.composing_text.unwrap().hiragana,
+        "きょうはいいてんきで3こ"
+    );
+
+    engine.reconvert(&segments);
+    let resized = engine.edit_clauses(Action::Resize, -1);
+    assert_eq!(joined_reading(&resized), "きょうはいいてんきで3こ");
+    assert_eq!(resized.clauses[0].reading, "きょう");
+
+    // 変換できないときは、何も入力していない状態になる
+    assert_eq!(engine.reconvert(&[]), EditClausesResponse::default());
+    assert_eq!(engine.edit_clauses(Action::Start, 0).clauses, []);
+}
+
+/// 打った英字が無い文節には、ローマ字の候補を出す設定でも「きょうは,」のような候補を足さない。
+#[test]
+fn adds_no_romaji_choice_without_typed_keys() {
+    let directory = std::env::temp_dir().join(format!("kuzukey-no-romaji-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let settings = directory.join("settings.json");
+    std::fs::write(&settings, r#"{"candidates":{"romaji":true}}"#).unwrap();
+    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+
+    let response = engine.reconvert(&phrases(&[("今日は、", "きょうは、")]));
+    assert!(
+        !response.candidates.contains(&"きょうは,".to_string()),
+        "{:?}",
+        response.candidates
+    );
+
+    drop(engine);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// 文節が固定できる、4 つの文節。
+const FOUR_PHRASES: [(&str, &str); 4] = [
+    ("今日は", "きょうは"),
+    ("良い", "いい"),
+    ("天気で", "てんきで"),
+    ("歩く", "あるく"),
+];
+
+fn decided(response: &EditClausesResponse) -> Vec<bool> {
+    response.clauses.iter().map(|c| c.decided).collect()
+}
+
+fn texts(response: &EditClausesResponse) -> Vec<&str> {
+    response.clauses.iter().map(|c| c.text.as_str()).collect()
+}
+
+#[test]
+fn decides_clauses_in_any_order() {
+    let mut engine = Engine::new(common::paths("", None)).unwrap();
+    engine.reconvert(&phrases(&FOUR_PHRASES));
+    engine.edit_clauses(Action::Focus, 1);
+
+    // 印を付けるだけで、文字列は変わらず、注目は右の未決定へ
+    let marked = engine.edit_clauses(Action::Decide, 0);
+    assert_eq!(decided(&marked), [false, true, false, false]);
+    assert_eq!((marked.committed, marked.focus), (0, 2));
+    assert_eq!(joined_text(&marked), "今日は良い天気で歩く");
+
+    // 移動は決定済みを飛ばす
+    assert_eq!(engine.edit_clauses(Action::Focus, -1).focus, 0);
+    assert_eq!(engine.edit_clauses(Action::Focus, 1).focus, 2);
+    assert_eq!(engine.edit_clauses(Action::Focus, i32::MAX).focus, 3);
+    // 最後を決定すると、左端から
+    let marked = engine.edit_clauses(Action::Decide, 0);
+    assert_eq!((marked.committed, marked.focus), (0, 0));
+    assert_eq!(engine.edit_clauses(Action::Focus, i32::MAX).focus, 2);
+    assert_eq!(engine.edit_clauses(Action::Focus, 1).focus, 0);
+    assert_eq!(engine.edit_clauses(Action::Focus, -1).focus, 2);
+    assert_eq!(engine.edit_clauses(Action::Focus, i32::MIN).focus, 0);
+
+    // 先頭から続く決定済みは確定し、残りの印は残る
+    let committed = engine.edit_clauses(Action::Decide, 0);
+    assert_eq!((committed.committed, committed.focus), (2, 0));
+    assert_eq!(texts(&committed), ["天気で", "歩く"]);
+    assert_eq!(decided(&committed), [false, true]);
+}
+
+#[test]
+fn commits_typed_clauses_decided_out_of_order() {
+    let mut engine = Engine::new(common::paths("", None)).unwrap();
+    engine.append_text("kyouhaiitenkidesu");
+    let started = engine.edit_clauses(Action::Start, 0);
+    let count = started.clauses.len();
+    assert!(count >= 2, "{:?}", started.clauses);
+    engine.edit_clauses(Action::Focus, 1);
+    assert_eq!(engine.edit_clauses(Action::Decide, 0).committed, 0);
+    engine.edit_clauses(Action::Focus, i32::MIN);
+    let rest = engine.edit_clauses(Action::Decide, 0);
+    // 最後の 1 つは残す（client が全体の確定にする）
+    let committed = (count - 1).min(2);
+    assert_eq!(rest.committed, i32::try_from(committed).unwrap());
+    let reading: String = started.clauses[committed..]
+        .iter()
+        .map(|c| c.reading.as_str())
+        .collect();
+    assert_eq!(joined_reading(&rest), reading);
+    assert_eq!(
+        engine
+            .edit_clauses(Action::Cancel, 0)
+            .composing_text
+            .unwrap()
+            .hiragana,
+        reading
+    );
+}
+
+#[test]
+fn edits_around_decided_clauses() {
+    let mut engine = Engine::new(common::paths("", None)).unwrap();
+    engine.reconvert(&phrases(&FOUR_PHRASES));
+    engine.edit_clauses(Action::Focus, 1);
+    engine.edit_clauses(Action::Focus, 1);
+    engine.edit_clauses(Action::Decide, 0);
+    engine.edit_clauses(Action::Focus, i32::MIN);
+
+    // 決定済みの「天気で」は、伸ばしても越えず、壊れない
+    let resized = (0..10)
+        .map(|_| engine.edit_clauses(Action::Resize, 1))
+        .last()
+        .unwrap();
+    assert_eq!(resized.clauses[0].reading, "きょうはいい");
+    assert_eq!(texts(&resized)[1..], ["天気で", "歩く"]);
+    assert_eq!(decided(&resized), [false, true, false]);
+
+    // 消した後の注目は、決定済みを避ける
+    let deleted = engine.edit_clauses(Action::DeleteClause, 0);
+    assert_eq!(texts(&deleted), ["天気で", "歩く"]);
+    assert_eq!(deleted.focus, 1);
+
+    engine.reconvert(&phrases(&FOUR_PHRASES));
+    engine.edit_clauses(Action::Focus, i32::MAX);
+    engine.edit_clauses(Action::Decide, 0);
+    assert_eq!(engine.edit_clauses(Action::Focus, i32::MAX).focus, 2);
+}
+
+/// client は、削除で先頭に来た決定済みの文節を CommitFirst で確定する。
+#[test]
+fn commits_a_decided_clause_left_at_the_head_by_a_deletion() {
+    let mut engine = Engine::new(common::paths("", None)).unwrap();
+    engine.reconvert(&phrases(&FOUR_PHRASES));
+    engine.edit_clauses(Action::Focus, 1);
+    engine.edit_clauses(Action::Decide, 0);
+    engine.edit_clauses(Action::Focus, i32::MIN);
+    let deleted = engine.edit_clauses(Action::DeleteClause, 0);
+    assert_eq!(decided(&deleted), [true, false, false]);
+
+    let committed = engine.edit_clauses(Action::CommitFirst, 0);
+    assert_eq!(texts(&committed), texts(&deleted)[1..]);
+    // 注目は、同じ文節のまま
+    assert_eq!((deleted.focus, committed.focus), (1, 0));
+}
+
+#[test]
+fn learns_a_decided_clause_once_when_committed() {
+    let directory = std::env::temp_dir().join(format!("kuzukey-decide-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let settings = directory.join("settings.json");
+    std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":2}}"#).unwrap();
+    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    let segments = phrases(&[("今日の", "きょうの"), ("感じ", "かんじ"), ("です", "です")]);
+    let choose = |engine: &mut Engine| {
+        engine.reconvert(&segments);
+        let second = engine.edit_clauses(Action::Focus, 1);
+        let index = second.candidates.iter().position(|c| c == "幹事").unwrap();
+        engine.edit_clauses(Action::Select, i32::try_from(index).unwrap())
+    };
+    let learned = |engine: &mut Engine| {
+        engine.reconvert(&segments);
+        let second = engine.edit_clauses(Action::Focus, 1);
+        let index = second.candidates.iter().position(|c| c == "幹事").unwrap();
+        second.learned[index]
+    };
+
+    // 2 番目に印を付けてから 1 番目を決定して 2 番目まで確定し、残りを全体の確定にする
+    choose(&mut engine);
+    assert_eq!(engine.edit_clauses(Action::Decide, 0).committed, 0);
+    engine.edit_clauses(Action::Focus, i32::MIN);
+    let rest = engine.edit_clauses(Action::Decide, 0);
+    assert_eq!(rest.committed, 2);
+    engine.commit_text(&joined_text(&rest), 0);
+    assert!(!learned(&mut engine));
+
+    let selected = choose(&mut engine);
+    engine.commit_text(&joined_text(&selected), 0);
+    assert!(learned(&mut engine));
+
+    drop(engine);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn learns_only_the_reconverted_clauses() {
+    let directory = std::env::temp_dir().join(format!("kuzukey-reconvert-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let settings = directory.join("settings.json");
+    std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":1}}"#).unwrap();
+    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    let segments = phrases(&[("今日の", "きょうの"), ("感じ", "かんじ")]);
+    let learned_clauses = |engine: &mut Engine| {
+        let first = engine.reconvert(&segments);
+        let second = engine.edit_clauses(Action::Focus, 1);
+        [first, second]
+    };
+
+    // 元の表記のまま確定しても、何も覚えない
+    engine.reconvert(&segments);
+    engine.commit_text("今日の感じ", 0);
+    let [first, second] = learned_clauses(&mut engine);
+    assert!(!first.learned.contains(&true), "{:?}", first.candidates);
+    assert!(!second.learned.contains(&true), "{:?}", second.candidates);
+
+    // 2 番目の文節だけ選び直して確定する
+    let index = second.candidates.iter().position(|c| c == "幹事").unwrap();
+    let selected = engine.edit_clauses(Action::Select, i32::try_from(index).unwrap());
+    engine.commit_text(&joined_text(&selected), 0);
+    let [first, second] = learned_clauses(&mut engine);
+    assert!(!first.learned.contains(&true), "{:?}", first.candidates);
+    let index = second.candidates.iter().position(|c| c == "幹事").unwrap();
+    assert!(second.learned[index], "{:?}", second.candidates);
+
+    drop(engine);
+    std::fs::remove_dir_all(&directory).unwrap();
 }

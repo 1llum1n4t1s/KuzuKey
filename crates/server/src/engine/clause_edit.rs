@@ -19,6 +19,7 @@ impl Engine {
             | Action::Select
             | Action::SetText
             | Action::CommitFirst
+            | Action::Decide
             | Action::DeleteChar
             | Action::DeleteClause
             | Action::Insert => {}
@@ -28,20 +29,14 @@ impl Engine {
         };
 
         let offset = isize::try_from(value).unwrap_or(0);
+        let mut committed = 0;
         match action {
-            Action::Focus => {
-                let count = clauses.units.len();
-                // 1 つずつ移るときは、端の先は反対の端。それより大きな値は端まで
-                clauses.focus = if value.unsigned_abs() == 1 && count > 0 {
-                    (clauses.focus + count).saturating_add_signed(offset) % count
-                } else {
-                    clauses
-                        .focus
-                        .saturating_add_signed(offset)
-                        .min(count.saturating_sub(1))
-                };
+            Action::Focus => clauses.focus = moved_focus(&clauses, offset),
+            Action::CommitFirst => {
+                self.commit_first_clause(&mut clauses, &mut Vec::new());
+                settle_focus(&mut clauses);
             }
-            Action::CommitFirst => self.commit_first_clause(&mut clauses),
+            Action::Decide => committed = self.decide_clause(&mut clauses),
             Action::Resize => self.resize_clause(&mut clauses, offset),
             Action::Select => {
                 if let Some(unit) = clauses.units.get_mut(clauses.focus) {
@@ -63,7 +58,32 @@ impl Engine {
                 ..Default::default()
             };
         }
-        self.clause_response(clauses)
+        let mut response = self.clause_response(clauses);
+        response.committed = i32::try_from(committed).unwrap_or(i32::MAX);
+        response
+    }
+
+    /// 注目文節を決定済みにして次の未決定へ移り、先頭から続く決定済みを確定する。返すのは確定した数。
+    fn decide_clause(&mut self, clauses: &mut ClauseConversion) -> usize {
+        let Some(unit) = clauses.units.get_mut(clauses.focus) else {
+            return 0;
+        };
+        unit.decided = true;
+        clauses.focus = moved_focus(clauses, 1);
+        // 1 回のキーで確定する文節の間では、同じ語は 1 度だけ数える
+        let mut counted = Vec::new();
+        let mut committed = 0;
+        while clauses.units.len() >= 2 && clauses.units.first().is_some_and(|unit| unit.decided) {
+            let (count, focus) = (clauses.units.len(), clauses.focus);
+            self.commit_first_clause(clauses, &mut counted);
+            // 確定を断られた
+            if clauses.units.len() == count {
+                break;
+            }
+            clauses.focus = focus.saturating_sub(1);
+            committed += 1;
+        }
+        committed
     }
 
     /// 注目文節の表示の末尾の 1 字を消す。読みの末尾と同じ字なら、読みからも消す。
@@ -154,6 +174,7 @@ impl Engine {
         let before = readings(clauses);
         let removed = clauses.units.remove(clauses.focus);
         clauses.focus = clauses.focus.min(clauses.units.len().saturating_sub(1));
+        settle_focus(clauses);
         self.delete_reading(clauses, &before, end, characters(&removed.reading).len());
     }
 
@@ -245,7 +266,10 @@ impl Engine {
         if let Some(unit) = clauses.units.get_mut(clauses.focus) {
             self.list_choices(unit);
             unit.settle_widths(&widths, skip);
-            let typed = keys.get(clauses.focus).filter(|keys| !keys.is_empty());
+            // 打った文字が読みそのもの（再変換・読みから作り直した入力）なら、英字の打鍵は無い
+            let typed = keys
+                .get(clauses.focus)
+                .filter(|keys| !keys.is_empty() && **keys != unit.reading);
             if let Some(keys) = typed.filter(|_| self.settings.romaji && has_kana(&unit.reading)) {
                 let text = romaji(keys);
                 if unit.choices.iter().all(|choice| choice.text != text) {
@@ -290,7 +314,12 @@ impl Engine {
     }
 
     /// 先頭の文節を学習して取り除く。文節が 1 つのときは何もしない（client が全体を確定する）。
-    pub(super) fn commit_first_clause(&mut self, clauses: &mut ClauseConversion) {
+    /// `counted` は今回の確定で数えた語（`memorize`）。
+    pub(super) fn commit_first_clause(
+        &mut self,
+        clauses: &mut ClauseConversion,
+        counted: &mut Vec<(String, String, bool)>,
+    ) {
         if clauses.units.len() < 2 {
             return;
         }
@@ -311,7 +340,7 @@ impl Engine {
         if let Some(candidate) = first.chosen().and_then(|choice| choice.candidate.as_ref()) {
             if self.learning_enabled() {
                 self.stop_composition();
-                self.memorize(candidate, &mut Vec::new());
+                self.memorize(candidate, counted);
             }
         }
         self.composing_text
@@ -492,10 +521,17 @@ impl Engine {
             .find(|candidate| reads_as(candidate, reading))
     }
 
-    /// 注目文節を `offset` 字伸び縮みさせて、後ろの読みは区切り直す。
+    /// 注目文節を `offset` 字伸び縮みさせて、後ろの読みは区切り直す。決定済みの文節は越えない。
     pub(super) fn resize_clause(&mut self, clauses: &mut ClauseConversion, offset: isize) {
         let focus = clauses.focus;
-        let Some(rest) = clauses.units.get(focus..) else {
+        let end = clauses
+            .units
+            .iter()
+            .enumerate()
+            .skip(focus + 1)
+            .find(|(_, unit)| unit.decided)
+            .map_or(clauses.units.len(), |(index, _)| index);
+        let Some(rest) = clauses.units.get(focus..end) else {
             return;
         };
         let Some(current) = rest.first().map(|unit| characters(&unit.reading).len()) else {
@@ -527,8 +563,7 @@ impl Engine {
                 .find(|candidate| reads_as(candidate, &reading));
             units.extend(self.divide_reading(tail, found, &[]));
         }
-        clauses.units.truncate(focus);
-        clauses.units.extend(units);
+        clauses.units.splice(focus..end, units);
     }
 
     /// 文節の候補を並べる。区切ったときの文字列、変換した候補、ひらがな、カタカナの順。
@@ -568,6 +603,17 @@ impl Engine {
         });
         if self.settings.proofreading {
             self.proofread_clause(unit);
+        }
+        // 再変換の 0 番目は元の表記（literal）なので、`push` は同じ文字列の変換した候補も足している
+        if let Some((first, rest)) = unit.choices.split_first() {
+            if first.literal && rest.iter().any(|choice| choice.text == first.text) {
+                let original = first.text.clone();
+                let mut index = 0;
+                unit.choices.retain(|choice| {
+                    index += 1;
+                    index == 1 || choice.text != original
+                });
+            }
         }
         unit.listed = true;
     }
@@ -612,6 +658,44 @@ fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {
         }
     }
     runs
+}
+
+/// 注目を `offset` だけ移した先。決定済みの文節には移らず、未決定が無ければ動かない。
+/// ±1 は端の先が反対の端。それより大きい値は端までで、端が決定済みなら内側の未決定まで戻る。
+fn moved_focus(clauses: &ClauseConversion, offset: isize) -> usize {
+    let count = clauses.units.len();
+    let open = |index: &usize| clauses.units.get(*index).is_some_and(|unit| !unit.decided);
+    let found = if offset.unsigned_abs() == 1 {
+        (1..=count)
+            .map(|step| {
+                let step = if offset < 0 { count - step } else { step };
+                (clauses.focus + step) % count
+            })
+            .find(open)
+    } else {
+        let end = clauses
+            .focus
+            .saturating_add_signed(offset)
+            .min(count.saturating_sub(1));
+        if offset < 0 {
+            (end..count).find(open)
+        } else {
+            (0..=end).rev().find(open)
+        }
+    };
+    found.unwrap_or(clauses.focus)
+}
+
+/// 注目文節が決定済みなら、右、無ければ左の一番近い未決定の文節へ移す。
+fn settle_focus(clauses: &mut ClauseConversion) {
+    let focus = clauses.focus;
+    let open = |index: &usize| clauses.units.get(*index).is_some_and(|unit| !unit.decided);
+    if let Some(index) = (focus..clauses.units.len())
+        .find(open)
+        .or_else(|| (0..focus).rev().find(open))
+    {
+        clauses.focus = index;
+    }
 }
 
 /// `index` 番目の文節の読みが、変換対象の何字目で終わるか。

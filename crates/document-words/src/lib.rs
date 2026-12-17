@@ -8,7 +8,11 @@
 
 mod convert;
 pub mod docx;
+mod ooxml;
+pub mod pdf;
+pub mod pptx;
 mod segment;
+pub mod xlsx;
 
 use std::collections::HashMap;
 use std::error::Error;

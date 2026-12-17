@@ -22,14 +22,18 @@ pub enum UserAction {
     CycleKana,
     /// 変換中は文節を ±1 字伸び縮みさせ、入力中はカーソルを移す
     Resize(i32),
-    /// 先頭の文節だけを確定する
+    /// 変換中は注目している文節を確定する。入力中は、ATOK では先頭の文節、ほかは表示している分の確定
     CommitClause,
     /// Microsoft IME の Ctrl+↑。入力中は文字の先頭へ、変換中と候補の一覧では前の候補
     HeadOrPrevious,
+    /// Microsoft IME の Ctrl+← →。入力中は文字の先頭・末尾へ、変換中と候補の一覧では前後の文節へ
+    CtrlArrow(Navigation),
     /// 変換を取り消して読みに戻す
     Revert,
     /// PageUp（false）・PageDown（true）。入力中はアプリに渡さない
     Paging(bool),
+    /// 入力していないときの変換キー。選択した文字列を変換し直す
+    Reconvert,
 }
 
 #[derive(Debug, PartialEq)]

@@ -31,7 +31,7 @@ use crate::{
     },
 };
 
-use super::{factory::TextServiceFactory, thread_bound::ThreadBound};
+use super::{factory::TextServiceFactory, selection::range_units, thread_bound::ThreadBound};
 
 #[implement(ITfEditSession, Agile = false)]
 struct EditSession<T: 'static> {
@@ -225,6 +225,8 @@ impl TextServiceFactory {
         current.starting = false;
         // 次の入力で読めなかったときに、この入力の後ろの文章を使わない
         current.following.clear();
+        // 再変換の元の文字列は、次の入力に持ち越さない
+        current.reconversion = None;
 
         Ok(())
     }
@@ -235,7 +237,13 @@ impl TextServiceFactory {
             &[(text, Some(GUID_DISPLAY_ATTRIBUTE)), (subtext, None)],
             None,
             "",
+            None,
         )
+    }
+
+    /// 再変換を取り消して、元の文字列に書き戻す。文書の本文なので、記録（`instrument`）しない
+    pub fn restore_text(&self, original: &str) -> Result<()> {
+        self.write_composition(&[(original, Some(GUID_DISPLAY_ATTRIBUTE))], None, "", None)
     }
 
     /// `committed` の分を確定して、残りを `text` と `subtext` にする。`set_clauses_after` と同じく
@@ -246,16 +254,23 @@ impl TextServiceFactory {
             &[(text, Some(GUID_DISPLAY_ATTRIBUTE)), (subtext, None)],
             None,
             committed,
+            None,
         )
     }
 
     /// 読みを表示し、カーソルを先頭から `caret`（UTF-16 の単位）の位置に置く。
     #[tracing::instrument]
     pub fn set_reading(&self, text: &str, caret: i32) -> Result<()> {
-        self.write_composition(&[(text, Some(GUID_DISPLAY_ATTRIBUTE))], Some(caret), "")
+        self.write_composition(
+            &[(text, Some(GUID_DISPLAY_ATTRIBUTE))],
+            Some(caret),
+            "",
+            None,
+        )
     }
 
     /// 文節を並べて表示する。注目文節は太い下線にし、カーソルはその終わりに置く。
+    /// `decided` が true の文節は下線を付けない。
     /// `committed` は、今の文字列の先頭から確定して外す分（無ければ空）。同じキーの中で開始位置を
     /// ずらした後にもう一度書き換えると、確定した文字列が消えるアプリがある（RichEdit）ので、
     /// 1 回の書き換えで行う。
@@ -263,20 +278,47 @@ impl TextServiceFactory {
     pub fn set_clauses(
         &self,
         clauses: &[String],
+        decided: &[bool],
         focus: usize,
         highlight: bool,
         committed: &str,
+    ) -> Result<()> {
+        self.write_clauses(clauses, decided, focus, highlight, committed, None)
+    }
+
+    /// 選択している `original` の上で composition を始めて、文節を並べる。選択が `original` で
+    /// なくなっていれば、文書に触れずに失敗する。文書の本文なので、記録（`instrument`）しない
+    pub fn start_clauses_over(
+        &self,
+        original: &str,
+        clauses: &[String],
+        focus: usize,
+    ) -> Result<()> {
+        self.start_composition()?;
+        self.write_clauses(clauses, &[], focus, true, "", Some(original))
+    }
+
+    fn write_clauses(
+        &self,
+        clauses: &[String],
+        decided: &[bool],
+        focus: usize,
+        highlight: bool,
+        committed: &str,
+        replacing: Option<&str>,
     ) -> Result<()> {
         let spans: Vec<(&str, Option<GUID>)> = clauses
             .iter()
             .enumerate()
             .map(|(index, clause)| {
-                let attribute = if highlight && index == focus {
-                    GUID_DISPLAY_ATTRIBUTE_TARGET
+                let attribute = if decided.get(index) == Some(&true) {
+                    None
+                } else if highlight && index == focus {
+                    Some(GUID_DISPLAY_ATTRIBUTE_TARGET)
                 } else {
-                    GUID_DISPLAY_ATTRIBUTE_CONVERTED
+                    Some(GUID_DISPLAY_ATTRIBUTE_CONVERTED)
                 };
-                (clause.as_str(), Some(attribute))
+                (clause.as_str(), attribute)
             })
             .collect();
         let caret = clauses
@@ -284,15 +326,17 @@ impl TextServiceFactory {
             .take(focus + 1)
             .map(|clause| clause.encode_utf16().count() as i32)
             .sum();
-        self.write_composition(&spans, Some(caret), committed)
+        self.write_composition(&spans, Some(caret), committed, replacing)
     }
 
     /// 入力中の文字列を書き換える。`spans` は (文字列, 表示属性)。`caret` が無ければ末尾に置く。
+    /// `replacing` は、composition を始めるときに選択されているはずの文字列。
     fn write_composition(
         &self,
         spans: &[(&str, Option<GUID>)],
         caret: Option<i32>,
         committed: &str,
+        replacing: Option<&str>,
     ) -> Result<()> {
         let text_service = self.borrow()?;
 
@@ -339,6 +383,8 @@ impl TextServiceFactory {
                     // unpadded is all you need!
                     let text = text.as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
+                    let replacing: Option<Vec<u16>> =
+                        replacing.map(|original| original.encode_utf16().collect());
 
                     let write = move |cookie: u32,
                                       composition: &ITfComposition|
@@ -396,6 +442,13 @@ impl TextServiceFactory {
                         let (insert, context, sink) = start.as_ref().context("no composition")?;
                         // 文字列を選んでいれば、選んだ範囲が返る
                         let range = insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])?;
+                        // 変換している間に選択や文章が変わっていたら、書き換えない
+                        if let Some(replacing) = &replacing {
+                            anyhow::ensure!(
+                                range_units(cookie, &range)?.as_ref() == Some(replacing),
+                                "The selection changed"
+                            );
+                        }
                         let composition = context.StartComposition(cookie, &range, sink)?;
                         if let Err(error) = write(cookie, &composition) {
                             // 持ち主のいない composition を残さない
@@ -532,7 +585,11 @@ impl TextServiceFactory {
         if let Err(error) = cleared {
             tracing::debug!("Failed to clear the display attribute: {error:?}");
         }
-        text_service.borrow_mut_composition()?.tip_composition = None;
+        {
+            let mut composition = text_service.borrow_mut_composition()?;
+            composition.tip_composition = None;
+            composition.reconversion = None;
+        }
 
         Ok(true)
     }

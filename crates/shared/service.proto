@@ -129,12 +129,13 @@ message Clause {
   string text = 2; // 選んでいる文字列
   // 打った文字（F9・F10 で使う）
   string input = 3;
+  bool decided = 4; // 決定済み（下線なしで表示し、先頭から続けば確定する）
 }
 
 message EditClausesRequest {
   enum Action {
     START = 0;  // カーソルを末尾へ戻し、入力全体を文節に分ける（value が 1 なら、表示中の先頭の候補のまま分ける）
-    FOCUS = 1;  // value（±1）だけ注目文節を移す
+    FOCUS = 1;  // value（±1）だけ注目文節を移す。決定済みは飛ばす
     RESIZE = 2; // value（±1）字だけ注目文節を伸び縮みさせる
     SELECT = 3; // 注目文節の候補を value の位置にする
     CANCEL = 4; // 文節変換をやめる
@@ -143,6 +144,8 @@ message EditClausesRequest {
     DELETE_CHAR = 7;  // 注目文節の末尾の 1 字を消す
     DELETE_CLAUSE = 8; // 注目文節を消す
     INSERT = 9;       // 注目文節の末尾に text を打ち足す
+    DECIDE = 10;      // 注目文節を決定済みにして、右の（無ければ左端からの）未決定へ移る。
+                      // 先頭から続く決定済みは確定して学習する。value は使わない
   }
   Action action = 1;
   int32 value = 2;
@@ -157,6 +160,9 @@ message EditClausesResponse {
   ComposingText composing_text = 5; // CANCEL のときだけ（入力中の表示に戻すため）
   repeated bool learned = 6;        // candidates と同じ順。学習で覚えた語を含むか
   repeated string notes = 7;        // candidates と同じ順。校正支援が足した候補の説明（Suggestion.note と同じ。無ければ空）
+  // DECIDE で先頭から確定した文節の数（他の操作は 0）。古い server は DECIDE を START と読むので、
+  // client は文節の数の差ではなくこの値で確定する文字列を決める
+  int32 committed = 8;
 }
 
 // いま出している候補一覧の index 番目（文字列が text のとき）の、学習で覚えた語を忘れる。
@@ -167,6 +173,14 @@ message ForgetCandidateRequest {
 }
 message ForgetCandidateResponse {
   bool forgotten = 1;
+}
+
+// 確定済みの文字列（アプリで選択していた表記そのもの）を文節変換し直す。前後の文章は先に SetContext で送る。
+// 応答は EditClausesResponse。文節の text をつなぐと text と一致し、candidates の 0 番目は元の表記、
+// selection と focus は 0、composing_text は読みを入力中にした状態（CANCEL の応答と同じ形）。
+// 変換できないときは clauses が空で、server は何も入力していない状態になる。
+message ReconvertRequest {
+  string text = 1;
 }
 
 // Service definition for text editing operations.
@@ -182,4 +196,5 @@ service KuzukeyService {
   rpc OpenSettings (OpenSettingsRequest) returns (OpenSettingsResponse);
   rpc EditClauses (EditClausesRequest) returns (EditClausesResponse);
   rpc ForgetCandidate (ForgetCandidateRequest) returns (ForgetCandidateResponse);
+  rpc Reconvert (ReconvertRequest) returns (EditClausesResponse);
 }

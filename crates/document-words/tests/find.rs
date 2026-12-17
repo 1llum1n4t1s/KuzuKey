@@ -108,3 +108,21 @@ fn nouns_with_particles_and_numbers_split_words() {
     assert_eq!(readings("200万個を出荷"), []);
     assert_eq!(readings(""), []);
 }
+
+#[test]
+fn csv_and_markdown_marks_do_not_join_words() {
+    let csv = find("戸主権,断行派,\"戸主権\"\r\n断行派,42,戸主権\r\n");
+    let markdown = find("# 戸主権\n\n- **断行派**\n- [戸主権](https://example.com)\n\n| 戸主権 | 断行派 |\n|---|---|\n```\n断行派\n```\n");
+    for found in [csv, markdown] {
+        let words: Vec<&str> = found
+            .iter()
+            .map(|f| f.word.as_str())
+            .filter(|word| !word.is_ascii())
+            .collect();
+        assert_eq!(words.len(), 2, "{found:?}");
+        assert!(
+            words.contains(&"戸主権") && words.contains(&"断行派"),
+            "{found:?}"
+        );
+    }
+}

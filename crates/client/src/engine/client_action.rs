@@ -1,9 +1,24 @@
 use super::input_mode::InputMode;
 
+/// 再変換のために選択されていた文字列。文書の本文なので、ログに中身を出さない。
+#[derive(Clone, PartialEq)]
+pub struct SelectedText(pub String);
+
+impl std::fmt::Debug for SelectedText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SelectedText(..)")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientAction {
     StartComposition,
     EndComposition,
+    /// 選択している文字列を変換し直して、入力（文節の変換）を始める
+    Reconvert(SelectedText),
+    /// 再変換を取り消す。全体が再変換のままなら元の文字列を書き戻し、一部を確定した後なら
+    /// 表示中の文字列を残す。続けて `EndComposition` で終える（学習しない）
+    RestoreOriginal,
 
     AppendText(String),
     /// 入力中にせず、そのまま挿入する。
@@ -65,11 +80,13 @@ impl ClientAction {
             | ClientAction::MoveCursor(_)
             | ClientAction::ShrinkText(_)
             | ClientAction::CommitAndType(_)
-            | ClientAction::CommitHead => true,
+            | ClientAction::CommitHead
+            | ClientAction::Reconvert(_) => true,
             ClientAction::EditClauses(edit) => edit.uses_context(),
             // StartComposition は、必ず AppendText と一緒に来る
             ClientAction::StartComposition
             | ClientAction::EndComposition
+            | ClientAction::RestoreOriginal
             | ClientAction::InsertText(_)
             | ClientAction::CancelText
             | ClientAction::ShowReading
@@ -106,8 +123,8 @@ pub enum ClauseEdit {
     Choose(i32),
     /// 注目文節の文字列を置き換える（F6〜F10・無変換）
     SetText(String),
-    /// 先頭の文節だけを確定する
-    CommitFirst,
+    /// 注目文節だけを決定する。先頭から続く決定済みは確定する
+    Decide,
     /// 注目文節を読みに戻して、注目を外す（Microsoft IME の Esc）
     Revert,
     /// 注目文節の末尾の 1 字を消して、注目を外す（Microsoft IME の Backspace）
@@ -123,11 +140,11 @@ pub enum ClauseEdit {
 }
 
 impl ClauseEdit {
-    /// 開いている一覧を開いたままにする操作か（文節を移す・伸び縮みさせる・先頭を確定して次へ進む）。
+    /// 開いている一覧を開いたままにする操作か（文節を移す・伸び縮みさせる・注目を決定して次へ進む）。
     pub fn keeps_list_open(&self) -> bool {
         matches!(
             self,
-            ClauseEdit::Focus(_) | ClauseEdit::Resize(_) | ClauseEdit::CommitFirst
+            ClauseEdit::Focus(_) | ClauseEdit::Resize(_) | ClauseEdit::Decide
         )
     }
 
@@ -140,7 +157,7 @@ impl ClauseEdit {
             | ClauseEdit::Previous
             | ClauseEdit::Choose(_)
             | ClauseEdit::SetText(_)
-            | ClauseEdit::CommitFirst
+            | ClauseEdit::Decide
             | ClauseEdit::Revert
             | ClauseEdit::DeleteChar
             | ClauseEdit::DeleteClause

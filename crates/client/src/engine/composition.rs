@@ -6,7 +6,7 @@ use crate::{
 
 use super::{
     candidate_page::{column_index, index_for_number, page_count},
-    client_action::{ClauseEdit, ClientAction, SetSelectionType, SetTextType},
+    client_action::{ClauseEdit, ClientAction, SelectedText, SetSelectionType, SetTextType},
     full_width::to_fullwidth,
     input_mode::InputMode,
     ipc_service::{candidates_from, Candidates, IPCService},
@@ -24,7 +24,7 @@ use windows::Win32::{
 };
 
 use anyhow::{Context, Result};
-use shared::proto::{edit_clauses_request::Action as ClauseAction, Clause};
+use shared::proto::{edit_clauses_request::Action as ClauseAction, Clause, EditClausesResponse};
 use std::collections::VecDeque;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -39,6 +39,15 @@ pub enum CompositionState {
     Previewing,
     /// 文節変換中
     Converting,
+}
+
+/// 再変換で始めた入力の、取り消しの扱い。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reconversion {
+    /// 全体が再変換のまま。取り消すと、元の文字列に戻す
+    Whole(SelectedText),
+    /// 一部を確定した。取り消すと、表示中の文字列を残して終える
+    Partial,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -77,6 +86,8 @@ pub struct Composition {
     pub tip_composition: Option<ITfComposition>,
     /// 次の書き込みで composition を始める
     pub starting: bool,
+    /// 再変換で始めた入力なら、取り消しの扱い
+    pub reconversion: Option<Reconversion>,
 }
 
 /// 候補一覧を開いているときに、現在ページの番号の候補を選んで確定する。
@@ -139,6 +150,50 @@ fn committed_text(preview: &str, suffix: &str, overridden: bool, clauses: &[Clau
     } else {
         String::new()
     }
+}
+
+/// 削除や部分確定で先頭に来た決定済みの文節を、`commit_first` で確定する。返すのは確定した文字列。
+/// server との通信に失敗したら、そこまでの分を返す（確定した文字列を失わないため）。
+fn commit_decided_head(
+    response: &mut EditClausesResponse,
+    mut commit_first: impl FnMut() -> Result<EditClausesResponse>,
+) -> String {
+    let mut committed = String::new();
+    while let [first, _, ..] = response.clauses.as_slice() {
+        if !first.decided {
+            break;
+        }
+        let next = match commit_first() {
+            Ok(next) => next,
+            Err(error) => {
+                tracing::warn!("Failed to commit the decided clause: {error:?}");
+                break;
+            }
+        };
+        // server が確定を断った
+        if next.clauses.len() + 1 != response.clauses.len() {
+            break;
+        }
+        committed.push_str(&first.text);
+        *response = next;
+    }
+    committed
+}
+
+/// 注目文節を決定すると、全部の文節が決定済みになるか（全体の確定になる）。
+fn decides_all(clauses: &[Clause], focus: usize) -> bool {
+    clauses
+        .iter()
+        .enumerate()
+        .all(|(index, clause)| index == focus || clause.decided)
+}
+
+/// 文節の表示に使う、文字列と決定済みかの並び。
+fn clause_spans(clauses: &[Clause]) -> (Vec<String>, Vec<bool>) {
+    clauses
+        .iter()
+        .map(|clause| (clause.text.clone(), clause.decided))
+        .unzip()
 }
 
 /// 打った文字。ひらがなのときは、記号を全角にする。
@@ -216,6 +271,8 @@ struct KeyContext {
     shift: bool,
     ctrl: bool,
     wide_digit: bool,
+    /// 再変換できる選択。入力していないときの再変換キーでだけ読む
+    selection: Option<SelectedText>,
 }
 
 /// 左右キーで一覧を広げる（広げていれば列を移る）アクション。1 列に収まる件数なら何もしない
@@ -267,6 +324,18 @@ fn decide(
             CompositionState::None,
             vec![ClientAction::CancelText, ClientAction::EndComposition],
         )
+    };
+    // Esc で入力が消えるところ。再変換では消さずに、元の文字列に戻す
+    // （Backspace・Delete で利用者が消したときは、そのまま消える）
+    let escape = || {
+        if composition.reconversion.is_some() {
+            (
+                CompositionState::None,
+                vec![ClientAction::RestoreOriginal, ClientAction::EndComposition],
+            )
+        } else {
+            discard()
+        }
     };
     // 途中の読みは変換できないので、末尾へ戻してから操作する
     let at_end = |action: ClientAction| {
@@ -366,6 +435,15 @@ fn decide(
             UserAction::Home
         }
         UserAction::HeadOrPrevious => UserAction::Navigation(Navigation::Up),
+        UserAction::CtrlArrow(direction)
+            if composition.state == CompositionState::Converting
+                || (composition.state == CompositionState::Previewing
+                    && !composition.text_overridden) =>
+        {
+            UserAction::Navigation(direction)
+        }
+        UserAction::CtrlArrow(Navigation::Left) => UserAction::Home,
+        UserAction::CtrlArrow(_) => UserAction::End,
         action => action,
     };
 
@@ -393,10 +471,11 @@ fn decide(
         }
     }
 
-    // Microsoft IME の候補の一覧では、Ctrl+←・→（Ctrl+A・F）は最初と最後の候補へ
+    // Microsoft IME の候補の一覧では、Home・End と Ctrl+A・F は最初と最後の候補へ
+    // （Home・End は Windows 11 の実機で確かめた動き。Shift を足したときは確かめていない）
     let edge = match action {
-        UserAction::Home if ms && key.ctrl => Some(0),
-        UserAction::End if ms && key.ctrl => {
+        UserAction::Home if ms && !key.shift => Some(0),
+        UserAction::End if ms && !key.shift => {
             let last = composition.candidates.texts.len().saturating_sub(1);
             Some(i32::try_from(last).unwrap_or(i32::MAX))
         }
@@ -470,6 +549,11 @@ fn decide(
                     false,
                 ),
             ),
+            // 英数でも再変換する（ひらがなに切り替わる）。選択が無ければ、キーはアプリに渡す
+            UserAction::Reconvert => (
+                CompositionState::Converting,
+                vec![ClientAction::Reconvert(key.selection.clone()?)],
+            ),
             _ => {
                 return None;
             }
@@ -500,7 +584,7 @@ fn decide(
                 vec![ClientAction::MoveCursor(TO_END)],
             ),
             UserAction::Enter => enter(),
-            UserAction::Escape => discard(),
+            UserAction::Escape => escape(),
             UserAction::CommitClause if atok => commit_head(),
             UserAction::CommitClause => enter(),
             UserAction::Navigation(Navigation::Down) if atok => commit_head(),
@@ -602,7 +686,7 @@ fn decide(
             ),
             UserAction::Enter | UserAction::CommitClause => enter(),
             // 変換中の Esc は、ATOK では全部消し、ほかは読みに戻る
-            UserAction::Escape if atok => discard(),
+            UserAction::Escape if atok => escape(),
             UserAction::Escape | UserAction::Revert => show_reading(),
             UserAction::Navigation(direction) => match direction {
                 // ここに来る左右は、F6〜F10 の表示のとき。表示は末尾にカーソルがあるので、右で
@@ -642,10 +726,10 @@ fn decide(
                 )
             };
             let commit_clause = || {
-                if composition.clauses.len() <= 1 {
+                if decides_all(&composition.clauses, composition.focus) {
                     (CompositionState::None, vec![ClientAction::EndComposition])
                 } else {
-                    edit(ClauseEdit::CommitFirst)
+                    edit(ClauseEdit::Decide)
                 }
             };
             let revert = || {
@@ -669,7 +753,7 @@ fn decide(
                 }
                 // 文節が 1 つなら、2 回目で消える。複数なら、全体が読みに戻る
                 UserAction::Escape | UserAction::Revert if ms && composition.clauses.len() <= 1 => {
-                    discard()
+                    escape()
                 }
                 UserAction::Backspace if ms && composition.unfocused => {
                     edit(ClauseEdit::DeleteChar)
@@ -701,7 +785,7 @@ fn decide(
                 UserAction::Home => edit(ClauseEdit::Focus(i32::MIN)),
                 UserAction::End => edit(ClauseEdit::Focus(i32::MAX)),
                 UserAction::CommitClause => commit_clause(),
-                // ATOK の下キーは、候補を選んでいなければ先頭の文節の確定
+                // ATOK の下キーは、候補を選んでいなければ注目文節の確定
                 UserAction::Navigation(Navigation::Down)
                     if atok && !composition.clause_list_open =>
                 {
@@ -736,7 +820,7 @@ fn decide(
                 }
                 UserAction::Input(char) => commit_and_type(char.to_string()),
                 UserAction::Enter => (CompositionState::None, vec![ClientAction::EndComposition]),
-                UserAction::Escape if atok => discard(),
+                UserAction::Escape if atok => escape(),
                 UserAction::Escape | UserAction::Revert => revert(),
                 UserAction::Backspace if atok => revert(),
                 UserAction::Backspace if last_one => discard(),
@@ -860,16 +944,25 @@ impl TextServiceFactory {
                 let actions = vec![ClientAction::InsertText("\u{3000}".to_string())];
                 return Ok(Some((actions, CompositionState::None)));
             }
+            // 入力中の Ctrl を足した移動・削除のキーは、割り当てが無くてもアプリに渡さず、何もしない
+            None if composing && keymap::keeps_from_app(wparam.0, modifiers) => {
+                return Ok(Some((vec![], composition.state.clone())));
+            }
             // check shortcut keys
             None if modifiers.ctrl => return Ok(None),
             None => UserAction::try_from(wparam.0)?,
         };
 
+        // OnTestKeyDown と OnKeyDown の両方で読み、同じ判定にする。読むだけで、変換は `handle_action` で始める
+        let selection = (!composing && action == UserAction::Reconvert)
+            .then(|| context.and_then(|context| self.selected_text(context)))
+            .flatten();
         let key = KeyContext {
             template,
             shift: modifiers.shift,
             ctrl: modifiers.ctrl,
             wide_digit,
+            selection,
         };
         Ok(decide(&composition, &mode, action, &key))
     }
@@ -943,6 +1036,55 @@ impl TextServiceFactory {
         Ok((text, sub_text))
     }
 
+    /// 選択している `original` を server で文節に分けて、その範囲で composition を始める。
+    /// server が変換できないときは `None`。失敗や、選択が変わっていたときも含めて、文書には触れない。
+    fn begin_reconversion(
+        &self,
+        ipc_service: &mut IPCService,
+        original: &SelectedText,
+    ) -> Result<Option<(Vec<Clause>, Candidates)>> {
+        // server に残っている前の入力を捨てる（左の単語は残る）
+        ipc_service.clear_text(String::new(), 0, false)?;
+        let response = ipc_service.reconvert(original.0.clone())?;
+        let texts: Vec<String> = response
+            .clauses
+            .iter()
+            .map(|clause| clause.text.clone())
+            .collect();
+        if texts.is_empty() {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            texts.concat() == original.0 && response.focus == 0 && response.selection == 0,
+            "The reconversion does not match the selection"
+        );
+        let mut candidates = candidates_from(response.composing_text)?;
+        // 読みが無いと、読みに戻したときに文字が消える
+        anyhow::ensure!(!candidates.hiragana.is_empty(), "The reading is empty");
+        candidates.set_clause_candidates(
+            response.candidates,
+            response.learned,
+            response.notes,
+            response
+                .clauses
+                .first()
+                .map_or("", |clause| clause.reading.as_str()),
+        );
+        self.start_clauses_over(&original.0, &texts, 0)?;
+        Ok(Some((response.clauses, candidates)))
+    }
+
+    /// 一部を確定したことを残す。後の処理が失敗しても、確定した分を含む元の文字列を書き戻さないように、
+    /// 文書を書き換える前に保存もする。
+    fn mark_partially_committed(&self, reconversion: &mut Option<Reconversion>) -> Result<()> {
+        if reconversion.is_some() {
+            *reconversion = Some(Reconversion::Partial);
+            let text_service = self.borrow()?;
+            text_service.borrow_mut_composition()?.reconversion = reconversion.clone();
+        }
+        Ok(())
+    }
+
     #[tracing::instrument]
     pub fn handle_action(
         &self,
@@ -973,14 +1115,19 @@ impl TextServiceFactory {
         let mut clauses = composition.clauses.clone();
         let mut unfocused = composition.unfocused;
         let mut focus = composition.focus;
+        let mut reconversion = composition.reconversion.clone();
         let mut transition = transition;
         let mut expanded =
             composition.expanded && actions.iter().all(ClientAction::keeps_expanded_list);
 
         // 前後の文章は、server が使う操作を含むときだけ、文書から読んで送る
         if actions.iter().any(ClientAction::uses_context)
-            && (actions.contains(&ClientAction::StartComposition)
-                || !super::settings::get(&mut ipc_service).context_at_start)
+            && (actions.iter().any(|action| {
+                matches!(
+                    action,
+                    ClientAction::StartComposition | ClientAction::Reconvert(_)
+                )
+            }) || !super::settings::get(&mut ipc_service).context_at_start)
         {
             self.update_context()?;
         }
@@ -1001,7 +1148,87 @@ impl TextServiceFactory {
                     started = true;
                     manual = !super::settings::get(&mut ipc_service).live_conversion;
                     overridden = false;
+                    reconversion = None;
                     self.candidate_ui_open(&[], 0)?;
+                }
+                ClientAction::Reconvert(original) => {
+                    let begun = self
+                        .begin_reconversion(&mut ipc_service, original)
+                        .unwrap_or_else(|error| {
+                            tracing::warn!("Failed to reconvert: {error:?}");
+                            None
+                        });
+                    let Some((new_clauses, new_candidates)) = begun else {
+                        // server にも、始めかけた入力にも、何も残さない
+                        warn_on_error(
+                            "clear the text",
+                            ipc_service.clear_text(String::new(), 0, false),
+                        );
+                        warn_on_error("end the composition", self.end_composition());
+                        transition = CompositionState::None;
+                        break;
+                    };
+                    // ここからは composition があるので、失敗しても状態の保存まで進む
+                    clauses = new_clauses;
+                    candidates = new_candidates;
+                    preview = original.0.clone();
+                    suffix.clear();
+                    raw_input = candidates.input.clone();
+                    raw_hiragana = candidates.hiragana.clone();
+                    after_cursor.clear();
+                    selection_index = 0;
+                    corresponding_count = 0;
+                    focus = 0;
+                    unfocused = false;
+                    overridden = false;
+                    manual = !super::settings::get(&mut ipc_service).live_conversion;
+                    // 通常の変換の最初の Space と同じく、文節に分けるだけで一覧は開かない（← → で文節を移れる）
+                    clause_list_open = false;
+                    reconversion = Some(Reconversion::Whole(original.clone()));
+
+                    if mode == InputMode::Latin {
+                        if let Ok(mut ime_state) = IMEState::get() {
+                            ime_state.input_mode = InputMode::Kana;
+                            ime_state.initial_mode_applied = true;
+                        }
+                        warn_on_error("update the language bar", self.update_lang_bar());
+                    }
+                    self.update_pos()?;
+                    warn_on_error(
+                        "open the candidate list",
+                        self.candidate_ui_open(&candidates.texts, 0),
+                    );
+                    warn_on_error(
+                        "show the candidates",
+                        ipc_service
+                            .set_candidates(
+                                candidates.texts.clone(),
+                                candidates.learned.clone(),
+                                candidates.readings.clone(),
+                                candidates.notes.clone(),
+                            )
+                            .and_then(|()| ipc_service.set_selection(-1)),
+                    );
+                    self.candidate_ui_update(&candidates.texts, 0);
+                }
+                ClientAction::RestoreOriginal => {
+                    if let Some(Reconversion::Whole(original)) = &reconversion {
+                        // CancelText と同じく、書き換えでアプリが composition を終わらせても、
+                        // 変換した表示を確定扱いしないように、先に状態を空にする
+                        {
+                            let text_service = self.borrow()?;
+                            let mut stored = text_service.borrow_mut_composition()?;
+                            stored.preview.clear();
+                            stored.suffix.clear();
+                        }
+                        self.restore_text(&original.0)?;
+                        preview = original.0.clone();
+                    }
+                    // 続く EndComposition が、学習せずに終える
+                    suffix.clear();
+                    after_cursor.clear();
+                    clauses.clear();
+                    overridden = true;
                 }
                 ClientAction::EndComposition => {
                     // 入力全体を確定するときだけ、確定した候補を server に伝える（学習に使う）
@@ -1023,6 +1250,7 @@ impl TextServiceFactory {
                     raw_hiragana.clear();
                     after_cursor.clear();
                     clause_list_open = false;
+                    reconversion = None;
                     warn_on_error(
                         "clear the candidates",
                         ipc_service.set_candidates(vec![], vec![], vec![], vec![]),
@@ -1089,6 +1317,7 @@ impl TextServiceFactory {
                     self.candidate_ui_update(&candidates.texts, selection_index);
                 }
                 ClientAction::InsertText(text) => {
+                    reconversion = None;
                     self.start_composition()?;
                     self.set_text(text, "")?;
                     self.end_composition()?;
@@ -1137,16 +1366,12 @@ impl TextServiceFactory {
                     after_cursor = candidates.after_cursor.clone();
                 }
                 ClientAction::EditClauses(edit) => {
-                    // 先頭の文節だけを確定する。文節が 1 つなら、全体の確定になる
-                    let mut committed_first = None;
-                    if *edit == ClauseEdit::CommitFirst {
-                        if clauses.len() <= 1 {
-                            queue.clear();
-                            queue.push_front(ClientAction::EndComposition);
-                            transition = CompositionState::None;
-                            continue;
-                        }
-                        committed_first = clauses.first().map(|clause| clause.text.clone());
+                    // 注目文節を決定する。残りが全部決定済みなら、全体の確定になる
+                    if *edit == ClauseEdit::Decide && decides_all(&clauses, focus) {
+                        queue.clear();
+                        queue.push_front(ClientAction::EndComposition);
+                        transition = CompositionState::None;
+                        continue;
                     }
                     let (request, value) = match edit {
                         // 1 は、ライブ変換で表示している変換結果を保って区切る
@@ -1164,7 +1389,7 @@ impl TextServiceFactory {
                         ClauseEdit::Choose(index) => (ClauseAction::Select, *index),
                         ClauseEdit::Cancel => (ClauseAction::Cancel, 0),
                         ClauseEdit::SetText(_) => (ClauseAction::SetText, 0),
-                        ClauseEdit::CommitFirst => (ClauseAction::CommitFirst, 0),
+                        ClauseEdit::Decide => (ClauseAction::Decide, 0),
                         ClauseEdit::Revert => (ClauseAction::SetText, 0),
                         ClauseEdit::DeleteChar => (ClauseAction::DeleteChar, 0),
                         ClauseEdit::DeleteClause => (ClauseAction::DeleteClause, 0),
@@ -1222,6 +1447,7 @@ impl TextServiceFactory {
                         after_cursor.clear();
                         clause_list_open = false;
                         clauses.clear();
+                        reconversion = None;
                         transition = CompositionState::None;
                         warn_on_error(
                             "clear the candidates",
@@ -1256,12 +1482,28 @@ impl TextServiceFactory {
                         continue;
                     }
 
-                    // 確定できなかったとき（server が文節を減らさなかった）は、位置をずらさない
-                    let committed_first =
-                        committed_first.filter(|_| response.clauses.len() < clauses.len());
+                    let mut response = response;
+                    // 先頭から確定した文節の文字列
+                    let committed: String =
+                        if matches!(edit, ClauseEdit::DeleteChar | ClauseEdit::DeleteClause) {
+                            commit_decided_head(&mut response, || {
+                                ipc_service.edit_clauses(
+                                    ClauseAction::CommitFirst,
+                                    0,
+                                    String::new(),
+                                )
+                            })
+                        } else if *edit == ClauseEdit::Decide {
+                            clauses
+                                .iter()
+                                .take(usize::try_from(response.committed).unwrap_or(0))
+                                .map(|clause| clause.text.as_str())
+                                .collect()
+                        } else {
+                            String::new()
+                        };
                     clauses = response.clauses;
-                    let texts: Vec<String> =
-                        clauses.iter().map(|clause| clause.text.clone()).collect();
+                    let (texts, decided) = clause_spans(&clauses);
                     focus = usize::try_from(response.focus).unwrap_or(0);
                     // 文節を置き換えた後に同じキーを押すと、次の形にする
                     overridden = matches!(edit, ClauseEdit::SetText(_));
@@ -1288,10 +1530,19 @@ impl TextServiceFactory {
                             .map_or("", |clause| clause.reading.as_str()),
                     );
 
-                    let committed = committed_first.as_deref().unwrap_or_default();
-                    self.set_clauses(&texts, focus, !unfocused, committed)?;
+                    if !committed.is_empty() {
+                        self.mark_partially_committed(&mut reconversion)?;
+                    }
+                    self.set_clauses(&texts, &decided, focus, !unfocused, &committed)?;
                     if !committed.is_empty() {
                         self.update_pos()?;
+                    }
+                    // 残りが全部決定済みなら、全体を確定する
+                    if decided.iter().all(|&decided| decided) {
+                        queue.clear();
+                        queue.push_front(ClientAction::EndComposition);
+                        transition = CompositionState::None;
+                        continue;
                     }
                     // カーソルが途中だった間も、候補ウィンドウを閉じている
                     if unfocused {
@@ -1350,6 +1601,7 @@ impl TextServiceFactory {
                         "clear the text",
                         ipc_service.clear_text(String::new(), 0, false),
                     );
+                    reconversion = None;
                     clauses.clear();
                 }
                 ClientAction::SetSelection(selection) => {
@@ -1399,7 +1651,14 @@ impl TextServiceFactory {
                         ipc_service.clear_text(committed, selection_index, unknown)?;
                         manual = !super::settings::get(&mut ipc_service).live_conversion;
                         clause_list_open = false;
+                        reconversion = None;
                     } else {
+                        // 残りがあれば部分確定。無ければ全体の確定で、続きは新しい入力
+                        if suffix.is_empty() {
+                            reconversion = None;
+                        } else {
+                            self.mark_partially_committed(&mut reconversion)?;
+                        }
                         let committed = if overridden {
                             String::new()
                         } else {
@@ -1414,6 +1673,12 @@ impl TextServiceFactory {
                     selection_index = 0;
 
                     let (text, sub_text) = shown_text(&candidates, manual);
+                    // 全体の確定では、文書を書き換える前に再変換の状態の保存も消す。後の処理が
+                    // 失敗しても、確定した文字列に元の文字列を書き足さないようにする
+                    {
+                        let text_service = self.borrow()?;
+                        text_service.borrow_mut_composition()?.reconversion = reconversion.clone();
+                    }
                     self.shift_start(&preview, &text, &sub_text)?;
 
                     corresponding_count =
@@ -1480,8 +1745,7 @@ impl TextServiceFactory {
                         continue;
                     }
                     clauses = response.clauses;
-                    let texts: Vec<String> =
-                        clauses.iter().map(|clause| clause.text.clone()).collect();
+                    let (texts, decided) = clause_spans(&clauses);
                     // 確定を断られても、表示と候補は 1 字にした後のものにする
                     preview = texts.concat();
                     suffix.clear();
@@ -1497,7 +1761,7 @@ impl TextServiceFactory {
                     );
                     // 後ろに文節が無ければ、表示している全体を確定する
                     if focus + 1 >= clauses.len() {
-                        self.set_clauses(&texts, focus, true, "")?;
+                        self.set_clauses(&texts, &decided, focus, true, "")?;
                         queue.clear();
                         queue.push_front(ClientAction::EndComposition);
                         transition = CompositionState::None;
@@ -1519,20 +1783,22 @@ impl TextServiceFactory {
                         removed += 1;
                         response = Some(next);
                     }
-                    let Some(response) = response else {
-                        self.set_clauses(&texts, focus, true, "")?;
+                    let Some(mut response) = response else {
+                        self.set_clauses(&texts, &decided, focus, true, "")?;
                         self.refresh_candidates(&mut ipc_service, &candidates, selection_index)?;
                         continue;
                     };
-                    let committed = texts
+                    let mut committed = texts
                         .iter()
                         .take(removed)
                         .map(String::as_str)
                         .collect::<String>();
+                    committed.push_str(&commit_decided_head(&mut response, || {
+                        ipc_service.edit_clauses(ClauseAction::CommitFirst, 0, String::new())
+                    }));
                     clauses = response.clauses;
-                    let texts: Vec<String> =
-                        clauses.iter().map(|clause| clause.text.clone()).collect();
-                    focus = 0;
+                    let (texts, decided) = clause_spans(&clauses);
+                    focus = usize::try_from(response.focus).unwrap_or(0);
                     preview = texts.concat();
                     suffix.clear();
                     selection_index = response.selection;
@@ -1547,8 +1813,16 @@ impl TextServiceFactory {
                             .get(focus)
                             .map_or("", |clause| clause.reading.as_str()),
                     );
-                    self.set_clauses(&texts, focus, true, &committed)?;
+                    self.mark_partially_committed(&mut reconversion)?;
+                    self.set_clauses(&texts, &decided, focus, true, &committed)?;
                     self.update_pos()?;
+                    // 残りが全部決定済みなら、全体を確定する
+                    if decided.iter().all(|&decided| decided) {
+                        queue.clear();
+                        queue.push_front(ClientAction::EndComposition);
+                        transition = CompositionState::None;
+                        continue;
+                    }
                     self.refresh_candidates(&mut ipc_service, &candidates, 0)?;
                 }
                 ClientAction::CommitHead => {
@@ -1595,6 +1869,9 @@ impl TextServiceFactory {
                     raw_hiragana = candidates.hiragana.clone();
                     after_cursor.clear();
 
+                    if !first.is_empty() {
+                        self.mark_partially_committed(&mut reconversion)?;
+                    }
                     self.set_text_after(&first, &preview, &suffix)?;
                     self.refresh_candidates(&mut ipc_service, &candidates, 0)?;
                     self.update_pos()?;
@@ -1653,6 +1930,7 @@ impl TextServiceFactory {
         composition.clauses = clauses;
         composition.unfocused = unfocused;
         composition.focus = focus;
+        composition.reconversion = reconversion;
         composition.raw_input = raw_input.clone();
         composition.raw_hiragana = raw_hiragana.clone();
         composition.candidates = candidates;
@@ -1668,6 +1946,64 @@ mod tests {
     use super::*;
     use ClientAction as A;
     use CompositionState as S;
+
+    #[test]
+    fn commits_the_decided_clauses_that_came_to_the_head() {
+        let response = |clauses: &[(&str, bool)]| EditClausesResponse {
+            clauses: clauses
+                .iter()
+                .map(|&(text, decided)| Clause {
+                    text: text.to_string(),
+                    decided,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let run = |start: &[(&str, bool)], replies: Vec<Result<EditClausesResponse>>| {
+            let mut current = response(start);
+            let mut replies = replies.into_iter();
+            let committed = commit_decided_head(&mut current, || {
+                replies
+                    .next()
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("呼ばないはず")))
+            });
+            let rest: String = current.clauses.iter().map(|c| c.text.as_str()).collect();
+            (committed, rest)
+        };
+        let pair = |committed: &str, rest: &str| (committed.to_string(), rest.to_string());
+        let start = [("あ", true), ("い", true), ("う", false)];
+
+        // 先頭から続く分を確定する
+        assert_eq!(
+            run(
+                &start,
+                vec![
+                    Ok(response(&[("い", true), ("う", false)])),
+                    Ok(response(&[("う", false)])),
+                ]
+            ),
+            pair("あい", "う")
+        );
+        // 失敗や、文節が減らない（断られた）ときは、そこまで
+        assert_eq!(
+            run(
+                &start,
+                vec![
+                    Ok(response(&[("い", true), ("う", false)])),
+                    Err(anyhow::anyhow!("切断")),
+                ]
+            ),
+            pair("あ", "いう")
+        );
+        assert_eq!(run(&start, vec![Ok(response(&start))]), pair("", "あいう"));
+        // 先頭が未決定か、残りが 1 つなら何もしない
+        assert_eq!(
+            run(&[("あ", false), ("い", true)], vec![]),
+            pair("", "あい")
+        );
+        assert_eq!(run(&[("あ", true)], vec![]), pair("", "あ"));
+    }
 
     fn composition(state: CompositionState) -> Composition {
         Composition {
@@ -1691,6 +2027,7 @@ mod tests {
             shift,
             ctrl: false,
             wide_digit: false,
+            selection: None,
         }
     }
 
@@ -1729,6 +2066,7 @@ mod tests {
             A::ShrinkText(String::new()),
             A::CommitAndType("a".to_string()),
             A::CommitHead,
+            A::Reconvert(SelectedText("愛".to_string())),
             A::EditClauses(ClauseEdit::Start),
             A::EditClauses(ClauseEdit::Resize(1)),
             A::EditClauses(ClauseEdit::Cancel),
@@ -1738,6 +2076,7 @@ mod tests {
         for action in [
             A::StartComposition,
             A::EndComposition,
+            A::RestoreOriginal,
             A::CycleKana,
             A::CommitChar { last: true },
             A::SetTextWithType(SetTextType::Katakana),
@@ -1745,9 +2084,88 @@ mod tests {
             A::EditClauses(ClauseEdit::Next),
             A::EditClauses(ClauseEdit::Choose(0)),
             A::EditClauses(ClauseEdit::Page(0)),
-            A::EditClauses(ClauseEdit::CommitFirst),
+            A::EditClauses(ClauseEdit::Decide),
         ] {
             assert!(!action.uses_context(), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn reconversion_needs_a_selection() {
+        let none = Composition::default();
+        let text = SelectedText("今日".to_string());
+        for template in [Template::MsIme, Template::Atok, Template::MacOs] {
+            // 英数でも同じ
+            for mode in [InputMode::Kana, InputMode::Latin] {
+                let without = key(template, false);
+                assert_eq!(decide(&none, &mode, UserAction::Reconvert, &without), None);
+                let with = KeyContext {
+                    selection: Some(text.clone()),
+                    ..key(template, false)
+                };
+                assert_eq!(
+                    decide(&none, &mode, UserAction::Reconvert, &with),
+                    some(vec![A::Reconvert(text.clone())], S::Converting)
+                );
+            }
+        }
+        // ログに本文を出さない
+        assert!(!format!("{:?}", A::Reconvert(text)).contains("今日"));
+    }
+
+    #[test]
+    fn cancelling_a_reconversion_keeps_the_document() {
+        let restore = some(vec![A::RestoreOriginal, A::EndComposition], S::None);
+        let deleted = some(vec![A::CancelText, A::EndComposition], S::None);
+        for reconversion in [
+            Reconversion::Whole(SelectedText("愛".to_string())),
+            // 部分確定の後も、消さずに終える（書き戻すかどうかは `handle_action` で分ける）
+            Reconversion::Partial,
+        ] {
+            let again = |state| Composition {
+                reconversion: Some(reconversion.clone()),
+                raw_hiragana: "あ".to_string(),
+                clauses: vec![Clause::default()],
+                unfocused: true,
+                ..composition(state)
+            };
+            let esc = UserAction::Escape;
+            assert_eq!(ms(&again(S::Composing), esc), restore);
+            assert_eq!(atok(&again(S::Previewing), UserAction::Escape), restore);
+            assert_eq!(atok(&again(S::Converting), UserAction::Escape), restore);
+            assert_eq!(ms(&again(S::Converting), UserAction::Escape), restore);
+            assert_eq!(ms(&again(S::Converting), UserAction::Revert), restore);
+
+            // 利用者が消したときは、戻さない
+            assert_eq!(ms(&again(S::Composing), UserAction::Backspace), deleted);
+            assert_eq!(
+                ms(&again(S::Composing), UserAction::Delete),
+                Some((vec![], S::Composing))
+            );
+            assert_eq!(ms(&again(S::Previewing), UserAction::Backspace), deleted);
+            let mac = key(Template::MacOs, false);
+            let converting = again(S::Converting);
+            assert_eq!(
+                decide(
+                    &converting,
+                    &InputMode::Kana,
+                    UserAction::Backspace,
+                    &key(Template::MsIme, false)
+                ),
+                some(vec![A::EditClauses(ClauseEdit::DeleteChar)], S::Converting)
+            );
+            assert_eq!(
+                decide(
+                    &Composition {
+                        unfocused: false,
+                        ..converting
+                    },
+                    &InputMode::Kana,
+                    UserAction::Backspace,
+                    &mac
+                ),
+                deleted
+            );
         }
     }
 
@@ -1773,6 +2191,7 @@ mod tests {
             shift: false,
             ctrl: false,
             wide_digit: true,
+            selection: None,
         };
         assert_eq!(
             decide(&c, &InputMode::Kana, UserAction::Number(1), &wide),
@@ -1993,8 +2412,18 @@ mod tests {
                 );
             }
         }
+        // Home・End は、Microsoft IME では最初と最後の候補。ATOK は何もしない
+        for (action, index) in [(UserAction::Home, 0), (UserAction::End, 1)] {
+            assert_eq!(
+                ms(&c, action),
+                some(
+                    vec![A::SetSelection(SetSelectionType::Number(index))],
+                    S::Previewing
+                )
+            );
+        }
         for action in [UserAction::Home, UserAction::End] {
-            assert_eq!(ms(&c, action), some(vec![], S::Previewing));
+            assert_eq!(atok(&c, action), some(vec![], S::Previewing));
         }
         // Ctrl の組み合わせは、テンプレートの割り当て（文節の操作は文節の変換で行う）
         let ctrl = |template, action| {
@@ -2023,7 +2452,26 @@ mod tests {
             ctrl(Template::MsIme, UserAction::Resize(-1)),
             resegment(ClauseEdit::Resize(-1))
         );
-        // Ctrl+←・→ は、Microsoft IME では最初と最後の候補、ATOK では先頭と末尾の文節
+        // Ctrl+←・→ は、Microsoft IME では前後の文節
+        assert_eq!(
+            ctrl(Template::MsIme, UserAction::CtrlArrow(Navigation::Right)),
+            resegment(ClauseEdit::Focus(1))
+        );
+        assert_eq!(
+            ms(
+                &composition(S::Converting),
+                UserAction::CtrlArrow(Navigation::Left)
+            ),
+            some(vec![A::EditClauses(ClauseEdit::Focus(-1))], S::Converting)
+        );
+        assert_eq!(
+            ms(
+                &composition(S::Composing),
+                UserAction::CtrlArrow(Navigation::Left)
+            ),
+            some(vec![A::MoveCursor(i32::MIN)], S::Composing)
+        );
+        // Ctrl+A・F は、Microsoft IME では最初と最後の候補、ATOK の Ctrl+←・→ は先頭と末尾の文節
         let select = |index| {
             some(
                 vec![A::SetSelection(SetSelectionType::Number(index))],
@@ -2174,7 +2622,22 @@ mod tests {
             ..key(Template::MsIme, false)
         };
         assert_eq!(press(&clauses, Navigation::Right, &ctrl_key), focus);
-        // 一覧を開いていれば、Ctrl+→ は最後の候補
+        // 一覧を開いていれば、Home・End も Microsoft IME では最初と最後の候補。ほかは先頭と末尾の文節
+        let home: fn() -> UserAction = || UserAction::Home;
+        for (action, index, clause) in [(home, 0, i32::MIN), (|| UserAction::End, 11, i32::MAX)] {
+            assert_eq!(
+                decide(&clauses, &InputMode::Kana, action(), &ms_key),
+                some(vec![A::EditClauses(ClauseEdit::Page(index))], S::Converting)
+            );
+            assert_eq!(
+                decide(&clauses, &InputMode::Kana, action(), &atok_key),
+                some(
+                    vec![A::EditClauses(ClauseEdit::Focus(clause))],
+                    S::Converting
+                )
+            );
+        }
+        // 一覧を開いていれば、Ctrl+F は最後の候補
         let end = |composition: &Composition| {
             decide(composition, &InputMode::Kana, UserAction::End, &ctrl_key)
         };
@@ -2210,6 +2673,35 @@ mod tests {
     }
 
     #[test]
+    fn commit_clause_decides_the_focused_clause() {
+        let clause = |decided| Clause {
+            decided,
+            ..Clause::default()
+        };
+        let converting = |decided: &[bool], focus| {
+            let mut c = with_candidates(S::Converting);
+            c.clauses = decided.iter().map(|&decided| clause(decided)).collect();
+            c.focus = focus;
+            c
+        };
+        let decide_it = some(vec![A::EditClauses(ClauseEdit::Decide)], S::Converting);
+        let end = some(vec![A::EndComposition], S::None);
+        for (composition, expected) in [
+            (converting(&[false, false, false], 1), &decide_it),
+            (converting(&[true, false, false], 1), &decide_it),
+            (converting(&[true, false, true], 1), &end),
+            (converting(&[false], 0), &end),
+        ] {
+            assert_eq!(&ms(&composition, UserAction::CommitClause), expected);
+            assert_eq!(&atok(&composition, UserAction::CommitClause), expected);
+            assert_eq!(
+                &atok(&composition, UserAction::Navigation(Navigation::Down)),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn space_first_selects_the_shown_candidate() {
         // Ctrl+↑ は、入力中は文字の先頭へ、変換中は前の候補
         assert_eq!(
@@ -2226,7 +2718,7 @@ mod tests {
         assert_eq!(ms(&c, UserAction::Space), open);
         assert_eq!(ms(&c, UserAction::Tab), open);
         assert_eq!(ms(&c, UserAction::Navigation(Navigation::Down)), open);
-        // ATOK の下キーは、一覧を開いていなければ先頭の文節の確定
+        // ATOK の下キーは、一覧を開いていなければ注目文節の確定
         assert_eq!(
             atok(&c, UserAction::Navigation(Navigation::Down)),
             some(vec![A::EndComposition], S::None)

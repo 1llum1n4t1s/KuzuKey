@@ -268,6 +268,24 @@ impl IPCService {
         Ok(response.into_inner())
     }
 
+    /// 確定済みの文字列を文節変換し直す。古い server は知らないので失敗する。
+    /// `text` は文書の本文なので、記録（`instrument`）しない
+    pub fn reconvert(
+        &mut self,
+        text: String,
+    ) -> anyhow::Result<shared::proto::EditClausesResponse> {
+        let request = tonic::Request::new(shared::proto::ReconvertRequest { text });
+        // 呼び出したアプリの画面を止め続けないよう、待つ時間を区切る。server が推定を待つ時間より長くする
+        let response = self.runtime.clone().block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                self.kuzukey_client.reconvert(request),
+            )
+            .await
+        })??;
+        Ok(response.into_inner())
+    }
+
     /// 候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。忘れたら true。
     #[tracing::instrument]
     pub fn forget_candidate(&mut self, index: i32, text: String) -> anyhow::Result<bool> {

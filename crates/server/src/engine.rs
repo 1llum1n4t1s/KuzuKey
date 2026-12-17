@@ -41,6 +41,7 @@ mod kinds;
 mod learning;
 mod left;
 mod proofreading;
+mod reconversion;
 
 use correction::Correction;
 use kinds::{has_kana, is_kana, romaji};

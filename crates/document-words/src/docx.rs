@@ -1,34 +1,20 @@
 //! Word 文書（docx）の本文を文章にする。
 
-use std::io::{Cursor, Read};
-
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-/// 展開した本文の上限。小さなファイルから大きな中身を作る細工に備える
-const MAX_XML_BYTES: u64 = 64 * 1024 * 1024;
+use crate::ooxml::Package;
 
 /// 本文の段落を、1 行ずつにして返す。ルビは「葛餅（くずもち）」の形にする。
 /// ヘッダー・脚注・コメントと、変更履歴で消した文字は入らない。
 pub fn text(bytes: &[u8]) -> Result<String, String> {
-    let broken =
-        || "Word 文書を読めませんでした。壊れているか、パスワードが付いています".to_string();
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| broken())?;
-    let document = archive.by_name("word/document.xml").map_err(|_| broken())?;
-    let mut xml = Vec::new();
-    document
-        .take(MAX_XML_BYTES + 1)
-        .read_to_end(&mut xml)
-        .map_err(|_| broken())?;
-    if xml.len() as u64 > MAX_XML_BYTES {
-        return Err("Word 文書の本文が大きすぎます".to_string());
-    }
-    let xml = std::str::from_utf8(&xml).map_err(|_| broken())?;
-    parse(xml).ok_or_else(broken)
+    let mut package = Package::open(bytes, "Word 文書")?;
+    let xml = package.read("word/document.xml")?;
+    parse(&xml).ok_or_else(|| package.broken())
 }
 
 fn parse(xml: &str) -> Option<String> {
-    let mut reader = Reader::from_str(xml.trim_start_matches('\u{FEFF}'));
+    let mut reader = Reader::from_str(xml);
     let mut text = String::new();
     // 今の `<w:t>` の中か、ルビの読みの部分か、古い Word 向けに同じ内容を繰り返した部分（`mc:Fallback`）の深さ
     let (mut in_text, mut in_ruby, mut fallback) = (false, false, 0);

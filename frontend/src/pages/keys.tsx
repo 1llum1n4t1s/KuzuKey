@@ -16,10 +16,10 @@ const TEMPLATE_KEYS = [
     { action: "ひらがな・カタカナに変換", values: ["Ctrl+U・I", "Ctrl+U・I", "Ctrl+J・K"] },
     { action: "半角英数に変換", values: ["Ctrl+T", "Ctrl+@", "Ctrl+:"] },
     { action: "確定", values: ["Ctrl+M", "Ctrl+M", "なし"] },
-    { action: "先頭の文節を確定", values: ["Ctrl+N・Ctrl+↓", "Ctrl+N・↓", "なし"] },
+    { action: "文節を確定（変換中は注目文節）", values: ["Ctrl+N・Ctrl+↓", "Ctrl+N・↓（↓は一覧を閉じているとき）", "なし"] },
     { action: "前の文字を削除", values: ["Ctrl+H", "Ctrl+H", "Ctrl+H"] },
     { action: "全文字削除", values: ["なし", "Ctrl+[", "なし"] },
-    { action: "文節の長さ（変換中）", values: ["Shift+←→・Ctrl+K・L", "←→", "Shift+←→・Ctrl+I・O"] },
+    { action: "文節の長さ（変換中）", values: ["Shift+←→・Ctrl+K・L", "←→・Ctrl+K・L", "Shift+←→・Ctrl+I・W・O"] },
     { action: "Esc（変換中）", values: ["読みに戻す", "全文字削除", "読みに戻す"] },
 ];
 

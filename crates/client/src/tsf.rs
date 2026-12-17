@@ -5,6 +5,7 @@ pub(super) mod factory;
 pub(super) mod key_event_sink;
 pub(super) mod language_bar;
 mod language_bar_menu;
+mod selection;
 pub(super) mod surrounded_text;
 pub(super) mod text_input_proccesor;
 pub(super) mod text_layout_sink;

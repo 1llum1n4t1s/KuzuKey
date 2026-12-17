@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use document_words::{docx, Finder, FoundWord};
+use document_words::{docx, pdf, pptx, xlsx, Finder, FoundWord};
 use serde::Serialize;
 use shared::user_dictionary::UserWord;
 
@@ -33,15 +33,23 @@ pub struct DocumentWord {
     pub uncertain: bool,
 }
 
-/// ファイルの中身を文章にする。`docx` 以外はテキストとして読む。
+/// 選べるファイルの拡張子。
+pub const EXTENSIONS: &[&str] = &[
+    "txt", "md", "markdown", "csv", "tsv", "pdf", "docx", "pptx", "xlsx", "xlsm",
+];
+
+/// ファイルの中身を文章にする。PDF と Office の文書は拡張子で見分け、ほかはテキストとして読む。
 pub fn text(name: &str, bytes: &[u8]) -> Result<String, String> {
-    let text = if name.to_ascii_lowercase().ends_with(".docx") {
-        docx::text(bytes)
-    } else {
-        decode(bytes).map(|(text, _)| text).ok_or_else(|| {
+    let lower = name.to_ascii_lowercase();
+    let text = match lower.rsplit('.').next().unwrap_or_default() {
+        "pdf" => pdf::text(bytes, MAX_CHARS),
+        "docx" => docx::text(bytes),
+        "pptx" => pptx::text(bytes),
+        "xlsx" | "xlsm" => xlsx::text(bytes, MAX_CHARS),
+        _ => decode(bytes).map(|(text, _)| text).ok_or_else(|| {
             "文字コードを判別できませんでした。UTF-8・UTF-16（BOM 付き）・Shift_JIS のファイルを選んでください"
                 .to_string()
-        })
+        }),
     };
     text.map_err(|reason| format!("{name}: {reason}"))
 }

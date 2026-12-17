@@ -4,6 +4,7 @@ pub mod clauses;
 mod digits;
 pub mod engine;
 pub mod proofread;
+pub mod reading;
 mod selections;
 pub mod service;
 pub mod settings;
