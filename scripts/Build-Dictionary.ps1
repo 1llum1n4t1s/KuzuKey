@@ -105,7 +105,8 @@ KuzuKey の変換辞書（Dictionary フォルダー）
    利用できます。
    - JMdict（https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project、CC BY-SA 4.0）。
      This product uses the JMdict/EDICT dictionary files. These files are the property of the Electronic
-     Dictionary Research and Development Group, and are used in conformance with the Group's licence.
+     Dictionary Research and Development Group, and are used in conformance with the Group's licence
+     (https://www.edrdg.org/edrdg/licence.html).
    - FrequencyWords（https://github.com/hermitdave/FrequencyWords、CC BY-SA 4.0）
    - SCOWL 2020.12.07（http://wordlist.aspell.net/、Copyright 2000-2018 by Kevin Atkinson）。含まれる
      UK Advanced Cryptics Dictionary は Copyright (c) J Ross Beresford 1993-1999. All Rights Reserved.
@@ -113,6 +114,13 @@ KuzuKey の変換辞書（Dictionary フォルダー）
 
 5. 片仮名の日本語名で引くゲームタイトル
    Wikidata（https://www.wikidata.org/、CC0 1.0）から作りました。
+
+6. 苗字と下の名前
+   JMnedict（https://www.edrdg.org/enamdict/enamdict_doc.html、CC BY-SA 4.0）の一部を抜き出し、並びを付けた
+   ものです。このデータは CC BY-SA 4.0（https://creativecommons.org/licenses/by-sa/4.0/）で利用できます。
+   This product uses the JMnedict dictionary file. This file is the property of the Electronic Dictionary
+   Research and Development Group, and is used in conformance with the Group's licence
+   (https://www.edrdg.org/edrdg/licence.html).
 
 1 と 2、4 の SCOWL の条文は、この下にあります。
 "@

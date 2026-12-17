@@ -42,6 +42,21 @@ cargo run --release -p dictionary --features build --bin affinity-build -- <表�
 
 Mozc と azooKey の辞書に無い語です（`よみ<TAB>表記`、`#` で始まる行は注）。新しい作品名など、元の辞書にまだ入っていない固有名詞を足します。品詞と点数はどの語も同じで、語ごとに決めません。元の辞書に同じ読みと表記が入ったら、そちらが使われます。
 
+## EDRDG のデータの更新
+
+`english.tsv`（JMdict）と `names.tsv`（JMnedict）は、EDRDG の利用条件（https://www.edrdg.org/edrdg/licence.html）が定期的な更新を求めています。リリースの前に、下に書いた取得日から 6 か月を超えていれば、最新のファイルを取得して作り直し、取得日と SHA-256 を書き換えます。
+
+## names.tsv・names-extra.tsv
+
+Mozc の辞書に無い苗字と下の名前です（`よみ<TAB>表記<TAB>名か姓`、ADR-045）。`names.tsv`（CC BY-SA 4.0）は手で直さず、`scripts/names.ts` で作り直します。JMnedict の `given`・`fem`・`masc`（名）と `surname`（姓）のうち、読みがひらがな（長音を含む）2 字以上で、表記に漢字があるものを、読みと名・姓ごとに 30 まで入れます。JMnedict には使われる回数が無いので、Mozc の人名にある 2 字以上の表記（別の読み）、名によく使う漢字の表記の順に並べます。JMnedict にも無い近年の名前は `names-extra.tsv` に手で足します。
+
+- [JMnedict.xml.gz](http://ftp.edrdg.org/pub/Nihongo/JMnedict.xml.gz): 2026-12-17 に取得。SHA-256 は `1d6a1175854df686f9d074fc4016d12833573b03c1a0b076a194f00fe6f988a6`。毎日更新されるので、EDRDG の利用条件に合わせてときどき作り直します
+
+```powershell
+./scripts/Build-Dictionary.ps1
+bun --no-env-file crates/dictionary/scripts/names.ts <JMnedict.xml.gz> target/dictionary-source/src/data
+```
+
 ## english.tsv
 
 片仮名の読みで引く英単語です（`よみ<TAB>表記`、CC BY-SA 4.0）。手で直さず、`scripts/english.ts` で作り直します。JMdict の外来語のうち訳語の発音が読みに近いものを抜き出し、無い語は、英単語を `scripts/english-readings`（e2k）で片仮名にして足します。英単語は頻度表の上位 50,000 行と、それより後ろで SCOWL の 80 まで（`english`・`american`・`british` の `-words.N`。固有名詞の一覧は使わない）に載っている語です。同じ読みでは片仮名より後ろに並ぶ点数（`dictionary-build.rs` の `ENGLISH_COST`）です。

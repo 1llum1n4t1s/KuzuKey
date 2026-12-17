@@ -38,10 +38,18 @@ const SCORING: &str = r#"{"format":3,"threshold":-19.0,"eos":true,"affinity":{"c
 /// `data/extra-words.tsv` の語の品詞（Mozc の「名詞,固有名詞,一般」）と、Mozc の単位での点数。
 const EXTRA_MOZC_ID: usize = 1920;
 const EXTRA_COST: f32 = 4000.0;
+/// Mozc の「名詞,固有名詞,人名,名」と「姓」
+const GIVEN_NAME_MOZC_ID: usize = 1922;
+const FAMILY_NAME_MOZC_ID: usize = 1923;
 /// `data/english.tsv` の英単語の、Mozc の単位での点数。同じ読みの片仮名より後に並ぶ大きさにする
 const ENGLISH_COST: f32 = 9200.0;
 /// 英単語を足す読みに一緒に足す、片仮名の語の点数。英単語と同じ品詞で、英単語より前に並ぶ大きさにする
 const ENGLISH_KATAKANA_COST: f32 = 8900.0;
+/// `data/names-extra.tsv`・`data/names.tsv` の人名の、Mozc の単位での点数。Mozc の人名の多くより後ろで、
+/// 1 字の名前も足切り（`SCORING` の threshold）にかからない大きさにする
+const NAME_COST: f32 = 8300.0;
+/// 同じ読みの人名を表の順に並べるために、1 つ後ろになるごとに足すコスト
+const NAME_STEP_COST: f32 = 5.0;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -197,6 +205,57 @@ fn add_english(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// `data/names-extra.tsv`・`data/names.tsv` の苗字と下の名前を足す（ADR-045）。同じ読みと表記の語が
+/// これより高い点数であるときは足さない。
+fn add_names(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
+    let cids = CIDData::from_mozc();
+    let cid = |id: usize| cids.get(id).copied().ok_or("unknown Mozc id");
+    let (given, family) = (cid(GIVEN_NAME_MOZC_ID)?, cid(FAMILY_NAME_MOZC_ID)?);
+    let lowest = -NAME_COST / COST_UNIT;
+    let known: HashSet<(String, String)> = rows
+        .iter()
+        .filter(|row| row.value >= lowest)
+        .map(|row| (row.ruby.clone(), row.word.clone()))
+        .collect();
+    let mut ranks = HashMap::<(String, i64), f32>::new();
+    let mut added = HashSet::new();
+    // 手で足す名前を先に読み、同じ名前は 1 つにする
+    let lines = include_str!("../../data/names-extra.tsv")
+        .lines()
+        .chain(include_str!("../../data/names.tsv").lines());
+    for line in lines {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let [ruby, word, kind] = line.split('\t').collect::<Vec<_>>()[..] else {
+            return Err("names: expected <reading>\\t<word>\\t<kind>".into());
+        };
+        let cid = match kind {
+            "名" => given,
+            "姓" => family,
+            _ => return Err(format!("names: unknown kind {kind}").into()),
+        };
+        let ruby = to_katakana(ruby);
+        if known.contains(&(ruby.clone(), word.to_owned()))
+            || !added.insert((ruby.clone(), word, cid))
+        {
+            continue;
+        }
+        let rank = ranks.entry((ruby.clone(), cid)).or_insert(0.0);
+        let value = -(NAME_COST + *rank * NAME_STEP_COST) / COST_UNIT;
+        *rank += 1.0;
+        rows.push(Row {
+            ruby,
+            word: word.into(),
+            lcid: cid,
+            rcid: cid,
+            mid: DEFAULT_MID,
+            value,
+        });
+    }
+    Ok(())
+}
+
 fn write_words(
     mozc: &Path,
     azookey: &Path,
@@ -249,6 +308,8 @@ fn write_words(
     }
     // 両方の辞書にある英単語の点数は変えないように、混ぜた後で足す。並びの順が変わらないように words.bin も足さない
     add_english(&mut rows)?;
+    // 表の順を崩さないように、人名にも words.bin は足さない
+    add_names(&mut rows)?;
 
     // 学習とユーザー辞書もこの番号で保存しているので、読みの文字の番号は変えない
     let characters = fs::read(azookey.join("louds/charID.chid"))?;
