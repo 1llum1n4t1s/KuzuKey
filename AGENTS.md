@@ -6,7 +6,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 
 - `crates/client`: TSF テキストサービス（`kuzukey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
 - `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`。テストは配布するものと同じ辞書を使うので、先に `scripts/Build-Dictionary.ps1` を実行する。Zenzai は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける）。モデルか `llama-cpp-2` を変える前に [docs/agents/zenzai-model.md](docs/agents/zenzai-model.md) を読む。
-- `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`。tao + wry の WebView2）。見た目（フォント・配色）か語釈を変える前に [docs/agents/candidate-window.md](docs/agents/candidate-window.md) を読む。
+- `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`。tao + wry の WebView2）。見た目（フォント・配色）・語釈・一覧のキー操作（client 側も）を変える前に [docs/agents/candidate-window.md](docs/agents/candidate-window.md) を読む。
 - `crates/gloss`: 候補ウィンドウに出す語釈の辞書（`Gloss\gloss.bin`）の形式・読み込みと、Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版と、AI が書いた語釈 `data/supplement.tsv` から作る `gloss-build`。データは CC BY-SA 4.0 と NICT のライセンスなので、`NOTICE.md` の表示と `Gloss\LICENSE.txt` を残す。
 - `crates/dictionary`: 配布する変換辞書（`Dictionary`）を Mozc と azooKey の辞書と、片仮名の読みで引く英単語・ゲームタイトル（`data/english.tsv`・`game-titles.tsv`。スクリプトで作り直すので手で直さない）から作る。`scripts/Build-Dictionary.ps1` が `target/dictionary` に出力する（同梱の `Dictionary\LICENSE.txt` も作る）。語を足す前と、品詞の対応か点数・英単語の表を作り直す前に `crates/dictionary/data/README.md` を読む。
 - `crates/document-words`: 設定アプリの「文書から追加」が使う、文書からの言葉の拾い出しと読み付け。特定の語を名指しした表は持たない。テストは `scripts/Build-Dictionary.ps1` が作る辞書を使う。

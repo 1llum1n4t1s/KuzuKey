@@ -9,6 +9,12 @@
 
 - ui は物理 px で窓を置く。拡大率に対応していないアプリは拡大前の座標を返すので、client が `text_rect`（`crates/client/src/tsf/edit_session.rs`）で物理 px に直してから `SetWindowPosition` で渡す。`GetTextExt` の値をそのまま送ると、候補ウィンドウが左上にずれて文字に重なる。
 
+## 一覧を広げた表示
+
+- 広げているかは client（`Composition.expanded`）が決め、`SetSelectionRequest.expanded` で選択と一緒に渡す。ui は選択中のページを含む最大 4 列（`candidate.rs` の `COLUMNS`）を並べるだけにする。列は 1 ページ（`shared::CANDIDATE_PAGE_SIZE` 件）で、番号を出すのは選択中の列だけ。
+- 広げたままにする操作は `ClientAction::keeps_expanded_list`、文節の変換で一覧を開いたままにする操作は `ClauseEdit::keeps_list_open` が決める。候補を選ぶ操作を足すときは両方を見直す。漏れると、操作のたびに一覧が 1 列に戻るか、選択が外れる。
+- 修飾キーなしの左右キーは、候補を選んでいる間だけテンプレートより優先して一覧に使う。利用者向けのキーの説明は `docs/settings.md` の「入力中と変換中のキー」にあるので、動きを変えたら合わせる。
+
 ## 校正支援の説明
 
 - 校正支援が足した候補には、行の右に説明（「ら抜きの訂正」）を `span.note` で添える。server が `Suggestion.note`（文節変換では `EditClausesResponse.notes`）で返し、client が `SetCandidateRequest.notes` で渡す。ui は判定せず、文字列を `textContent` で出すだけにする。
