@@ -70,6 +70,8 @@ struct CandidateState {
     notes: String,
     /// 最新の選択位置。負の値は、選択モードではない。
     selection: i32,
+    /// 候補一覧を横に広げている。
+    expanded: bool,
     /// 最後にページへ送った内容の番号。
     sent_seq: u64,
     /// 窓の大きさに反映した内容の番号。
@@ -92,8 +94,8 @@ impl CandidateState {
     fn content_script(&self) -> String {
         let seq = self.sent_seq;
         let mut script = format!(
-            "updateCandidates({},{},{},{},{seq});updateSelection({},{seq});",
-            self.candidates, self.learned, self.glosses, self.notes, self.selection
+            "updateCandidates({},{},{},{},{seq});updateSelection({},{},{seq});",
+            self.candidates, self.learned, self.glosses, self.notes, self.selection, self.expanded
         );
         if self.max_width < f64::MAX {
             script.push_str(&format!("setMaxWidth({});", self.max_width));
@@ -239,6 +241,7 @@ async fn run() -> anyhow::Result<()> {
         glosses: "[]".to_string(),
         notes: "[]".to_string(),
         selection: -1,
+        expanded: false,
         sent_seq: 0,
         applied_seq: 0,
         caret: None,
@@ -440,12 +443,13 @@ async fn run() -> anyhow::Result<()> {
                             }
                             state.sync_visibility(&candidate_window);
                         }
-                        WindowAction::SetSelection { index } => {
+                        WindowAction::SetSelection { index, expanded } => {
                             state.selection = index;
+                            state.expanded = expanded;
                             let seq = state.next_seq();
-                            if let Err(error) = candidate_webview
-                                .evaluate_script(&format!("updateSelection({index},{seq})"))
-                            {
+                            if let Err(error) = candidate_webview.evaluate_script(&format!(
+                                "updateSelection({index},{expanded},{seq})"
+                            )) {
                                 shared::log_error!("Failed to update the selection: {error}");
                             }
                         }

@@ -37,6 +37,7 @@ pub enum WindowAction {
     },
     SetSelection {
         index: i32,
+        expanded: bool,
     },
     SetCandidate {
         candidates: Vec<String>,
@@ -115,9 +116,9 @@ impl WindowServiceProto for WindowService {
         &self,
         request: Request<SetSelectionRequest>,
     ) -> Result<Response<EmptyResponse>, Status> {
-        let index = request.into_inner().index;
+        let SetSelectionRequest { index, expanded } = request.into_inner();
         self.controller
-            .send(WindowAction::SetSelection { index })
+            .send(WindowAction::SetSelection { index, expanded })
             .await?;
 
         Ok(Response::new(EmptyResponse {}))

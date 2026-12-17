@@ -133,6 +133,24 @@ async fn edits_clauses() {
     assert!(edit(&service, Action::Focus, 1).await.clauses.is_empty());
 }
 
+/// ライブ変換中の最初の Space は、選んでいる候補が表示している文字列と一致し、2 回目の Space で
+/// その候補を選んでも表示は変わらない。
+#[tokio::test]
+async fn first_space_selects_the_shown_clause() {
+    let service = service();
+    for keys in ["kyouha", "kyouhaiitenkidesu"] {
+        let shown = append(&service, keys).await.suggestions[0].text.clone();
+        let started = edit(&service, Action::Start, 1).await;
+        assert!(shown.starts_with(&started.clauses[0].text), "{keys}");
+        let selected = started.candidates.get(started.selection as usize);
+        assert_eq!(selected, Some(&started.clauses[0].text), "{keys}");
+        let opened = edit(&service, Action::Select, started.selection).await;
+        assert_eq!(joined_text(&opened), joined_text(&started), "{keys}");
+        assert_eq!(opened.selection, started.selection, "{keys}");
+        commit(&service, joined_text(&started)).await;
+    }
+}
+
 #[tokio::test]
 async fn editing_the_reading_discards_the_clauses() {
     let service = service();

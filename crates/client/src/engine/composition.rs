@@ -5,7 +5,7 @@ use crate::{
 };
 
 use super::{
-    candidate_page::index_for_number,
+    candidate_page::{column_index, index_for_number, page_count},
     client_action::{ClauseEdit, ClientAction, SetSelectionType, SetTextType},
     full_width::to_fullwidth,
     input_mode::InputMode,
@@ -61,6 +61,8 @@ pub struct Composition {
     pub after_cursor: String,
     /// 文節変換中に、注目文節の候補を選び始めたか（番号で選べる）
     pub clause_list_open: bool,
+    /// 候補一覧を横に広げている
+    pub expanded: bool,
     /// 文節変換中で、注目文節を強調していない（Microsoft IME の Esc・Backspace の後）
     pub unfocused: bool,
     /// 文節変換中の文節と、注目している位置
@@ -212,7 +214,36 @@ fn shown_text(candidates: &Candidates, manual: bool) -> (String, String) {
 struct KeyContext {
     template: Template,
     shift: bool,
+    ctrl: bool,
     wide_digit: bool,
+}
+
+/// 左右キーで一覧を広げる（広げていれば列を移る）アクション。1 列に収まる件数なら何もしない
+/// （ほかに候補が無いと分かる）。一覧で候補を選んでいなければ `None`。
+fn expand_or_move(composition: &Composition, step: i32) -> Option<Vec<ClientAction>> {
+    let total = composition.candidates.texts.len();
+    let selection = usize::try_from(composition.selection_index).unwrap_or(0);
+    let selecting = match composition.state {
+        CompositionState::Previewing => !composition.text_overridden,
+        // 一覧を開いていなければ、フォーカスは文節にあるので、左右キーは文節の操作
+        CompositionState::Converting => !composition.unfocused && composition.clause_list_open,
+        CompositionState::None | CompositionState::Composing => false,
+    };
+    if !selecting || total == 0 {
+        return None;
+    }
+    if page_count(total) <= 1 {
+        return Some(vec![]);
+    }
+    if !composition.expanded {
+        return Some(vec![ClientAction::ExpandList]);
+    }
+    let index = column_index(selection, step, total) as i32;
+    Some(vec![if composition.state == CompositionState::Converting {
+        ClientAction::EditClauses(ClauseEdit::Page(index))
+    } else {
+        ClientAction::SetSelection(SetSelectionType::Number(index))
+    }])
 }
 
 /// キーの動きに対する、アクションと次の状態。`None` ならキーはアプリに渡す。
@@ -245,9 +276,13 @@ fn decide(
             vec![action]
         }
     };
-    let first_or_next = |selection: SetSelectionType| {
-        let selection = if inside || composition.manual_conversion {
-            // ライブ変換を使わないときと、読みを表示しているときは、先頭の候補から
+    let open_list = |selection: SetSelectionType| {
+        // Tab・下キーは先頭の候補（ライブ変換で表示しているもの）から。ライブ変換を使わないときと、
+        // 読みを表示しているときは、上キーも先頭から
+        let selection = if inside
+            || composition.manual_conversion
+            || matches!(selection, SetSelectionType::Down)
+        {
             SetSelectionType::Number(0)
         } else {
             selection
@@ -326,6 +361,89 @@ fn decide(
         return Some((switch_mode(InputMode::Latin, true), CompositionState::None));
     }
 
+    let action = match action {
+        UserAction::HeadOrPrevious if composition.state == CompositionState::Composing => {
+            UserAction::Home
+        }
+        UserAction::HeadOrPrevious => UserAction::Navigation(Navigation::Up),
+        action => action,
+    };
+
+    // 候補を選んでいる間の Shift + Tab は、前の候補
+    let selecting_list = composition.state == CompositionState::Previewing
+        || (composition.state == CompositionState::Converting && composition.clause_list_open);
+    let action = if action == UserAction::Tab && key.shift && selecting_list {
+        UserAction::Navigation(Navigation::Up)
+    } else {
+        action
+    };
+
+    // 一覧で候補を選んでいる間の左右キーは、テンプレートより優先して一覧を広げる。
+    // Shift・Ctrl との組み合わせは、テンプレートの割り当てに従う
+    if let UserAction::Navigation(direction @ (Navigation::Left | Navigation::Right)) = &action {
+        let step = if *direction == Navigation::Left {
+            -1
+        } else {
+            1
+        };
+        if !key.shift && !key.ctrl {
+            if let Some(actions) = expand_or_move(composition, step) {
+                return Some((actions, composition.state.clone()));
+            }
+        }
+    }
+
+    // Microsoft IME の候補の一覧では、Ctrl+←・→（Ctrl+A・F）は最初と最後の候補へ
+    let edge = match action {
+        UserAction::Home if ms && key.ctrl => Some(0),
+        UserAction::End if ms && key.ctrl => {
+            let last = composition.candidates.texts.len().saturating_sub(1);
+            Some(i32::try_from(last).unwrap_or(i32::MAX))
+        }
+        _ => None,
+    };
+    if let Some(index) = edge {
+        let select = match composition.state {
+            CompositionState::Previewing if !composition.text_overridden => {
+                Some(ClientAction::SetSelection(SetSelectionType::Number(index)))
+            }
+            CompositionState::Converting
+                if !composition.unfocused && composition.clause_list_open =>
+            {
+                Some(ClientAction::EditClauses(ClauseEdit::Page(index)))
+            }
+            _ => None,
+        };
+        if let Some(select) = select {
+            return Some((vec![select], composition.state.clone()));
+        }
+    }
+
+    // 左右キーの文節の操作。ATOK では伸び縮みで、Shift を足すと文節の移動。ほかは逆
+    let clause_arrow = |direction: &Navigation| {
+        let step = if *direction == Navigation::Left {
+            -1
+        } else {
+            1
+        };
+        if key.shift != atok {
+            ClauseEdit::Resize(step)
+        } else {
+            ClauseEdit::Focus(step)
+        }
+    };
+
+    // 入力全体の候補の一覧から、文節の変換に切り替えて文節を操作する
+    let resegment = |edit: ClauseEdit| {
+        (
+            CompositionState::Converting,
+            vec![
+                ClientAction::EditClauses(ClauseEdit::Start),
+                ClientAction::EditClauses(edit),
+            ],
+        )
+    };
+
     let (transition, actions) = match composition.state {
         CompositionState::None => match action {
             UserAction::Input(char) if *mode == InputMode::Kana => (
@@ -400,11 +518,11 @@ fn decide(
                     CompositionState::Composing,
                     vec![ClientAction::MoveCursor(-1)],
                 ),
-                Navigation::Up => first_or_next(SetSelectionType::Up),
-                Navigation::Down => first_or_next(SetSelectionType::Down),
+                Navigation::Up => open_list(SetSelectionType::Up),
+                Navigation::Down => open_list(SetSelectionType::Down),
             },
-            UserAction::Tab => first_or_next(SetSelectionType::Down),
-            // 最初の Space は文節に分けるだけで、表示は変えない。次の候補は 2 回目から
+            UserAction::Tab => open_list(SetSelectionType::Down),
+            // 最初の Space は文節に分けるだけで、候補は選ばない（ライブ変換中は表示を変えない）
             UserAction::Space => (
                 CompositionState::Converting,
                 vec![ClientAction::EditClauses(ClauseEdit::Start)],
@@ -445,15 +563,35 @@ fn decide(
             UserAction::Backspace if atok => show_reading(),
             UserAction::Backspace if last_one => discard(),
             UserAction::Backspace => (CompositionState::Composing, vec![ClientAction::RemoveText]),
+            // 矢印だけではない組み合わせはテンプレートの割り当てに従う。文節の操作は、
+            // 文節の変換に切り替えて行う
+            UserAction::Navigation(direction @ (Navigation::Left | Navigation::Right))
+                if (key.shift || key.ctrl) && !composition.text_overridden =>
+            {
+                resegment(clause_arrow(&direction))
+            }
+            UserAction::Resize(step) if !composition.text_overridden => {
+                resegment(ClauseEdit::Resize(step))
+            }
+            UserAction::Home if key.ctrl && !composition.text_overridden => {
+                resegment(ClauseEdit::Focus(i32::MIN))
+            }
+            UserAction::End if key.ctrl && !composition.text_overridden => {
+                resegment(ClauseEdit::Focus(i32::MAX))
+            }
             // 選んでいる候補の記憶を消す（F6〜F10 の表示は候補ではない）
             UserAction::Delete if !composition.text_overridden => (
                 CompositionState::Previewing,
                 vec![ClientAction::ForgetCandidate],
             ),
             UserAction::Delete | UserAction::End => (CompositionState::Previewing, vec![]),
-            UserAction::Resize(step) if step > 0 && composition.text_overridden => {
+            // 候補を選んでいる間は、方向キーなどの移動で入力中に戻さない
+            UserAction::Home | UserAction::Navigation(Navigation::Left | Navigation::Right)
+                if !composition.text_overridden =>
+            {
                 (CompositionState::Previewing, vec![])
             }
+            UserAction::Resize(step) if step > 0 => (CompositionState::Previewing, vec![]),
             UserAction::Resize(step) => (
                 CompositionState::Composing,
                 vec![ClientAction::MoveCursor(step)],
@@ -467,15 +605,9 @@ fn decide(
             UserAction::Escape if atok => discard(),
             UserAction::Escape | UserAction::Revert => show_reading(),
             UserAction::Navigation(direction) => match direction {
-                // F6〜F10 の表示は末尾にカーソルがある。入力中に戻すと、続けて打った
-                // ときに全体が確定されず、表示が置き換わる
-                Navigation::Right if composition.text_overridden => {
-                    (CompositionState::Previewing, vec![])
-                }
-                Navigation::Right => (
-                    CompositionState::Composing,
-                    vec![ClientAction::MoveCursor(1)],
-                ),
+                // ここに来る左右は、F6〜F10 の表示のとき。表示は末尾にカーソルがあるので、右で
+                // 入力中に戻すと、続けて打ったときに全体が確定されず、表示が置き換わる
+                Navigation::Right => (CompositionState::Previewing, vec![]),
                 Navigation::Left => (
                     CompositionState::Composing,
                     vec![ClientAction::MoveCursor(-1)],
@@ -562,14 +694,8 @@ fn decide(
                 {
                     edit(ClauseEdit::Choose(0))
                 }
-                // 左右キーは、ATOK では文節の伸び縮みで、Shift を足すと文節の移動。ほかは逆
                 UserAction::Navigation(direction @ (Navigation::Left | Navigation::Right)) => {
-                    let step = if direction == Navigation::Left { -1 } else { 1 };
-                    if key.shift != atok {
-                        edit(ClauseEdit::Resize(step))
-                    } else {
-                        edit(ClauseEdit::Focus(step))
-                    }
+                    edit(clause_arrow(&direction))
                 }
                 UserAction::Resize(step) => edit(ClauseEdit::Resize(step)),
                 UserAction::Home => edit(ClauseEdit::Focus(i32::MIN)),
@@ -580,6 +706,13 @@ fn decide(
                     if atok && !composition.clause_list_open =>
                 {
                     commit_clause()
+                }
+                // 一覧を開いていなければ、次の候補へ進まず、表示している候補を選んで開く
+                // （F6〜F10 の表示は候補ではないので、次の候補へ）
+                UserAction::Space | UserAction::Tab | UserAction::Navigation(Navigation::Down)
+                    if !composition.clause_list_open && !composition.text_overridden =>
+                {
+                    edit(ClauseEdit::Page(composition.selection_index))
                 }
                 UserAction::Space | UserAction::Tab | UserAction::Navigation(Navigation::Down) => {
                     edit(ClauseEdit::Next)
@@ -735,6 +868,7 @@ impl TextServiceFactory {
         let key = KeyContext {
             template,
             shift: modifiers.shift,
+            ctrl: modifiers.ctrl,
             wide_digit,
         };
         Ok(decide(&composition, &mode, action, &key))
@@ -840,6 +974,8 @@ impl TextServiceFactory {
         let mut unfocused = composition.unfocused;
         let mut focus = composition.focus;
         let mut transition = transition;
+        let mut expanded =
+            composition.expanded && actions.iter().all(ClientAction::keeps_expanded_list);
 
         // 前後の文章は、server が使う操作を含むときだけ、文書から読んで送る
         if actions.iter().any(ClientAction::uses_context)
@@ -1133,11 +1269,16 @@ impl TextServiceFactory {
                     suffix.clear();
                     selection_index = response.selection;
                     corresponding_count = 0;
-                    // 候補を選ぶ操作の後は、番号でも選べる
+                    // 候補を選ぶ操作の後は一覧を開く（番号でも選べる）。開いていれば、文節を移したり
+                    // 伸び縮みさせたりしても開いたままにして、候補の選択を外さない
                     clause_list_open = matches!(
                         edit,
                         ClauseEdit::Next | ClauseEdit::Previous | ClauseEdit::Page(_)
-                    );
+                    ) || ((composition.clause_list_open
+                        // 入力全体の候補の一覧から文節の操作に移った場合も、一覧は開いたままにする
+                        || (composition.state == CompositionState::Previewing
+                            && !composition.text_overridden))
+                        && edit.keeps_list_open());
                     candidates.set_clause_candidates(
                         response.candidates,
                         response.learned,
@@ -1164,11 +1305,15 @@ impl TextServiceFactory {
                         candidates.readings.clone(),
                         candidates.notes.clone(),
                     )?;
-                    ipc_service.set_selection(if clause_list_open {
-                        selection_index
-                    } else {
-                        -1
-                    })?;
+                    expanded &= clause_list_open;
+                    ipc_service.set_selection_view(
+                        if clause_list_open {
+                            selection_index
+                        } else {
+                            -1
+                        },
+                        expanded,
+                    )?;
                     self.candidate_ui_update(&candidates.texts, selection_index);
                 }
                 ClientAction::SetIMEMode(mode) => {
@@ -1225,7 +1370,7 @@ impl TextServiceFactory {
                     };
                     selection_index = next_index;
 
-                    ipc_service.set_selection(selection_index)?;
+                    ipc_service.set_selection_view(selection_index, expanded)?;
                     self.candidate_ui_update(&texts, selection_index);
                     overridden = false;
                     let sub_text = sub_texts
@@ -1306,8 +1451,12 @@ impl TextServiceFactory {
                             candidates.readings.clone(),
                             candidates.notes.clone(),
                         )?;
-                        ipc_service.set_selection(selection_index)?;
+                        ipc_service.set_selection_view(selection_index, expanded)?;
                     }
+                }
+                ClientAction::ExpandList => {
+                    expanded = true;
+                    ipc_service.set_selection_view(selection_index, expanded)?;
                 }
                 ClientAction::CommitChar { last } => {
                     let Some(clause) = clauses.get(focus) else {
@@ -1500,6 +1649,7 @@ impl TextServiceFactory {
         composition.text_overridden = overridden;
         composition.after_cursor = after_cursor;
         composition.clause_list_open = clause_list_open;
+        composition.expanded = expanded;
         composition.clauses = clauses;
         composition.unfocused = unfocused;
         composition.focus = focus;
@@ -1539,6 +1689,7 @@ mod tests {
         KeyContext {
             template,
             shift,
+            ctrl: false,
             wide_digit: false,
         }
     }
@@ -1620,6 +1771,7 @@ mod tests {
         let wide = KeyContext {
             template: Template::MsIme,
             shift: false,
+            ctrl: false,
             wide_digit: true,
         };
         assert_eq!(
@@ -1703,7 +1855,17 @@ mod tests {
         );
         assert_eq!(
             ms(&c, UserAction::Navigation(Navigation::Down)),
-            some(vec![A::SetSelection(SetSelectionType::Down)], S::Previewing)
+            some(
+                vec![A::SetSelection(SetSelectionType::Number(0))],
+                S::Previewing
+            )
+        );
+        assert_eq!(
+            ms(&c, UserAction::Tab),
+            some(
+                vec![A::SetSelection(SetSelectionType::Number(0))],
+                S::Previewing
+            )
         );
         assert_eq!(
             ms(&c, UserAction::Navigation(Navigation::Up)),
@@ -1780,6 +1942,28 @@ mod tests {
             ms(&c, UserAction::Space),
             some(vec![A::SetSelection(SetSelectionType::Down)], S::Previewing)
         );
+        // Shift + 左右キーは、文節の変換に切り替えてテンプレートの文節の操作
+        for (template, edit) in [
+            (Template::MsIme, ClauseEdit::Resize(-1)),
+            (Template::Atok, ClauseEdit::Focus(-1)),
+        ] {
+            assert_eq!(
+                decide(
+                    &c,
+                    &InputMode::Kana,
+                    UserAction::Navigation(Navigation::Left),
+                    &key(template, true)
+                ),
+                some(
+                    vec![A::EditClauses(ClauseEdit::Start), A::EditClauses(edit)],
+                    S::Converting
+                )
+            );
+        }
+        assert_eq!(
+            ms(&c, UserAction::Navigation(Navigation::Left)),
+            some(vec![], S::Previewing)
+        );
         assert_eq!(
             ms(&c, UserAction::Escape),
             some(vec![A::ShowReading], S::Composing)
@@ -1800,13 +1984,70 @@ mod tests {
             ms(&c, UserAction::Delete),
             some(vec![A::ForgetCandidate], S::Previewing)
         );
+        // 左右キーは一覧に使う（件数が少なければ何もしない）。ほかの移動のキーでも戻らない
+        for press in [ms, atok] {
+            for direction in [Navigation::Left, Navigation::Right] {
+                assert_eq!(
+                    press(&c, UserAction::Navigation(direction)),
+                    some(vec![], S::Previewing)
+                );
+            }
+        }
+        for action in [UserAction::Home, UserAction::End] {
+            assert_eq!(ms(&c, action), some(vec![], S::Previewing));
+        }
+        // Ctrl の組み合わせは、テンプレートの割り当て（文節の操作は文節の変換で行う）
+        let ctrl = |template, action| {
+            let key = KeyContext {
+                ctrl: true,
+                ..key(template, false)
+            };
+            decide(&c, &InputMode::Kana, action, &key)
+        };
+        let resegment = |edit| {
+            some(
+                vec![A::EditClauses(ClauseEdit::Start), A::EditClauses(edit)],
+                S::Converting,
+            )
+        };
+        let right = || UserAction::Navigation(Navigation::Right);
         assert_eq!(
-            ms(&c, UserAction::Navigation(Navigation::Left)),
-            some(vec![A::MoveCursor(-1)], S::Composing)
+            ctrl(Template::MsIme, right()),
+            resegment(ClauseEdit::Focus(1))
         );
         assert_eq!(
-            ms(&c, UserAction::Navigation(Navigation::Right)),
-            some(vec![A::MoveCursor(1)], S::Composing)
+            ctrl(Template::Atok, right()),
+            resegment(ClauseEdit::Resize(1))
+        );
+        assert_eq!(
+            ctrl(Template::MsIme, UserAction::Resize(-1)),
+            resegment(ClauseEdit::Resize(-1))
+        );
+        // Ctrl+←・→ は、Microsoft IME では最初と最後の候補、ATOK では先頭と末尾の文節
+        let select = |index| {
+            some(
+                vec![A::SetSelection(SetSelectionType::Number(index))],
+                S::Previewing,
+            )
+        };
+        assert_eq!(ctrl(Template::MsIme, UserAction::Home), select(0));
+        assert_eq!(ctrl(Template::MsIme, UserAction::End), select(1));
+        assert_eq!(
+            ctrl(Template::Atok, UserAction::Home),
+            resegment(ClauseEdit::Focus(i32::MIN))
+        );
+        assert_eq!(
+            ctrl(Template::MsIme, UserAction::HeadOrPrevious),
+            some(vec![A::SetSelection(SetSelectionType::Up)], S::Previewing)
+        );
+        assert_eq!(
+            decide(
+                &c,
+                &InputMode::Kana,
+                UserAction::Tab,
+                &key(Template::MsIme, true)
+            ),
+            some(vec![A::SetSelection(SetSelectionType::Up)], S::Previewing)
         );
         assert_eq!(
             ms(&c, UserAction::Number(2)),
@@ -1844,6 +2085,10 @@ mod tests {
             some(vec![], S::Previewing)
         );
         assert_eq!(
+            ms(&overridden, UserAction::Navigation(Navigation::Left)),
+            some(vec![A::MoveCursor(-1)], S::Composing)
+        );
+        assert_eq!(
             ms(&c, UserAction::Paging(true)),
             some(
                 vec![A::SetSelection(SetSelectionType::Number(0))],
@@ -1853,11 +2098,154 @@ mod tests {
     }
 
     #[test]
+    fn left_and_right_expand_the_list() {
+        let press = |composition: &Composition, direction, key: &KeyContext| {
+            decide(
+                composition,
+                &InputMode::Kana,
+                UserAction::Navigation(direction),
+                key,
+            )
+        };
+        let ms_key = key(Template::MsIme, false);
+        let atok_key = key(Template::Atok, false);
+
+        // 一覧で候補を選んでいれば、1 回目で広げ、2 回目から列（5 件）を移る
+        let mut list = with_candidates(S::Previewing);
+        list.candidates.texts = (0..12).map(|n| n.to_string()).collect();
+        assert_eq!(
+            press(&list, Navigation::Right, &ms_key),
+            some(vec![A::ExpandList], S::Previewing)
+        );
+        assert_eq!(
+            press(&list, Navigation::Left, &atok_key),
+            some(vec![A::ExpandList], S::Previewing)
+        );
+        // 1 列に収まる件数なら、何もしない
+        let few = with_candidates(S::Previewing);
+        for direction in [Navigation::Left, Navigation::Right] {
+            assert_eq!(
+                press(&few, direction, &atok_key),
+                some(vec![], S::Previewing)
+            );
+        }
+        list.expanded = true;
+        list.selection_index = 4;
+        assert_eq!(
+            press(&list, Navigation::Right, &ms_key),
+            some(
+                vec![A::SetSelection(SetSelectionType::Number(9))],
+                S::Previewing
+            )
+        );
+        // 端の先は反対の端で、同じ行が無ければ最後の候補
+        assert_eq!(
+            press(&list, Navigation::Left, &ms_key),
+            some(
+                vec![A::SetSelection(SetSelectionType::Number(11))],
+                S::Previewing
+            )
+        );
+
+        // 一覧を開いていなければ（最初の Space の直後など）、左右キーは文節の操作
+        let mut clauses = with_candidates(S::Converting);
+        clauses.candidates.texts = (0..12).map(|n| n.to_string()).collect();
+        clauses.clauses = vec![Clause::default()];
+        let focus = some(vec![A::EditClauses(ClauseEdit::Focus(1))], S::Converting);
+        assert_eq!(press(&clauses, Navigation::Right, &ms_key), focus);
+        assert_eq!(
+            press(&clauses, Navigation::Right, &atok_key),
+            some(vec![A::EditClauses(ClauseEdit::Resize(1))], S::Converting)
+        );
+        // 一覧を開いていれば広げる
+        clauses.clause_list_open = true;
+        assert_eq!(
+            press(&clauses, Navigation::Right, &ms_key),
+            some(vec![A::ExpandList], S::Converting)
+        );
+        // Shift を足した操作は、テンプレートのまま
+        assert_eq!(
+            press(&clauses, Navigation::Right, &key(Template::MsIme, true)),
+            some(vec![A::EditClauses(ClauseEdit::Resize(1))], S::Converting)
+        );
+        // Ctrl の組み合わせ（Ctrl+S・D など）は広げず、テンプレートの割り当て
+        let ctrl_key = KeyContext {
+            ctrl: true,
+            ..key(Template::MsIme, false)
+        };
+        assert_eq!(press(&clauses, Navigation::Right, &ctrl_key), focus);
+        // 一覧を開いていれば、Ctrl+→ は最後の候補
+        let end = |composition: &Composition| {
+            decide(composition, &InputMode::Kana, UserAction::End, &ctrl_key)
+        };
+        assert_eq!(
+            end(&clauses),
+            some(vec![A::EditClauses(ClauseEdit::Page(11))], S::Converting)
+        );
+        assert_eq!(
+            decide(
+                &clauses,
+                &InputMode::Kana,
+                UserAction::Tab,
+                &key(Template::MsIme, true)
+            ),
+            some(vec![A::EditClauses(ClauseEdit::Previous)], S::Converting)
+        );
+        clauses.expanded = true;
+        assert_eq!(
+            press(&clauses, Navigation::Right, &ms_key),
+            some(vec![A::EditClauses(ClauseEdit::Page(5))], S::Converting)
+        );
+        // 一覧を開いていなければ、文節の移動
+        clauses.clause_list_open = false;
+        clauses.expanded = false;
+        assert_eq!(press(&clauses, Navigation::Right, &ms_key), focus);
+        assert_eq!(
+            end(&clauses),
+            some(
+                vec![A::EditClauses(ClauseEdit::Focus(i32::MAX))],
+                S::Converting
+            )
+        );
+    }
+
+    #[test]
+    fn space_first_selects_the_shown_candidate() {
+        // Ctrl+↑ は、入力中は文字の先頭へ、変換中は前の候補
+        assert_eq!(
+            ms(&composition(S::Composing), UserAction::HeadOrPrevious),
+            some(vec![A::MoveCursor(i32::MIN)], S::Composing)
+        );
+        assert_eq!(
+            ms(&composition(S::Converting), UserAction::HeadOrPrevious),
+            some(vec![A::EditClauses(ClauseEdit::Previous)], S::Converting)
+        );
+        let mut c = with_candidates(S::Converting);
+        c.selection_index = 1;
+        let open = some(vec![A::EditClauses(ClauseEdit::Page(1))], S::Converting);
+        assert_eq!(ms(&c, UserAction::Space), open);
+        assert_eq!(ms(&c, UserAction::Tab), open);
+        assert_eq!(ms(&c, UserAction::Navigation(Navigation::Down)), open);
+        // ATOK の下キーは、一覧を開いていなければ先頭の文節の確定
+        assert_eq!(
+            atok(&c, UserAction::Navigation(Navigation::Down)),
+            some(vec![A::EndComposition], S::None)
+        );
+        let next = some(vec![A::EditClauses(ClauseEdit::Next)], S::Converting);
+        c.clause_list_open = true;
+        assert_eq!(ms(&c, UserAction::Space), next);
+        // F6〜F10 の表示は候補ではないので、次の候補へ
+        c.clause_list_open = false;
+        c.text_overridden = true;
+        assert_eq!(ms(&c, UserAction::Space), next);
+    }
+
+    #[test]
     fn converting_state() {
         let c = composition(S::Converting);
         assert_eq!(
             ms(&c, UserAction::Space),
-            some(vec![A::EditClauses(ClauseEdit::Next)], S::Converting)
+            some(vec![A::EditClauses(ClauseEdit::Page(0))], S::Converting)
         );
         assert_eq!(
             ms(&c, UserAction::Enter),

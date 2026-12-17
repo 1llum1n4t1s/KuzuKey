@@ -24,6 +24,8 @@ pub enum UserAction {
     Resize(i32),
     /// 先頭の文節だけを確定する
     CommitClause,
+    /// Microsoft IME の Ctrl+↑。入力中は文字の先頭へ、変換中と候補の一覧では前の候補
+    HeadOrPrevious,
     /// 変換を取り消して読みに戻す
     Revert,
     /// PageUp（false）・PageDown（true）。入力中はアプリに渡さない

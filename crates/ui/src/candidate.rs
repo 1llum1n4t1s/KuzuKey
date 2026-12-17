@@ -50,7 +50,15 @@ const PAGE: &str = r##"                <style>
                         display: flex;
                         flex-direction: column;
                     }
+                    /* 候補の列。広げていないときは 1 列 */
+                    #candidate-list {
+                        display: flex;
+                        align-items: flex-start;
+                        gap: 4px;
+                    }
                     ol {
+                        flex: 1 1 auto;
+                        min-width: 0;
                         margin: 0;
                         padding: 0;
                         list-style-type: none;
@@ -139,6 +147,9 @@ const PAGE: &str = r##"                <style>
                         /* 文字を大きくしたときに、番号が後ろの余白にはみ出して候補に付かないようにする */
                         width: max(0.75rem, 1ch);
                         flex: none;
+                    }
+                    #candidate-list[data-expanded] ol {
+                        min-width: calc(var(--kz-size) * 7);
                     }
                     /* 番号で選べないときは出さない。列の幅は保ち、文字の位置をずらさない */
                     ol:not([data-selecting]) li::before {
@@ -229,6 +240,8 @@ const PAGE: &str = r##"                <style>
                 </style>
                 <script>
                     const PAGE_SIZE = window.__pageSize;
+                    // 広げた一覧で、一度に並べる列（ページ）の数
+                    const COLUMNS = 4;
                     let candidates = [];
                     // 各候補が学習で覚えた語を含むか
                     let learned = [];
@@ -240,6 +253,8 @@ const PAGE: &str = r##"                <style>
                     let glossEnabled = true;
                     // 負の値は、選択モードではない（ライブ変換の入力中は数字キーが入力になる）
                     let selection = -1;
+                    // 一覧を横に広げている
+                    let expanded = false;
                     // server 側の内容の番号。大きさと一緒に返し、窓がどの内容に合っているかを伝える
                     let seq = 0;
 
@@ -251,47 +266,65 @@ const PAGE: &str = r##"                <style>
                         return FULL_WIDTH.test(text) ? '(全角)' : '';
                     }
 
-                    // 選択中の候補を含むページだけを描く。総件数が 1 ページ以上なら、最後のページも同じ行数にする
+                    // 候補 1 件の行。範囲の外は、高さだけを保つ空き行にする
+                    function row(index) {
+                        const total = candidates.length;
+                        const li = document.createElement('li');
+                        const text = document.createElement('span');
+                        if (index < total) {
+                            text.textContent = candidates[index];
+                            if (index === selection) {
+                                li.setAttribute('data-selected', '');
+                            }
+                        } else {
+                            li.setAttribute('data-filler', '');
+                            text.textContent = '\u00a0';
+                        }
+                        li.appendChild(text);
+                        const label = index < total ? widthLabel(candidates[index]) : '';
+                        if (label) {
+                            const width = document.createElement('span');
+                            width.className = 'width';
+                            width.textContent = label;
+                            li.appendChild(width);
+                        }
+                        if (index < total && notes[index]) {
+                            const note = document.createElement('span');
+                            note.className = 'note';
+                            note.textContent = notes[index];
+                            li.appendChild(note);
+                        }
+                        if (index < total && learned[index]) {
+                            li.appendChild(forgetButton(index));
+                        }
+                        return li;
+                    }
+
+                    // 選択中の候補を含むページを描く。広げているときは、そのページを含む列の組を横に並べる。
+                    // 総件数が 1 ページ以上なら、最後のページも同じ行数にする
                     function render() {
                         const total = candidates.length;
                         const selecting = selection >= 0;
-                        const start = selecting ? Math.floor(selection / PAGE_SIZE) * PAGE_SIZE : 0;
+                        const page = selecting ? Math.floor(selection / PAGE_SIZE) : 0;
+                        const wide = selecting && expanded;
+                        const pages = Math.ceil(total / PAGE_SIZE);
+                        const first = wide ? Math.floor(page / COLUMNS) * COLUMNS : page;
+                        // 2 組目より後は、列が足りなくても数をそろえて、窓の幅を保つ
+                        const count = wide ? Math.min(pages, COLUMNS) : 1;
                         const rows = Math.min(total, PAGE_SIZE);
-                        const items = [];
-                        for (let index = start; index < start + rows; index++) {
-                            const li = document.createElement('li');
-                            const text = document.createElement('span');
-                            if (index < total) {
-                                text.textContent = candidates[index];
-                                if (index === selection) {
-                                    li.setAttribute('data-selected', '');
-                                }
-                            } else {
-                                li.setAttribute('data-filler', '');
-                                text.textContent = ' ';
+                        const columns = [];
+                        for (let column = first; total && column < first + count; column++) {
+                            const ol = document.createElement('ol');
+                            // 番号で選べるのは、選択中の列だけ
+                            ol.toggleAttribute('data-selecting', selecting && column === page);
+                            for (let index = column * PAGE_SIZE; index < column * PAGE_SIZE + rows; index++) {
+                                ol.appendChild(row(index));
                             }
-                            li.appendChild(text);
-                            const label = index < total ? widthLabel(candidates[index]) : '';
-                            if (label) {
-                                const width = document.createElement('span');
-                                width.className = 'width';
-                                width.textContent = label;
-                                li.appendChild(width);
-                            }
-                            if (index < total && notes[index]) {
-                                const note = document.createElement('span');
-                                note.className = 'note';
-                                note.textContent = notes[index];
-                                li.appendChild(note);
-                            }
-                            if (index < total && learned[index]) {
-                                li.appendChild(forgetButton(index));
-                            }
-                            items.push(li);
+                            columns.push(ol);
                         }
                         const list = document.getElementById('candidate-list');
-                        list.toggleAttribute('data-selecting', selecting);
-                        list.replaceChildren(...items);
+                        list.toggleAttribute('data-expanded', wide);
+                        list.replaceChildren(...columns);
                         document.getElementById('position').textContent =
                             !total ? '' : selecting ? (selection + 1) + '/' + total : String(total);
                         renderGloss(selecting);
@@ -410,8 +443,9 @@ const PAGE: &str = r##"                <style>
                         render();
                     }
 
-                    function updateSelection(index, id) {
+                    function updateSelection(index, wide, id) {
                         seq = id;
+                        expanded = wide;
                         if (index < candidates.length) {
                             selection = index;
                         }
@@ -459,8 +493,7 @@ const PAGE: &str = r##"                <style>
             <body style="margin: 0;">
                 <div id="frame">
                     <main>
-                        <ol id="candidate-list">
-                        </ol>
+                        <div id="candidate-list"></div>
                         <footer>
                             <img src="http://kuzukey.localhost/icon.png" alt="" width="16" height="16">
                             <span id="position"></span>

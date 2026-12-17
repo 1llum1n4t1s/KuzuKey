@@ -26,6 +26,7 @@ message SetCandidateRequest {
 // 変換候補を選択するメッセージ
 message SetSelectionRequest {
   int32 index = 1;
+  bool expanded = 2; // 候補一覧を横に広げて、複数の列を出す
 }
 
 message SetInputModeRequest {

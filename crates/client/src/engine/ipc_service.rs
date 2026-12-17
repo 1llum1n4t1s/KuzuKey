@@ -399,9 +399,14 @@ impl IPCService {
         Ok(())
     }
 
-    #[tracing::instrument]
     pub fn set_selection(&mut self, index: i32) -> anyhow::Result<()> {
-        let request = tonic::Request::new(shared::proto::SetSelectionRequest { index });
+        self.set_selection_view(index, false)
+    }
+
+    /// `expanded` なら、候補一覧を横に広げて出す。
+    #[tracing::instrument]
+    pub fn set_selection_view(&mut self, index: i32, expanded: bool) -> anyhow::Result<()> {
+        let request = tonic::Request::new(shared::proto::SetSelectionRequest { index, expanded });
         self.runtime
             .clone()
             .block_on(self.window_client.set_selection(request))?;

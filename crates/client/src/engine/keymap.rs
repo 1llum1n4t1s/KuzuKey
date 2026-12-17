@@ -39,6 +39,7 @@ impl Template {
 }
 
 /// Microsoft IME の入力中・変換中の Ctrl キー（Windows 11 の実機で確かめた動き）。
+/// Ctrl+↑ は実機では未確認で、以前のバージョンの IME のキー設定の表に合わせている。
 fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
         0x55 => UserAction::Function(Function::Six), // Ctrl+U: ひらがな
@@ -52,13 +53,14 @@ fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
         0x44 => UserAction::Navigation(Navigation::Right), // Ctrl+D
         0x45 => UserAction::Navigation(Navigation::Up), // Ctrl+E: 前の候補
         0x58 => UserAction::Navigation(Navigation::Down), // Ctrl+X: 次の候補
-        0x4B => UserAction::Resize(-1),              // Ctrl+K
-        0x4C => UserAction::Resize(1),               // Ctrl+L
-        0x47 => UserAction::Delete,                  // Ctrl+G
-        0x48 => UserAction::Backspace,               // Ctrl+H
-        0x4D => UserAction::Enter,                   // Ctrl+M
-        0x4E | VK_DOWN => UserAction::CommitClause,  // Ctrl+N: 先頭の文節を確定
-        0x5A => UserAction::Revert,                  // Ctrl+Z: 読みに戻す
+        VK_UP => UserAction::HeadOrPrevious,
+        0x4B => UserAction::Resize(-1),             // Ctrl+K
+        0x4C => UserAction::Resize(1),              // Ctrl+L
+        0x47 => UserAction::Delete,                 // Ctrl+G
+        0x48 => UserAction::Backspace,              // Ctrl+H
+        0x4D => UserAction::Enter,                  // Ctrl+M
+        0x4E | VK_DOWN => UserAction::CommitClause, // Ctrl+N: 先頭の文節を確定
+        0x5A => UserAction::Revert,                 // Ctrl+Z: 読みに戻す
         _ => return None,
     })
 }
@@ -355,6 +357,10 @@ mod tests {
             ..KeyConfig::default()
         };
         assert_eq!(map(&macos, VK_OEM_COLON, CTRL, true, true), half_latin);
+        assert_eq!(
+            map(&ms, VK_UP, CTRL, true, true),
+            Some(Mapped::Action(UserAction::HeadOrPrevious))
+        );
         // ATOK の Ctrl+↓ は、素の ↓（部分確定）と違って次の候補
         assert_eq!(
             map(&atok, VK_DOWN, CTRL, true, true),
