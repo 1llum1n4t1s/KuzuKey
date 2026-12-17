@@ -35,7 +35,7 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 
 ## インストール
 
-インストーラー [kuzukey-setup-1.0.4.exe](https://kuzukey.kagayoi.com/1.0.4/kuzukey-setup-1.0.4.exe) をダウンロードして実行します。インストールした利用者の入力方式の一覧（日本語）に KuzuKey が追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
+インストーラー [kuzukey-setup-1.0.5.exe](https://kuzukey.kagayoi.com/1.0.5/kuzukey-setup-1.0.5.exe) をダウンロードして実行します。インストールした利用者の入力方式の一覧（日本語）に KuzuKey が追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
 
 インストールした KuzuKey は、新しい版を自動で取得し、次のサインイン時に入れ替えます（設定アプリの「全般」で止められます。[docs/settings.md](docs/settings.md#自動アップデート)）。設定アプリの「バージョン」の「アップデート確認」からは、自動アップデートが無効でも、管理者の許可を得てすぐに更新できます。
 
@@ -48,6 +48,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - 変換辞書: [Mozc](https://github.com/google/mozc) の辞書（IPAdic などを含む）— BSD 3-Clause、[azooKey の辞書](https://github.com/ensan-hcl/azooKey_dictionary_storage) — Apache 2.0、[日本語版 Wikipedia](https://ja.wikipedia.org/) と [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By 1.0）から数えた単語と相性の点数 — **CC BY-SA 4.0**。インストーラーに同梱します
 - 片仮名の読みで引く英単語: [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project)・[FrequencyWords](https://github.com/hermitdave/FrequencyWords)・[SCOWL](http://wordlist.aspell.net/)・[e2k](https://github.com/Patchethium/e2k) から作ったデータ — **CC BY-SA 4.0**（SCOWL の条文は `Dictionary\LICENSE.txt`）。インストーラーに同梱します
 - 片仮名の日本語名で引くゲームタイトル: [Wikidata](https://www.wikidata.org/) — CC0。インストーラーに同梱します
+- 苗字と下の名前: [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) から抜き出したデータ — **CC BY-SA 4.0**。インストーラーに同梱します
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
 - Zenzai モデル [zenz-v3.5-xsmall](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
@@ -58,7 +59,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 
 変換は PC の中で行います。KuzuKey は、キー入力・変換履歴・テレメトリを外部に送信しません。
 
-- 設定・ユーザー辞書・入力履歴は `%APPDATA%\KuzuKey\` に保存します。入力履歴の学習は設定アプリでオフにでき、内容も消去できます。
+- 設定・ユーザー辞書・学習データは `%APPDATA%\KuzuKey\` に、予測候補に使う入力履歴は `%LOCALAPPDATA%\KuzuKey\history.json` に保存します。入力履歴の学習は設定アプリでオフにでき、内容も消去できます。
 - 不具合を調べるためのログを `%APPDATA%\KuzuKey\logs\` に残します（部品ごとに 1 ファイル 256 KB まで、古い分を 1 つ）。起動、変換サーバーの終了、警告、エラー、異常終了した場所だけで、入力した文字や変換候補は記録しません。管理者として動くアプリやサンドボックス内のアプリで起きたことは、残らないことがあります。
 - 設定アプリの「バージョン」の「お問い合わせフォームを開く」から送ったときだけ、入力したお名前・メールアドレス・種別・内容と、KuzuKey と Windows の版を [Kagayoi Support](https://support.kagayoi.com) へ送ります。「ログを添付する」をオンにした場合は、KuzuKey の動作ログも送ります（オフが初期値で、送る前に中身を確認できます）。入力履歴は付けません。
 - インストーラーは追加のファイルをダウンロードしません。
