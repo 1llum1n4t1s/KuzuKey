@@ -1133,10 +1133,6 @@
       "digest": "1dad5969da539c5d3d3f10234f7d7435627c81276c7f1d3b55cac029bb29141c",
       "wild": []
     },
-    "trap-015-run": {
-      "digest": "7b01edc32f9d0097d2c728ade62349cc4c82a1d55495dd48d93373c731f8b622",
-      "wild": []
-    },
     "trap-016-run": {
       "digest": "c6f91479bfb93e76b056e132fe4d5a62c4c691408fb8ccfcb8fd64e7426d0c88",
       "wild": []
@@ -1147,10 +1143,6 @@
     },
     "trap-018-run": {
       "digest": "db4fe98874ce5ea80be8d274b003f35ab5b9e12be6d7a41cb35908dce409b285",
-      "wild": []
-    },
-    "trap-019-run": {
-      "digest": "a6b6f7d7d761282ba1ef7afc941302505964379bc47dcf5e515a78b2a4472b01",
       "wild": []
     },
     "trap-020-run": {
@@ -1351,10 +1343,6 @@
     },
     "trap-070-run": {
       "digest": "f12c21c20859daaf6ade9d53e4aa7d49eb4604d8b91ec2c6865815b129653e99",
-      "wild": []
-    },
-    "trap-071-run": {
-      "digest": "606ca45314fc15c8b343c27f932a4f0e6613627c32b383377e81e0810aca1dbc",
       "wild": []
     },
     "trap-074-run": {

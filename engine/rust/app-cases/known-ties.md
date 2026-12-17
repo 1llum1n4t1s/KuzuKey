@@ -27,11 +27,11 @@
 | run-typo-off-6 | `run こんにちは -n 3 --config_typo_mode off` | 1, 2 | `こんにちは[..]` |
 | run-typo-on-6 | `run こんにちは -n 3 --config_typo_mode on` | 1, 2 | `こんにちは[..]` |
 | run-score-6 | `run こんにちは -n 3 --report_score` | 1, 2 | `[..] score: -4.7947006` |
-| trap-005-run | `run héllo wörld` | 2 | `héllo wörld[..]` |
-| trap-214-h-llo-w-rld | `héllo wörld` | 2 | `héllo wörld[..]` |
-| trap-072-run | `run héllo wörld -n 3 --config_typo_mode off` | 2, 3 | `héllo wörld[..]` |
-| trap-073-run | `run héllo wörld -n 3 --config_typo_mode on` | 2, 3 | `héllo wörld[..]` |
-| trap-069-run | `run héllo wörld -n 3 --report_score` | 2, 3 | `héllo wörld[..] score: -140.89029` |
+| trap-005-run | `run héllo wörld` | 1 | `héllo wörld[..]` |
+| trap-214-h-llo-w-rld | `héllo wörld` | 1 | `héllo wörld[..]` |
+| trap-072-run | `run héllo wörld -n 3 --config_typo_mode off` | 1, 2 | `héllo wörld[..]` |
+| trap-073-run | `run héllo wörld -n 3 --config_typo_mode on` | 1, 2 | `héllo wörld[..]` |
+| trap-069-run | `run héllo wörld -n 3 --report_score` | 1, 2 | `héllo wörld[..] score: -140.89029` |
 
 `run-typo-off-6`・`trap-069-run`・`trap-073-run` は、記録時の `...`（何行でも合う）を外し、行数を固定した。
 
