@@ -15,7 +15,7 @@ KuzuKey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 | `crates/ui` | `ui.exe` | 候補ウィンドウ（語釈を含む）と入力モード表示 |
 | `crates/gloss` | ライブラリと `gloss-build` | 語釈の辞書 `Gloss\gloss.bin` の形式・検索と、Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版・AI が書いた補いからの生成。ui が使う |
 | `crates/document-words` | ライブラリ | 文書（テキスト・PDF・docx・pptx・xlsx）から、ユーザー辞書に足す言葉と読みを拾う。設定アプリが使う |
-| `crates/dictionary` | `dictionary-build`・`affinity-build` | 配布する変換辞書の生成。Mozc の辞書と azooKey の辞書を混ぜ、文章から数えた単語と相性の点数と、片仮名の読みで引く英単語・ゲームタイトルを足す（`scripts/Build-Dictionary.ps1` から使う） |
+| `crates/dictionary` | `dictionary-build`・`affinity-build` | 配布する変換辞書の生成。Mozc の辞書と azooKey の辞書を混ぜ、文章から数えた単語と相性の点数と、片仮名の読みで引く英単語・ゲームタイトルと、人名を足す（`scripts/Build-Dictionary.ps1` から使う） |
 | `crates/launcher` | `launcher.exe` | server と ui を起動・監視。昇格した `--update` は自動アップデート、`--update-now` は設定アプリの「今すぐ更新」 |
 | `crates/update-feed` | ライブラリ | 配信元の最新版の取得と解析、適用してよい版の判定。launcher と設定アプリで使う |
 | `crates/shared` | ライブラリ | gRPC 定義、設定 `AppConfig`、パイプの名前と接続、優先度、ログ |
@@ -31,7 +31,9 @@ server と ui は、ほかのアプリが CPU を使い切っていても入力�
 3. client は未確定文字列を描画し、候補の表示位置・内容・読みを ui へ送る（`window.proto`）。ui は表記と読みで語釈を引き、選んでいる候補の分を横に出す。
 4. 確定時に client がアプリへ文字列を書き込み、確定した候補を `ShrinkText`・`ClearText` で server に伝える。server はそれを入力履歴として学習する（保存は確定の 5 秒後にまとめ、`%APPDATA%\KuzuKey\learning` に置く）。
 
-通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server_<セッション ID>`、`\\.\pipe\kuzukey_ui_<セッション ID>`）上で行います。パイプはサインインのセッションごとに分け、接続する側は作った側が同じセッションかを確かめます。client は server と ui につながらない間、キーをアプリに通し、間隔を空けてつなぎ直します（IME がアプリを止めないため）。変換中の入力は server に 1 つだけなので、client は入力を始めるときに前の入力を捨てさせ、入力中でないままアプリを移ったときは server に何も送りません（ほかのアプリの入力を消さないため）。設定は `%APPDATA%\KuzuKey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため。左文脈を送る条件も含めて [docs/agents/settings-flow.md](docs/agents/settings-flow.md) にあります）。ユーザー辞書（`user_dictionary.json`）は設定アプリが書き、server が読んで変換に使います。server は読んだ語を LOUDS にして `%APPDATA%\KuzuKey\user_dictionary_cache` に内容ごとのフォルダーで保存し、作れなければ動的辞書で引きます（ADR-033）。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
+入力中の応答には、前に確定した文と辞書の言葉から作る予測候補も付けます。確定済みの文字列を選んで変換し直す再変換では、client が選択した文字列を送り（`Reconvert`）、server が読みを推定して文節変換を始めます。どちらも [docs/design/prediction-and-reconversion.md](docs/design/prediction-and-reconversion.md) にあります。
+
+通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server_<セッション ID>`、`\\.\pipe\kuzukey_ui_<セッション ID>`）上で行います。パイプはサインインのセッションごとに分け、接続する側は作った側が同じセッションかを確かめます。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため）。変換中の入力は server に全アプリで 1 つだけです。設定は `%APPDATA%\KuzuKey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため）。接続・入力の始まり・左文脈を送る条件は [docs/agents/settings-flow.md](docs/agents/settings-flow.md) にあります。ユーザー辞書（`user_dictionary.json`）は設定アプリが書き、server が読んで変換に使います。server は読んだ語を LOUDS にして `%APPDATA%\KuzuKey\user_dictionary_cache` に内容ごとのフォルダーで保存し、作れなければ動的辞書で引きます（ADR-033）。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
 
 ## 設計判断
 

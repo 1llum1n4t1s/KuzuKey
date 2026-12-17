@@ -28,7 +28,8 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 - キー設定（Microsoft IME / ATOK / macOS）
 - 辞書のインポート・エクスポート
 - 文書からの単語の追加（テキスト・CSV・Markdown・PDF・Word・PowerPoint・Excel）
-- 予測変換（変換候補に混ぜて表示）
+- 予測候補（前に確定した文と辞書の言葉を、入力中の候補の一覧の先頭に表示）
+- 確定した文字の再変換（範囲選択して「変換」キー）
 - 校正支援（ら抜き言葉・れ足す言葉・さ入れ言葉・二重敬語・助詞の重なりを直した候補を表示）
 
 各機能の使い方は [docs/settings.md](docs/settings.md)、変更点は [CHANGELOG.md](CHANGELOG.md) を参照してください。

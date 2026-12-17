@@ -8,6 +8,8 @@ AppContainer のアプリに読み込まれた client は `%APPDATA%\KuzuKey\set
 - アプリごとの最初の入力モード（`input.initial_mode`・`input.app_modes`）は、client が `GetClientConfig` に exe 名を渡して server に判定させ、プロセスで最初に server から設定を受け取れたときだけ使う（以後は利用者が切り替えたモードを保つため）。
 - 打ち間違いの補正（`input.typo_correction`、`crates/server/src/typo.rs`）は server だけが持つ。
 - 変換候補の文字の種類と文字セット（`candidates`、`crates/server/src/engine/kinds.rs`・`charset.rs`）も server だけが持つ。
+- 予測候補（`candidates.prediction`）も server だけが持つ。
+- パスワードの欄など、残してはいけない入力かは client が入力欄から判定し、`SetContextRequest.private_input` で渡す。server はその入力を学習にも入力履歴にも残さない。
 - 校正支援（`input.proofreading`、`crates/server/src/proofread.rs`）も server だけが持つ。直した候補に添える説明は、server が `Suggestion.note`・`EditClausesResponse.notes` で返し、client が `SetCandidateRequest.notes` で ui に渡す。
 
 ## 接続と入力の始まり
