@@ -79,7 +79,7 @@ sigilune sign --skip-signed @files
 exit $LASTEXITCODE
 """
 
-# Zenz model (CC BY-SA 4.0, zenz-v3.5-xsmall-gguf, Q8_0). The revision is pinned and the SHA-256 is checked.
+# Zenz model (CC BY-SA 4.0, zenz-v3.2-small-gguf, Q5_K_M). The revision is pinned and the SHA-256 is checked.
 [tasks.fetch_zenz]
 description = "Download the Zenz model into target/zenz"
 script_runner = "pwsh"
@@ -90,8 +90,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $dir = "target/zenz"
 $file = "$dir/zenz.gguf"
-$sha = "47267B1158EF284D6B1229AFD96C66AC6E1C520C41F73219792C49C9381DF64B"
-$url = "https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf/resolve/3f1dd14ab8e172e9be09ed02b9772678b9b5705a/ggml-model-Q8_0.gguf"
+$sha = "29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673"
+$url = "https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf"
 if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $sha)) { exit 0 }
 New-Item -ItemType Directory -Force $dir | Out-Null
 Invoke-WebRequest -Uri $url -OutFile "$file.part"
@@ -226,7 +226,9 @@ cp target/gloss/gloss.bin build/Gloss
 cp target/gloss/LICENSE.txt build/Gloss
 
 $dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
-cp -Recurse -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary build
+# server が読む 1 つだけを入れる（名前は crates/server/src/engine.rs とそろえる）
+New-Item -ItemType Directory -Force build/EmojiDictionary | Out-Null
+cp -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt build/EmojiDictionary
 cp -Recurse -Force target/dictionary/Dictionary build
 
 icacls build/kuzukey_windows.dll /grant "*S-1-15-2-1:(RX)"

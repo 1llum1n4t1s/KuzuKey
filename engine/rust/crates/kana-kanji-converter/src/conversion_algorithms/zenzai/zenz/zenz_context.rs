@@ -400,14 +400,19 @@ pub struct ZenzContext {
 impl ZenzContext {
     const EVAL_SEQ_ID: i32 = 0;
     const INPUT_PREDICTION_SEQ_ID: i32 = 1;
+    /// 打鍵ごとの推論に使うスレッド数の上限。
+    const INTERACTIVE_THREAD_LIMIT: isize = 4;
 
     /// 対話的な推論に使う CPU スレッド数を実行環境のトポロジーから決定する。
     ///
     /// Windows には「最高性能クラスタの物理コア数」の取得が無い（元は Darwin だけ）ので、論理 CPU 数だけで決める。
+    /// 本家の上限（8）より小さい 4 までにする。ほかのアプリが CPU を使っているとき、スレッドを増やすほど
+    /// 待ち合わせが長くなって打鍵ごとの変換が極端に遅くなる（ADR-050）。
     fn inference_thread_count() -> i32 {
         let active_processor_count = std::thread::available_parallelism().map_or(1, usize::from);
         let active_processor_count = isize::try_from(active_processor_count).unwrap_or(isize::MAX);
-        let count = Self::select_inference_thread_count(active_processor_count.max(1), None);
+        let count = Self::select_inference_thread_count(active_processor_count.max(1), None)
+            .min(Self::INTERACTIVE_THREAD_LIMIT);
         i32::try_from(count).unwrap_or(i32::MAX)
     }
 

@@ -281,7 +281,7 @@ mod tests {
         }
     }
 
-    /// 環境変数 `KUZUKEY_ZENZ_GGUF` に同梱モデル（zenz-v3.5-xsmall）の GGUF があるときだけ、実モデルで確かめる。
+    /// 環境変数 `KUZUKEY_ZENZ_GGUF` に同梱モデル（zenz-v3.2-small）の GGUF があるときだけ、実モデルで確かめる。
     /// 期待値は、fork（azooKey/llama.cpp `10131b2`）の `llama-tokenize --ids --no-bos` の出力。
     #[test]
     fn loads_fork_only_pre_tokenizer_with_the_forks_vocab() {
