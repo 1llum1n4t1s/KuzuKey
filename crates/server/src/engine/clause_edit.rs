@@ -582,7 +582,7 @@ impl Engine {
         options.zenzai_mode = ZenzaiMode::off();
         options.require_japanese_prediction = PredictionMode::Disabled;
         options.n_best = CLAUSE_CANDIDATE_COUNT;
-        for candidate in self.convert_apart(&unit.reading, &options) {
+        for candidate in with_capitalized(self.convert_apart(&unit.reading, &options)) {
             if reads_as(&candidate, &unit.reading) {
                 unit.push(Choice {
                     text: candidate.text.clone(),

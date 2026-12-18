@@ -1,6 +1,7 @@
 //! 変換候補の表示用の文字列と、確定する文字数の変換。
 
 use kana_kanji_converter::converter_api::Candidate;
+use kana_kanji_converter::dictionary_management::entry::DicdataElementMetadata;
 use kana_kanji_converter::input_management::composing_text::{ComposingCount, ComposingText};
 use swift_utils::characters;
 
@@ -22,6 +23,56 @@ pub fn construct_candidate_string(candidate: &Candidate, hiragana: &str) -> Stri
     }
 
     result
+}
+
+/// 小文字で始まる英単語の候補（`support`）のすぐ後ろに、先頭を大文字にした候補（`Support`）を足す。
+/// 同じ文字列の候補がすでにあれば足さない。足した候補は、選ぶと大文字の語として学習する。
+pub fn with_capitalized(candidates: Vec<Candidate>) -> Vec<Candidate> {
+    let capitalized: Vec<Option<Candidate>> = candidates
+        .iter()
+        .map(|candidate| {
+            capitalize(candidate).filter(|upper| candidates.iter().all(|c| c.text != upper.text))
+        })
+        .collect();
+    let mut result = Vec::with_capacity(candidates.len() * 2);
+    let mut added = Vec::new();
+    for (candidate, upper) in candidates.into_iter().zip(capitalized) {
+        result.push(candidate);
+        if let Some(upper) = upper {
+            if !added.contains(&upper.text) {
+                added.push(upper.text.clone());
+                result.push(upper);
+            }
+        }
+    }
+    result
+}
+
+/// かなの読みで引いた、小文字で始まる英単語の候補なら、先頭を大文字にしたもの。
+fn capitalize(candidate: &Candidate) -> Option<Candidate> {
+    let first = candidate.text.chars().next()?;
+    let english = first.is_ascii_lowercase()
+        && candidate.text.is_ascii()
+        && candidate.data.first()?.word.starts_with(first)
+        && candidate
+            .data
+            .iter()
+            .all(|element| element.word.is_ascii() && !element.ruby.is_ascii());
+    if !english {
+        return None;
+    }
+    let upper = |text: &str| {
+        let mut text = text.to_string();
+        text[..1].make_ascii_uppercase();
+        text
+    };
+    let mut capitalized = candidate.clone();
+    capitalized.text = upper(&candidate.text);
+    let element = capitalized.data.first_mut()?;
+    element.word = upper(&element.word);
+    // 大文字の語はまだ覚えていない
+    element.metadata.remove(DicdataElementMetadata::IS_LEARNED);
+    Some(capitalized)
 }
 
 /// 候補が表す読み（ひらがな）。打った読みより先まで読む候補（予測）は、読みが定まらないので空。
@@ -141,6 +192,57 @@ mod tests {
         assert_eq!(
             construct_candidate_string(&candidate, "か\u{3099}き"),
             "蛾木"
+        );
+    }
+
+    fn texts(candidates: &[Candidate]) -> Vec<&str> {
+        candidates.iter().map(|c| c.text.as_str()).collect()
+    }
+
+    fn word(text: &str, ruby: &str) -> Candidate {
+        let mut candidate = candidate(&[(text, ruby)]);
+        candidate.text = text.into();
+        candidate
+    }
+
+    #[test]
+    fn capitalized_english_follows_the_lowercase_word() {
+        let mut learned = word("support", "サポート");
+        learned.data[0].metadata = DicdataElementMetadata::IS_LEARNED;
+        let result = with_capitalized(vec![
+            word("サポート", "サポート"),
+            learned,
+            word("online support", "オンラインサポート"),
+            word("差ポート", "サポート"),
+        ]);
+        assert_eq!(
+            texts(&result),
+            [
+                "サポート",
+                "support",
+                "Support",
+                "online support",
+                "Online support",
+                "差ポート"
+            ]
+        );
+        // 選ぶと大文字の語を覚える（小文字の語を覚えた印は引き継がない）
+        assert_eq!(result[2].data[0].word, "Support");
+        assert!(result[2].data[0].metadata.is_empty());
+    }
+
+    #[test]
+    fn capitalized_english_is_not_added_twice_or_for_other_words() {
+        let result = with_capitalized(vec![
+            word("support", "サポート"),
+            word("Support", "サポート"),
+            word("Caterium", "カテリウム"),
+            word("ok", "ok"),
+            word("support", "サポート"),
+        ]);
+        assert_eq!(
+            texts(&result),
+            ["support", "Support", "Caterium", "ok", "support"]
         );
     }
 

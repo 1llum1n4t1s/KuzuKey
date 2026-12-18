@@ -31,3 +31,21 @@ fn offers_english_after_katakana() {
         assert!(texts.iter().any(|text| text == english), "{texts:?}");
     }
 }
+
+#[test]
+fn offers_capitalized_english_next_to_the_word() {
+    let mut engine = Engine::new(common::paths("./zenz.gguf", None)).unwrap();
+    let texts: Vec<String> = engine
+        .append_text("さぽーと")
+        .suggestions
+        .into_iter()
+        .map(|suggestion| suggestion.text)
+        .collect();
+    let at = texts.iter().position(|text| text == "support");
+    assert!(at.is_some(), "{texts:?}");
+    assert_eq!(
+        at.and_then(|at| texts.get(at + 1)).map(String::as_str),
+        Some("Support"),
+        "{texts:?}"
+    );
+}
