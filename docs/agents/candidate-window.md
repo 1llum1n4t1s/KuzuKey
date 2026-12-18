@@ -32,5 +32,6 @@
 - 読みは、server の `Suggestion.reading`（文節変換では `Clause.reading`）から client が `SetCandidateRequest.readings` で渡す。同じ表記の別の語の語釈を取り違えないため。
 - 活用した形・助詞つきの形は、表記のままで見つからないときに見出しの形へ戻して引く（`crates/gloss/src/deinflect.rs`）。
 - 出典は Wiktionary・日本語 WordNet・Wikipedia の順で、前のものに無い語だけを後のもので補う。3 つのどれにも無い語や読みの一部は、最後に AI が書いた `crates/gloss/data/supplement.tsv`（`表記<TAB>読み<TAB>品詞<TAB>語釈`）で補う。確信の無い語は書かずに空ける。かなの項目の語義は、見出しごとの漢字表記（`【書く・描く】`）を見て、合う漢字の項目へ移す（`crates/gloss/src/wikitext.rs`）。
+- データは CC BY-SA 4.0（日本語 WordNet の部分は NICT のライセンス）なので、`NOTICE.md` の表示と、同梱する `Gloss\LICENSE.txt` を残す。
 - ファイルの形式は `crates/gloss/src/lib.rs` の冒頭が正本。形式を変えるときは `gloss-build`（feature `build`）と読み込みを同時に合わせる。
 - データの取得・変換（`cargo make fetch_gloss`）とダンプの更新は [build-and-release.md](build-and-release.md) を読む。
