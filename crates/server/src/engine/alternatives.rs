@@ -9,14 +9,24 @@ use super::*;
 
 impl Engine {
     /// 辞書だけで変換した上位の文（`n_best` 件まで）を、エンジンが返した文の候補のすぐ後ろに足す。
-    /// 先頭の候補は変えない。同じ文が後ろにあれば、足す代わりに前へ動かす。
+    /// 同じ文が後ろにあれば、足す代わりに前へ動かす。先頭を変えるのは `dictionary_words.rs` だけ。
     pub(super) fn add_alternatives(
         &mut self,
         reading: &str,
         suggestions: &mut Vec<proto::Suggestion>,
     ) {
         // 打ちかけのローマ字が残る間は、文がまだ決まらない
-        if suggestions.is_empty() || typo::body(reading) != reading {
+        if suggestions.is_empty() {
+            return;
+        }
+        let body = typo::body(reading);
+        if body != reading {
+            // 子音を打つたびに、辞書の語が分かれた表記に戻らないようにする
+            if let Some(dictionary) = self.dictionary_top.clone() {
+                if reads_as(&dictionary, body) {
+                    self.keep_dictionary_words(reading, &dictionary, suggestions);
+                }
+            }
             return;
         }
         let mut options = self.sentence_options();
@@ -37,6 +47,12 @@ impl Engine {
                 .main_results
         });
         self.alternatives_session = Some(session);
+
+        self.dictionary_top = found
+            .iter()
+            .find_map(|found| found.first())
+            .filter(|candidate| reads_as(candidate, reading))
+            .cloned();
 
         let mut at = leading_sentences(reading, suggestions).min(self.last_candidates.len());
         let wire = i32::try_from(self.composing_text.input().len()).unwrap_or(i32::MAX);
@@ -71,6 +87,9 @@ impl Engine {
             );
             self.last_candidates.insert(at, (text, wire, candidate));
             at += 1;
+        }
+        if let Some(dictionary) = self.dictionary_top.clone() {
+            self.keep_dictionary_words(reading, &dictionary, suggestions);
         }
     }
 

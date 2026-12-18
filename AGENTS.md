@@ -19,6 +19,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## コマンド
 
 - 全体ビルド: `cargo make build --release`（引数を省くとデバッグビルド）。手順の正本は `.github/workflows/actions.yml`。順序・必要なツール・依存更新・署名は [docs/agents/build-and-release.md](docs/agents/build-and-release.md) を読む。
+- 変換の順位や Zenzai の扱いを変えたら、`scripts/Measure-Quality.ps1 -Name 名前 -Base 比べる名前` で変更の前後を測る（`target/quality` に 1 件ずつの結果。辞書とモデルが要り、CI では動かない）。
 - Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
 - CI（`actions.yml`）は PR と手動の起動で、Windows ランナーの全体ビルドと、ルートと `engine/rust` の `cargo test` を別の job で並列に行う。プッシュでは動かない（版タグは `release.yml` がビルドして配信する。テストは走らないので、リリース前に手元か手動の CI で確かめる）。
 

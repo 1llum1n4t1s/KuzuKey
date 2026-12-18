@@ -29,7 +29,6 @@ impl Engine {
         reading: &str,
         suggestions: &mut [proto::Suggestion],
     ) {
-        self.volitional = false;
         let Some((before, ending)) = reading.rsplit_once("しよう") else {
             return;
         };
@@ -66,7 +65,7 @@ impl Engine {
         if let Some(front) = self.last_candidates.get_mut(..=index) {
             front.rotate_right(1);
         }
-        self.volitional = true;
+        self.reordered = true;
     }
 }
 

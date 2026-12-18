@@ -38,6 +38,7 @@ use kana_kanji_converter::dictionary_management::entry::{DicdataElement, Dicdata
 mod alternatives;
 mod clause_edit;
 mod correction;
+mod dictionary_words;
 mod kinds;
 mod learning;
 mod left;
@@ -91,8 +92,10 @@ pub struct Engine {
     correction: Option<(String, Option<Correction>)>,
     /// 補正した候補を先頭に出しているときの、直した読み
     corrected_reading: Option<String>,
-    /// 先頭の候補を「しよう」に並べ直した（`volitional.rs`）
-    volitional: bool,
+    /// 直前に辞書だけで変換した先頭。打ちかけのローマ字が残る打鍵で使う（`dictionary_words.rs`）
+    dictionary_top: Option<Candidate>,
+    /// 先頭の候補を並べ直した（`dictionary_words.rs`・`volitional.rs`）
+    reordered: bool,
     /// ほかの区切り方の候補を求める変換のセッション
     alternatives_session: Option<ConversionSessionID>,
     /// 文節変換の状態。入力が変わったら捨てる
@@ -166,7 +169,8 @@ impl Engine {
             last_candidates: Vec::new(),
             correction: None,
             corrected_reading: None,
-            volitional: false,
+            dictionary_top: None,
+            reordered: false,
             alternatives_session: None,
             clauses: None,
             learning_unsaved: false,
@@ -651,6 +655,7 @@ impl Engine {
             });
         }
 
+        self.reordered = false;
         self.add_alternatives(&hiragana, &mut suggestions);
         if first_dropped {
             self.lead_with_a_sentence(&hiragana, &mut suggestions);

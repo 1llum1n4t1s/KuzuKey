@@ -363,7 +363,7 @@ impl Engine {
             .clone()
             .filter(|_| self.composing_text.is_at_end_index());
         // カーソルが途中の間は、変換した候補を表示していない。「しよう」に並べ直した候補も、区切りに使う
-        let shown = ((keep_shown || corrected.is_some() || self.volitional)
+        let shown = ((keep_shown || corrected.is_some() || self.reordered)
             && self.composing_text.is_at_end_index())
         .then(|| self.last_candidates.first())
         .flatten()
