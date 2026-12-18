@@ -141,8 +141,8 @@ export const About = () => {
             </Card>
 
             <Card asChild className="space-y-3 p-4">
-                <section aria-label="不具合の報告と説明">
-                    <p className="text-sm">KuzuKey のリポジトリで、最新情報の確認や不具合の報告ができます</p>
+                <section aria-label="最新情報と設定の説明">
+                    <p className="text-sm">KuzuKey のリポジトリで、最新情報と設定の説明を確認できます</p>
                     <div className="flex flex-wrap gap-2">
                         <Button asChild variant="secondary">
                             <a href={REPOSITORY} {...external}>
