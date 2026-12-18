@@ -10,6 +10,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 - `crates/gloss`: 候補ウィンドウに出す語釈の辞書（`Gloss\gloss.bin`）の形式・読み込みと、それを作る `gloss-build`。変える前に [docs/agents/candidate-window.md](docs/agents/candidate-window.md) の「語釈」（出典・ライセンス表示を含む）を読む。
 - `crates/dictionary`: 配布する変換辞書（`Dictionary`）を Mozc・azooKey の辞書と `data` の表から作る。`scripts/Build-Dictionary.ps1` が `target/dictionary` に出力する（同梱の `Dictionary\LICENSE.txt` も作る）。`data` にはスクリプトで作り直すので手で直さない表があるため、語を足す前と、品詞の対応・点数・表を変える前に `crates/dictionary/data/README.md` を読む。
 - `crates/document-words`: 設定アプリの「文書から追加」が使う、文書からの言葉の拾い出しと読み付け。特定の語を名指しした表は持たない。テストは `scripts/Build-Dictionary.ps1` が作る辞書を使う。
+- `crates/user-dictionary-sync`: 他の PC とのユーザー辞書の同期（形式・合成・`user_dictionary.json` の読み書き・同期フォルダーの入出力）。server と設定アプリが使う。変える前に [docs/agents/dictionary-sync.md](docs/agents/dictionary-sync.md) を読む。
 - `crates/launcher`: 引数なしはログオンタスク「KuzuKey Startup」（昇格しない）が起動し、server と ui を起動する。`--update` は昇格タスクが起動する自動アップデート専用。`--update-now` は設定アプリの「今すぐ更新」が UAC で起動する。変える前に [docs/agents/auto-update.md](docs/agents/auto-update.md) を読む（R2 配信の形もここ）。
 - `crates/update-feed`: 配信元の最新版の取得と解析、適用してよい版の判定。launcher の自動アップデートと、設定アプリの「アップデート確認」「今すぐ更新」が使う。client からは依存しない。
 - `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。
@@ -31,6 +32,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 - client（全アプリに読み込まれる DLL）は、ほかのプログラムを直接起動しない。AppContainer のアプリでは起動できず、昇格したアプリからは昇格して起動してしまうので、server に頼む（入力モードのアイコンのメニューから設定アプリを開く `OpenSettings`）。パイプはどのアプリからもつながるので、server は起動するパスや引数を受け取らない。
 - IPC の契約（`crates/shared/*.proto` と名前付きパイプ `kuzukey_server_<セッション ID>` / `kuzukey_ui_<セッション ID>`。名前と接続は `shared::pipe`）を変えるときは、client・server・ui を同時に合わせる。別プロセスとして配布されるため、片側だけの変更は実行時にしか壊れない。
 - 設定ファイルは `%APPDATA%\KuzuKey\settings.json`（`shared::AppConfig`）。項目を足すときは既存ファイルが読めるよう既定値を持たせる。client（AppContainer のアプリでは settings.json を読めない）と server のどちらが設定を読むかや、client が server・ui につなぐ処理を変える前に [docs/agents/settings-flow.md](docs/agents/settings-flow.md) を読む。
+- `user_dictionary.json` を書くのは設定アプリと server（同期）で、必ず `user-dictionary-sync` の `store` を通す（同期の記録と食い違わせないため）。同期フォルダーに触るのは server だけで、語がそのまま置かれる。
 - 配布版のログは `shared::log`（`%APPDATA%\KuzuKey\logs`）に残す。残すエラーは `shared::log_error!`（client は `tracing::warn!`・`error!`）で書く。IME なので、入力した文字や変換候補を本文に引用符なしで入れない（引用符の中は伏せ、panic は場所だけを書く）。昇格しているプロセスでは書かない。
 - このリポジトリのリリースの X 告知は日本語で書く。
 - 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前は KuzuKey に改めてあり（azooKey の作者の許諾により azooKey の名前は使わない）、識別子・パス・CLSID・パイプ名を変えると既存インストールの登録と設定が引き継がれないので、変えるときは影響をまとめて扱う。

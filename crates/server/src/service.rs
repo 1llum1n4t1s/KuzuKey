@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use shared::proto::edit_clauses_request::Action;
@@ -32,6 +32,8 @@ pub struct MyKuzukeyService {
     settings_file: Option<PathBuf>,
     // engine が前後の文章を入力の始まりでしか使わないか。推論中でも client に答えられるよう、ロックの外に持つ
     context_at_start: Arc<AtomicBool>,
+    // ユーザー辞書の同期のスレッドを起こす合図。スレッドを始めるのは main だけなので、始めるまでは無い
+    dictionary_sync: OnceLock<Arc<crate::dictionary_sync::Waker>>,
 }
 
 /// エンジンが panic して poison になっていたら、入力中の状態を捨てて使い続ける。
@@ -50,7 +52,19 @@ impl MyKuzukeyService {
             settings_file: engine.settings_file(),
             context_at_start: Arc::new(AtomicBool::new(!engine.uses_zenzai())),
             engine: Arc::new(Mutex::new(engine)),
+            dictionary_sync: OnceLock::new(),
         }
+    }
+
+    /// ユーザー辞書の同期のスレッドを始める（2 回目以降は何もしない）。同期は変換用のロックの外で動き、
+    /// 辞書が変わったときだけ、ロックを取って変換エンジンの辞書を読み直す。
+    pub fn start_dictionary_sync(&self) {
+        self.dictionary_sync.get_or_init(|| {
+            let engine = Arc::clone(&self.engine);
+            crate::dictionary_sync::spawn(self.settings_file.clone(), move || {
+                lock(&engine).reload_user_dictionary();
+            })
+        });
     }
 
     #[allow(clippy::result_large_err)]
@@ -229,6 +243,10 @@ impl KuzukeyService for MyKuzukeyService {
         .await?
         // 理由は engine がログに残す
         .map_err(|_| Status::internal("failed to reset the learning data"))?;
+        // 同期の設定やユーザー辞書が変わったかもしれないので、同期のスレッドをすぐ起こす
+        if let Some(waker) = self.dictionary_sync.get() {
+            waker.wake();
+        }
         Ok(Response::new(UpdateConfigResponse {}))
     }
 

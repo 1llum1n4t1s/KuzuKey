@@ -37,6 +37,7 @@ export type AppConfig = {
     };
     learning: { enable: boolean; threshold: number };
     update: { auto_update: boolean };
+    dictionary_sync: { enable: boolean; folder: string };
 };
 
 export const describeError = (error: unknown) =>

@@ -8,6 +8,7 @@ resolver = "2"
 tokio = { version = "1.54.2", features = ["full"] }
 tonic = "0.14.10"
 shared = { path = "../shared", features = ["pipe-server"] }
+user-dictionary-sync = { path = "../user-dictionary-sync" }
 serde_json = "1"
 sha2 = "0.11"
 encoding_rs = "0.8"

@@ -33,7 +33,7 @@ server と ui は、ほかのアプリが CPU を使い切っていても入力�
 
 入力中の応答には、前に確定した文と辞書の言葉から作る予測候補も付けます。確定済みの文字列を選んで変換し直す再変換では、client が選択した文字列を送り（`Reconvert`）、server が読みを推定して文節変換を始めます。どちらも [docs/design/prediction-and-reconversion.md](docs/design/prediction-and-reconversion.md) にあります。
 
-通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server_<セッション ID>`、`\\.\pipe\kuzukey_ui_<セッション ID>`）上で行います。パイプはサインインのセッションごとに分け、接続する側は作った側が同じセッションかを確かめます。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため）。変換中の入力は server に全アプリで 1 つだけです。設定は `%APPDATA%\KuzuKey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため）。接続・入力の始まり・左文脈を送る条件は [docs/agents/settings-flow.md](docs/agents/settings-flow.md) にあります。ユーザー辞書（`user_dictionary.json`）は設定アプリが書き、server が読んで変換に使います。server は読んだ語を LOUDS にして `%APPDATA%\KuzuKey\user_dictionary_cache` に内容ごとのフォルダーで保存し、作れなければ動的辞書で引きます（ADR-033）。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
+通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server_<セッション ID>`、`\\.\pipe\kuzukey_ui_<セッション ID>`）上で行います。パイプはサインインのセッションごとに分け、接続する側は作った側が同じセッションかを確かめます。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため）。変換中の入力は server に全アプリで 1 つだけです。設定は `%APPDATA%\KuzuKey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため）。接続・入力の始まり・左文脈を送る条件は [docs/agents/settings-flow.md](docs/agents/settings-flow.md) にあります。ユーザー辞書（`user_dictionary.json`）は設定アプリと server（他の PC との同期。[docs/agents/dictionary-sync.md](docs/agents/dictionary-sync.md)）が書き、server が読んで変換に使います。server は読んだ語を LOUDS にして `%APPDATA%\KuzuKey\user_dictionary_cache` に内容ごとのフォルダーで保存し、作れなければ動的辞書で引きます（ADR-033）。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
 
 ## 設計判断
 

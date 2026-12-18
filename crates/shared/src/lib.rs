@@ -263,6 +263,16 @@ impl Default for UpdateConfig {
     }
 }
 
+/// ユーザー辞書を他の PC と同期する設定（server が同期フォルダーを読み書きする）。
+/// `folder` は利用者が選んだフォルダーで、同期の置き場はその下の `KuzuKey\UserDictionary`。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct DictionarySyncConfig {
+    /// true なら同期する。止めても、同期フォルダーのファイルと同期の記録は残る。
+    pub enable: bool,
+    pub folder: String,
+}
+
 /// インストーラーの導入先（`%ProgramFiles%\KuzuKey`。installer/Installer.iss が固定する）。
 /// 自分の exe が別の場所にある設定アプリが、同梱物を読むのに使う。
 pub fn install_dir() -> Option<PathBuf> {
@@ -293,6 +303,8 @@ pub struct AppConfig {
     pub learning: LearningConfig,
     #[serde(default)]
     pub update: UpdateConfig,
+    #[serde(default)]
+    pub dictionary_sync: DictionarySyncConfig,
 }
 
 impl Default for AppConfig {
@@ -310,6 +322,7 @@ impl Default for AppConfig {
             candidates: CandidateConfig::default(),
             learning: LearningConfig::default(),
             update: UpdateConfig::default(),
+            dictionary_sync: DictionarySyncConfig::default(),
         }
     }
 }
@@ -439,6 +452,9 @@ mod tests {
         assert!(config.learning.enable);
         assert!(config.update.auto_update);
         assert!(config.zenzai.enable);
+        assert_eq!(config.dictionary_sync, DictionarySyncConfig::default());
+        assert!(!config.dictionary_sync.enable);
+        assert_eq!(config.dictionary_sync.folder, "");
     }
 
     #[test]

@@ -1460,6 +1460,7 @@ dependencies = [
  "tonic",
  "tower",
  "update-feed",
+ "user-dictionary-sync",
  "windows 0.101.0",
  "windows-sys 0.101.0",
 ]
@@ -2480,6 +2481,7 @@ dependencies = [
  "tokio",
  "tonic",
  "unicode-normalization",
+ "user-dictionary-sync",
  "windows 0.101.0",
 ]
 
@@ -5313,6 +5315,18 @@ dependencies = [
  "regex",
  "serde",
  "url",
+]
+
+[[package]]
+name = "user-dictionary-sync"
+version = "1.0.6"
+dependencies = [
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shared",
+ "tempfile",
 ]
 
 [[package]]

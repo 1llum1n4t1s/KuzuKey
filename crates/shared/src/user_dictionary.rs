@@ -1,9 +1,10 @@
 //! ユーザー辞書（`%APPDATA%\KuzuKey\user_dictionary.json`）。
 //!
-//! 設定アプリが書き、server が読む。server は読むだけで、壊れていたら今の辞書を保つ。
+//! ここは形式と整え方だけを持つ。書くのは設定アプリと server（他の PC との同期）で、どちらも
+//! `user-dictionary-sync` の `store` を通す（同期の記録と食い違わせないため）。server が変換に使うときは読むだけで、
+//! 壊れていたら今の辞書を保つ。
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -125,30 +126,6 @@ impl UserDictionary {
             .ok()
             .map(UserDictionary::sanitized)
     }
-}
-
-pub fn path() -> Option<PathBuf> {
-    crate::data_dir().map(|directory| directory.join(FILENAME))
-}
-
-/// 設定アプリ用。ファイルが無ければ空の辞書。壊れていれば `Err`。
-pub fn read() -> Result<UserDictionary, String> {
-    let path = path().ok_or("APPDATA が見つかりません")?;
-    match std::fs::read(&path) {
-        Ok(bytes) => UserDictionary::parse(&bytes)
-            .ok_or_else(|| "ユーザー辞書のファイルを読めませんでした".to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(UserDictionary::default()),
-        Err(error) => Err(format!("ユーザー辞書を読めませんでした: {error}")),
-    }
-}
-
-/// 設定アプリ用。一時ファイルに書いてから置き換え、server が途中の内容を読まないようにする。
-pub fn write(dictionary: &UserDictionary) -> Result<(), String> {
-    let path = path().ok_or("APPDATA が見つかりません")?;
-    let directory = path.parent().ok_or("保存先が見つかりません")?;
-    std::fs::create_dir_all(directory).map_err(|e| format!("保存先を作れませんでした: {e}"))?;
-    let json = serde_json::to_string_pretty(dictionary).map_err(|e| e.to_string())?;
-    crate::write_atomically(&path, &json).map_err(|e| format!("保存できませんでした: {e}"))
 }
 
 #[cfg(test)]

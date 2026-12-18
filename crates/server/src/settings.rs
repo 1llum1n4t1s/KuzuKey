@@ -158,6 +158,32 @@ pub fn client_settings(path: Option<&Path>, app: &str) -> ClientSettings {
     }
 }
 
+/// ユーザー辞書の同期の設定（`dictionary_sync`）。項目ごとに読み、無い項目・型が違う項目は無効（既定）にする。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DictionarySyncSettings {
+    pub enable: bool,
+    /// 利用者が選んだフォルダー（`KuzuKey\UserDictionary` を付ける前）。
+    pub folder: String,
+}
+
+pub fn dictionary_sync_settings(path: Option<&Path>) -> DictionarySyncSettings {
+    let Some(bytes) = path.and_then(|path| std::fs::read(path).ok()) else {
+        return DictionarySyncSettings::default();
+    };
+    dictionary_sync_settings_from(&bytes)
+}
+
+fn dictionary_sync_settings_from(bytes: &[u8]) -> DictionarySyncSettings {
+    let Some(value) = shared::parse_settings_json(bytes) else {
+        return DictionarySyncSettings::default();
+    };
+    let section = &value["dictionary_sync"];
+    DictionarySyncSettings {
+        enable: section["enable"].as_bool().unwrap_or(false),
+        folder: section["folder"].as_str().unwrap_or_default().to_string(),
+    }
+}
+
 pub fn default_settings_path() -> Option<PathBuf> {
     shared::settings_path()
 }
@@ -207,6 +233,42 @@ mod tests {
         };
         assert_eq!(applied(json), expected);
         assert_eq!(applied(&format!("\u{FEFF}{json}")), expected);
+    }
+
+    #[test]
+    fn dictionary_sync_is_off_unless_the_items_are_readable() {
+        let on = DictionarySyncSettings {
+            enable: true,
+            folder: r"D:\Sync".to_string(),
+        };
+        let json = r#"{"dictionary_sync":{"enable":true,"folder":"D:\\Sync"}}"#;
+        assert_eq!(dictionary_sync_settings_from(json.as_bytes()), on);
+        assert_eq!(
+            dictionary_sync_settings_from(format!("\u{FEFF}{json}").as_bytes()),
+            on
+        );
+        // 項目が無い（古い設定ファイル）、型が違う、壊れている
+        for json in [
+            r#"{"version":"0.1.0"}"#,
+            r#"{"dictionary_sync":{"enable":"yes","folder":3}}"#,
+            r#"{"dictionary_sync":null}"#,
+            "broken",
+        ] {
+            assert_eq!(
+                dictionary_sync_settings_from(json.as_bytes()),
+                DictionarySyncSettings::default(),
+                "{json}"
+            );
+        }
+        // 項目ごとに読む
+        let partial =
+            dictionary_sync_settings_from(br#"{"dictionary_sync":{"enable":true,"folder":5}}"#);
+        assert!(partial.enable);
+        assert_eq!(partial.folder, "");
+        assert_eq!(
+            dictionary_sync_settings(None),
+            DictionarySyncSettings::default()
+        );
     }
 
     #[test]

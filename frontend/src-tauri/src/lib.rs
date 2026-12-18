@@ -1,3 +1,4 @@
+mod dictionary_sync;
 mod dictionary_transfer;
 mod document_import;
 mod fonts;
@@ -11,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
+use user_dictionary_sync::store::{self, Paths};
 
 #[derive(Debug)]
 pub struct AppState {
@@ -42,6 +44,18 @@ impl AppState {
     fn notify_server(&self) {
         if let Err(error) = self.ipc.clone().update_config() {
             eprintln!("Failed to notify the server: {error}");
+        }
+    }
+
+    /// `notify_server` を、`async` のコマンドから呼ぶ版。IPC は別のランタイムで待つので、
+    /// 非同期の処理の中で直接待たず、待つ専用のスレッドに任せる。
+    async fn notify_server_async(&self) {
+        let ipc = self.ipc.clone();
+        let sent = tauri::async_runtime::spawn_blocking(move || ipc.clone().update_config()).await;
+        match sent {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => eprintln!("Failed to notify the server: {error}"),
+            Err(error) => eprintln!("Failed to notify the server: {error}"),
         }
     }
 }
@@ -99,10 +113,22 @@ fn update_config(state: tauri::State<AppState>, new_config: AppConfig) -> Result
     Ok(())
 }
 
-/// ユーザー辞書を読む。ファイルが無ければ空。
+/// ユーザー辞書の保存先。ユーザー辞書は、必ず `user-dictionary-sync` の `store` を通して読み書きする
+/// （同期の記録と食い違わせないため）。
+fn dictionary_paths() -> Result<Paths, String> {
+    Paths::from_env().ok_or_else(|| "ユーザー辞書の保存先が見つかりません".to_string())
+}
+
+/// ユーザー辞書を読む。ファイルが無ければ空。ロックを待つことがあるので、`async`（メインスレッドの外）で動かす。
 #[tauri::command]
-fn get_user_dictionary() -> Result<shared::user_dictionary::UserDictionary, String> {
-    shared::user_dictionary::read()
+async fn get_user_dictionary() -> Result<shared::user_dictionary::UserDictionary, String> {
+    store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())
+}
+
+/// ユーザー辞書のファイルの更新時刻（ナノ秒の数字の文字列）。窓に戻ったときに、一覧を読み直すかを決めるのに使う。
+#[tauri::command]
+fn user_dictionary_modified() -> Result<String, String> {
+    Ok(store::dictionary_modified(&dictionary_paths()?).to_string())
 }
 
 /// 1 語を確かめて、整えた形を返す。使えなければ理由を返す。
@@ -113,19 +139,23 @@ fn check_user_word(
     word.sanitized().map_err(str::to_string)
 }
 
-/// ユーザー辞書を保存して、server に読み直させる。server が動いていなくても、保存はできる（次の起動で読まれる）。
+/// ユーザー辞書を 1 つの操作で編集して、server に読み直させる。`remove` の語を消し、`add` の語を足す
+/// （更新は両方）。結果の辞書を返す。server が動いていなくても、保存はできる（次の起動で読まれる）。
+/// 一覧を丸ごと保存しない（同期で取り込んだ語を、古い一覧で上書きして消さないため）。
 #[tauri::command]
-fn save_user_dictionary(
-    state: tauri::State<AppState>,
-    dictionary: shared::user_dictionary::UserDictionary,
+async fn edit_user_dictionary(
+    state: tauri::State<'_, AppState>,
+    remove: Option<shared::user_dictionary::UserWord>,
+    add: Option<shared::user_dictionary::UserWord>,
 ) -> Result<shared::user_dictionary::UserDictionary, String> {
-    let max = shared::user_dictionary::MAX_ENTRIES;
-    if dictionary.entries.len() > max {
-        return Err(format!("登録できるのは {max} 語までです"));
-    }
-    let dictionary = dictionary.sanitized();
-    shared::user_dictionary::write(&dictionary)?;
-    state.notify_server();
+    let dictionary = store::edit(
+        &dictionary_paths()?,
+        store::now_millis(),
+        remove.as_ref(),
+        add.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
+    state.notify_server_async().await;
     Ok(dictionary)
 }
 
@@ -168,7 +198,7 @@ async fn read_user_dictionary_import(
     };
     let (path, name) = chosen(picked)?;
     let bytes = read_import_file(&path)?;
-    let current = shared::user_dictionary::read()?;
+    let current = store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())?;
     dictionary_transfer::preview(name, &bytes, &current.entries).map(Some)
 }
 
@@ -199,7 +229,7 @@ async fn find_words_in_documents(
         text.push_str(&part);
         text.push('\n');
     }
-    let current = shared::user_dictionary::read()?;
+    let current = store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())?;
     let dictionary = shared::install_dir()
         .ok_or("KuzuKey の導入先が見つかりません")?
         .join("Dictionary");
@@ -214,30 +244,23 @@ struct AddResult {
     over_limit: usize,
 }
 
-/// 今の辞書の後ろに語を足して保存する。確かめている間に辞書が変わっていても、上書きしない。
+/// 今の辞書に語を足して保存する。確かめている間に辞書が変わっていても、上書きしない
+/// （足す操作として、ロックの中で今の辞書に対して行う）。
 #[tauri::command]
-fn add_user_dictionary_words(
-    state: tauri::State<AppState>,
+async fn add_user_dictionary_words(
+    state: tauri::State<'_, AppState>,
     words: Vec<shared::user_dictionary::UserWord>,
 ) -> Result<AddResult, String> {
-    let current = shared::user_dictionary::read()?;
-    let words: Vec<_> = words
-        .iter()
-        .filter_map(|word| word.sanitized().ok())
-        .collect();
-    let merged = dictionary_transfer::merge(&current.entries, &words);
-    let dictionary = shared::user_dictionary::UserDictionary {
-        entries: merged.entries,
-    };
-    if merged.added > 0 {
-        shared::user_dictionary::write(&dictionary)?;
-        state.notify_server();
+    let (dictionary, summary) = store::add_words(&dictionary_paths()?, store::now_millis(), &words)
+        .map_err(|e| e.to_string())?;
+    if summary.added > 0 {
+        state.notify_server_async().await;
     }
     Ok(AddResult {
         dictionary,
-        added: merged.added,
-        already_registered: merged.already_registered,
-        over_limit: merged.over_limit,
+        added: summary.added,
+        already_registered: summary.already_registered,
+        over_limit: summary.over_limit,
     })
 }
 
@@ -256,7 +279,9 @@ async fn export_user_dictionary(
 ) -> Result<Option<ExportResult>, String> {
     use dictionary_transfer::Format;
 
-    let words = shared::user_dictionary::read()?.entries;
+    let words = store::read_dictionary(&dictionary_paths()?)
+        .map_err(|e| e.to_string())?
+        .entries;
     if words.is_empty() {
         return Err("書き出す単語がありません".to_string());
     }
@@ -433,8 +458,14 @@ pub fn run() {
             get_config,
             update_config,
             get_user_dictionary,
+            user_dictionary_modified,
             check_user_word,
-            save_user_dictionary,
+            edit_user_dictionary,
+            dictionary_sync::choose_dictionary_sync_folder,
+            dictionary_sync::resume_dictionary_sync,
+            dictionary_sync::stop_dictionary_sync,
+            dictionary_sync::sync_dictionary_now,
+            dictionary_sync::get_dictionary_sync_status,
             read_user_dictionary_import,
             find_words_in_documents,
             add_user_dictionary_words,

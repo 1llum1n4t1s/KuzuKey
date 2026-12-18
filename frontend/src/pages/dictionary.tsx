@@ -17,6 +17,7 @@ import {
 import { Card, LoadState, Page, Section } from "@/components/page";
 import { DocumentWords } from "@/components/document-words";
 import { DictionaryTransfer, type Word } from "@/components/dictionary-transfer";
+import { DictionarySync } from "@/components/dictionary-sync";
 import { describeError, enqueue } from "@/lib/config";
 
 type Dictionary = { entries: Word[] };
@@ -38,35 +39,37 @@ const EMPTY: Word = { reading: "", word: "", pos: "noun", comment: "" };
 
 const same = (a: Word, b: Word) => a.reading === b.reading && a.word === b.word && a.pos === b.pos;
 
+// 辞書の編集は、1 語ずつの操作として server 側の保存に渡す（一覧を丸ごと保存すると、同期で
+// 取り込んだ語を古い一覧で上書きして消してしまう）。
+
 // 「元に戻す」で保存した一覧を、開いているページに知らせる（消した後でページを開き直した場合も）
 const RESTORED = "kuzukey-dictionary-restored";
-type Restored = CustomEvent<{ entries: Word[]; index: number }>;
+type Restored = CustomEvent<{ entries: Word[] }>;
 
-const offerUndo = (title: string, description: string, word: Word, index: number, duration: number) =>
+const ALREADY_REGISTERED = "すでに登録されています";
+
+const offerUndo = (title: string, description: string, word: Word, duration: number) =>
     toast(title, {
         description,
         duration,
         classNames: { description: "[overflow-wrap:anywhere]" },
-        action: { label: "元に戻す", onClick: () => restore(word, index) },
+        action: { label: "元に戻す", onClick: () => restore(word) },
     });
 
-function restore(word: Word, index: number) {
+function restore(word: Word) {
     enqueue(async () => {
         try {
-            const current = (await invoke<Dictionary>("get_user_dictionary")).entries;
-            if (current.some((entry) => same(entry, word))) return;
-            const next = [...current];
-            next.splice(index, 0, word);
-            const saved = await invoke<Dictionary>("save_user_dictionary", { dictionary: { entries: next } });
-            window.dispatchEvent(new CustomEvent(RESTORED, { detail: { entries: saved.entries, index } }));
+            const saved = await invoke<Dictionary>("edit_user_dictionary", { add: word });
+            window.dispatchEvent(new CustomEvent(RESTORED, { detail: { entries: saved.entries } }));
             toast("元に戻しました");
         } catch (error) {
+            // すでに同じ語があれば、戻す必要はない
+            if (describeError(error) === ALREADY_REGISTERED) return;
             // 単語を失わないように、内容を示して、もう一度戻せるようにする（自動では消さない）
             offerUndo(
                 "元に戻せませんでした",
                 `読み「${word.reading}」、語句「${word.word}」。原因: ${describeError(error)}`,
                 word,
-                index,
                 Infinity,
             );
         }
@@ -82,50 +85,74 @@ export const UserDictionary = () => {
     const [entries, setEntries] = useState<Word[] | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [form, setForm] = useState<Word>(EMPTY);
-    const [selected, setSelected] = useState<number | null>(null);
+    // 選んだ行は、位置でなく語（読み・語句・品詞）で覚える。同期で一覧が入れ替わっても、同じ語を指す
+    const [selected, setSelected] = useState<Word | null>(null);
     // 入力途中の内容を破棄してよいか確かめている行
-    const [discardTo, setDiscardTo] = useState<number | null>(null);
+    const [discardTo, setDiscardTo] = useState<Word | null>(null);
     const [filter, setFilter] = useState("");
     const [shownRows, setShownRows] = useState(PAGE_ROWS);
     // 入力欄の表示を先に更新し、一覧の絞り込みは後から追いかける（語が多いと 1 文字ごとに待たされる）
     const shownFilter = useDeferredValue(filter);
-    // 保存済みの一覧。続けて操作しても、直前の保存結果を元にする
-    const latest = useRef<Word[]>([]);
     const undoToasts = useRef<(string | number)[]>([]);
     const tbody = useRef<HTMLTableSectionElement>(null);
+    // 最後に読んだ user_dictionary.json の更新時刻。窓に戻ったときに、変わっていれば読み直す
+    const lastModified = useRef<string | null>(null);
 
-    const show = (next: Word[]) => {
-        latest.current = next;
-        setEntries(next);
-    };
+    const show = (next: Word[]) => setEntries(next);
 
     const reload = useCallback(() => {
         setLoadError(null);
-        invoke<Dictionary>("get_user_dictionary")
-            .then((dictionary) => show(dictionary.entries))
+        invoke<string>("user_dictionary_modified")
+            .catch(() => null)
+            .then((modified) =>
+                invoke<Dictionary>("get_user_dictionary").then((dictionary) => {
+                    lastModified.current = modified;
+                    show(dictionary.entries);
+                }),
+            )
             .catch((error) => setLoadError(describeError(error)));
     }, []);
 
     useEffect(reload, [reload]);
 
+    // 窓に戻ったとき、ほかの PC との同期で辞書のファイルが変わっていれば、一覧を読み直す
+    // 同期が終わったときにも、同じ確かめ方で読み直す（DictionarySync から呼ばれる）
+    const refreshIfChanged = useCallback(
+        () =>
+            enqueue(async () => {
+                const modified = await invoke<string>("user_dictionary_modified");
+                if (modified === lastModified.current) return;
+                const dictionary = await invoke<Dictionary>("get_user_dictionary");
+                lastModified.current = modified;
+                show(dictionary.entries);
+            }).catch(() => {}),
+        [],
+    );
+
+    useEffect(() => {
+        window.addEventListener("focus", refreshIfChanged);
+        return () => window.removeEventListener("focus", refreshIfChanged);
+    }, [refreshIfChanged]);
+
     // 削除の直後の「元に戻す」は、このページを開いている間だけ出す
     useEffect(() => () => undoToasts.current.forEach((id) => toast.dismiss(id)), []);
 
     useEffect(() => {
-        const onRestored = (event: Event) => {
-            const { entries, index } = (event as Restored).detail;
-            show(entries);
-            setSelected((value) => (value !== null && value >= index ? value + 1 : value));
-        };
+        const onRestored = (event: Event) => show((event as Restored).detail.entries);
         window.addEventListener(RESTORED, onRestored);
         return () => window.removeEventListener(RESTORED, onRestored);
     }, []);
+
+    // 選んでいた語が、同期で消えていたら、選択を外す（入力欄の内容は残す）
+    useEffect(() => {
+        if (entries && selected && !entries.some((entry) => same(entry, selected))) setSelected(null);
+    }, [entries, selected]);
 
     // 一覧の並びは、読みの順。並べ替えは辞書が変わったときだけにして、絞り込みでは並べ直さない
     const sorted = useMemo(
         () =>
             (entries ?? [])
-                .map((entry, index) => ({ entry, index }))
+                .map((entry) => ({ entry }))
                 // 照合順の比較は遅いので、先に文字コード順へ寄せて比較の回数を減らす（10 万語で約 3 分の 1 の時間）
                 .sort((a, b) => (a.entry.reading < b.entry.reading ? -1 : a.entry.reading > b.entry.reading ? 1 : 0))
                 .sort((a, b) => READING_ORDER.compare(a.entry.reading, b.entry.reading)),
@@ -153,20 +180,26 @@ export const UserDictionary = () => {
         );
     }
 
-    const persist = async (next: Word[]) => {
+    // 1 つの操作として保存する。`remove` の語を消し、`add` の語を足す（更新は両方）
+    const persist = async (remove: Word | null, add: Word | null) => {
         try {
-            const saved = await invoke<Dictionary>("save_user_dictionary", { dictionary: { entries: next } });
+            const saved = await invoke<Dictionary>("edit_user_dictionary", {
+                remove: remove ?? undefined,
+                add: add ?? undefined,
+            });
             show(saved.entries);
             return true;
         } catch (error) {
-            toast("ユーザー辞書を保存できませんでした", { description: describeError(error) });
+            const reason = describeError(error);
+            if (reason === ALREADY_REGISTERED) toast(reason);
+            else toast("ユーザー辞書を保存できませんでした", { description: reason });
             return false;
         }
     };
 
-    const open = (index: number) => {
-        setSelected(index);
-        setForm(latest.current[index]);
+    const open = (word: Word) => {
+        setSelected(word);
+        setForm(word);
     };
 
     const reset = () => {
@@ -174,11 +207,11 @@ export const UserDictionary = () => {
         setForm(EMPTY);
     };
 
-    const select = (index: number) => {
-        if (index === selected) return;
-        const base = selected === null ? EMPTY : entries[selected];
-        if (same(form, base) && form.comment === base.comment) open(index);
-        else setDiscardTo(index);
+    const select = (word: Word) => {
+        if (selected && same(word, selected)) return;
+        const base = selected === null ? EMPTY : (entries.find((entry) => same(entry, selected)) ?? selected);
+        if (same(form, base) && form.comment === base.comment) open(word);
+        else setDiscardTo(word);
     };
 
     // 入力を確かめて、整えた語を返す（読みのカタカナはひらがなになる）
@@ -194,19 +227,12 @@ export const UserDictionary = () => {
     // フォームの送信。行を選んでいれば更新、そうでなければ登録
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
-        const target = selected === null ? null : entries[selected];
+        const target = selected;
         enqueue(async () => {
             const word = await checked();
             if (!word) return;
-            const current = latest.current;
-            const index = target ? current.findIndex((entry) => same(entry, target)) : -1;
-            if (current.some((entry, i) => i !== index && same(entry, word))) {
-                toast("すでに登録されています");
-                return;
-            }
-            const next = index < 0 ? [...current, word] : current.map((entry, i) => (i === index ? word : entry));
-            if (await persist(next)) {
-                toast(index < 0 ? "登録しました" : "更新しました");
+            if (await persist(target, word)) {
+                toast(target ? "更新しました" : "登録しました");
                 reset();
             }
         });
@@ -215,14 +241,13 @@ export const UserDictionary = () => {
     // `row` は、キーで消したときの表示上の位置。消した後、同じ位置の行にフォーカスを移す
     const remove = (target: Word, row?: number) =>
         enqueue(async () => {
-            const current = latest.current;
-            const index = current.findIndex((entry) => same(entry, target));
-            if (index < 0) return;
-            if (!(await persist(current.filter((_, i) => i !== index)))) return;
+            if (!(await persist(target, null))) return;
             setSelected((value) => {
-                if (value === index) setForm(EMPTY);
-                if (value === null || value === index) return null;
-                return value > index ? value - 1 : value;
+                if (value && same(value, target)) {
+                    setForm(EMPTY);
+                    return null;
+                }
+                return value;
             });
             const word = [...target.word];
             undoToasts.current.push(
@@ -230,7 +255,6 @@ export const UserDictionary = () => {
                     "削除しました",
                     word.length > 20 ? `${word.slice(0, 20).join("")}…` : target.word,
                     target,
-                    index,
                     10000,
                 ),
             );
@@ -292,7 +316,7 @@ export const UserDictionary = () => {
                             <Button type="submit">{selected === null ? "登録" : "更新"}</Button>
                             {selected !== null && (
                                 <>
-                                    <Button type="button" variant="secondary" onClick={() => remove(entries[selected])}>
+                                    <Button type="button" variant="secondary" onClick={() => remove(selected)}>
                                         削除
                                     </Button>
                                     <Button type="button" variant="ghost" onClick={reset}>
@@ -341,22 +365,22 @@ export const UserDictionary = () => {
                             </tr>
                         </thead>
                         <tbody ref={tbody}>
-                            {visibleRows.map(({ entry, index }, row) => (
+                            {visibleRows.map(({ entry }, row) => (
                                 <tr
                                     key={`${entry.reading}\u0000${entry.word}\u0000${entry.pos}`}
                                     tabIndex={0}
-                                    aria-current={selected === index ? "true" : undefined}
+                                    aria-current={selected && same(selected, entry) ? "true" : undefined}
                                     className={
                                         "cursor-pointer border-b align-top last:border-b-0 focus-visible:-outline-offset-2! " +
-                                        (selected === index
+                                        (selected && same(selected, entry)
                                             ? "bg-primary text-primary-foreground focus-visible:outline-primary-foreground!"
                                             : "hover:bg-accent")
                                     }
-                                    onClick={() => select(index)}
+                                    onClick={() => select(entry)}
                                     onKeyDown={(e) => {
                                         if (e.key === "Enter" || e.key === " ") {
                                             e.preventDefault();
-                                            select(index);
+                                            select(entry);
                                         } else if (e.key === "Delete") {
                                             e.preventDefault();
                                             // 押し続けで、次々に消さない
@@ -398,6 +422,7 @@ export const UserDictionary = () => {
                     )}
                 </Card>
             </Section>
+            <DictionarySync onSynced={refreshIfChanged} />
             <AlertDialog open={discardTo !== null} onOpenChange={(value) => value || setDiscardTo(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>

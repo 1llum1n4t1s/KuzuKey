@@ -420,6 +420,11 @@ impl Engine {
             self.context.clear();
             self.right_context.clear();
         }
+        self.reload_user_dictionary();
+    }
+
+    /// ユーザー辞書のファイルが変わったときに、辞書を読み直す（設定の更新と、他の PC との同期の後）。
+    pub fn reload_user_dictionary(&mut self) {
         self.load_user_dictionary();
         self.forget_alternatives();
     }

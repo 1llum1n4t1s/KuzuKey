@@ -35,6 +35,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let service = MyKuzukeyService::new(engine);
     service.warm_predictions_later();
+    service.start_dictionary_sync();
 
     println!("KuzuKeyServer listening");
 

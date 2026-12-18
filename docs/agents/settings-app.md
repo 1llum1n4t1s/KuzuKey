@@ -9,6 +9,8 @@
 
 - ダイアログは Rust 側からだけ呼び、capabilities は足さない。
 - ユーザー辞書のインポート・エクスポートの解析と生成は `src-tauri/src/dictionary_transfer.rs` に置き、ファイルにもダイアログにも触れさせない。
+- ユーザー辞書の編集は、一覧を丸ごと保存せず、`edit_user_dictionary`（消す語と足す語）と `add_user_dictionary_words` で 1 語ずつ渡す。選んだ行は位置でなく語（読み・語句・品詞）で覚え、窓に戻ったとき `user_dictionary_modified` が変わっていれば一覧を読み直す。
+- 「ほかの PC との同期」（`components/dictionary-sync.tsx`。入口はボタンだけ）は、`src-tauri/src/dictionary_sync.rs` のコマンド（フォルダーの選択・再開・停止・今すぐ同期・状態）を呼ぶ。同期フォルダーを読み書きするのは server で、設定アプリは選んだフォルダーを確かめて設定に保存し、server に知らせるだけ。詳しくは [dictionary-sync.md](dictionary-sync.md)。
 - 「文書から追加」は `src-tauri/src/document_import.rs` が受け、拾い出しは `crates/document-words` が行う。配布する辞書（`Dictionary`）で文章を区切り、変換エンジンで今の変換に出ない語だけを残す。
 
 ## お問い合わせ

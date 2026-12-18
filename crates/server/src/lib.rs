@@ -1,6 +1,7 @@
 pub mod candidate;
 pub mod charset;
 pub mod clauses;
+pub mod dictionary_sync;
 mod digits;
 pub mod engine;
 mod history;

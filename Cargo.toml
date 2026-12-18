@@ -11,6 +11,7 @@ members = [
   "crates/gloss",
   "crates/dictionary",
   "crates/document-words",
+  "crates/user-dictionary-sync",
   "frontend/src-tauri"
 ]
 # engine/ は AzooKeyKanaKanjiConverter の subtree で、中の engine/rust は独自の workspace（edition 2024）を持つ。
