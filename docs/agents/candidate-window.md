@@ -28,7 +28,7 @@
 
 ## 語釈
 
-- ui が exe の隣の `Gloss\gloss.bin` を候補の表記と読みで引く（`crates/ui/src/glossary.rs`）。ファイルが無い・壊れているときは語釈だけを出さず、候補の表示は続ける。
+- ui が exe の隣の `Gloss\gloss.bin` を候補の表記と読みで引く（`crates/ui/src/glossary.rs`）。ui に常駐させるのは索引とキーだけで、値は引くたびにファイルから読む（全体を持つと約 60MB になる）。ファイルが無い・壊れているときは語釈だけを出さず、候補の表示は続ける。
 - 読みは、server の `Suggestion.reading`（文節変換では `Clause.reading`）から client が `SetCandidateRequest.readings` で渡す。同じ表記の別の語の語釈を取り違えないため。
 - 活用した形・助詞つきの形は、表記のままで見つからないときに見出しの形へ戻して引く（`crates/gloss/src/deinflect.rs`）。
 - 出典は Wiktionary・日本語 WordNet・Wikipedia の順で、前のものに無い語だけを後のもので補う。3 つのどれにも無い語や読みの一部は、最後に AI が書いた `crates/gloss/data/supplement.tsv`（`表記<TAB>読み<TAB>品詞<TAB>語釈`）で補う。確信の無い語は書かずに空ける。かなの項目の語義は、見出しごとの漢字表記（`【書く・描く】`）を見て、合う漢字の項目へ移す（`crates/gloss/src/wikitext.rs`）。

@@ -22,9 +22,15 @@ exclude = ["engine", "third_party"]
 [patch.crates-io]
 llama-cpp-sys-2 = { path = "third_party/llama-cpp-sys-2" }
 
+# 配布する exe と DLL を小さくする。`panic` は変えない（client の DLL は全アプリに読み込まれる）。
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
 # engine の `[profile.release] overflow-checks = true`（Swift は整数オーバーフローで停止するため、
 # release でも検査を残す）は、ルートからのビルドでは読まれない。そのため、engine の crate と server にだけ付ける。
-# ルート全体の `[profile.release]` には付けない（client の DLL まで overflow で panic するため）。
+# ルート全体の `[profile.release]` には `overflow-checks` を付けない（client の DLL まで overflow で panic するため）。
 # 依存 crate だけでは、小さな関数が server 側にインライン化されて効かないので、server にも付ける。
 [profile.release.package.swift-utils]
 overflow-checks = true

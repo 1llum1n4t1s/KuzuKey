@@ -1,7 +1,8 @@
 //! 候補ウィンドウに出す語釈の辞書。
 //!
 //! 出典は Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版の順（前のものに無い語だけ、後のもので補う）。どれにも無い語や読みの一部は、AI が書いた `data/supplement.tsv` で補う。`gloss-build` が作った 1 つのファイル（`Gloss/gloss.bin`）を、
-//! ui が起動後の最初の候補で読み込み、候補の表記で引く。ファイルの形は次のとおり。
+//! ui が起動後の最初の候補で開き、候補の表記で引く。常駐するメモリを小さくするため、索引とキーだけを持ち、
+//! 値は引いたときにファイルから読む。ファイルの形は次のとおり。
 //!
 //! ```text
 //! "KZGLOSS1"                  8 バイト
@@ -19,7 +20,11 @@ pub mod wikipedia;
 pub mod wikitext;
 pub mod wnja;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::os::windows::fs::FileExt;
 use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"KZGLOSS1";
@@ -28,47 +33,108 @@ const RECORD_LEN: usize = 16;
 
 /// 読み込んだ語釈の辞書。
 pub struct Gloss {
-    bytes: Vec<u8>,
-    count: usize,
+    /// キーだけを索引の順に並べたもの。
+    keys: Vec<u8>,
+    records: Vec<Record>,
+    values: Values,
+    /// ファイルの中の、本体の先頭の位置。
     blob: usize,
 }
 
+struct Record {
+    /// `keys` の中の位置。
+    key_off: u32,
+    key_len: u32,
+    /// 本体の中の位置。
+    val_off: u32,
+    val_len: u32,
+}
+
+/// 値の置き場所。
+enum Values {
+    /// 渡されたファイル全体。
+    Memory(Vec<u8>),
+    /// 開いたままのファイル。
+    File(File),
+}
+
 impl Gloss {
-    /// ファイルを読む。無い・壊れているときは `None`。
+    /// ファイルを開く。無い・壊れているときは `None`。
     pub fn open(path: &Path) -> Option<Self> {
-        Self::from_bytes(std::fs::read(path).ok()?)
+        let mut file = File::open(path).ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        // 全体は索引とキーを写すためだけに読み、ここで捨てる
+        Self::parse(&bytes, Values::File(file))
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
+        let mut gloss = Self::parse(&bytes, Values::Memory(Vec::new()))?;
+        gloss.values = Values::Memory(bytes);
+        Some(gloss)
+    }
+
+    fn parse(bytes: &[u8], values: Values) -> Option<Self> {
         if bytes.get(..8)? != MAGIC {
             return None;
         }
-        let count = read_u32(&bytes, 8)? as usize;
-        let blob = read_u32(&bytes, 12)? as usize;
+        let count = read_u32(bytes, 8)? as usize;
+        let blob = read_u32(bytes, 12)? as usize;
         let index_end = HEADER_LEN.checked_add(count.checked_mul(RECORD_LEN)?)?;
         if index_end > blob || blob > bytes.len() {
             return None;
         }
-        Some(Self { bytes, count, blob })
+        let body = bytes.get(blob..)?;
+        let mut keys = Vec::new();
+        let mut records = Vec::with_capacity(count);
+        for entry in bytes
+            .get(HEADER_LEN..index_end)?
+            .as_chunks::<RECORD_LEN>()
+            .0
+        {
+            let start = read_u32(entry, 0)? as usize;
+            let key_len = read_u32(entry, 4)?;
+            let val_off = read_u32(entry, 8)?;
+            let val_len = read_u32(entry, 12)?;
+            let key = body.get(start..start.checked_add(key_len as usize)?)?;
+            // 値がファイルの外を指すものは、ここで壊れたファイルとする
+            body.get(val_off as usize..(val_off as usize).checked_add(val_len as usize)?)?;
+            records.push(Record {
+                key_off: u32::try_from(keys.len()).ok()?,
+                key_len,
+                val_off,
+                val_len,
+            });
+            keys.extend_from_slice(key);
+        }
+        keys.shrink_to_fit();
+        Some(Self {
+            keys,
+            records,
+            values,
+            blob,
+        })
     }
 
     /// 項目の数。
     pub fn len(&self) -> usize {
-        self.count
+        self.records.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.count == 0
+        self.records.is_empty()
     }
 
     /// `key`（候補の表記）の語釈。1 行が 1 つの語義（`読み<TAB>品詞<TAB>語釈`）。
-    pub fn lookup(&self, key: &str) -> Option<&str> {
-        let (mut low, mut high) = (0, self.count);
+    pub fn lookup(&self, key: &str) -> Option<Cow<'_, str>> {
+        let (mut low, mut high) = (0, self.records.len());
         while low < high {
             let middle = low + (high - low) / 2;
-            let (candidate, value) = self.record(middle)?;
+            let record = self.records.get(middle)?;
+            let start = record.key_off as usize;
+            let candidate = self.keys.get(start..start + record.key_len as usize)?;
             match candidate.cmp(key.as_bytes()) {
-                std::cmp::Ordering::Equal => return std::str::from_utf8(value).ok(),
+                std::cmp::Ordering::Equal => return self.value(record),
                 std::cmp::Ordering::Less => low = middle + 1,
                 std::cmp::Ordering::Greater => high = middle,
             }
@@ -76,19 +142,27 @@ impl Gloss {
         None
     }
 
-    fn record(&self, index: usize) -> Option<(&[u8], &[u8])> {
-        let at = HEADER_LEN + index * RECORD_LEN;
-        let key = self.slice(read_u32(&self.bytes, at)?, read_u32(&self.bytes, at + 4)?)?;
-        let value = self.slice(
-            read_u32(&self.bytes, at + 8)?,
-            read_u32(&self.bytes, at + 12)?,
-        )?;
-        Some((key, value))
-    }
-
-    fn slice(&self, offset: u32, len: u32) -> Option<&[u8]> {
-        let start = self.blob.checked_add(offset as usize)?;
-        self.bytes.get(start..start.checked_add(len as usize)?)
+    fn value(&self, record: &Record) -> Option<Cow<'_, str>> {
+        let start = self.blob.checked_add(record.val_off as usize)?;
+        let len = record.val_len as usize;
+        match &self.values {
+            Values::Memory(bytes) => {
+                let value = bytes.get(start..start.checked_add(len)?)?;
+                std::str::from_utf8(value).ok().map(Cow::Borrowed)
+            }
+            Values::File(file) => {
+                let mut value = vec![0; len];
+                let mut done = 0;
+                while done < len {
+                    let at = u64::try_from(start.checked_add(done)?).ok()?;
+                    match file.seek_read(value.get_mut(done..)?, at) {
+                        Ok(0) | Err(_) => return None,
+                        Ok(read) => done += read,
+                    }
+                }
+                String::from_utf8(value).ok().map(Cow::Owned)
+            }
+        }
     }
 }
 
@@ -106,7 +180,7 @@ impl Gloss {
     /// 表記そのもので引いて、無ければ見出しの形に戻して引く（`言った` → `言う`、`問題が` → `問題`）。
     pub fn find(&self, surface: &str, reading: &str) -> Option<Found> {
         if let Some(value) = self.lookup(surface) {
-            let senses = senses_for(value, reading);
+            let senses = senses_for(&value, reading);
             if !senses.is_empty() {
                 return Some(Found {
                     lemma: None,
@@ -129,9 +203,9 @@ impl Gloss {
                     if lemma_reading.is_empty() {
                         continue;
                     }
-                    senses_with_reading(value, &lemma_reading)
+                    senses_with_reading(&value, &lemma_reading)
                 } else {
-                    senses_for(value, &lemma_reading)
+                    senses_for(&value, &lemma_reading)
                 };
                 if !senses.is_empty() {
                     return Some(Found {
@@ -248,11 +322,34 @@ mod tests {
     fn lookup_finds_every_key() {
         let gloss = sample();
         assert_eq!(gloss.len(), 3);
-        assert_eq!(gloss.lookup("辞書"), Some("名詞\t言葉を集めた本。"));
-        assert_eq!(gloss.lookup("あ"), Some("感動詞\t驚き。"));
-        assert_eq!(gloss.lookup("桜"), Some("名詞\t花の名。"));
+        assert_eq!(
+            gloss.lookup("辞書").as_deref(),
+            Some("名詞\t言葉を集めた本。")
+        );
+        assert_eq!(gloss.lookup("あ").as_deref(), Some("感動詞\t驚き。"));
+        assert_eq!(gloss.lookup("桜").as_deref(), Some("名詞\t花の名。"));
         assert_eq!(gloss.lookup("梅"), None);
         assert_eq!(gloss.lookup(""), None);
+    }
+
+    #[test]
+    fn opened_file_reads_the_same_values() {
+        let entries = BTreeMap::from([
+            ("あ".to_string(), "感動詞\t驚き。".to_string()),
+            ("辞書".to_string(), "名詞\t言葉を集めた本。".to_string()),
+            ("桜".to_string(), String::new()),
+        ]);
+        let path = std::env::temp_dir().join(format!("gloss-open-{}.bin", std::process::id()));
+        std::fs::write(&path, encode(&entries)).expect("write");
+        let gloss = Gloss::open(&path).expect("valid file");
+        assert_eq!(gloss.len(), entries.len());
+        // 同じ値を続けて引いても、読む位置がずれない
+        for (key, value) in entries.iter().chain(entries.iter()) {
+            assert_eq!(gloss.lookup(key).as_deref(), Some(value.as_str()));
+        }
+        assert_eq!(gloss.lookup("梅"), None);
+        drop(gloss);
+        std::fs::remove_file(path).expect("remove");
     }
 
     #[test]
