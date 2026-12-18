@@ -36,7 +36,7 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 
 ## インストール
 
-インストーラー [kuzukey-setup-1.0.5.exe](https://kuzukey.kagayoi.com/1.0.5/kuzukey-setup-1.0.5.exe) をダウンロードして実行します。インストールした利用者の入力方式の一覧（日本語）に KuzuKey が追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
+インストーラー [kuzukey-setup-1.0.6.exe](https://kuzukey.kagayoi.com/1.0.6/kuzukey-setup-1.0.6.exe) をダウンロードして実行します。インストールした利用者の入力方式の一覧（日本語）に KuzuKey が追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
 
 インストールした KuzuKey は、新しい版を自動で取得し、次のサインイン時に入れ替えます（設定アプリの「全般」で止められます。[docs/settings.md](docs/settings.md#自動アップデート)）。設定アプリの「バージョン」の「アップデート確認」からは、自動アップデートが無効でも、管理者の許可を得てすぐに更新できます。
 
@@ -51,7 +51,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - 片仮名の日本語名で引くゲームタイトル: [Wikidata](https://www.wikidata.org/) — CC0。インストーラーに同梱します
 - 苗字と下の名前: [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) から抜き出したデータ — **CC BY-SA 4.0**。インストーラーに同梱します
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
-- Zenzai モデル [zenz-v3.5-xsmall](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
+- Zenzai モデル [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
 - [Wiktionary 日本語版](https://ja.wiktionary.org/)・[日本語 WordNet](https://bond-lab.github.io/wnja/)・[Wikipedia 日本語版](https://ja.wikipedia.org/) から作った語釈データ — **CC BY-SA 4.0**（日本語 WordNet の部分は NICT のライセンス）。これらに無いよく使う語の一部は AI（Claude）が書いています。インストーラーに同梱します
 - [IBM Plex Sans JP](https://github.com/IBM/plex) — SIL OFL 1.1
