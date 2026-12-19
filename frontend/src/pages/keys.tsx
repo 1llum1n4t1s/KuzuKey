@@ -1,8 +1,8 @@
 import { useId } from "react";
-import { Hash, Keyboard, Space, SquareStack } from "lucide-react";
+import { SlidersHorizontal, SquareStack } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/option-select";
-import { Card, LoadState, Page, Section, SettingRow, SubRow } from "@/components/page";
+import { LoadState, Page, Section, SettingCard, SettingRow, SubRow } from "@/components/page";
 import { useConfig, type KeyConfig } from "@/lib/config";
 
 const TEMPLATES = [
@@ -28,11 +28,6 @@ const ON_OFF = [
     { value: "ime-on", label: "IME-オン" },
     { value: "ime-off", label: "IME-オフ" },
     { value: "none", label: "なし" },
-];
-
-const WIDTHS = [
-    { value: "full", label: "常に全角" },
-    { value: "half", label: "常に半角" },
 ];
 
 type Assignment = "muhenkan" | "henkan" | "ctrl_space" | "shift_space";
@@ -80,7 +75,7 @@ export const Keys = () => {
     return (
         <Page note="変更は、数秒以内に反映されます">
             <Section title="キーテンプレート">
-                <Card>
+                <SettingCard>
                     <SettingRow
                         icon={<SquareStack />}
                         title="テンプレート"
@@ -137,46 +132,12 @@ export const Keys = () => {
                             F6〜F10 の文字種の変換と、無変換キーは共通です
                         </p>
                     </SubRow>
-                </Card>
-            </Section>
-            <Section title="文字の幅（ひらがな入力）">
-                <Card className="divide-y">
-                    <SettingRow
-                        icon={<Space />}
-                        title="スペース"
-                        description="入力していないときの Space キーで出る空白です。Shift + Space は反対の幅になります"
-                    >
-                        {(label) => (
-                            <OptionSelect
-                                {...label}
-                                className="w-56"
-                                value={keys.space_width}
-                                options={[{ value: "auto", label: "自動（全角）" }, ...WIDTHS]}
-                                onValueChange={(space_width) => change({ space_width })}
-                            />
-                        )}
-                    </SettingRow>
-                    <SettingRow
-                        icon={<Hash />}
-                        title="数字"
-                        description="「自動」では、テンキーは半角、ほかの数字キーは全角になります"
-                    >
-                        {(label) => (
-                            <OptionSelect
-                                {...label}
-                                className="w-56"
-                                value={keys.number_width}
-                                options={[{ value: "auto", label: "自動" }, ...WIDTHS]}
-                                onValueChange={(number_width) => change({ number_width })}
-                            />
-                        )}
-                    </SettingRow>
-                </Card>
+                </SettingCard>
             </Section>
             <Section title="キーの割り当て">
-                <Card>
+                <SettingCard>
                     <SettingRow
-                        icon={<Keyboard />}
+                        icon={<SlidersHorizontal />}
                         title="各キーに機能を割り当てる"
                         description={
                             keys.custom
@@ -203,7 +164,7 @@ export const Keys = () => {
                                 />
                             </SubRow>
                         ))}
-                </Card>
+                </SettingCard>
             </Section>
         </Page>
     );

@@ -10,10 +10,10 @@ export function Page({ note, children }: { note?: string; children: React.ReactN
     const { pathname } = useLocation();
     const item = MENU.find((entry) => entry.url === pathname);
     return (
-        <div className="space-y-4">
+        <div className="space-y-6">
             <header className="space-y-1">
                 <div className="flex items-center gap-2.5">
-                    {item && <img src={item.icon} alt="" className="size-6" />}
+                    {item && <item.icon aria-hidden className="size-6 flex-none" />}
                     <h1 className="text-xl font-bold text-foreground">{item?.title}</h1>
                 </div>
                 {note && <p className="text-xs text-muted-foreground">{note}</p>}
@@ -23,20 +23,25 @@ export function Page({ note, children }: { note?: string; children: React.ReactN
     );
 }
 
-/** 見出しのあるまとまり。`actions` は、見出しの右に並べる操作。 */
+/** 見出しのあるまとまり。`note` は見出しの下の補足、`actions` は、見出しの右に並べる操作。 */
 export function Section({
     title,
+    note,
     actions,
     children,
 }: {
     title: string;
+    note?: string;
     actions?: React.ReactNode;
     children: React.ReactNode;
 }) {
     return (
         <section className="space-y-2">
             <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-bold text-foreground">{title}</h2>
+                <div className="space-y-0.5">
+                    <h2 className="text-sm font-bold text-foreground">{title}</h2>
+                    {note && <p className="text-xs text-muted-foreground">{note}</p>}
+                </div>
                 {actions}
             </div>
             {children}
@@ -50,9 +55,14 @@ export function Card({ asChild = false, className, ...props }: React.ComponentPr
     return <Comp className={cn("rounded-xl border bg-card", className)} {...props} />;
 }
 
-/** Card の中で SettingRow の下に続く行。左端を見出しの文字にそろえる（p-4 + アイコン 24px + gap-4）。 */
+/** SettingRow と SubRow を並べる面。行の間に区切り線を引く。 */
+export function SettingCard({ className, ...props }: React.ComponentProps<"div">) {
+    return <Card className={cn("divide-y", className)} {...props} />;
+}
+
+/** SettingCard の中で SettingRow の下に続く行。左端を見出しの文字にそろえる（p-4 + アイコン 24px + gap-4）。 */
 export function SubRow({ className, ...props }: React.ComponentProps<"div">) {
-    return <div className={cn("border-t py-3 pl-14 pr-4", className)} {...props} />;
+    return <div className={cn("py-3 pl-14 pr-4", className)} {...props} />;
 }
 
 export type LabelProps = { "aria-labelledby": string; "aria-describedby": string | undefined };

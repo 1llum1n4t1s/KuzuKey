@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/option-select";
 import appIcon from "../../src-tauri/icons/64x64.png";
-import { Card, LoadState, Page, Section, SettingRow } from "@/components/page";
+import { LoadState, Page, Section, SettingCard, SettingRow } from "@/components/page";
 import { BUNDLED_FAMILY } from "@/lib/bundled-font";
 import { useFlushOnClose } from "@/lib/close";
 import { useConfig, type AppConfig } from "@/lib/config";
@@ -124,7 +124,7 @@ export const Appearance = () => {
                 </div>
             </Section>
             <Section title="表示の設定">
-                <Card className="divide-y">
+                <SettingCard>
                     <SettingRow
                         icon={<SunMoon />}
                         title="配色"
@@ -157,6 +157,30 @@ export const Appearance = () => {
                         )}
                     </SettingRow>
                     <SettingRow
+                        icon={<ALargeSmall />}
+                        title="文字の大きさ"
+                        description={`候補の文字（${MIN_SIZE}〜${MAX_SIZE}、既定は ${DEFAULT_SIZE}）`}
+                    >
+                        {(label) => (
+                            <Input
+                                {...label}
+                                type="number"
+                                className="w-24"
+                                min={MIN_SIZE}
+                                max={MAX_SIZE}
+                                step={1}
+                                value={sizeDraft ?? String(size)}
+                                onChange={(event) => setSizeDraft(event.target.value)}
+                                onBlur={commitSize}
+                                onKeyDown={(event) => {
+                                    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                                        commitSize();
+                                    }
+                                }}
+                            />
+                        )}
+                    </SettingRow>
+                    <SettingRow
                         icon={<Bold />}
                         title="太字"
                         description="候補と入力モード表示の文字を太くします"
@@ -182,31 +206,7 @@ export const Appearance = () => {
                             />
                         )}
                     </SettingRow>
-                    <SettingRow
-                        icon={<ALargeSmall />}
-                        title="文字の大きさ"
-                        description={`候補の文字（${MIN_SIZE}〜${MAX_SIZE}、既定は ${DEFAULT_SIZE}）`}
-                    >
-                        {(label) => (
-                            <Input
-                                {...label}
-                                type="number"
-                                className="w-24"
-                                min={MIN_SIZE}
-                                max={MAX_SIZE}
-                                step={1}
-                                value={sizeDraft ?? String(size)}
-                                onChange={(event) => setSizeDraft(event.target.value)}
-                                onBlur={commitSize}
-                                onKeyDown={(event) => {
-                                    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                                        commitSize();
-                                    }
-                                }}
-                            />
-                        )}
-                    </SettingRow>
-                </Card>
+                </SettingCard>
             </Section>
         </Page>
     );

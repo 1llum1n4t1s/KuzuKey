@@ -308,7 +308,7 @@ impl KuzukeyService for MyKuzukeyService {
         &self,
         request: Request<OpenSettingsRequest>,
     ) -> Result<Response<OpenSettingsResponse>, Status> {
-        // 知らない番号は、既定の「全般」になる
+        // 知らない番号は、既定の「入力」になる
         let page = request.into_inner().page();
         crate::settings_app::open(page)
             .map_err(|error| Status::internal(format!("opening settings failed: {error}")))?;

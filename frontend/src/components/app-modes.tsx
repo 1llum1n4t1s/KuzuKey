@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { AppWindow, Trash2 } from "lucide-react";
 import { OptionSelect } from "@/components/option-select";
-import { Card, SettingRow, SubRow } from "@/components/page";
+import { SettingCard, SettingRow, SubRow } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { AppConfig } from "@/lib/config";
@@ -44,7 +44,7 @@ export function AppModes({
     };
 
     return (
-        <Card>
+        <SettingCard>
             <SettingRow
                 icon={<AppWindow />}
                 title="最初の入力モード"
@@ -107,6 +107,6 @@ export function AppModes({
                     </Button>
                 </form>
             </SubRow>
-        </Card>
+        </SettingCard>
     );
 }

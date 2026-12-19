@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { Shield } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/page";
+import { CircleHelp, Download, Mail, Shield } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { Card, LoadState, Section, SettingCard, SettingRow } from "@/components/page";
 import { SupportDialog } from "@/components/support-dialog";
 import appIcon from "../../src-tauri/icons/128x128.png";
-import iconLicense from "@/assets/icons/LICENSE.txt?raw";
+import { useConfig } from "@/lib/config";
+import iconLicense from "../../node_modules/lucide-react/LICENSE?raw";
 import license from "../../../LICENSE?raw";
 
 const REPOSITORY = "https://github.com/1llum1n4t1s/KuzuKey";
@@ -33,7 +35,8 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
     );
 }
 
-function VersionCard() {
+/** 今の版と、手動の更新。 */
+function Version() {
     const [version, setVersion] = useState("—");
     const [check, setCheck] = useState<Check>({ state: "idle" });
     // 更新の後に、launcher が開き直したとき
@@ -70,60 +73,90 @@ function VersionCard() {
     };
 
     return (
-        <Card asChild className="p-4">
-            <section aria-label="バージョン">
-                <div className="flex items-start gap-4">
-                    <dl className="grid flex-1 grid-cols-[auto_1fr] gap-x-6 gap-y-3 py-1.5 text-sm">
-                        <dt className="text-muted-foreground">バージョン</dt>
-                        <dd className="tabular-nums select-text">{version}</dd>
-                        <dt className="text-muted-foreground">Zenzai モデル</dt>
-                        <dd className="select-text">zenz-v3.2-small</dd>
-                    </dl>
-                    <Button variant="secondary" className="aria-disabled:opacity-50" onClick={checkUpdate} aria-disabled={busy}>
-                        {check.state === "checking" ? "確認中…" : "アップデート確認"}
-                    </Button>
-                </div>
-                {/* 読み上げに結果が届くように、欄は常に置く */}
-                <div role="status" className="text-sm [overflow-wrap:anywhere]">
-                    {updated && check.state === "idle" && (
-                        <p className="mt-3 border-t pt-3">
-                            更新しました。更新の前から開いていたアプリは、起動し直すまで前の版のまま動きます。
+        <div className="p-4">
+            <div className="flex items-start gap-4">
+                <dl className="grid flex-1 grid-cols-[auto_1fr] gap-x-6 gap-y-3 py-1.5 text-sm">
+                    <dt className="text-muted-foreground">バージョン</dt>
+                    <dd className="tabular-nums select-text">{version}</dd>
+                    <dt className="text-muted-foreground">Zenzai モデル</dt>
+                    <dd className="select-text">zenz-v3.2-small</dd>
+                </dl>
+                <Button variant="secondary" className="aria-disabled:opacity-50" onClick={checkUpdate} aria-disabled={busy}>
+                    {check.state === "checking" ? "確認中…" : "アップデート確認"}
+                </Button>
+            </div>
+            {/* 読み上げに結果が届くように、欄は常に置く */}
+            <div role="status" className="text-sm [overflow-wrap:anywhere]">
+                {updated && check.state === "idle" && (
+                    <p className="mt-3 border-t pt-3">
+                        更新しました。更新の前から開いていたアプリは、起動し直すまで前の版のまま動きます。
+                    </p>
+                )}
+                {check.state === "latest" && <p className="mt-3 border-t pt-3">最新の版です。</p>}
+                {check.state === "failed" && <p className="mt-3 border-t pt-3 text-destructive">{check.reason}</p>}
+                {check.state === "started" && (
+                    <p className="mt-3 border-t pt-3">インストールを始めました。この画面はまもなく閉じ、終わると開き直します。</p>
+                )}
+                {(check.state === "newer" || check.state === "updating") && (
+                    <div className="mt-3 space-y-2 border-t pt-3">
+                        <p className="font-bold">
+                            {/* 今と同じ版が返るのは、前の更新が途中で止まったとき */}
+                            {check.version === version
+                                ? "前の更新が最後まで終わっていません。"
+                                : `新しい版 ${check.version} があります。`}
                         </p>
-                    )}
-                    {check.state === "latest" && <p className="mt-3 border-t pt-3">最新の版です。</p>}
-                    {check.state === "failed" && <p className="mt-3 border-t pt-3 text-destructive">{check.reason}</p>}
-                    {check.state === "started" && (
-                        <p className="mt-3 border-t pt-3">インストールを始めました。この画面はまもなく閉じ、終わると開き直します。</p>
-                    )}
-                    {(check.state === "newer" || check.state === "updating") && (
-                        <div className="mt-3 space-y-2 border-t pt-3">
-                            <p className="font-bold">
-                                {/* 今と同じ版が返るのは、前の更新が途中で止まったとき */}
-                                {check.version === version
-                                    ? "前の更新が最後まで終わっていません。"
-                                    : `新しい版 ${check.version} があります。`}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                                {check.state === "updating"
-                                    ? "インストーラーを取得して確かめています。準備ができると、この画面は閉じます。"
-                                    : "管理者の許可を確かめる画面で許可すると、取得して入れ替えます。この画面は閉じ、開いているアプリでは、再起動するまで日本語入力がうまく動かないことがあります。"}
-                            </p>
-                            <Button className="aria-disabled:opacity-50" onClick={() => updateNow(check.version)} aria-disabled={busy}>
-                                <Shield aria-hidden />
-                                {check.state === "updating" ? "更新中…" : "今すぐ更新"}
-                            </Button>
-                        </div>
-                    )}
-                </div>
-            </section>
-        </Card>
+                        <p className="text-xs text-muted-foreground">
+                            {check.state === "updating"
+                                ? "インストーラーを取得して確かめています。準備ができると、この画面は閉じます。"
+                                : "管理者の許可を確かめる画面で許可すると、取得して入れ替えます。この画面は閉じ、開いているアプリでは、再起動するまで日本語入力がうまく動かないことがあります。"}
+                        </p>
+                        <Button className="aria-disabled:opacity-50" onClick={() => updateNow(check.version)} aria-disabled={busy}>
+                            <Shield aria-hidden />
+                            {check.state === "updating" ? "更新中…" : "今すぐ更新"}
+                        </Button>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+/** 版と更新。設定を読み込めないときも、版と手動の更新は使える。 */
+function Updates() {
+    const { config, error, reload, save } = useConfig();
+    return (
+        <Section title="バージョンと更新プログラム">
+            <SettingCard>
+                <Version />
+                {config && (
+                    <SettingRow
+                        icon={<Download />}
+                        title="自動アップデート"
+                        description="新しい版を自動で確かめて取得し、次に管理者がサインインしたときに入れ替えます"
+                    >
+                        {(label) => (
+                            <Switch
+                                {...label}
+                                checked={config.update.auto_update}
+                                onCheckedChange={(value) =>
+                                    save((data) => {
+                                        data.update = { ...data.update, auto_update: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                )}
+            </SettingCard>
+            {!config && <LoadState what="設定" error={error} reload={reload} />}
+        </Section>
     );
 }
 
 export const About = () => {
     return (
-        <div className="space-y-3">
-            <header className="flex items-center gap-4 pb-2">
+        <div className="space-y-6">
+            <header className="flex items-center gap-4">
                 <img src={appIcon} alt="" className="size-16" />
                 <div>
                     <h1 className="text-3xl font-bold text-foreground">KuzuKey</h1>
@@ -131,68 +164,79 @@ export const About = () => {
                 </div>
             </header>
 
-            <VersionCard />
+            <Updates />
 
-            <Card asChild className="space-y-3 p-4">
-                <section aria-label="お問い合わせ">
-                    <p className="text-sm">KuzuKey について Kagayoi Support へお問い合わせいただけます</p>
-                    <SupportDialog />
-                </section>
-            </Card>
+            <Section title="サポート">
+                <SettingCard>
+                    <SettingRow
+                        icon={<Mail />}
+                        title="お問い合わせ"
+                        description="KuzuKey について Kagayoi Support へお問い合わせいただけます"
+                    >
+                        {() => <SupportDialog />}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<CircleHelp />}
+                        title="最新情報と設定の説明"
+                        description="KuzuKey のリポジトリで、最新情報と設定の説明を確認できます"
+                    >
+                        {() => (
+                            <div className="flex flex-none flex-col gap-2">
+                                <Button asChild variant="secondary">
+                                    <a href={REPOSITORY} {...external}>
+                                        リポジトリを開く
+                                    </a>
+                                </Button>
+                                <Button asChild variant="secondary">
+                                    <a href={`${REPOSITORY}/blob/main/docs/settings.md`} {...external}>
+                                        設定の説明を開く
+                                    </a>
+                                </Button>
+                            </div>
+                        )}
+                    </SettingRow>
+                </SettingCard>
+            </Section>
 
-            <Card asChild className="space-y-3 p-4">
-                <section aria-label="最新情報と設定の説明">
-                    <p className="text-sm">KuzuKey のリポジトリで、最新情報と設定の説明を確認できます</p>
-                    <div className="flex flex-wrap gap-2">
-                        <Button asChild variant="secondary">
-                            <a href={REPOSITORY} {...external}>
-                                リポジトリを開く
-                            </a>
-                        </Button>
-                        <Button asChild variant="secondary">
-                            <a href={`${REPOSITORY}/blob/main/docs/settings.md`} {...external}>
-                                設定の説明を開く
-                            </a>
-                        </Button>
+            <Section title="コピーライトとライセンス">
+                <Card className="space-y-3 p-4">
+                    <div className="space-y-1">
+                        {COPYRIGHTS.map((line) => (
+                            <p key={line} className="text-sm text-muted-foreground">
+                                {line.replace("(c)", "©")}
+                            </p>
+                        ))}
                     </div>
-                </section>
-            </Card>
-
-            <Card asChild className="space-y-1 p-4">
-                <section>
-                    <h2 className="text-sm font-bold">コピーライト</h2>
-                    {COPYRIGHTS.map((line) => (
-                        <p key={line} className="text-sm text-muted-foreground">
-                            {line.replace("(c)", "©")}
-                        </p>
-                    ))}
-                </section>
-            </Card>
-
-            <Card asChild className="space-y-3 p-4 text-xs text-muted-foreground">
-                <section>
-                    <h2 className="text-sm font-bold text-foreground">ライセンス</h2>
-                    <pre className="font-mono text-[11px] leading-4 whitespace-pre-wrap select-text">{license}</pre>
-                    <p>
-                        Zenzai のモデル: <Link href="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf">Miwa-Keita/zenz-v3.2-small-gguf</Link>（
-                        <Link href="https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja">CC BY-SA 4.0</Link>）。ku-nlp の{" "}
-                        <Link href="https://huggingface.co/ku-nlp/gpt2-small-japanese-char">gpt2-small-japanese-char</Link>（CC BY-SA 4.0）のトークナイザーデータも使っています。
-                    </p>
-                    <p>
-                        変換エンジンは <Link href="https://github.com/azooKey/AzooKeyKanaKanjiConverter">AzooKeyKanaKanjiConverter</Link>（MIT）、推論は{" "}
-                        <Link href="https://github.com/ggml-org/llama.cpp">llama.cpp</Link>（MIT）を使っています。MIT License の全文はインストール先の NOTICE.md にあります。
-                    </p>
-                    <p>
-                        既定のフォント: <Link href="https://github.com/IBM/plex">IBM Plex Sans JP</Link>（
-                        <Link href="https://openfontlicense.org/open-font-license-official-text/">SIL Open Font License 1.1</Link>
-                        、Copyright © 2017 IBM Corp.）。ライセンス全文はインストール先の fonts フォルダーの OFL.txt にあります。
-                    </p>
-                    <p>
-                        設定画面のアイコン: <Link href="https://github.com/microsoft/fluentui-system-icons">Fluent UI System Icons</Link>（MIT）
-                    </p>
-                    <pre className="font-mono text-[11px] leading-4 whitespace-pre-wrap select-text">{iconLicense}</pre>
-                </section>
-            </Card>
+                    {/* 条文は長いので、開いたときだけ見せる */}
+                    <details className="group text-xs text-muted-foreground">
+                        <summary className={buttonVariants({ variant: "secondary", className: "cursor-pointer list-none text-foreground" })}>
+                            <span className="group-open:hidden">ライセンスを表示</span>
+                            <span className="hidden group-open:inline">ライセンスを閉じる</span>
+                        </summary>
+                        <div className="mt-3 space-y-3">
+                            <pre className="font-mono text-[11px] leading-4 whitespace-pre-wrap select-text">{license}</pre>
+                            <p>
+                                Zenzai のモデル: <Link href="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf">Miwa-Keita/zenz-v3.2-small-gguf</Link>（
+                                <Link href="https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja">CC BY-SA 4.0</Link>）。ku-nlp の{" "}
+                                <Link href="https://huggingface.co/ku-nlp/gpt2-small-japanese-char">gpt2-small-japanese-char</Link>（CC BY-SA 4.0）のトークナイザーデータも使っています。
+                            </p>
+                            <p>
+                                変換エンジンは <Link href="https://github.com/azooKey/AzooKeyKanaKanjiConverter">AzooKeyKanaKanjiConverter</Link>（MIT）、推論は{" "}
+                                <Link href="https://github.com/ggml-org/llama.cpp">llama.cpp</Link>（MIT）を使っています。MIT License の全文はインストール先の NOTICE.md にあります。
+                            </p>
+                            <p>
+                                既定のフォント: <Link href="https://github.com/IBM/plex">IBM Plex Sans JP</Link>（
+                                <Link href="https://openfontlicense.org/open-font-license-official-text/">SIL Open Font License 1.1</Link>
+                                、Copyright © 2017 IBM Corp.）。ライセンス全文はインストール先の fonts フォルダーの OFL.txt にあります。
+                            </p>
+                            <p>
+                                設定画面のアイコン: <Link href="https://lucide.dev">Lucide</Link>（ISC。Feather 由来の一部は MIT）
+                            </p>
+                            <pre className="font-mono text-[11px] leading-4 whitespace-pre-wrap select-text">{iconLicense}</pre>
+                        </div>
+                    </details>
+                </Card>
+            </Section>
         </div>
     );
 };

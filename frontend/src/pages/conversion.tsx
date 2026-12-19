@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { Check, Highlighter, History, Languages, ListFilter, Repeat, RotateCcw, Sparkles, SpellCheck, Zap } from "lucide-react";
+import { CaseSensitive, Check, History, ListFilter, Repeat, Sparkles } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -15,8 +15,8 @@ import {
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { OptionSelect } from "@/components/option-select";
-import { AppModes } from "@/components/app-modes";
-import { Card, LoadState, Page, Section, SettingRow, SubRow } from "@/components/page";
+import { LoadState, Page, Section, SettingCard, SettingRow, SubRow } from "@/components/page";
+import { ZenzaiSettings } from "@/components/zenzai-settings";
 import { describeError, useConfig } from "@/lib/config";
 
 // 設定ファイルには 1〜10 を書ける。一覧に無い値は、足して表示する
@@ -63,82 +63,11 @@ export const Conversion = () => {
 
     return (
         <Page>
-            <Section title="入力中の変換">
-                <Card>
-                    <SettingRow
-                        icon={<Zap />}
-                        title="ライブ変換"
-                        description="入力しながら、変換結果を表示します。オフにすると、かなのまま入力し、Space キーで変換します（候補は入力中も表示します）"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.input.live_conversion}
-                                onCheckedChange={(value) =>
-                                    save((data) => {
-                                        data.input = { ...data.input, live_conversion: value };
-                                    })
-                                }
-                            />
-                        )}
-                    </SettingRow>
-                    <SettingRow
-                        icon={<RotateCcw />}
-                        title="ローマ字立ち直り"
-                        description="「w」を続けて打っても「っ」にせず、「www」と入力します。オフにすると「っっw」になります"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.input.roman_recovery}
-                                onCheckedChange={(value) =>
-                                    save((data) => {
-                                        data.input = { ...data.input, roman_recovery: value };
-                                    })
-                                }
-                            />
-                        )}
-                    </SettingRow>
-                    <SettingRow
-                        icon={<SpellCheck />}
-                        title="打ち間違いの補正"
-                        description="ローマ字の打ち間違い（arigatpu・arigatoi など）を直した読みの変換を、候補に出します。確かなときは先頭に出します"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.input.typo_correction}
-                                onCheckedChange={(value) =>
-                                    save((data) => {
-                                        data.input = { ...data.input, typo_correction: value };
-                                    })
-                                }
-                            />
-                        )}
-                    </SettingRow>
-                    <SettingRow
-                        icon={<Highlighter />}
-                        title="校正支援"
-                        description="ら抜き・れ足す・さ入れ言葉、二重敬語、助詞の重なりを見つけたとき、直した候補を 2 番目に出します。打ったとおりの候補は変えません"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.input.proofreading}
-                                onCheckedChange={(value) =>
-                                    save((data) => {
-                                        data.input = { ...data.input, proofreading: value };
-                                    })
-                                }
-                            />
-                        )}
-                    </SettingRow>
-                </Card>
-            </Section>
+            <ZenzaiSettings config={config} save={save} />
             <Section title="変換候補">
-                <Card>
+                <SettingCard>
                     <SettingRow
-                        icon={<Languages />}
+                        icon={<CaseSensitive />}
                         title="文字の種類"
                         description="読みをそのまま書いた候補のうち、一覧に含めるものを選びます"
                     >
@@ -203,13 +132,10 @@ export const Conversion = () => {
                             />
                         )}
                     </SettingRow>
-                </Card>
-            </Section>
-            <Section title="入力モード">
-                <AppModes input={config.input} save={save} />
+                </SettingCard>
             </Section>
             <Section title="学習">
-                <Card>
+                <SettingCard>
                     <SettingRow
                         icon={<History />}
                         title="入力履歴の学習"
@@ -271,7 +197,7 @@ export const Conversion = () => {
                             </AlertDialogContent>
                         </AlertDialog>
                     </SubRow>
-                </Card>
+                </SettingCard>
             </Section>
         </Page>
     );

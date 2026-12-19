@@ -23,7 +23,7 @@ KuzuKey は、次のプロジェクトのソースコードを出発点にして
   - [Wikipedia 日本語版](https://ja.wikipedia.org/)（CC BY-SA 4.0。各記事の執筆者は、記事の履歴にあります）: ダンプ `20261201` から、変換辞書にある語の記事の導入の段落（最初の見出しより前の本文）を、完結した文の単位で 900 文字までに切り詰めて取り出したもの（`crates/gloss/data/wikipedia.tsv.bz2`）
   - 上の 3 つに語釈が無い、よく使う語の一部は、Anthropic の AI「Claude」が書きました（`crates/gloss/data/supplement.tsv`）。人による全件の確認はしていないので、誤りを含むことがあります
 - [IBM Plex Sans JP](https://github.com/IBM/plex)（[SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/), Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"）: 候補ウィンドウなどの既定のフォント。`@ibm/plex-sans-jp` 3.0.0 の Regular・Bold の woff2 を変更せずに `fonts` フォルダーへ同梱しています。ライセンス全文は `fonts\OFL.txt` にあります
-- [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（MIT License, Copyright (c) 2020 Microsoft Corporation）: 設定アプリの左の一覧と見出しのアイコン（`@fluentui/svg-icons` 1.1.348 の color 版を変更せずに使用）。条文は `frontend/src/assets/icons/LICENSE.txt` と、設定アプリの「バージョン」にあります
+- [Lucide](https://lucide.dev)（ISC License, Copyright (c) 2026 Lucide Icons and Contributors。Feather 由来のアイコンは MIT License, Copyright (c) 2013-present Cole Bemis）: 設定アプリのアイコン（npm の `lucide-react`）。条文は、設定アプリの「バージョン」の「ライセンスを表示」にあります
 
 CC BY-SA 4.0 の条文は https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja にあります。その他の条文は、それぞれのリポジトリを参照してください。
 

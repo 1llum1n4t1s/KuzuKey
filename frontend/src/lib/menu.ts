@@ -1,18 +1,18 @@
 // 設定画面の項目。左の一覧と、各ページの見出しで同じアイコンを使う
-import about from "@/assets/icons/question_circle.svg";
-import appearance from "@/assets/icons/paint_brush.svg";
-import conversion from "@/assets/icons/text_edit_style.svg";
-import dictionary from "@/assets/icons/book.svg";
-import general from "@/assets/icons/settings.svg";
-import keys from "@/assets/icons/laptop.svg";
-import zenzai from "@/assets/icons/bot.svg";
+import { BookMarked, Info, Keyboard, Languages, Palette, TextCursorInput, type LucideIcon } from "lucide-react";
 
-export const MENU = [
-    { title: "全般", url: "/", icon: general },
-    { title: "変換", url: "/conversion", icon: conversion },
-    { title: "ユーザー辞書", url: "/dictionary", icon: dictionary },
-    { title: "キー設定", url: "/keys", icon: keys },
-    { title: "外観", url: "/appearance", icon: appearance },
-    { title: "Zenzai", url: "/zenzai", icon: zenzai },
-    { title: "バージョン", url: "/about", icon: about },
+export type MenuItem = { title: string; url: string; icon: LucideIcon };
+
+/** 設定の項目。使う順に並べる。先頭の `/` は、ページの指定なしで開いたときの画面。 */
+export const SETTINGS_MENU: MenuItem[] = [
+    { title: "入力", url: "/", icon: TextCursorInput },
+    { title: "変換", url: "/conversion", icon: Languages },
+    { title: "キー設定", url: "/keys", icon: Keyboard },
+    { title: "ユーザー辞書", url: "/dictionary", icon: BookMarked },
+    { title: "外観", url: "/appearance", icon: Palette },
 ];
+
+/** 製品の項目。左の一覧の下端に、設定とは分けて置く。 */
+export const PRODUCT_MENU: MenuItem[] = [{ title: "バージョン", url: "/about", icon: Info }];
+
+export const MENU = [...SETTINGS_MENU, ...PRODUCT_MENU];

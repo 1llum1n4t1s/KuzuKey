@@ -70,7 +70,7 @@ fn requested_page(mut arguments: impl Iterator<Item = String>) -> Option<&'stati
     })
 }
 
-/// 起動時に開くページ。`None` は全般。
+/// 起動時に開くページ。`None` は「入力」。
 #[tauri::command]
 fn initial_page() -> Option<&'static str> {
     requested_page(std::env::args())
