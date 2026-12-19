@@ -1036,9 +1036,46 @@ fn plain_pos(text: &str) -> Option<&'static str> {
     WORDS.iter().copied().find(|word| *word == text)
 }
 
+/// 文にあると、載せていない部分（下の表・後ろの節）を指す文だと見る言葉。Wikipedia の導入と Wiktionary の語義で使う。
+pub(crate) const POINTS_ELSEWHERE: [&str; 7] = [
+    "下記",
+    "上記",
+    "後述",
+    "以下の",
+    "以下に",
+    "次の通り",
+    "次のとおり",
+];
+
+/// 載せていない部分を指す文か。
+pub(crate) fn points_elsewhere(sentence: &str) -> bool {
+    POINTS_ELSEWHERE.iter().any(|word| sentence.contains(word))
+}
+
+/// Wiktionary の語義で、載せていない部分（語源・関連語・訳語の節）を指す文か。
+/// `以下、` は Wikipedia では略称の断り（`（以下、NHK）`）に多いので、Wiktionary の語義でだけ見る。
+fn sense_points_elsewhere(sentence: &str) -> bool {
+    points_elsewhere(sentence) || sentence.contains("以下、")
+}
+
 /// 語釈の 1 行を、読める文字だけにして整え、長さをそろえる。
 fn clean(text: &str) -> String {
-    shorten(&plain(text))
+    shorten(&drop_pointing_sentences(&plain(text)))
+}
+
+/// 2 文目以降で、載せていない部分を指す文に当たったら、そこから後ろを落とす（最初の文は残す）。
+fn drop_pointing_sentences(text: &str) -> String {
+    let Some(end) = text.find('。') else {
+        return text.to_string();
+    };
+    let mut kept = end + '。'.len_utf8();
+    for sentence in text[kept..].split_inclusive('。') {
+        if sense_points_elsewhere(sentence) {
+            return text[..kept].to_string();
+        }
+        kept += sentence.len();
+    }
+    text.to_string()
 }
 
 /// wikitext の 1 行を、読める文字だけにして整える。
@@ -1445,6 +1482,20 @@ mod tests {
             "2H+ → H2 & \"x\""
         );
         assert_eq!(clean("a & b &"), "a & b &");
+    }
+
+    #[test]
+    fn sentences_pointing_to_unshown_sections_are_dropped() {
+        // 2 文目以降の、載せていない節を指す文から後ろを落とす
+        assert_eq!(
+            clean("日本の事実上の[[首都]]。以下、語源・関連語・訳語は本義のもの。"),
+            "日本の事実上の首都。"
+        );
+        assert_eq!(clean("ある語。用法は下記を参照。最後の文。"), "ある語。");
+        // 最初の文は、指す言葉を含んでも残す（語義そのものが消えないように）
+        assert_eq!(clean("以下のいずれかの意味。"), "以下のいずれかの意味。");
+        // 指す言葉の無い 2 文目は残す
+        assert_eq!(clean("ある語。別の文。"), "ある語。別の文。");
     }
 
     #[test]

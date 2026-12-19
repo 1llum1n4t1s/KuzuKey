@@ -2,21 +2,10 @@
 //!
 //! 取り出すのは、最初の見出しより前の本文（導入の段落）。完結した文の単位で、`MAX_LEAD_CHARS` 文字を超えない範囲まで。
 
-use crate::wikitext::{kana_reading, plain, render, shorten_to, split_balanced};
+use crate::wikitext::{kana_reading, plain, points_elsewhere, render, shorten_to, split_balanced};
 
 /// 導入の文章に残す文字数。超える分は、文の区切りで落とす（最初の文は、これより長くても残して「…」で切る）。
 const MAX_LEAD_CHARS: usize = 900;
-
-/// 文にあると、載せていない部分（下の表・後ろの節）を指す文だと見る言葉。2 文目以降ならそこで止め、最初の文なら語釈にしない。
-const POINTS_ELSEWHERE: [&str; 7] = [
-    "下記",
-    "上記",
-    "後述",
-    "以下の",
-    "以下に",
-    "次の通り",
-    "次のとおり",
-];
 
 /// 記事の導入の段落から作る `読み<TAB>名詞<TAB>語釈` の行。書き出しが無い・曖昧さ回避のページは `None`。
 pub fn extract(title: &str, wikitext: &str) -> Option<String> {
@@ -43,7 +32,8 @@ pub fn extract_with_length(title: &str, wikitext: &str) -> Option<(String, usize
         return None;
     }
     // 最初の文が、載せていない一覧・表を指すだけ（`以下のいずれかを指す。`）なら、語釈にならない
-    if POINTS_ELSEWHERE.iter().any(|word| gloss.contains(word)) {
+    // （言葉は `wikitext::POINTS_ELSEWHERE`。2 文目以降なら、下でそこで止める）
+    if points_elsewhere(gloss) {
         return None;
     }
     let reading = kana_reading(title).or(reading).unwrap_or_default();
@@ -57,10 +47,7 @@ pub fn extract_with_length(title: &str, wikitext: &str) -> Option<(String, usize
         rest = &rest[next.len()..];
         let next = next.trim();
         // 載せていない部分（表・節）を指す文で止める
-        if !is_whole_sentence(next)
-            || next.chars().count() < 4
-            || POINTS_ELSEWHERE.iter().any(|word| next.contains(word))
-        {
+        if !is_whole_sentence(next) || next.chars().count() < 4 || points_elsewhere(next) {
             break;
         }
         total += next.chars().count();
