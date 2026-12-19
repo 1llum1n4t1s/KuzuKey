@@ -2,7 +2,7 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 
 #define MyAppName "KuzuKey"
-#define MyAppVersion "1.0.7"
+#define MyAppVersion "1.0.8"
 #define MyAppPublisher "Kagayoi"
 #define MyAppURL "https://github.com/1llum1n4t1s/KuzuKey/"
 ; 版リソースには数値の版だけを入れられる（"0.1.0-alpha.1" は "0.1.0"）
