@@ -4,6 +4,7 @@ use shared::proto::{
     kuzukey_service_client::KuzukeyServiceClient, window_service_client::WindowServiceClient,
 };
 use std::{
+    error::Error as _,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -96,6 +97,20 @@ pub fn candidates_from(
     })
 }
 
+/// RPC の失敗が、server・ui とのつながりが切れたことによるものか。
+///
+/// つながりの失敗は、`Status` の `source` に tonic の通信のエラー（`transport::Error`）を持つ。
+/// つながっている間に切れたときは `Unknown`、つなぎ直しに失敗したときは `Unavailable` で返る。
+/// server が返したエラー（`source` が無い `Status`）や、こちらの待ち時間切れは、アプリケーションの失敗なので含めない。
+pub fn is_disconnected(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<tonic::transport::Error>()
+            || cause.downcast_ref::<tonic::Status>().is_some_and(|status| {
+                status.code() == tonic::Code::Unavailable && status.source().is_some()
+            })
+    })
+}
+
 impl IPCService {
     pub fn new() -> Result<Self> {
         // この DLL は全アプリに読み込まれるので、ワーカーは 1 つにする。
@@ -165,6 +180,21 @@ impl IPCService {
             }
             Err(error) => tracing::error!("Failed to initialize IPC service: {error:?}"),
         }
+    }
+
+    /// 保存した接続を捨てる。次のキーからは、`connected()` の間隔でつなぎ直す（その間のキーはアプリに通す）。
+    pub fn discard() {
+        let previous = {
+            let Ok(mut state) = IMEState::get() else {
+                return;
+            };
+            // 捨てた直後のキーで、すぐにはつなぎ直さない
+            state.retry.reset();
+            state.retry.begin(Instant::now(), RETRY_INTERVAL);
+            state.ipc_service.take()
+        };
+        // runtime の停止を待つことがあるので、ロックの外で手放す
+        drop(previous);
     }
 
     /// つないだ直後の処理をして保存し、使う接続を返す。
@@ -463,5 +493,73 @@ impl IPCService {
             .block_on(self.window_client.set_input_mode(request))?;
 
         Ok(())
+    }
+}
+
+/// 接続が切れたときの RPC の失敗を、実際の tonic の channel で作る（テスト用）。
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+    use hyper_util::rt::TokioIo;
+
+    /// `connector_fails` なら、つなぎ直しに失敗する（パイプが無い）。
+    /// そうでなければ、つながった相手がすぐに閉じる（server が終了した）。
+    pub fn lost_connection(connector_fails: bool) -> anyhow::Error {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let endpoint = Endpoint::try_from("http://[::]:50051").expect("endpoint");
+            let channel = endpoint.connect_with_connector_lazy(service_fn(move |_| async move {
+                if connector_fails {
+                    return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+                }
+                let (client, server) = tokio::io::duplex(1024);
+                drop(server);
+                Ok(TokioIo::new(client))
+            }));
+            let mut client = KuzukeyServiceClient::new(channel);
+            let request = tonic::Request::new(shared::proto::ClearTextRequest {
+                committed_text: String::new(),
+                committed_index: 0,
+                unknown_text: false,
+            });
+            let error = client.clear_text(request).await.expect_err("fails");
+            anyhow::Error::from(error)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::lost_connection;
+    use super::*;
+
+    #[test]
+    fn a_lost_connection_is_disconnected() {
+        // つながっていた相手が閉じた（server が終了した）
+        assert!(is_disconnected(&lost_connection(false)));
+        // つなぎ直しも失敗する（パイプが無い）
+        assert!(is_disconnected(&lost_connection(true)));
+        // 文脈を足しても判定は変わらない
+        assert!(is_disconnected(
+            &lost_connection(false).context("clear the text")
+        ));
+    }
+
+    #[test]
+    fn errors_that_are_not_a_lost_connection_keep_the_connection() {
+        // server が返したエラー（source が無い）
+        for status in [
+            tonic::Status::internal("server error"),
+            tonic::Status::unavailable("server says so"),
+            tonic::Status::unknown("unknown"),
+            tonic::Status::invalid_argument("bad"),
+        ] {
+            assert!(!is_disconnected(&anyhow::Error::from(status)));
+        }
+        // こちらの待ち時間切れや、client 側の失敗
+        assert!(!is_disconnected(&anyhow::anyhow!("composing_text is None")));
     }
 }

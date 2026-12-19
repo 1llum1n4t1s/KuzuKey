@@ -15,6 +15,7 @@ AppContainer のアプリに読み込まれた client は `%APPDATA%\KuzuKey\set
 ## 接続と入力の始まり
 
 - client の接続は `IPCService::connected()`（`crates/client/src/engine/ipc_service.rs`）から得る。server と ui の両方に 300 ミリ秒以内につながらなければ諦め、次は 2 秒後以降のキー入力で試す。その間のキーはアプリに通す。キーのたびに待つと、アプリごと反応しなくなるため。
+- つないだあとに server が終了しても、保存した接続は次のキーまで残る。キー処理（`handle_key`）が接続切れの失敗（`is_disconnected`。`Status` の `source` に tonic の通信のエラーがあるもの。server が返したエラーは含めない）を受けたら、`IPCService::discard()` で接続を捨てて 2 秒間隔の再接続に戻す（入力中は捨てない。失敗した呼び出しの中で始まった入力と、文書側の composition が残っている間も含む。確定・取り消し・フォーカス移動の後始末の IPC を、古い接続のまま失敗させて終えるため）。入力中でなく、文書をまだ書き換えていない失敗（`StartComposition` の最初の `ClearText` など）は、キーをアプリに通す。
 - `IMEState` は `try_lock` なので、接続や IPC の間は持たない。
 - server の変換中の入力は全アプリで 1 つ。入力を始めるとき（`StartComposition`）に `ClearText` で前の入力を捨て、フォーカスが移っただけで入力中でなければ server には何も送らない。送ると、ほかのアプリの入力が消える。
 - 確定・取り消しの後始末の IPC は、失敗してもログに残して続ける。途中で戻ると、終えた入力の状態が client に残る。

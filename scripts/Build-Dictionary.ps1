@@ -43,6 +43,8 @@ $inputs = @(
     (Join-Path $management 'data_structure')
     (Join-Path $management 'entry')
     (Join-Path $management 'affinity.rs')
+    (Join-Path $root 'engine/rust/crates/swift-utils/src')
+    (Join-Path $root 'Cargo.lock')
     (Join-Path $azookey 'LICENSE')
     (Join-Path $azookey 'Dictionary')
 )

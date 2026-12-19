@@ -9,7 +9,7 @@ use super::{
     client_action::{ClauseEdit, ClientAction, SelectedText, SetSelectionType, SetTextType},
     full_width::to_fullwidth,
     input_mode::InputMode,
-    ipc_service::{candidates_from, Candidates, IPCService},
+    ipc_service::{candidates_from, is_disconnected, Candidates, IPCService},
     keymap::{self, Mapped, Modifiers, Template},
     state::IMEState,
     text_util::{form_text, to_half_katakana, to_katakana},
@@ -888,6 +888,24 @@ impl ITfCompositionSink_Impl for TextServiceFactory_Impl {
     }
 }
 
+/// 文書を書き換える前に失敗したことの印（失敗の `context` に付ける）。
+#[derive(Debug)]
+struct BeforeWrite;
+
+impl std::fmt::Display for BeforeWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("before writing the document")
+    }
+}
+
+/// 接続が切れて失敗したキーを、アプリに通してよいか。
+///
+/// 入力中でなく、文書をまだ書き換えていないときだけ通す。入力中や書き換えた後に通すと、
+/// client に残る入力の状態と文書が食い違う。
+fn passes_key_to_app(error: &anyhow::Error, composing: bool) -> bool {
+    !composing && error.downcast_ref::<BeforeWrite>().is_some() && is_disconnected(error)
+}
+
 /// 続きを止めたくない処理の失敗は、ログに残すだけにする。
 fn warn_on_error(action: &str, result: Result<()>) {
     if let Err(error) = result {
@@ -989,10 +1007,41 @@ impl TextServiceFactory {
             return Ok(false);
         };
 
-        if let Some((actions, transition)) = self.process_key(context, wparam)? {
-            self.handle_action(&actions, transition)?;
-        } else {
+        let Some((actions, transition)) = self.process_key(context, wparam)? else {
             return Ok(false);
+        };
+        let composing = {
+            let text_service = self.borrow()?;
+            let composing = text_service.borrow_composition()?.state != CompositionState::None;
+            composing
+        };
+        if let Err(error) = self.handle_action(&actions, transition) {
+            if !is_disconnected(&error) {
+                return Err(error);
+            }
+            // server が終了したあとに、保存した接続を使い続けない。
+            // 次のキーからは、`connected()` の間隔でつなぎ直し、つながらない間はキーをアプリに通す
+            tracing::warn!("Lost the connection to the server: {error:?}");
+            // 入力中は捨てない。確定・取り消し・フォーカス移動の後始末の IPC が、
+            // 接続なしの最初の行で失敗して入力が終わらないまま残るため。
+            // 後始末のあとの最初のかなキー（`StartComposition` の `ClearText`）で捨てる
+            // 失敗した呼び出しの中で入力が始まっていることがあるので、いまの状態を読み直す
+            // （フォーカス移動の判定と同じく、文書側の composition も入力中とみなす）。読めなければ捨てない
+            let composing_now = self
+                .borrow()
+                .and_then(|text_service| {
+                    let composition = text_service.borrow_composition()?;
+                    Ok(composition.state != CompositionState::None
+                        || composition.tip_composition.is_some())
+                })
+                .unwrap_or(true);
+            if !composing && !composing_now {
+                IPCService::discard();
+            }
+            if passes_key_to_app(&error, composing) {
+                return Ok(false);
+            }
+            return Err(error);
         }
 
         Ok(true)
@@ -1139,7 +1188,7 @@ impl TextServiceFactory {
             && (actions.iter().any(ClientAction::starts_input)
                 || !super::settings::get(&mut ipc_service).context_at_start)
         {
-            self.update_context()?;
+            self.update_context().context(BeforeWrite)?;
         }
 
         let mut started = false;
@@ -1149,7 +1198,10 @@ impl TextServiceFactory {
             match &action {
                 ClientAction::StartComposition => {
                     // server に残っている前の入力を捨てる（左の単語は残る）
-                    ipc_service.clear_text(String::new(), 0, false)?;
+                    // 文書はまだ書き換えていない
+                    ipc_service
+                        .clear_text(String::new(), 0, false)
+                        .context(BeforeWrite)?;
                     self.start_composition()?;
                     // 候補ウィンドウを開く前に場所を伝える。取れなくても、入力は始める
                     if let Err(error) = self.update_pos_at_selection() {
@@ -1576,10 +1628,13 @@ impl TextServiceFactory {
                         tracing::warn!("Failed to locate the selection: {error:?}");
                     }
 
-                    let mut ime_state = IMEState::get()?;
-                    ime_state.input_mode = mode.clone();
-                    // 利用者が切り替えた後は、最初の入力モードを当てない
-                    ime_state.initial_mode_applied = true;
+                    // IMEState は try_lock なので、言語バーの更新と IPC の間は持たない
+                    {
+                        let mut ime_state = IMEState::get()?;
+                        ime_state.input_mode = mode.clone();
+                        // 利用者が切り替えた後は、最初の入力モードを当てない
+                        ime_state.initial_mode_applied = true;
+                    }
 
                     // update the language bar
                     warn_on_error("update the language bar", self.update_lang_bar());
@@ -1950,6 +2005,24 @@ mod tests {
     use super::*;
     use ClientAction as A;
     use CompositionState as S;
+
+    #[test]
+    fn passes_the_key_only_for_a_lost_connection_before_any_write() {
+        use super::super::ipc_service::test_support::lost_connection;
+
+        for connector_fails in [false, true] {
+            let lost = || lost_connection(connector_fails);
+            // 入力中でなく、文書を書き換える前の失敗だけ、キーをアプリに通す
+            assert!(passes_key_to_app(&lost().context(BeforeWrite), false));
+            // 入力中は、client の入力の状態が文書と食い違うので通さない
+            assert!(!passes_key_to_app(&lost().context(BeforeWrite), true));
+            // 書き換えた後の失敗（印が無い）は通さず、エラーとして返す
+            assert!(!passes_key_to_app(&lost(), false));
+        }
+        // server が返したエラーは、接続が切れたのではないので通さない
+        let app_error = anyhow::Error::from(tonic::Status::internal("server error"));
+        assert!(!passes_key_to_app(&app_error.context(BeforeWrite), false));
+    }
 
     #[test]
     fn commits_the_decided_clauses_that_came_to_the_head() {

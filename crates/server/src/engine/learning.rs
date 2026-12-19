@@ -59,6 +59,22 @@ impl Engine {
                     .iter()
                     .find(|p| p.text == committed_text)
                     .map(|p| (Some(p.reading.clone()), p.candidate.clone()))
+            })
+            // 数字を半角にする設定（`candidates.number_width`）では、全角で打った数字を含む読みをそのまま
+            // 確定すると、確定した文字列は全角で、候補は半角になる。数字の幅を除いて照合する
+            .or_else(|| {
+                let committed = digits::half(committed_text);
+                self.last_candidates
+                    .iter()
+                    .find(|(text, _, _)| digits::half(text) == committed)
+                    .map(|(_, _, candidate)| (None, candidate.clone()))
+            })
+            .or_else(|| {
+                let committed = digits::half(committed_text);
+                self.predictions
+                    .iter()
+                    .find(|p| digits::half(&p.text) == committed)
+                    .map(|p| (Some(p.reading.clone()), p.candidate.clone()))
             });
         let (reading, candidate) = found?;
         self.memorize(&candidate, &mut Vec::new());
@@ -287,6 +303,8 @@ impl Engine {
         if std::mem::take(&mut self.learning_unsaved) {
             if let Err(error) = self.converter.commit_update_learning_data() {
                 shared::log_error!("Failed to save the learning data: {error}");
+                // 次の予約で書き直す
+                self.learning_unsaved = true;
             }
         }
         self.selections.save();

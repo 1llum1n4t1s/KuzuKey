@@ -14,6 +14,8 @@ pub(crate) struct Selections {
     entries: Vec<(String, String, u32)>,
     loaded: bool,
     unsaved: bool,
+    /// 読めない間に忘れた (読み, 語)。読めたときに、ファイルの回数を戻さない
+    forgotten: Vec<(String, String)>,
 }
 
 impl Selections {
@@ -58,8 +60,19 @@ impl Selections {
         }
         if let Some(path) = &self.path {
             match std::fs::read(path) {
-                Ok(bytes) => match serde_json::from_slice(&bytes) {
-                    Ok(entries) => self.entries = entries,
+                Ok(bytes) => match serde_json::from_slice::<Vec<(String, String, u32)>>(&bytes) {
+                    Ok(mut entries) => {
+                        // 読めなかった間に忘れた語の回数は、戻さない
+                        let before = entries.len();
+                        entries.retain(|(r, w, _)| {
+                            !self
+                                .forgotten
+                                .iter()
+                                .any(|(reading, word)| r == reading && w == word)
+                        });
+                        self.unsaved |= entries.len() != before;
+                        self.entries = entries;
+                    }
                     Err(error) => {
                         shared::log_error!("Failed to parse the selection counts: {error}")
                     }
@@ -72,6 +85,7 @@ impl Selections {
             }
         }
         self.loaded = true;
+        self.forgotten.clear();
     }
 
     pub fn save(&mut self) {
@@ -100,6 +114,9 @@ impl Selections {
     /// 語の回数を消す（記憶を消したので、また覚える回数から数え直す）。
     pub fn forget(&mut self, reading: &str, word: &str) {
         self.load();
+        if !self.loaded {
+            self.forgotten.push((reading.to_string(), word.to_string()));
+        }
         let before = self.entries.len();
         self.entries.retain(|(r, w, _)| r != reading || w != word);
         self.unsaved |= self.entries.len() != before;
@@ -110,6 +127,7 @@ impl Selections {
         self.entries.clear();
         self.loaded = true;
         self.unsaved = false;
+        self.forgotten.clear();
         let mut cleared = Ok(());
         if let Some(path) = &self.path {
             for path in [path.clone(), path.with_extension("tmp")] {
@@ -200,6 +218,32 @@ mod tests {
         drop(held);
         selections.save();
         assert!(Selections::new(Some(&directory)).reaches("カミ", "紙", 3));
+
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_word_forgotten_while_unreadable_stays_forgotten() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let directory = test_directory("forgotten");
+        let path = directory.join(FILENAME);
+        std::fs::write(&path, r#"[["カミ","紙",2],["カミ","髪",2]]"#).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+
+        let mut selections = Selections::new(Some(&directory));
+        selections.forget("カミ", "紙");
+        drop(held);
+        // 読めたら、忘れた語の回数は 0 から数え直し、ほかの語の回数は残る
+        assert!(!selections.reaches("カミ", "紙", 2));
+        assert!(selections.reaches("カミ", "髪", 2));
+        selections.save();
+        assert!(!Selections::new(Some(&directory)).reaches("カミ", "紙", 3));
 
         std::fs::remove_dir_all(&directory).unwrap();
     }

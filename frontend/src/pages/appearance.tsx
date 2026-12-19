@@ -196,7 +196,7 @@ export const Appearance = () => {
                     <SettingRow
                         icon={<BookOpen />}
                         title="語釈を表示"
-                        description="選んでいる候補の意味を、候補ウィンドウに出します（Wiktionary 日本語版）"
+                        description="選んでいる候補の意味を、候補ウィンドウに出します（Wiktionary・日本語 WordNet・Wikipedia・AI の補足）"
                     >
                         {(label) => (
                             <Switch

@@ -204,9 +204,17 @@ impl Engine {
                 shared::log_error!("Failed to create the learning directory: {error}");
             }
         }
-        engine.load_config();
-        engine.append_text("a");
-        engine.clear_text();
+        // 学習ファイルが壊れていると、ここで panic しうる。起動のたびに終了しないよう、
+        // 変換中の panic と同じく、状態を捨てて続ける（panic の場所は `shared::log` のフックが残す）
+        let warmed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            engine.load_config();
+            engine.append_text("a");
+            engine.clear_text();
+        }));
+        if warmed.is_err() {
+            shared::log_error!("The warm-up conversion panicked; continuing without it");
+            engine.reset_after_panic();
+        }
 
         Ok(engine)
     }
@@ -319,8 +327,11 @@ impl Engine {
         let words = match self
             .clauses
             .take()
-            .filter(|clauses| clauses.text(&widths) == committed_text)
-        {
+            // 数字の幅の違い（`candidates.number_width` が半角のとき、全角のまま確定する）は、同じ確定として扱う
+            .filter(|clauses| {
+                let text = clauses.text(&widths);
+                text == committed_text || digits::half(&text) == digits::half(committed_text)
+            }) {
             Some(clauses) => {
                 self.learn_clauses(&clauses);
                 self.push_unit(&reading, committed_text);
@@ -771,11 +782,15 @@ mod tests {
 
     /// 学習を 1 回で覚える一時の設定を使うエンジン。
     fn learning_engine(name: &str) -> (Engine, PathBuf) {
+        learning_engine_with(name, r#"{"learning":{"enable":true,"threshold":1}}"#)
+    }
+
+    fn learning_engine_with(name: &str, settings_json: &str) -> (Engine, PathBuf) {
         let directory =
             std::env::temp_dir().join(format!("kuzukey-{name}-test-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let settings = directory.join("settings.json");
-        std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":1}}"#).unwrap();
+        std::fs::write(&settings, settings_json).unwrap();
         let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
         let engine = Engine::new(EnginePaths {
@@ -861,6 +876,42 @@ mod tests {
         commit(&mut engine, "toukyou", "東京");
         assert!(memorized(&mut engine, "東京"));
         assert!(!memorized(&mut engine, "に東京"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_of_the_learning_data_is_tried_again() {
+        let (mut engine, directory) = learning_engine("failed-save");
+        commit(&mut engine, "toukyou", "東京");
+        // 書きかけの名前にフォルダーを置いて、書けなくする
+        let blocker = engine.learning_directory().unwrap().join("memory.louds.2");
+        std::fs::create_dir_all(&blocker).unwrap();
+        engine.save_learning();
+        assert!(engine.request_save());
+
+        std::fs::remove_dir(&blocker).unwrap();
+        assert!(memorized(&mut engine, "東京"));
+        assert!(!engine.request_save());
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn learns_a_wide_digit_reading_committed_as_typed_with_half_candidates() {
+        let (mut engine, directory) = learning_engine_with(
+            "wide-digit",
+            r#"{"learning":{"enable":true,"threshold":1},"candidates":{"number_width":"half"}}"#,
+        );
+        // 全角で打った数字を含む読みを、候補の数字が半角でも、打った表示のまま確定する
+        let suggestions = type_keys(&mut engine, "３dai");
+        assert!(suggestions.iter().any(|s| s.text == "3だい"));
+        let (index, _) = find(&suggestions, "3だい");
+        engine.commit_text("３だい", index);
+        assert_eq!(
+            engine.history.matches("3だ", 1, 3),
+            [("3だい".to_string(), "３だい".to_string())]
+        );
         drop(engine);
         std::fs::remove_dir_all(&directory).unwrap();
     }

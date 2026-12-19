@@ -184,7 +184,14 @@ impl History {
                             })
                         });
                         self.unsaved |= entries.len() != before;
-                        // 読めなかった間に覚えたものは、後ろに残す
+                        // 読めなかった間に覚えたものは、後ろに残す。ファイルにもある件は、回数を足す
+                        for (reading, text, count) in &mut self.entries {
+                            let earlier = entries
+                                .iter()
+                                .find(|(r, t, _)| r == reading && t == text)
+                                .map_or(0, |(_, _, count)| *count);
+                            *count = count.saturating_add(earlier);
+                        }
                         entries.retain(|(r, t, _)| {
                             !self.entries.iter().any(|(r2, t2, _)| r == r2 && t == t2)
                         });
@@ -367,6 +374,38 @@ mod tests {
         history.save();
         let mut reread = History::new(Some(path.clone()));
         assert_eq!(texts(&mut reread, "げ", 1), ["現在", "原因"]);
+        remove(&path);
+    }
+
+    #[test]
+    fn adds_the_counts_of_an_item_recorded_while_the_file_was_unreadable() {
+        let path = file("counts");
+        let mut history = History::new(Some(path.clone()));
+        for _ in 0..2 {
+            history.record("げんいん".to_string(), "原因".to_string());
+        }
+        history.record("げんざい".to_string(), "現在".to_string());
+        history.save();
+
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let mut history = History::new(Some(path.clone()));
+        history.record("げんいん".to_string(), "原因".to_string());
+        drop(locked);
+
+        // 回数は 2 + 1 回で、いちばん新しい位置に置く
+        assert_eq!(texts(&mut history, "げ", 3), ["原因"]);
+        assert_eq!(
+            history.entries.last(),
+            Some(&("げんいん".to_string(), "原因".to_string(), 3))
+        );
+        assert_eq!(history.entries.len(), 2);
+        history.save();
+        let mut reread = History::new(Some(path.clone()));
+        assert_eq!(texts(&mut reread, "げ", 3), ["原因"]);
         remove(&path);
     }
 
