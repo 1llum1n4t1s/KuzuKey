@@ -21,9 +21,9 @@
 - 予測を付けるのは打鍵の応答（`append_text`・`remove_text`・`move_cursor`・`shrink_text`）だけ。更新後も古い DLL が各アプリに残るので、`SetContextRequest.predictions` を送った client の入力にだけ付ける。
 - 辞書の予測はエンジンの `request_word_predictions`（`engine/rust/DECISIONS.md` の ADR-046）、入力の履歴は `crates/server/src/history.rs`。
 
-## 校正支援の説明
+## 候補に添える説明
 
-- 校正支援が足した候補には、行の右に説明（「ら抜きの訂正」）を `span.note` で添える。server が `Suggestion.note`（文節変換では `EditClausesResponse.notes`）で返し、client が `SetCandidateRequest.notes` で渡す。ui は判定せず、文字列を `textContent` で出すだけにする。
+- 校正支援が足した候補（「ら抜きの訂正」など）と、打ち間違いの補正で先頭に置いた候補（「打ち間違いの補正」。2 番目に置いたときは付けない）には、行の右に説明を `span.note` で添える。server が `Suggestion.note`（文節変換では `EditClausesResponse.notes`）で返し、client が `SetCandidateRequest.notes` で渡す。ui は判定せず、文字列を `textContent` で出すだけにする。
 - 語釈・学習済みの×と同じ行に並ぶので、`span.note` と `span.width` は隣り合うとき `margin-left` を詰める。
 
 ## 語釈
