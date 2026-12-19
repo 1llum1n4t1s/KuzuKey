@@ -23,7 +23,7 @@ use swift_utils::{characters, Character};
 
 use crate::candidate::{
     candidate_reading, construct_candidate_string, fitting_count, shrink_count, wire_count,
-    with_capitalized,
+    with_capitalized, with_english_after_katakana,
 };
 use crate::clauses::{
     divide, joined, learned, reads_as, split_clauses, Choice, ClauseConversion, Unit,
@@ -634,7 +634,10 @@ impl Engine {
             .request_candidates(&self.composing_text, &options)
             .main_results;
         let first = result.first().map(|candidate| candidate.text.clone());
-        let result = with_capitalized(self.usable(result));
+        let result = with_capitalized(with_english_after_katakana(
+            self.usable(result),
+            &hiragana.to_katakana(),
+        ));
         // 先頭の候補が、使えない文字のために消えたか
         let first_dropped = first.as_ref() != result.first().map(|candidate| &candidate.text);
 

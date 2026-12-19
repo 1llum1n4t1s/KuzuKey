@@ -48,17 +48,63 @@ pub fn with_capitalized(candidates: Vec<Candidate>) -> Vec<Candidate> {
     result
 }
 
-/// かなの読みで引いた、小文字で始まる英単語の候補なら、先頭を大文字にしたもの。
-fn capitalize(candidate: &Candidate) -> Option<Candidate> {
-    let first = candidate.text.chars().next()?;
-    let english = first.is_ascii_lowercase()
+/// 読み全体（`reading`。片仮名）を変換した候補の先頭が、読みをそのまま片仮名にしたもの（アフター）なら、
+/// 同じ読みの英単語の候補（after）をそのすぐ後ろに寄せる。表から足した英単語は点数が低く、読みを細かく
+/// 区切った候補（溢たー）より後ろに並ぶため。読みより先まで読む候補（予測）の位置は変えない。
+pub fn with_english_after_katakana(
+    mut candidates: Vec<Candidate>,
+    reading: &str,
+) -> Vec<Candidate> {
+    let Some(katakana) = candidates
+        .iter()
+        .position(|candidate| ruby(candidate) == reading)
+    else {
+        return candidates;
+    };
+    if candidates[katakana].text != reading {
+        return candidates;
+    }
+    let found = candidates
+        .iter()
+        .skip(katakana + 1)
+        .position(|candidate| is_english(candidate) && ruby(candidate) == reading);
+    if let Some(at) = found {
+        let english = candidates.remove(katakana + 1 + at);
+        candidates.insert(katakana + 1, english);
+    }
+    candidates
+}
+
+/// 候補の読み（片仮名のまま）。
+fn ruby(candidate: &Candidate) -> String {
+    candidate
+        .data
+        .iter()
+        .map(|element| element.ruby.as_str())
+        .collect()
+}
+
+/// かなの読みで引いた英単語の候補か。
+fn is_english(candidate: &Candidate) -> bool {
+    let Some(first) = candidate.text.chars().next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
         && candidate.text.is_ascii()
-        && candidate.data.first()?.word.starts_with(first)
+        && candidate
+            .data
+            .first()
+            .is_some_and(|element| element.word.starts_with(first))
         && candidate
             .data
             .iter()
-            .all(|element| element.word.is_ascii() && !element.ruby.is_ascii());
-    if !english {
+            .all(|element| element.word.is_ascii() && !element.ruby.is_ascii())
+}
+
+/// かなの読みで引いた、小文字で始まる英単語の候補なら、先頭を大文字にしたもの。
+fn capitalize(candidate: &Candidate) -> Option<Candidate> {
+    let first = candidate.text.chars().next()?;
+    if !first.is_ascii_lowercase() || !is_english(candidate) {
         return None;
     }
     let upper = |text: &str| {
@@ -244,6 +290,45 @@ mod tests {
             texts(&result),
             ["support", "Support", "Caterium", "ok", "support"]
         );
+    }
+
+    #[test]
+    fn english_moves_next_to_the_katakana_word() {
+        // 先頭の予測（アフターケア）はそのまま
+        let result = with_english_after_katakana(
+            vec![
+                word("アフターケア", "アフターケア"),
+                word("アフター", "アフター"),
+                candidate(&[("溢", "アフ"), ("たー", "ター")]),
+                word("afternoon", "アフタヌーン"),
+                word("after", "アフター"),
+                word("After", "アフター"),
+            ],
+            "アフター",
+        );
+        assert_eq!(
+            result.iter().map(|c| c.text.as_str()).collect::<Vec<_>>()[..3],
+            ["アフターケア", "アフター", "after"]
+        );
+        assert_eq!(result.len(), 6);
+    }
+
+    #[test]
+    fn english_stays_when_the_first_is_not_the_katakana_reading() {
+        for first in [word("溢たー", "アフター"), word("after", "アフター")] {
+            let candidates = vec![
+                first,
+                word("アフター", "アフター"),
+                word("ア", "ア"),
+                word("after", "アフター"),
+            ];
+            let before: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
+            let after: Vec<String> = with_english_after_katakana(candidates, "アフター")
+                .iter()
+                .map(|c| c.text.clone())
+                .collect();
+            assert_eq!(after, before);
+        }
     }
 
     #[test]

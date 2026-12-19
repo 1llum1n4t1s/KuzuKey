@@ -32,6 +32,25 @@ fn offers_english_after_katakana() {
     }
 }
 
+/// 表から足した英単語も、片仮名の先頭候補のすぐ後ろに並ぶ（点数のままだと、読みを区切った候補より後ろになる）
+#[test]
+fn english_from_the_table_follows_the_katakana_word() {
+    let mut engine = Engine::new(common::paths("./zenz.gguf", None)).unwrap();
+    for (reading, katakana, english) in [
+        ("あふたー", "アフター", "after"),
+        ("あふたぬーん", "アフタヌーン", "afternoon"),
+    ] {
+        engine.clear_text();
+        let texts: Vec<String> = engine
+            .append_text(reading)
+            .suggestions
+            .into_iter()
+            .map(|suggestion| suggestion.text)
+            .collect();
+        assert_eq!(texts[..2], [katakana, english], "{texts:?}");
+    }
+}
+
 #[test]
 fn offers_capitalized_english_next_to_the_word() {
     let mut engine = Engine::new(common::paths("./zenz.gguf", None)).unwrap();
