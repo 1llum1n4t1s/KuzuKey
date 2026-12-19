@@ -34,9 +34,9 @@ $pwshZip = Get-Verified 'https://github.com/PowerShell/PowerShell/releases/downl
 $pwshDir = (New-Item -ItemType Directory -Force (Join-Path $Destination 'pwsh')).FullName
 & $tar -xf $pwshZip -C $pwshDir
 
-# CMake 4.5.1
-$cmakeZip = Get-Verified 'https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip' `
-    'BFE6EADB245DC8213E0D3FEEA316B520CB2AAE92F5667FFD76059BA6B05C430C'
+# CMake 4.5.2
+$cmakeZip = Get-Verified 'https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip' `
+    '146CB18047DB605762C0AC1297FC52236D6D03AC0B866A40BBD680534D96D01D'
 $cmakeDir = (New-Item -ItemType Directory -Force (Join-Path $Destination 'cmake')).FullName
 & $tar -xf $cmakeZip -C $cmakeDir --strip-components=1
 
