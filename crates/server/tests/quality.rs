@@ -175,8 +175,11 @@ fn measure_quality() {
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let settings = directory.join("settings.json");
-    let json =
-        format!(r#"{{"zenzai":{{"enable":{zenzai},"profile":""}},"learning":{{"enable":false}}}}"#);
+    // KUZUKEY_QUALITY_TYPO=off で、打ち間違いの補正を切って測る（補正の前後の比べ用）
+    let typo = std::env::var("KUZUKEY_QUALITY_TYPO").as_deref() != Ok("off");
+    let json = format!(
+        r#"{{"zenzai":{{"enable":{zenzai},"profile":""}},"learning":{{"enable":false}},"input":{{"typo_correction":{typo}}}}}"#
+    );
     std::fs::write(&settings, json).unwrap();
     let mut engine = Engine::new(common::paths(zenz, Some(settings))).unwrap();
     engine.load_config();

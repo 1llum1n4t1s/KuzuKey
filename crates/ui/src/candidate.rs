@@ -168,7 +168,8 @@ const PAGE: &str = r##"                <style>
                         display: none;
                         /* 幅が足りないときは、一覧より先に縮める */
                         flex: 0 10 auto;
-                        width: calc(var(--kz-size) * 20);
+                        /* 長い語釈（導入の段落・用例）を読みやすい幅（1 行 約 25 字）にする。一覧より先に縮むので、窓の幅の上限は超えない */
+                        width: calc(var(--kz-size) * 26);
                         min-width: calc(var(--kz-size) * 8);
                         min-height: calc(var(--kz-size) * 9);
                         contain: size;
@@ -217,7 +218,38 @@ const PAGE: &str = r##"                <style>
                         margin-right: 0.4em;
                     }
                     #gloss .sense + .sense {
-                        margin-top: 3px;
+                        margin-top: 6px;
+                    }
+                    /* 語義の下に続く、下位の語義と用例。本文より小さく、字下げして区別する */
+                    #gloss .sub,
+                    #gloss .example {
+                        margin-top: 2px;
+                        margin-left: 1.4em;
+                        font-size: 0.93em;
+                        line-height: 1.5;
+                    }
+                    #gloss .sub::before {
+                        content: "・";
+                        color: var(--kz-secondary);
+                    }
+                    #gloss .example {
+                        padding-left: 0.6em;
+                        border-left: 2px solid var(--kz-separator);
+                        color: var(--kz-secondary);
+                    }
+                    #gloss .label {
+                        color: var(--kz-secondary);
+                        font-size: 0.86em;
+                        font-weight: 700;
+                        margin-right: 0.5em;
+                    }
+                    /* 語全体の説明（類義語・語源）。語義の後ろに、区切り線を挟んで出す */
+                    #gloss .extra {
+                        margin-top: 8px;
+                        padding-top: 6px;
+                        border-top: 1px solid var(--kz-separator);
+                        font-size: 0.93em;
+                        white-space: pre-line;
                     }
                     #gloss .none {
                         color: var(--kz-secondary);
@@ -358,29 +390,73 @@ const PAGE: &str = r##"                <style>
                             return tab < 0 ? ['', line] : [line.slice(0, tab), line.slice(tab + 1)];
                         });
                         const parts = [head];
-                        if (!entries.length) {
+                        // 語義の行（品詞の欄が `~` で始まらない）と、その後ろに続く補足の行（`~例` 用例・`~下` 下位の語義）、
+                        // 語全体の説明（`~類` 類義語・`~源` 語源）に分ける。知らない `~` の行は出さない
+                        const senses = [];
+                        const synonyms = [];
+                        const origins = [];
+                        for (const [pos, text] of entries) {
+                            if (!pos.startsWith('~')) {
+                                senses.push({ pos, text, examples: [], subs: [] });
+                            } else if (pos === '~類') {
+                                synonyms.push(text);
+                            } else if (pos === '~源') {
+                                origins.push(text);
+                            } else if (senses.length && (pos === '~例' || pos === '~下')) {
+                                senses[senses.length - 1][pos === '~例' ? 'examples' : 'subs'].push(text);
+                            }
+                        }
+                        // 語義も類義語も語源も無い（補足の行だけ・空の）ときは、見出しだけにせず「語釈なし」
+                        if (!senses.length && !synonyms.length && !origins.length) {
                             const none = document.createElement('div');
                             none.className = 'none';
                             none.textContent = '語釈なし';
                             parts.push(none);
                         }
-                        entries.forEach(([pos, text], index) => {
+                        senses.forEach(({ pos, text, examples, subs }, index) => {
                             const sense = document.createElement('div');
                             sense.className = 'sense';
-                            if (entries.length > 1) {
+                            const main = document.createElement('div');
+                            if (senses.length > 1) {
                                 const num = document.createElement('span');
                                 num.className = 'num';
                                 num.textContent = String(index + 1);
-                                sense.appendChild(num);
+                                main.appendChild(num);
                             }
                             if (pos) {
                                 const label = document.createElement('span');
                                 label.className = 'pos';
                                 label.textContent = pos;
-                                sense.appendChild(label);
+                                main.appendChild(label);
                             }
-                            sense.append(text);
+                            main.append(text);
+                            sense.appendChild(main);
+                            for (const sub of subs) {
+                                const item = document.createElement('div');
+                                item.className = 'sub';
+                                item.textContent = sub;
+                                sense.appendChild(item);
+                            }
+                            for (const example of examples) {
+                                const item = document.createElement('div');
+                                item.className = 'example';
+                                const label = document.createElement('span');
+                                label.className = 'label';
+                                label.textContent = '例';
+                                item.append(label, example);
+                                sense.appendChild(item);
+                            }
                             parts.push(sense);
+                        });
+                        [['類義語', synonyms.join('、')], ['語源', origins.join('\n')]].forEach(([title, text]) => {
+                            if (!text) return;
+                            const extra = document.createElement('div');
+                            extra.className = 'extra';
+                            const label = document.createElement('span');
+                            label.className = 'label';
+                            label.textContent = title;
+                            extra.append(label, text);
+                            parts.push(extra);
                         });
                         box.replaceChildren(...parts);
                         // 候補を動かしたら、先頭から読ませる

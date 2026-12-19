@@ -102,7 +102,7 @@ export const Conversion = () => {
                     <SettingRow
                         icon={<SpellCheck />}
                         title="打ち間違いの補正"
-                        description="ローマ字の打ち間違いでアルファベットが残ったとき、直した読みの変換も候補に出します"
+                        description="ローマ字の打ち間違い（arigatpu・arigatoi など）を直した読みの変換を、候補に出します。確かなときは先頭に出します"
                     >
                         {(label) => (
                             <Switch

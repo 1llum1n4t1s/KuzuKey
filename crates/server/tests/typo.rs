@@ -50,7 +50,7 @@ fn corrects_only_mistyped_input() {
         "watasinonamaehanakamuradesu",
         "ashitamoyorosikuonegaisimasu",
         "kaigihasanjikarahajimemasu",
-        "tokyotokkyokyokakyoku",
+        "toukyoutokkyokyokakyoku",
         "sorehachigaitoomoimasu",
         "wwwsugoi",
         "Windows",
@@ -107,6 +107,64 @@ fn corrects_only_mistyped_input() {
 
     // 直せないもの（英単語）は、打ったとおりの候補のまま
     for romaji in ["google", "iphone"] {
+        assert_eq!(
+            typed(&mut on, romaji).0,
+            typed(&mut off, romaji).0,
+            "{romaji}"
+        );
+    }
+
+    // 読みの選び方を長さで補正する（短い読みに偏って「会議判事から」にならない）。英字が 2 か所に残る
+    // 入力も、1 か所ずつ直す
+    // （「hasnji」は「さんじ」「しんじ」のどちらにもなるので、辞書の点数が高いほうを先頭にする）
+    let (top, _) = typed(&mut on, "arigtougozaimsu");
+    assert_eq!(top[0], "ありがとうございます");
+    let (top, _) = typed(&mut on, "kaigihasnjikarahajimemasu");
+    assert!(
+        top[0].starts_with("会議は")
+            && top[0].ends_with("から始めます")
+            && !top[0].contains("判事"),
+        "{top:?}"
+    );
+    assert_eq!(top[1], typed(&mut off, "kaigihasnjikarahajimemasu").0[0]);
+
+    // 全部かなになる打ち間違いは、打ったとおりの変換より辞書の点数が十分よいときだけ直す。確かなものは先頭に、
+    // 補正の説明を添えて出す。そうでなければ 2 番目に出す（打ったとおりの先頭は変えない）
+    for (romaji, expected) in [
+        ("arigatoi", "ありがとう"),
+        ("benkyuo", "勉強"),
+        ("wataahiha", "私は"),
+    ] {
+        let (top, _) = typed(&mut on, romaji);
+        assert_eq!(top[0], expected, "{romaji}: {top:?}");
+        assert_eq!(top[1], typed(&mut off, romaji).0[0], "{romaji}");
+    }
+    for (romaji, expected) in [
+        ("konnichiha", "こんにちは"),
+        ("tanakasannikiitemimasu", "田中さんに聞いてみます"),
+    ] {
+        let (top, _) = typed(&mut on, romaji);
+        assert!(top.contains(&expected.to_string()), "{romaji}: {top:?}");
+        assert_eq!(top[0], typed(&mut off, romaji).0[0], "{romaji}");
+    }
+    let composing = {
+        typed(&mut on, "benkyuo");
+        on.edit_clauses(Action::Start, 1)
+    };
+    let clauses: String = composing.clauses.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(clauses, "勉強");
+
+    // 文末の「ました」の打ちかけ（「しまし」）や、辞書にめずらしい語は、直さない
+    for romaji in [
+        "ashitaikimasi",
+        "arigatougozaimasi",
+        "otsukaresamadesi",
+        "kikasetemorattemasi",
+        "ookuboritsugu",
+        "tokugawaieyasu",
+        "shimazuyoshihisa",
+        "kyoutonoarashiyama",
+    ] {
         assert_eq!(
             typed(&mut on, romaji).0,
             typed(&mut off, romaji).0,

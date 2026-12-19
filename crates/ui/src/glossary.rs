@@ -115,6 +115,32 @@ mod tests {
     }
 
     #[test]
+    fn extra_rows_come_with_their_reading_and_old_values_still_work() {
+        let entries = BTreeMap::from([
+            (
+                "生".to_string(),
+                "せい\t名詞\t生命。\nせい\t~例\t生を受ける。\nせい\t~類\t命\nなま\t名詞\t加工していないこと。\nなま\t~源\t「なまぬるい」と同じ。".to_string(),
+            ),
+            // 補足の行ができる前の形式
+            ("辞書".to_string(), "じしょ\t名詞\t言葉を集めた本。".to_string()),
+        ]);
+        let mut glossary =
+            Glossary::with(Gloss::from_bytes(gloss::encode(&entries)).expect("valid"));
+        let found = glossary.lookup_all(
+            &strings(&["生", "生", "辞書"]),
+            &strings(&["せい", "なま", "じしょ"]),
+        );
+        assert_eq!(
+            found,
+            strings(&[
+                "名詞\t生命。\n~例\t生を受ける。\n~類\t命",
+                "名詞\t加工していないこと。\n~源\t「なまぬるい」と同じ。",
+                "名詞\t言葉を集めた本。",
+            ])
+        );
+    }
+
+    #[test]
     fn inflected_candidates_show_the_dictionary_form() {
         let entries =
             BTreeMap::from([("言う".to_string(), "いう\t動詞\t言葉にする。".to_string())]);

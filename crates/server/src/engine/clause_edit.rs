@@ -630,6 +630,16 @@ impl Engine {
         reading: &str,
         options: &ConvertRequestOptions,
     ) -> Vec<Candidate> {
+        let result = self.convert_apart_raw(reading, options);
+        self.usable(result)
+    }
+
+    /// `convert_apart` の、文字セットなどで候補を落とす前の結果。
+    pub(super) fn convert_apart_raw(
+        &mut self,
+        reading: &str,
+        options: &ConvertRequestOptions,
+    ) -> Vec<Candidate> {
         let mut composing_text = ComposingText::default();
         composing_text.insert_str_at_cursor_position(reading, &InputStyle::Direct);
         let session = self.converter.create_session();
@@ -639,7 +649,7 @@ impl Engine {
                 .main_results
         });
         self.converter.remove_session(&session);
-        self.usable(result.unwrap_or_default())
+        result.unwrap_or_default()
     }
 }
 

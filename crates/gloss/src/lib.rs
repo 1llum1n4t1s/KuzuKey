@@ -5,15 +5,30 @@
 //! 値は引いたときにファイルから読む。ファイルの形は次のとおり。
 //!
 //! ```text
-//! "KZGLOSS1"                  8 バイト
+//! "KZGLOSS2"                  8 バイト
 //! count: u32 LE               項目の数
-//! blob_offset: u32 LE         本体（キーと値の並び）の先頭の位置
-//! 索引 × count                key_off, key_len, val_off, val_len（各 u32 LE。位置は本体の先頭からの値）。キーの UTF-8 バイト列の昇順
-//! 本体
+//! keys_end: u32 LE            キーの並びの終わり（= 値の並びの先頭）の位置
+//! 索引 × count                key_off, key_len, val_off, val_len（各 u32 LE。key_off はキーの並びの先頭から、val_off は値の並びの先頭からの位置）。キーの UTF-8 バイト列の昇順
+//! キーの並び
+//! 値の並び
 //! ```
+//!
+//! 値の並びは大きい（語釈の本文）ので、開くときは先頭から `keys_end` までだけを読み、値は引くたびに読む。
+//! 古い形式 `"KZGLOSS1"`（キーと値が交互に並ぶ本体が `keys_end` の位置から始まる）も読める。こちらは、開くときにファイル全体を読む。
 //!
 //! 値は UTF-8 の文章で、1 行が 1 つの語義（`読み<TAB>品詞<TAB>語釈`。読みはひらがなで、分からなければ空。
 //! 読みは `,` で複数並べることがあり、`かく@書く` の `@` 以降は、その語義が表す漢字表記）。
+//!
+//! 品詞が `~` で始まる行は、語義の本文ではない補足で、読みの扱いは語義の行と同じ（読みで絞ると一緒に残る）。
+//! 補足の行は、直前の語義の続き（`~例`・`~下`）か、その読みの語全体の説明（`~類`・`~源`）。古い `gloss.bin`
+//! （補足の行が無い）も、そのまま読める。`~` の種類を知らない読み手は、品詞の欄に印が出るだけで壊れない。
+//!
+//! | 品詞の欄 | 語釈の欄 |
+//! |---|---|
+//! | `~例` | 直前の語義の用例 |
+//! | `~下` | 直前の語義の下位の語義 |
+//! | `~類` | 類義語（`、` 区切り） |
+//! | `~源` | 語源 |
 
 pub mod deinflect;
 pub mod wikipedia;
@@ -27,7 +42,20 @@ use std::io::Read;
 use std::os::windows::fs::FileExt;
 use std::path::Path;
 
-const MAGIC: &[u8; 8] = b"KZGLOSS1";
+/// 補足の行の品詞の欄。
+pub const EXAMPLE: &str = "~例";
+pub const SUBSENSE: &str = "~下";
+pub const SYNONYMS: &str = "~類";
+pub const ETYMOLOGY: &str = "~源";
+
+/// 品詞の欄が、語義の本文ではない補足の行の印か。
+pub fn is_extra(pos: &str) -> bool {
+    pos.starts_with('~')
+}
+
+const MAGIC: &[u8; 8] = b"KZGLOSS2";
+/// キーと値が交互に並ぶ、古い形式。
+const MAGIC_V1: &[u8; 8] = b"KZGLOSS1";
 const HEADER_LEN: usize = 16;
 const RECORD_LEN: usize = 16;
 
@@ -37,7 +65,7 @@ pub struct Gloss {
     keys: Vec<u8>,
     records: Vec<Record>,
     values: Values,
-    /// ファイルの中の、本体の先頭の位置。
+    /// ファイルの中の、値の並びの先頭の位置（古い形式では、本体の先頭）。
     blob: usize,
 }
 
@@ -45,7 +73,7 @@ struct Record {
     /// `keys` の中の位置。
     key_off: u32,
     key_len: u32,
-    /// 本体の中の位置。
+    /// 値の並びの中の位置。
     val_off: u32,
     val_len: u32,
 }
@@ -62,29 +90,49 @@ impl Gloss {
     /// ファイルを開く。無い・壊れているときは `None`。
     pub fn open(path: &Path) -> Option<Self> {
         let mut file = File::open(path).ok()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).ok()?;
-        // 全体は索引とキーを写すためだけに読み、ここで捨てる
-        Self::parse(&bytes, Values::File(file))
+        let file_len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+        let mut bytes = vec![0; HEADER_LEN.min(file_len)];
+        file.read_exact(&mut bytes).ok()?;
+        // 索引とキーまでを読む（値の並びは読まない）。古い形式は、キーと値が交互に並ぶので、全体を読む
+        let want = if bytes.get(..8)? == MAGIC {
+            read_u32(&bytes, 12)? as usize
+        } else {
+            file_len
+        };
+        if want < HEADER_LEN || want > file_len {
+            return None;
+        }
+        bytes.resize(want, 0);
+        file.read_exact(bytes.get_mut(HEADER_LEN..)?).ok()?;
+        Self::parse(&bytes, file_len, Values::File(file))
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
-        let mut gloss = Self::parse(&bytes, Values::Memory(Vec::new()))?;
+        let mut gloss = Self::parse(&bytes, bytes.len(), Values::Memory(Vec::new()))?;
         gloss.values = Values::Memory(bytes);
         Some(gloss)
     }
 
-    fn parse(bytes: &[u8], values: Values) -> Option<Self> {
-        if bytes.get(..8)? != MAGIC {
-            return None;
-        }
+    /// `bytes` は、ファイルの先頭から（少なくとも）キーの並びの終わりまで。`file_len` はファイル全体の長さ。
+    fn parse(bytes: &[u8], file_len: usize, values: Values) -> Option<Self> {
+        let current = match bytes.get(..8)? {
+            magic if magic == MAGIC => true,
+            magic if magic == MAGIC_V1 => false,
+            _ => return None,
+        };
         let count = read_u32(bytes, 8)? as usize;
+        // 現行の形式では、キーの並びの終わり（= 値の並びの先頭）。古い形式では、本体の先頭
         let blob = read_u32(bytes, 12)? as usize;
         let index_end = HEADER_LEN.checked_add(count.checked_mul(RECORD_LEN)?)?;
-        if index_end > blob || blob > bytes.len() {
+        if index_end > blob || blob > bytes.len() || blob > file_len {
             return None;
         }
-        let body = bytes.get(blob..)?;
+        let key_region = if current {
+            bytes.get(index_end..blob)?
+        } else {
+            bytes.get(blob..)?
+        };
+        let values_len = file_len - blob;
         let mut keys = Vec::new();
         let mut records = Vec::with_capacity(count);
         for entry in bytes
@@ -96,9 +144,11 @@ impl Gloss {
             let key_len = read_u32(entry, 4)?;
             let val_off = read_u32(entry, 8)?;
             let val_len = read_u32(entry, 12)?;
-            let key = body.get(start..start.checked_add(key_len as usize)?)?;
+            let key = key_region.get(start..start.checked_add(key_len as usize)?)?;
             // 値がファイルの外を指すものは、ここで壊れたファイルとする
-            body.get(val_off as usize..(val_off as usize).checked_add(val_len as usize)?)?;
+            if (val_off as usize).checked_add(val_len as usize)? > values_len {
+                return None;
+            }
             records.push(Record {
                 key_off: u32::try_from(keys.len()).ok()?,
                 key_len,
@@ -247,7 +297,8 @@ pub fn senses_for(value: &str, reading: &str) -> String {
             .filter(|(row_reading, _)| reading_matches(row_reading, reading))
             .map(|(_, rest)| *rest)
             .collect();
-        if same.is_empty() {
+        // 補足の行（用例・類義語など）だけが合っても、同じ読みの語義があるとはしない
+        if !has_sense(&same) {
             rows.iter()
                 .filter(|(row_reading, _)| row_reading.is_empty())
                 .map(|(_, rest)| *rest)
@@ -256,18 +307,33 @@ pub fn senses_for(value: &str, reading: &str) -> String {
             same
         }
     };
-    chosen.join("\n")
+    join_senses(&chosen)
 }
 
 /// 値のうち、読みが `reading` に合う語義だけ（読みの分からない語義には戻らない）。
 fn senses_with_reading(value: &str, reading: &str) -> String {
-    value
+    let chosen: Vec<&str> = value
         .lines()
         .filter_map(|line| line.split_once('\t'))
         .filter(|(row_reading, _)| reading_matches(row_reading, reading))
         .map(|(_, rest)| rest)
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    join_senses(&chosen)
+}
+
+/// `品詞<TAB>語釈` の行に、語義の本文の行（補足の行ではないもの）があるか。
+fn has_sense(rows: &[&str]) -> bool {
+    rows.iter()
+        .any(|row| !row.split('\t').next().is_some_and(is_extra))
+}
+
+/// 行をつなぐ。語義の本文が 1 つも無いときは、補足の行だけを出さず空にする。
+fn join_senses(rows: &[&str]) -> String {
+    if has_sense(rows) {
+        rows.join("\n")
+    } else {
+        String::new()
+    }
 }
 
 /// XML の文字の参照を戻す。
@@ -287,22 +353,24 @@ fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
 /// 項目からファイルの中身を作る。キーの重複は `BTreeMap` が無くしている。
 pub fn encode(entries: &BTreeMap<String, String>) -> Vec<u8> {
     let mut index = Vec::with_capacity(entries.len() * RECORD_LEN);
-    let mut blob = Vec::new();
+    let mut keys = Vec::new();
+    let mut values = Vec::new();
     // `BTreeMap<String, _>` の順序は UTF-8 バイト列の辞書順と一致する
     for (key, value) in entries {
-        for part in [key.as_bytes(), value.as_bytes()] {
+        for (part, blob) in [(key, &mut keys), (value, &mut values)] {
             index.extend_from_slice(&(blob.len() as u32).to_le_bytes());
             index.extend_from_slice(&(part.len() as u32).to_le_bytes());
-            blob.extend_from_slice(part);
+            blob.extend_from_slice(part.as_bytes());
         }
     }
-    let blob_offset = HEADER_LEN + index.len();
-    let mut out = Vec::with_capacity(blob_offset + blob.len());
+    let keys_end = HEADER_LEN + index.len() + keys.len();
+    let mut out = Vec::with_capacity(keys_end + values.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(blob_offset as u32).to_le_bytes());
+    out.extend_from_slice(&(keys_end as u32).to_le_bytes());
     out.extend_from_slice(&index);
-    out.extend_from_slice(&blob);
+    out.extend_from_slice(&keys);
+    out.extend_from_slice(&values);
     out
 }
 
@@ -441,6 +509,162 @@ mod tests {
         assert_eq!(found.lemma.as_deref(), Some("行く"));
         // 読みが分からない候補は、読みが空の語義でも出す
         assert!(gloss.find("行った", "").is_some());
+    }
+
+    #[test]
+    fn extra_rows_follow_the_reading_of_their_sense() {
+        let value = "せい\t名詞\t生命。\nせい\t~例\t生を受ける。\nせい\t~類\t命、いのち\nなま\t名詞\t加工していないこと。\nなま\t~例\t生で食べる。\n\t~源\t読みの分からない語源。";
+        assert_eq!(
+            senses_for(value, "せい"),
+            "名詞\t生命。\n~例\t生を受ける。\n~類\t命、いのち"
+        );
+        assert_eq!(
+            senses_for(value, "なま"),
+            "名詞\t加工していないこと。\n~例\t生で食べる。"
+        );
+        // 読みが合わないときは、読みの分からない語義だけ。補足の行だけなら、何も出さない
+        assert_eq!(senses_for(value, "しょう"), "");
+        let extended = format!("{value}\n\t名詞\t読みの分からない語義。\n\t~例\t用例。");
+        assert_eq!(
+            senses_for(&extended, "しょう"),
+            "~源\t読みの分からない語源。\n名詞\t読みの分からない語義。\n~例\t用例。"
+        );
+        assert_eq!(senses_for(value, "").lines().count(), 6);
+        assert!(
+            is_extra(EXAMPLE) && is_extra(SUBSENSE) && is_extra(SYNONYMS) && is_extra(ETYMOLOGY)
+        );
+        assert!(!is_extra("名詞"));
+    }
+
+    /// 古い形式（キーと値が交互に並ぶ本体）のファイルの中身。
+    fn encode_v1(entries: &BTreeMap<String, String>) -> Vec<u8> {
+        let mut index = Vec::new();
+        let mut blob = Vec::new();
+        for (key, value) in entries {
+            for part in [key, value] {
+                index.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+                index.extend_from_slice(&(part.len() as u32).to_le_bytes());
+                blob.extend_from_slice(part.as_bytes());
+            }
+        }
+        let mut out = MAGIC_V1.to_vec();
+        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        out.extend_from_slice(&((HEADER_LEN + index.len()) as u32).to_le_bytes());
+        out.extend_from_slice(&index);
+        out.extend_from_slice(&blob);
+        out
+    }
+
+    #[test]
+    fn old_format_files_still_open() {
+        let entries = BTreeMap::from([
+            ("あ".to_string(), "\t感動詞\t驚き。".to_string()),
+            (
+                "辞書".to_string(),
+                "じしょ\t名詞\t言葉を集めた本。".to_string(),
+            ),
+        ]);
+        let from_memory = Gloss::from_bytes(encode_v1(&entries)).expect("valid");
+        assert_eq!(
+            from_memory.lookup("辞書").as_deref(),
+            Some("じしょ\t名詞\t言葉を集めた本。")
+        );
+        let path = std::env::temp_dir().join(format!("gloss-v1-{}.bin", std::process::id()));
+        std::fs::write(&path, encode_v1(&entries)).expect("write");
+        let opened = Gloss::open(&path).expect("valid file");
+        for (key, value) in &entries {
+            assert_eq!(opened.lookup(key).as_deref(), Some(value.as_str()));
+        }
+        drop(opened);
+        std::fs::remove_file(path).expect("remove");
+    }
+
+    #[test]
+    fn open_reads_only_up_to_the_keys_and_rejects_cut_files() {
+        let entries = BTreeMap::from([
+            ("あ".to_string(), "x".repeat(1000)),
+            ("辞書".to_string(), "y".repeat(2000)),
+        ]);
+        let bytes = encode(&entries);
+        let dir = std::env::temp_dir();
+        let whole = dir.join(format!("gloss-v2-{}.bin", std::process::id()));
+        std::fs::write(&whole, &bytes).expect("write");
+        let gloss = Gloss::open(&whole).expect("valid file");
+        // 値は、引くときにファイルから読む。キーの並びの終わりまでしか持たない
+        assert_eq!(gloss.lookup("辞書").map(|value| value.len()), Some(2000));
+        drop(gloss);
+        std::fs::remove_file(&whole).expect("remove");
+        // 値の途中で切れたファイルは、開くときに壊れているとする
+        let cut = dir.join(format!("gloss-v2-cut-{}.bin", std::process::id()));
+        std::fs::write(&cut, &bytes[..bytes.len() - 10]).expect("write");
+        assert!(Gloss::open(&cut).is_none());
+        std::fs::remove_file(&cut).expect("remove");
+        // 先頭だけのファイルも、落ちずに壊れているとする
+        let short = dir.join(format!("gloss-v2-short-{}.bin", std::process::id()));
+        std::fs::write(&short, &bytes[..10]).expect("write");
+        assert!(Gloss::open(&short).is_none());
+        std::fs::remove_file(&short).expect("remove");
+    }
+
+    #[test]
+    fn extras_alone_do_not_make_a_reading_match() {
+        let value = "したて\t~例\t下手に出る。\nうまい\t名詞\t上手。\nうまい\t~例\t字が下手だ。\nひとつき\t~例\t一月かかる。\nひとつき\t~類\t一か月";
+        // 補足の行だけの読みは、同じ読みの語義があるとはしない
+        assert_eq!(senses_for(value, "したて"), "");
+        assert_eq!(senses_for(value, "ひとつき"), "");
+        assert_eq!(
+            senses_for(value, "うまい"),
+            "名詞\t上手。\n~例\t字が下手だ。"
+        );
+        // 読みが分からないときも、語義が無ければ何も出さない
+        assert_eq!(senses_for("したて\t~例\t下手に出る。", ""), "");
+        assert_eq!(
+            senses_with_reading("したて\t~例\t下手に出る。", "したて"),
+            ""
+        );
+    }
+
+    #[test]
+    fn broken_keys_end_is_rejected() {
+        let entries = BTreeMap::from([
+            ("あ".to_string(), "\t名詞\t驚き。".to_string()),
+            ("辞書".to_string(), "じしょ\t名詞\t本。".to_string()),
+        ]);
+        let bytes = encode(&entries);
+        let dir = std::env::temp_dir();
+        let keys_end = u32::from_le_bytes(bytes[12..16].try_into().expect("4 bytes")) as usize;
+        let key_bytes = "あ".len() + "辞書".len();
+        let index_end = keys_end - key_bytes;
+        // keys_end の値を変えた、壊れたファイル（キーの途中・索引の中・ファイルの外・ヘッダー未満）
+        for (name, broken) in [
+            ("middle_of_keys", keys_end - 2),
+            ("inside_values", keys_end + 2),
+            ("inside_index", index_end - 1),
+            ("outside", bytes.len() + 1),
+            ("header", 4),
+            ("huge", u32::MAX as usize),
+        ] {
+            let mut copy = bytes.clone();
+            copy[12..16].copy_from_slice(&(broken as u32).to_le_bytes());
+            assert!(Gloss::from_bytes(copy.clone()).is_none(), "{name}");
+            let path = dir.join(format!("gloss-broken-{name}-{}.bin", std::process::id()));
+            std::fs::write(&path, &copy).expect("write");
+            let opened = Gloss::open(&path);
+            std::fs::remove_file(&path).expect("remove");
+            assert!(opened.is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn files_without_extra_rows_still_read() {
+        // 補足の行ができる前の形式の値（語義の行だけ）も、そのまま読める
+        let entries = BTreeMap::from([(
+            "辞書".to_string(),
+            "じしょ\t名詞\t言葉を集めた本。\nじしょ\t名詞\t別の意味。".to_string(),
+        )]);
+        let gloss = Gloss::from_bytes(encode(&entries)).expect("valid");
+        let found = gloss.find("辞書", "じしょ").expect("found");
+        assert_eq!(found.senses, "名詞\t言葉を集めた本。\n名詞\t別の意味。");
     }
 
     #[test]

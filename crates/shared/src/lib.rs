@@ -166,7 +166,8 @@ pub struct InputConfig {
     pub live_conversion: bool,
     /// ローマ字立ち直り。true なら、続けて打った「w」を「っ」にせず、そのまま入力する。
     pub roman_recovery: bool,
-    /// 打ち間違いの補正。true なら、読みにアルファベットが残ったとき、直した読みの変換も候補に出す。
+    /// 打ち間違いの補正。true なら、ローマ字の打ち間違い（読みにアルファベットが残る入力と、全部かなになる
+    /// 入力）を 1〜2 か所直した読みの変換を候補に出す。辞書の点数で確かなときは先頭に出す。
     pub typo_correction: bool,
     /// 校正支援。true なら、先頭の候補にら抜き言葉などを見つけたとき、直した候補も出す。
     pub proofreading: bool,

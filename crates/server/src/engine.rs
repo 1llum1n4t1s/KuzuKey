@@ -93,6 +93,14 @@ pub struct Engine {
     correction: Option<(String, Option<Correction>)>,
     /// 補正した候補を先頭に出しているときの、直した読み
     corrected_reading: Option<String>,
+    /// 全部かなになる打ち間違いで採った直し方。前の打鍵が変わらない間は、後の打鍵にも当てる
+    typo_edit: Option<typo::Edit>,
+    /// 直し方を探して、採れる直し方がなかった範囲の読み（同じ範囲を打つたびに探し直さない）
+    typo_searched: Vec<String>,
+    /// 打ち間違いの補正の点数の設定
+    typo_tuning: typo::Tuning,
+    /// 直前の補正の探索の記録（計測用）
+    typo_trace: typo::Trace,
     /// 直前に辞書だけで変換した先頭。打ちかけのローマ字が残る打鍵で使う（`dictionary_words.rs`）
     dictionary_top: Option<Candidate>,
     /// 先頭の候補を並べ直した（`dictionary_words.rs`・`volitional.rs`）
@@ -170,6 +178,10 @@ impl Engine {
             last_candidates: Vec::new(),
             correction: None,
             corrected_reading: None,
+            typo_edit: None,
+            typo_searched: Vec::new(),
+            typo_tuning: typo::Tuning::default(),
+            typo_trace: typo::Trace::default(),
             dictionary_top: None,
             reordered: false,
             alternatives_session: None,
@@ -295,6 +307,8 @@ impl Engine {
         self.predictions.clear();
         self.correction = None;
         self.corrected_reading = None;
+        self.typo_edit = None;
+        self.typo_searched.clear();
     }
 
     /// 入力全体を確定する。確定した候補を学習してから、入力を空にする。

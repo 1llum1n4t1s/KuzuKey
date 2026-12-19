@@ -120,6 +120,6 @@ fn drops_candidates_outside_the_charset() {
         assert!(smile.iter().all(|t| !t.contains('😊')), "{smile:?}");
         // 先頭の候補が消えても、文の一部だけの候補を先頭にしない
         let sentence = fixture.type_keys("hoohotukamu");
-        assert!(sentence[0].ends_with('む'), "{sentence:?}");
+        assert!(sentence[0].ends_with('む'), "{charset}: {sentence:?}");
     }
 }

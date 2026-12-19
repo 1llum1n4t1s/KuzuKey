@@ -3,7 +3,7 @@
 //! - `gloss-build <Wiktionary のダンプ> <日本語 WordNet の XML> <wikipedia.tsv.bz2> <supplement.tsv> <出力フォルダー> <日付>`:
 //!   出力フォルダーに `gloss.bin` と `LICENSE.txt` を書く。
 //! - `gloss-build wikipedia <Wikipedia のダンプ> <Mozc の dictionary_oss> <出力する wikipedia.tsv.bz2>`:
-//!   変換辞書にある語の記事の書き出しを集める。ダンプが約 5 GB あるので、結果を `crates/gloss/data` に置いておく。
+//!   変換辞書にある語の記事の導入の段落を集める。ダンプが約 5 GB あるので、結果を `crates/gloss/data` に置いておく。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -180,6 +180,8 @@ fn collect_wikipedia(dump: &Path, words: &Path, out: &Path) -> std::io::Result<(
     }
     let mut articles = HashMap::new();
     let mut redirects = Vec::new();
+    // 導入の長さ（文字数で切る前）の分布を、上限を決めるために数える
+    let mut lengths = Vec::new();
     read_pages(open(dump)?, |page| match page.redirect {
         Some(target) => {
             if wanted.contains(&page.title) {
@@ -187,11 +189,28 @@ fn collect_wikipedia(dump: &Path, words: &Path, out: &Path) -> std::io::Result<(
             }
         }
         None => {
-            if let Some(value) = gloss::wikipedia::extract(&page.title, &page.text) {
+            if let Some((value, length)) =
+                gloss::wikipedia::extract_with_length(&page.title, &page.text)
+            {
+                if wanted.contains(&page.title) {
+                    lengths.push(length);
+                }
                 articles.insert(page.title, value);
             }
         }
     })?;
+    lengths.sort_unstable();
+    let percentile = |percent: usize| lengths.get(lengths.len() * percent / 100).copied();
+    println!(
+        "lead length (chars, before the cap) of {} words: p50 {:?}, p75 {:?}, p90 {:?}, p95 {:?}, p99 {:?}, max {:?}",
+        lengths.len(),
+        percentile(50),
+        percentile(75),
+        percentile(90),
+        percentile(95),
+        percentile(99),
+        lengths.last()
+    );
     let mut found: BTreeMap<&String, String> = redirects
         .iter()
         .filter_map(|(title, target)| {
@@ -296,16 +315,20 @@ fn license(date: &str) -> String {
          各項目の執筆者は、各項目の履歴（https://ja.wiktionary.org/wiki/<見出し語>?action=history）にあります。\r\n\
          ライセンス: Creative Commons 表示-継承 4.0 国際（CC BY-SA 4.0）\r\n\
          https://creativecommons.org/licenses/by-sa/4.0/deed.ja\r\n\
-         変更: 日本語の語釈だけを取り出し、リンクとテンプレートを文字に直し、1 項目につき 16 語義まで（1 つの読みにつき 5 まで）・\r\n\
-         1 語義につき 100 文字までに切り詰め、読みの項目から漢字表記の項目へ語義を移しました。\r\n\
+         変更: 日本語の語釈（語義・下位の語義）・用例・類義語・語源だけを取り出し、リンクとテンプレートを文字に直し、\r\n\
+         1 項目につき 20 語義まで（1 つの読みにつき 8 まで）・1 語義につき 300 文字までに切り詰めました。\r\n\
+         用例は 1 語義につき 2 件まで・100 文字までのもの、下位の語義は 1 語義につき 3 件まで、類義語は 160 文字まで、\r\n\
+         語源は 300 文字までとし、用例の出典の書誌情報は除きました。読みの項目から漢字表記の項目へ語義を移しました。\r\n\
          \r\n\
          2. 日本語 WordNet 2.1（https://bond-lab.github.io/wnja/）\r\n\
-         変更: 語ごとに、概念の日本語の語釈を、1 つの読みにつき 5 まで取り出しました。条文は、この下にあります。\r\n\
+         変更: 語ごとに、概念の日本語の語釈を 1 つの読みにつき 5 まで、その概念の用例のうち語の表記を含むものを 1 語義につき 1 件まで取り出しました。\r\n\
+         条文は、この下にあります。\r\n\
          \r\n\
          3. Wikipedia 日本語版（https://ja.wikipedia.org/）のダンプ {WIKIPEDIA_DATE}\r\n\
          各記事の執筆者は、各記事の履歴（https://ja.wikipedia.org/wiki/<題>?action=history）にあります。\r\n\
          ライセンス: Creative Commons 表示-継承 4.0 国際（CC BY-SA 4.0）\r\n\
-         変更: 変換辞書にある語の記事から、最初の文だけを取り出し、100 文字までに切り詰めました。\r\n\
+         変更: 変換辞書にある語の記事から、導入の段落（最初の見出しより前の本文）を、完結した文の単位で 900 文字までに切り詰めて\r\n\
+         取り出しました（リンク・テンプレート・脚注・表・URL、載せていない部分を指す 2 文目以降の文は除きました）。\r\n\
          \r\n\
          4. AI が書いた語釈\r\n\
          上の 3 つに語釈が無い、よく使う語の一部は、Anthropic の AI「Claude」が書きました。\r\n\
