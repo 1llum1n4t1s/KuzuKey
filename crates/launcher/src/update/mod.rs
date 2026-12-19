@@ -1,7 +1,7 @@
 //! 自動アップデートと、設定アプリの「今すぐ更新」。
 //!
-//! 昇格した更新タスク（`launcher.exe --update`）が動かす。動いている間は 1 日 1 回、配信元の版を確かめて、
-//! 新しければインストーラーを取得・検証しておき、次の起動（サインイン）で静かに実行する。
+//! 昇格した更新タスク（`launcher.exe --update`）が動かす。起動（サインイン）の直後と、動いている間は
+//! 1 日 1 回、配信元の版を確かめて、新しければインストーラーを取得・検証しておき、次の起動（サインイン）で静かに実行する。
 //! どの失敗でも panic せず、IME の起動を妨げない。
 
 mod state;
@@ -29,6 +29,9 @@ const CURRENT: &str = env!("KUZUKEY_VERSION");
 const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 /// 期限が来たかを見る間隔。
 const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// 起動の直後に確かめられなかったとき（まだネットワークにつながっていないなど）に、最初にやり直すまで。
+/// やり直すたびに倍にして、`POLL_INTERVAL` まで延ばす。
+const STARTUP_RETRY: Duration = Duration::from_secs(60);
 const STATE_FILE: &str = "state.json";
 /// インストーラーを起動してから、結果が出ていなくても実行中とみなす時間。
 const APPLY_GRACE_SECS: u64 = 10 * 60;
@@ -170,7 +173,7 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
     }
 }
 
-/// 確認と取得を繰り返す。置き場が無い（昇格していない・導入先でない）ときは戻る。
+/// 確認と取得を繰り返す。起動の直後は、前の確認からの間隔を見ずに確かめる。置き場が無い（昇格していない・導入先でない）ときは戻る。
 pub fn run() {
     let Some(current) = Version::parse(CURRENT) else {
         return;
@@ -178,9 +181,14 @@ pub fn run() {
     let Some(dir) = system::update_dir() else {
         return;
     };
+    let mut retry = STARTUP_RETRY;
+    while !check(&dir, current, true) {
+        std::thread::sleep(retry);
+        retry = (retry * 2).min(POLL_INTERVAL);
+    }
     loop {
-        check(&dir, current);
         std::thread::sleep(POLL_INTERVAL);
+        check(&dir, current, false);
     }
 }
 
@@ -256,22 +264,27 @@ pub fn update_now() -> Outcome {
     }
 }
 
-fn check(dir: &Path, current: Version) {
-    if !auto_update() || std::fs::create_dir_all(dir).is_err() {
-        return;
+/// `at_startup` のときは、前の確認からの間隔を見ない。配信元の版を確かめられなかったときだけ `false`
+/// （自動アップデートが無効のときと、まだ確かめなくてよいときは、やり直さなくてよいので `true`）。
+fn check(dir: &Path, current: Version, at_startup: bool) -> bool {
+    if !auto_update() {
+        return true;
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
     }
     let Some(_lock) = system::lock(dir) else {
-        return;
+        return false;
     };
     let state_path = dir.join(STATE_FILE);
     let mut state = State::load(&state_path);
-    if !is_due(state.last_checked_at, now()) {
-        return;
+    if !at_startup && !is_due(state.last_checked_at, now()) {
+        return true;
     }
 
     let base = http::base();
     let Ok(Some(feed)) = http::latest(&base) else {
-        return;
+        return false;
     };
     state.last_checked_at = now();
 
@@ -306,6 +319,7 @@ fn check(dir: &Path, current: Version) {
         }
     }
     let _ = state.save(&state_path);
+    true
 }
 
 /// 取得して検証する。成功すれば SHA-256。版を弾くときは理由、やり直せる失敗は `None`。
