@@ -314,7 +314,7 @@ impl Engine {
     /// 入力全体を確定する。確定した候補を学習してから、入力を空にする。
     /// 文節変換の結果をそのまま確定したときは、文節ごとに選んだ候補を学習する。
     pub fn commit_text(&mut self, committed_text: &str, index: i32) {
-        let widths = Widths::of(self.composing_text.input());
+        let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let reading = self.composing_text.convert_target().to_string();
         let words = match self
             .clauses
@@ -607,7 +607,7 @@ impl Engine {
         let hiragana = self.composing_text.convert_target().to_string();
         let input = typed_keys(self.composing_text.input());
         // 全角で打った数字は、表示を全角に戻す
-        let widths = Widths::of(self.composing_text.input());
+        let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let shown = widths.apply(&hiragana, 0);
         // カーソルが途中の間は、変換しない（候補はカーソルより後を扱えない）
         self.corrected_reading = None;

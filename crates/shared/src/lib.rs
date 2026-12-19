@@ -216,6 +216,8 @@ pub struct CandidateConfig {
     pub charset: String,
     /// 入力中に、入力の履歴と辞書の語を一覧の先頭に出す。
     pub prediction: bool,
+    /// 変換候補の数字の幅。`typed`（打った幅に合わせる）・`half`（常に半角）。
+    pub number_width: String,
 }
 
 impl Default for CandidateConfig {
@@ -227,6 +229,7 @@ impl Default for CandidateConfig {
             romaji: false,
             charset: "no-ivs".to_string(),
             prediction: true,
+            number_width: "typed".to_string(),
         }
     }
 }

@@ -34,6 +34,7 @@ export type AppConfig = {
         romaji: boolean;
         charset: string;
         prediction: boolean;
+        number_width: string;
     };
     learning: { enable: boolean; threshold: number };
     update: { auto_update: boolean };

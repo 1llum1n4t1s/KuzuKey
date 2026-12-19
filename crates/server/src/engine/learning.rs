@@ -130,7 +130,7 @@ impl Engine {
         let mut removed = false;
         let candidate = match &self.clauses {
             Some(clauses) => {
-                let widths = Widths::of(self.composing_text.input());
+                let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
                 let shown = clauses.response(&widths).candidates;
                 (shown.get(index).map(String::as_str) == Some(text))
                     .then(|| clauses.units.get(clauses.focus))

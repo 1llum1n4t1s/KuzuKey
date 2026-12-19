@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { CaseSensitive, Check, History, ListFilter, Repeat, Sparkles } from "lucide-react";
+import { CaseSensitive, Check, Hash, History, ListFilter, Repeat, Sparkles } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -39,6 +39,11 @@ const CHARSETS = [
     { value: "shift-jis", label: "Shift JIS のみ" },
     { value: "jis-x-0208", label: "JIS X 0208 のみ" },
     { value: "print-standard", label: "印刷標準字体のみ" },
+];
+
+const NUMBER_WIDTHS = [
+    { value: "typed", label: "打った幅に合わせる" },
+    { value: "half", label: "常に半角" },
 ];
 
 export const Conversion = () => {
@@ -108,6 +113,25 @@ export const Conversion = () => {
                                 onCheckedChange={(value) =>
                                     save((data) => {
                                         data.candidates = { ...data.candidates, prediction: value };
+                                    })
+                                }
+                            />
+                        )}
+                    </SettingRow>
+                    <SettingRow
+                        icon={<Hash />}
+                        title="候補の数字"
+                        description="全角の数字を打ったときの、変換候補の数字の幅です。「常に半角」では、「３だい」が「3台」になります"
+                    >
+                        {(label) => (
+                            <OptionSelect
+                                {...label}
+                                className="w-56"
+                                value={config.candidates.number_width}
+                                options={NUMBER_WIDTHS}
+                                onValueChange={(value) =>
+                                    save((data) => {
+                                        data.candidates = { ...data.candidates, number_width: value };
                                     })
                                 }
                             />

@@ -31,6 +31,8 @@ pub struct ZenzaiSettings {
     pub charset: Charset,
     /// 入力中の予測候補（`candidates.prediction`）。設定が無いときは有効。
     pub prediction: bool,
+    /// 変換候補の数字を、打った幅にかかわらず半角にする（`candidates.number_width` が `half`）。
+    pub half_numbers: bool,
 }
 
 impl Default for ZenzaiSettings {
@@ -48,6 +50,7 @@ impl Default for ZenzaiSettings {
             half_katakana: true,
             romaji: false,
             prediction: true,
+            half_numbers: false,
             charset: Charset::default(),
         }
     }
@@ -100,6 +103,11 @@ impl ZenzaiSettings {
         }
         if let Some(charset) = candidates["charset"].as_str().and_then(Charset::parse) {
             self.charset = charset;
+        }
+        match candidates["number_width"].as_str() {
+            Some("half") => self.half_numbers = true,
+            Some("typed") => self.half_numbers = false,
+            _ => {}
         }
     }
 
@@ -318,6 +326,19 @@ mod tests {
         settings.apply_json(br#"{"candidates":{"katakana":false,"charset":"x"}}"#);
         assert_eq!(kinds(&settings), (false, false, false, true));
         assert_eq!(settings.charset, Charset::ShiftJis);
+    }
+
+    #[test]
+    fn reads_candidate_number_width() {
+        let mut settings = ZenzaiSettings::default();
+        assert!(!settings.half_numbers);
+        settings.apply_json(br#"{"candidates":{"number_width":"half"}}"#);
+        assert!(settings.half_numbers);
+        // 知らない値では、今の値を保つ
+        settings.apply_json(br#"{"candidates":{"number_width":"x"}}"#);
+        assert!(settings.half_numbers);
+        settings.apply_json(br#"{"candidates":{"number_width":"typed"}}"#);
+        assert!(!settings.half_numbers);
     }
 
     #[test]

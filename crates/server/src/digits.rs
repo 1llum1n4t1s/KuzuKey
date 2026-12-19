@@ -68,13 +68,17 @@ pub(crate) fn other_width(text: &str) -> Option<String> {
 
 /// 打った数字の幅。打った順で、全角なら true。
 #[derive(Default)]
-pub(crate) struct Widths(Vec<bool>);
+pub(crate) struct Widths {
+    typed: Vec<bool>,
+    /// true なら、変換候補の数字は打った幅にかかわらず半角にする（`candidates.number_width`）。
+    half_candidates: bool,
+}
 
 impl Widths {
-    pub fn of(input: &[InputElement]) -> Self {
+    pub fn of(input: &[InputElement], half_candidates: bool) -> Self {
         let digit = |text: &str| text.chars().next().is_some_and(|c| c.is_ascii_digit());
-        Self(
-            input
+        Self {
+            typed: input
                 .iter()
                 .filter_map(|element| match &element.piece {
                     InputPiece::Key { input, .. } => digit(input.as_str()).then_some(true),
@@ -82,15 +86,24 @@ impl Widths {
                     InputPiece::CompositionSeparator => None,
                 })
                 .collect(),
-        )
+            half_candidates,
+        }
+    }
+
+    #[cfg(test)]
+    fn typed(typed: Vec<bool>) -> Self {
+        Self {
+            typed,
+            half_candidates: false,
+        }
     }
 
     pub fn any_wide(&self) -> bool {
-        self.0.contains(&true)
+        self.typed.contains(&true)
     }
 
     pub fn is_wide(&self, index: usize) -> bool {
-        self.0.get(index) == Some(&true)
+        self.typed.get(index) == Some(&true)
     }
 
     /// 読み `reading` を打ち直した入力にする（文節の操作で、入力中の文字を作り直すとき）。全角の数字は全角のまま覚える。
@@ -121,15 +134,15 @@ impl Widths {
 
     /// 消した読みにあった数字の幅を捨てる。`start` 個目の数字から `count` 個。
     pub fn remove(&mut self, start: usize, count: usize) {
-        let start = start.min(self.0.len());
-        let end = start.saturating_add(count).min(self.0.len());
-        self.0.drain(start..end);
+        let start = start.min(self.typed.len());
+        let end = start.saturating_add(count).min(self.typed.len());
+        self.typed.drain(start..end);
     }
 
     /// 候補の文字列の数字を、打ったときの幅にする。辞書はかなの読みからも数字を作る（「じゅうに」→「12」）ので、
     /// 読みの数字をそのまま表記にした語だけを対象にする。
     pub fn apply_candidate(&self, text: &str, data: &[DicdataElement], skip: usize) -> String {
-        if !self.any_wide() {
+        if self.half_candidates || !self.any_wide() {
             return text.to_string();
         }
         let mut rest = text;
@@ -165,7 +178,7 @@ impl Widths {
                 let Some(half) = to_half(c) else {
                     return c;
                 };
-                let wide = self.0.get(index).copied();
+                let wide = self.typed.get(index).copied();
                 index += 1;
                 match wide {
                     Some(true) => to_wide(half).unwrap_or(c),
@@ -185,14 +198,28 @@ mod tests {
 
     #[test]
     fn digits_take_the_width_they_were_typed_in() {
-        let widths = Widths(vec![true, false, true]);
+        let widths = Widths::typed(vec![true, false, true]);
         assert_eq!(widths.apply("1個と2個と3個", 0), "１個と2個と３個");
         assert_eq!(widths.apply("2と3", 1), "2と３");
         // 全角で打っていなければ、辞書の語の幅は変えない
-        assert_eq!(Widths(vec![false]).apply("１個", 0), "１個");
+        assert_eq!(Widths::typed(vec![false]).apply("１個", 0), "１個");
         assert_eq!(other_width("12"), Some("１２".to_string()));
         assert_eq!(other_width("１２"), Some("12".to_string()));
         assert_eq!(other_width("1こ"), None);
+    }
+
+    #[test]
+    fn half_candidates_ignore_the_typed_width() {
+        let element = |word: &str, ruby: &str| {
+            DicdataElement::new(word, ruby, 0, 0, 0, 0.0, 0.0, DicdataElementMetadata::EMPTY)
+        };
+        let data = [element("3", "3"), element("台", "ダイ")];
+        let mut widths = Widths::typed(vec![true]);
+        assert_eq!(widths.apply_candidate("3台", &data, 0), "３台");
+        widths.half_candidates = true;
+        assert_eq!(widths.apply_candidate("3台", &data, 0), "3台");
+        // 打った読みの表示は、打った幅のまま
+        assert_eq!(widths.apply("3だい", 0), "３だい");
     }
 
     #[test]
@@ -205,10 +232,10 @@ mod tests {
             element("時に", "ジニ"),
             element("1", "1"),
         ];
-        let widths = Widths(vec![true]);
+        let widths = Widths::typed(vec![true]);
         assert_eq!(widths.apply_candidate("12時に1", &data, 0), "12時に１");
 
-        let mut widths = Widths(vec![true, false, true]);
+        let mut widths = Widths::typed(vec![true, false, true]);
         widths.remove(0, 1);
         assert_eq!(widths.apply("23", 0), "2３");
     }

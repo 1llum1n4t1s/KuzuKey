@@ -138,7 +138,9 @@ impl Engine {
         let total = characters(&readings).len();
         // 打ち間違いを直した読みで区切ったときは、直した読みに置き換える
         if self.composing_text.convert_target() != readings {
-            self.composing_text = Widths::of(self.composing_text.input()).rebuild(&readings);
+            self.composing_text =
+                Widths::of(self.composing_text.input(), self.settings.half_numbers)
+                    .rebuild(&readings);
         }
         let after = isize::try_from(total.saturating_sub(end)).unwrap_or(0);
         self.composing_text
@@ -196,7 +198,7 @@ impl Engine {
             self.composing_text.move_cursor_from_cursor_position(after);
         } else {
             // 打ち間違いを直した読みで区切ったときは、直した読みに置き換える
-            let mut widths = Widths::of(self.composing_text.input());
+            let mut widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
             let characters = characters(before);
             let digits_in = |from: usize, to: usize| -> usize {
                 characters
@@ -255,7 +257,7 @@ impl Engine {
         &mut self,
         mut clauses: ClauseConversion,
     ) -> proto::EditClausesResponse {
-        let widths = Widths::of(self.composing_text.input());
+        let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let skip = clauses
             .units
             .iter()
