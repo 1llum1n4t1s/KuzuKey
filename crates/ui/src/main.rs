@@ -1,3 +1,8 @@
+// 配信版は窓を持たない exe にする（配信版の launcher はコンソールを持たないので、コンソールの exe だと
+// 新しいコンソールの窓ができる。既定の端末が Windows Terminal だと、隠して起動しても窓が出ることがある）。
+// 開発ビルドは、launcher もコンソールのままで、そのコンソールに記録を出す
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use anyhow::Context as _;
 use ipc::{WindowAction, WindowController, WindowService};
 use shared::pipe::TonicNamedPipeServer;

@@ -1,6 +1,13 @@
 //! launcher.exe は 2 つのログオンタスクが起動する。引数なし（KuzuKey Startup。昇格しない）は server と ui を
 //! 起動する。`--update`（KuzuKey Update。昇格する）は自動アップデートの適用と取得だけを行う。
 //! `--update-now` は設定アプリの「今すぐ更新」が管理者の許可を得て起動し、結果を終了コードで返す。
+//!
+//! タスクが直接起動するので、配信版は窓を持たない exe にする（コンソールの窓を出さない）。コンソールを持つ
+//! kuzukey-server.exe は、窓を作らせずに起動する。開発ビルドはコンソールのまま（記録が見え、ui・設定アプリも同じ
+//! コンソールを使うので、それぞれに窓ができない）。タスクのプロセスは常駐の launcher そのものなので、タスクは
+//! 電源・アイドルで止めず、利用者ごとに並べて起動する（installer の XML）。
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod update;
 
@@ -9,6 +16,7 @@ use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::ptr::null;
@@ -23,13 +31,14 @@ use windows_sys::Win32::System::Com::{
     CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, OpenMutexW, WaitForSingleObject, INFINITE, SYNCHRONIZATION_SYNCHRONIZE,
+    CreateMutexW, OpenMutexW, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE,
+    SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows_sys::Win32::UI::Shell::{
     ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
     SHELLEXECUTEINFOW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE};
 
 fn main() {
     match std::env::args_os()
@@ -58,7 +67,8 @@ fn run_updater() {
 }
 
 fn run_resident() {
-    // launch.vbs はすぐ終了するので、タスクの IgnoreNew では二重起動を防げない
+    // タスクは利用者ごとに並べて起動する（Parallel）ので、同じセッションでの重なり（インストーラーの /Run・
+    // 手で起動したもの）はここで防ぐ
     let Some(_instance) = single_instance(w!("Local\\KuzuKeyLauncher")) else {
         return;
     };
@@ -164,6 +174,8 @@ fn sibling(exe: &str) -> PathBuf {
 
 fn start_server() -> Child {
     let mut child = Command::new(sibling("kuzukey-server.exe"))
+        // 配信版の launcher はコンソールを持たないので、そのままでは server に新しいコンソールの窓ができる
+        .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -212,8 +224,13 @@ fn start_ui() -> Option<OwnedHandle> {
         info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
         info.lpFile = file.as_ptr();
         info.lpDirectory = directory.as_ptr();
-        // コンソールアプリなので、窓を隠して起動する
-        info.nShow = SW_HIDE;
+        // 開発ビルドの ui はコンソールアプリなので、コンソールの窓を隠して起動する。配信版は窓を持たない exe で、
+        // ここの値は ui が最初に窓を出すときの出し方の代わりに使われうるので、隠さず、入力先を奪わない出し方にする
+        info.nShow = if cfg!(debug_assertions) {
+            SW_HIDE
+        } else {
+            SW_SHOWNOACTIVATE
+        };
         if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
             shared::log_error!(
                 "Failed to start ui.exe: {}",

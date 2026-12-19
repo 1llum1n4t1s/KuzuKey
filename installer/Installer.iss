@@ -103,7 +103,7 @@ Filename: "{sys}\icacls.exe"; \
   Flags: runhidden postinstall runascurrentuser
 
 [UninstallDelete]
-; 実行時に作られるファイル。settings.json は利用者の設定なので残す
+; 実行時に作られるファイル。settings.json は利用者の設定なので残す（.vbs は旧版が作っていたもの）
 Type: files; Name: "{app}\launch.vbs"
 Type: files; Name: "{app}\reopen-settings"
 Type: files; Name: "{app}\update.vbs"
@@ -297,8 +297,11 @@ begin
   Result := CmdLineContains('/KUZUKEYUPDATE');
 end;
 
-// タスク名と XML のファイル名は同じ
-procedure RegisterTask(const TaskName, VbsName: String);
+// タスク名と XML のファイル名は同じ。タスクは launcher.exe を直接起動する（窓を持たない exe。
+// 以前は wscript.exe で .vbs を挟んでいたが、VBScript を無効にした・取り除いた Windows では起動できない）
+// タスクのプロセスは常駐の launcher そのものなので、電源・アイドルで止めず、利用者ごとに並べて起動する（XML の Settings）。
+// 作れたら True
+function RegisterTask(const TaskName: String): Boolean;
 var
   TaskXmlPath: string;
   TaskXmlContentAnsi: AnsiString;
@@ -313,12 +316,12 @@ begin
   TaskXmlContent := String(TaskXmlContentAnsi);
 
   // 利用者の環境変数で解決先が変わらないように絶対パスを書く
-  StringChange(TaskXmlContent, 'PATH_TO_WSCRIPT', ExpandConstant('{sys}\wscript.exe'));
-  StringChange(TaskXmlContent, 'PATH_TO_VBS', ExpandConstant('{app}\') + VbsName);
+  StringChange(TaskXmlContent, 'PATH_TO_LAUNCHER', ExpandConstant('{app}\launcher.exe'));
   TaskXmlContentAnsi := AnsiString(TaskXmlContent);
   SaveStringToFile(TaskXmlPath, TaskXmlContentAnsi, False);
 
-  if not Exec(ExpandConstant('{sys}\schtasks.exe'), '/Create /F /TN "' + TaskName + '" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  Result := Exec(ExpandConstant('{sys}\schtasks.exe'), '/Create /F /TN "' + TaskName + '" /XML "' + TaskXmlPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+  if not Result then
   begin
     Log('Failed to create the task ' + TaskName + ': ' + IntToStr(ResultCode));
     SuppressibleMsgBox('ログオン時に起動するタスクを登録できませんでした。{#MyAppName} をインストールし直してください。', mbError, MB_OK, IDOK);
@@ -341,26 +344,6 @@ begin
   end;
   SchTasks('/Run /TN "KuzuKey Update"');
   SchTasks('/Run /TN "KuzuKey Startup"');
-end;
-
-procedure CreateVbsFile(const VbsName, Arguments: String);
-var
-  VbsFile: string;
-  VbsContent: AnsiString;
-begin
-  VbsFile := ExpandConstant('{app}\') + VbsName;
-  VbsContent :=
-    'Set objShell = CreateObject("WScript.Shell")' + #13#10 +
-    'objShell.Run """' + ExpandConstant('{app}\launcher.exe') + '""' + Arguments + '", 0, False' + #13#10;
-
-  if SaveStringToFile(VbsFile, VbsContent, False) then
-  begin
-    Log('VBS file created: ' + VbsFile);
-  end
-  else
-  begin
-    Log('Failed to create VBS file: ' + VbsFile);
-  end;
 end;
 
 // 利用者の入力方式の一覧に KuzuKey を足す・外す（ime-tip.ps1 を実行する。失敗しても導入・削除は続ける）。
@@ -397,6 +380,8 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  StartupRegistered, UpdateRegistered: Boolean;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -409,10 +394,13 @@ begin
     end;
     // 新しい DLL の登録が済んでから消す（途中で失敗したときに、登録されたままの旧 DLL を失わない）
     RemoveOldInstall;
-    CreateVbsFile('launch.vbs', '');
-    CreateVbsFile('update.vbs', ' --update');
-    RegisterTask('KuzuKey Startup', 'launch.vbs');
-    RegisterTask('KuzuKey Update', 'update.vbs');
+    StartupRegistered := RegisterTask('KuzuKey Startup');
+    UpdateRegistered := RegisterTask('KuzuKey Update');
+    // 旧版のタスクが起動していた .vbs。作り直せなかったタスクは旧版のまま .vbs を使うので、作り直せた分だけ消す
+    if StartupRegistered then
+      DeleteFile(ExpandConstant('{app}\launch.vbs'));
+    if UpdateRegistered then
+      DeleteFile(ExpandConstant('{app}\update.vbs'));
     MarkSettingsReopen;
     RunTasks;
     // 更新では、利用者が入力方式の一覧から外した状態を変えない
