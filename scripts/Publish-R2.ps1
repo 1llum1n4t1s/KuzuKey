@@ -22,6 +22,10 @@ latest.json の形式（パスは BaseUrl からの相対）:
      フィードだけを進めないための確認。
   4. R2 の latest.json の版が今回より新しければ latest.json は更新しない（後退防止）。同じか古ければ更新する。
   5. 固定名（latest.json）だけを purge する。purge の失敗は警告（latest.json は no-cache で配るため）。
+  6. 旧版を清掃する。残すのは今回の版と、その直前の 1 版だけ（R2 の無料枠 10 GB に収めるため）。
+     公開 latest.json が今回の版を指していて、参照先の 2 ファイルが R2 に在るときだけ実行する。
+     取得できない・形式が不正・フィードが今回の版でない・アップロード失敗（後退防止で latest.json を据え置いた場合を含む）なら実行しない。
+     消すのは <ver>/kuzukey-setup-<ver>.exe(.sha256) の形のキーだけで、固定名や他のキーには触れない。清掃の失敗は警告（配信は完了済み）。
 
 認証: 環境変数 CLOUDFLARE_API_TOKEN（R2 書込み＋キャッシュ purge 権限。CI では Environment の Secret）。
 転送実装は Sigilune・Edictora・Vigilia と同一の R2Transfer.Core.cs / R2Distribution.Common.ps1（同梱コピー。片方だけ直さない）。
@@ -42,6 +46,28 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+# 清掃で消してよいキーを選ぶ（純粋関数）。版付きの配置 <ver>/kuzukey-setup-<ver>.exe(.sha256) だけを対象にし、
+# その版のうち新しい方から $KeepCount 個を残す。保護キー（フィードが参照するもの）と、版付きでないキーは必ず残す。
+# 今回の版が残す版に入らない（R2 に今回より新しい版が複数ある等）ときは、何かがおかしいので消さずに例外にする。
+function Get-R2PruneKeys {
+    param([string[]]$Keys, [string]$CurrentVersion, [string[]]$ProtectedKeys, [int]$KeepCount = 2)
+    if (@($ProtectedKeys).Count -eq 0) { throw 'prune stopped: no protected keys' }
+    foreach ($protected in $ProtectedKeys) {
+        if ($Keys -cnotcontains $protected) { throw "prune stopped: protected key is missing from the bucket: $protected" }
+    }
+    $pattern = '^(\d+\.\d+\.\d+)/kuzukey-setup-\1\.exe(\.sha256)?$'
+    $versions = @($Keys | Where-Object { $_ -cmatch $pattern } | ForEach-Object { [version]([regex]::Match($_, $pattern).Groups[1].Value) } |
+            Sort-Object -Unique)
+    $keepVersions = @($versions | Select-Object -Last $KeepCount | ForEach-Object { $_.ToString() })
+    if ($keepVersions -cnotcontains $CurrentVersion) {
+        throw "prune stopped: $CurrentVersion is not among the versions to keep ($($keepVersions -join ', '))"
+    }
+    return @($Keys | Where-Object {
+            $_ -cmatch $pattern -and $ProtectedKeys -cnotcontains $_ -and
+            $keepVersions -cnotcontains [regex]::Match($_, $pattern).Groups[1].Value
+        })
+}
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "version must look like 1.2.3: $Version" }
 $BaseUrl = $BaseUrl.TrimEnd('/')
@@ -149,6 +175,49 @@ try {
         Write-Warning "uploaded, but the cache purge failed: $($_.Exception.Message)"
     }
     Write-Host "published KuzuKey $Version to $BaseUrl"
+
+    # --- 旧版清掃（今回の版と直前の 1 版だけ残す）。配信は完了済みなので、失敗は警告にとどめる ------------
+    try {
+        # 公開フィードを取り直し、今回の版を指していることを確かめてから消す（取得不可・不正なら何も消さない）。
+        $live = Invoke-WebRequest -Uri "$BaseUrl/latest.json?prune=$([guid]::NewGuid().ToString('N'))" -SkipHttpErrorCheck `
+            -MaximumRedirection 0 -TimeoutSec 30
+        if ($live.StatusCode -ne 200) { throw "could not read $BaseUrl/latest.json (HTTP $($live.StatusCode))" }
+        $liveFeed = $live.Content | ConvertFrom-Json
+        $liveProps = $liveFeed.PSObject.Properties.Name
+        foreach ($name in 'version', 'setup', 'sha256') {
+            if ($liveProps -cnotcontains $name) { throw "the published latest.json has no '$name'" }
+        }
+        if ("$($liveFeed.version)" -cne $Version -or "$($liveFeed.setup)" -cne $setupKey -or "$($liveFeed.sha256)" -cne $sumKey) {
+            throw "the published latest.json does not point to $Version"
+        }
+
+        $bucketApi = "$api/accounts/$AccountId/r2/buckets/$([uri]::EscapeDataString($Bucket))"
+        $allKeys = [System.Collections.Generic.List[string]]::new()
+        $cursor = ''
+        while ($true) {
+            $page = Invoke-RestMethod -Uri ("$bucketApi/objects?per_page=1000" + $(if ($cursor) { "&cursor=$([uri]::EscapeDataString($cursor))" })) `
+                -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
+            if (-not $page.success) { throw 'listing the bucket failed' }
+            foreach ($object in @($page.result)) { $allKeys.Add([string]$object.key) }
+            # 全件が 1 ページに収まると result_info が省略される（StrictMode 下の直接参照は例外になる）。
+            $info = $page.PSObject.Properties['result_info']
+            if (-not $info -or -not $info.Value) { break }
+            $truncated = $info.Value.PSObject.Properties['is_truncated']
+            $next = $info.Value.PSObject.Properties['cursor']
+            if (-not $truncated -or -not $truncated.Value -or -not $next -or -not $next.Value) { break }
+            $cursor = [string]$next.Value
+        }
+
+        $prune = @(Get-R2PruneKeys -Keys $allKeys.ToArray() -CurrentVersion $Version -ProtectedKeys @($setupKey, $sumKey, 'latest.json'))
+        Write-Host "prune: $($prune.Count) old object(s) of $($allKeys.Count)"
+        foreach ($key in $prune) {
+            $null = Invoke-RestMethod -Method Delete -Uri "$bucketApi/objects/$([uri]::EscapeDataString($key))" `
+                -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
+            Write-Host "  deleted    $key"
+        }
+    } catch {
+        Write-Warning "published, but the old-version cleanup was skipped: $($_.Exception.Message)"
+    }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
