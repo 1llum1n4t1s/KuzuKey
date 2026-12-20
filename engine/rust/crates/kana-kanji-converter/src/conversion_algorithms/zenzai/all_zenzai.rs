@@ -220,8 +220,50 @@ impl ZenzaiCache {
         PrefixConstraint::new(fixed, false, false, Some(fixed_prefix))
     }
 
+    /// ローマ字の打ちかけが残る間の、表示用の制約（本家に無い。ADR-051）。
+    ///
+    /// `get_new_constraint` と違い、最後の語も落とさない。モデルで評価し直さず、前の打鍵の先頭の候補を
+    /// そのまま見せるため。前の候補が無ければ、前の制約を使う。
+    #[must_use]
+    pub fn get_display_constraint(&self, new_input_data: &ComposingText) -> PrefixConstraint {
+        self.fixing_prefix(
+            &self.replaceable_constraint(new_input_data, true),
+            new_input_data,
+        )
+    }
+
+    /// 入力から末尾の打ちかけ `dropped_suffix_count` 字を除いた読みが、このキャッシュを作った入力の読みと
+    /// 同じか。同じなら、打ちかけの打鍵はこのキャッシュをそのまま残してよい（ADR-051）。
+    #[must_use]
+    pub fn continues_with_pending_input(
+        &self,
+        new_input_data: &ComposingText,
+        dropped_suffix_count: usize,
+    ) -> bool {
+        let reading = characters(new_input_data.convert_target());
+        reading
+            .get(..reading.len().saturating_sub(dropped_suffix_count))
+            .is_some_and(|base| base == characters(self.input_data.convert_target()).as_slice())
+    }
+
+    /// 打ちかけの打鍵が次の打鍵へ残すキャッシュ。打ちかけの打鍵はなかったものとして、前のキャッシュのまま
+    /// にする（次のかなが確定する打鍵は、かなを 1 字ずつ打った場合と同じになる。ADR-051）。
+    #[must_use]
+    pub fn for_pending_input(&self) -> Self {
+        self.clone()
+    }
+
     /// モデルの評価で置き換わりうる制約。
     fn get_replaceable_constraint(&self, new_input_data: &ComposingText) -> PrefixConstraint {
+        self.replaceable_constraint(new_input_data, false)
+    }
+
+    /// `keeps_last_word` が false なら、最後の語は打ち途中の読みで選んだ表記のことがあるので引き継がない（ADR-032）。
+    fn replaceable_constraint(
+        &self,
+        new_input_data: &ComposingText,
+        keeps_last_word: bool,
+    ) -> PrefixConstraint {
         if let Some(satisfying_candidate) = &self.satisfying_candidate {
             let mut current = characters(&new_input_data.convert_target().to_katakana());
             let mut words: Vec<&str> = Vec::new();
@@ -232,8 +274,9 @@ impl ZenzaiCache {
                     current.drain(..ruby.len().min(current.len()));
                 }
             }
-            // 最後の語は打ち途中の読みで選んだ表記のことがあるので、引き継がない（ADR-032）
-            words.pop();
+            if !keeps_last_word {
+                words.pop();
+            }
             PrefixConstraint::from_bytes(words.concat().into_bytes())
         } else if has_prefix(
             &characters(new_input_data.convert_target()),
@@ -455,6 +498,7 @@ impl Kana2Kanji {
         request_rich_candidates: bool,
         personalization_mode: Option<PersonalizationModeTuple<'_>>,
         version_dependent_config: &ZenzaiVersionDependentMode,
+        defer_pending_input: bool,
         dicdata_store_state: &mut DicdataStoreState,
     ) -> (LatticeNodeRef, Lattice, ZenzaiCache) {
         let lattice_input_data = Self::zenzai_lattice_input_data(input_data);
@@ -463,6 +507,15 @@ impl Kana2Kanji {
             .input()
             .last()
             .map_or(InputStyle::Direct, |element| element.input_style.clone());
+        // ローマ字の打ちかけが残る打鍵は、推論せず、前の打鍵の先頭の候補を表示に使って結果を引き継ぐ（ADR-051）
+        if defer_pending_input
+            && personalization_mode.is_none()
+            && let Some(zenzai_cache) = zenzai_cache
+            && let Some(deferred) =
+                self.all_zenzai_for_pending_input(input_data, zenzai_cache, dicdata_store_state)
+        {
+            return deferred;
+        }
         let defers_evaluation_for_pending_input = !request_rich_candidates
             && personalization_mode.is_none()
             && self
@@ -664,7 +717,12 @@ impl Kana2Kanji {
                 }
                 // 前の打鍵から引き継いだ語も、モデルが今回求めた語も比べる。モデルが推論で同じ表記を求め直しても
                 // 戻す。停止は、推論の回数に限りがあることと、推論の間に同じ戻しを二度採らないことで保証する
-                let may_split_word = candidate.data.iter().any(can_split_word);
+                // 最後の語は、比べる相手の語の終わりより先に終わらない（`word_split_by_model` の `end < word_end`）
+                // ので、最後の語だけが当たるときは、制約なしの変換を作らない
+                let may_split_word = candidate
+                    .data
+                    .split_last()
+                    .is_some_and(|(_, rest)| rest.iter().any(can_split_word));
                 if may_split_word && unconstrained_draft.is_none() {
                     let (draft_result, _) = self.kana2lattice_all(
                         &lattice_input_data,
@@ -889,6 +947,75 @@ impl Kana2Kanji {
             .map(|item| item.0.clone())
             .collect();
         (eos_node, lattice, cache)
+    }
+
+    /// ローマ字の打ちかけが残る打鍵の結果（ADR-051）。モデルを呼ばず、前の打鍵の先頭の候補を制約にして
+    /// 辞書の下書きを 1 回だけ作り、その最良の 1 件を結果にする。キャッシュは前の打鍵のままにする。
+    ///
+    /// 次の場合は `None` で、今までの経路（推論する）に戻す。
+    /// - 打ちかけが残っていない。
+    /// - 打ちかけを除いた読みが、前のキャッシュの読みと違う（「ん」「っ」が確定する打鍵、部分確定・削除の直後など）。
+    ///   前のキャッシュのままでは、次のかな確定の打鍵が、かなを 1 字ずつ打った場合と同じにならない。
+    /// - 制約を満たす下書きが無い。
+    pub fn all_zenzai_for_pending_input(
+        &mut self,
+        input_data: &ComposingText,
+        zenzai_cache: &ZenzaiCache,
+        dicdata_store_state: &mut DicdataStoreState,
+    ) -> Option<(LatticeNodeRef, Lattice, ZenzaiCache)> {
+        let lattice_input_data = Self::zenzai_lattice_input_data(input_data);
+        let input_style = lattice_input_data
+            .input()
+            .last()
+            .map_or(InputStyle::Direct, |element| element.input_style.clone());
+        let dropped_suffix_count = self
+            .resolve_predictive_input_source(&lattice_input_data, &input_style)
+            .dropped_suffix_count;
+        if dropped_suffix_count == 0
+            || !zenzai_cache.continues_with_pending_input(&lattice_input_data, dropped_suffix_count)
+        {
+            return None;
+        }
+        self.draft_for_pending_input(&lattice_input_data, zenzai_cache, dicdata_store_state)
+    }
+
+    fn draft_for_pending_input(
+        &mut self,
+        lattice_input_data: &ComposingText,
+        zenzai_cache: &ZenzaiCache,
+        dicdata_store_state: &mut DicdataStoreState,
+    ) -> Option<(LatticeNodeRef, Lattice, ZenzaiCache)> {
+        let constraint = zenzai_cache.get_display_constraint(lattice_input_data);
+        let preprocessed_lattice =
+            zenzai_cache.get_preprocessed_lattice(lattice_input_data, self, dicdata_store_state);
+        let (draft_result, lattice) = if constraint.is_empty() {
+            self.kana2lattice_all(
+                lattice_input_data,
+                1,
+                false,
+                preprocessed_lattice,
+                dicdata_store_state,
+            )
+        } else {
+            self.kana2lattice_all_with_prefix_constraint(
+                lattice_input_data,
+                1,
+                &constraint,
+                preprocessed_lattice,
+                dicdata_store_state,
+            )
+        };
+        let draft_prevs: Vec<RegisteredNode> = draft_result.lock().prevs.clone();
+        let candidates: Vec<Candidate> = draft_result
+            .lock()
+            .get_candidate_data()
+            .iter()
+            .map(|data| self.process_clause_candidate(data))
+            .collect();
+        let (index, _) = best_candidate(&candidates)?;
+        let eos_node = LatticeNode::eos_node();
+        eos_node.lock().prevs = vec![at_ref(&draft_prevs, index).clone()];
+        Some((eos_node, lattice, zenzai_cache.for_pending_input()))
     }
 
     /// `zenzaiLatticeInputData(for:)`

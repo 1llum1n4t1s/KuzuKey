@@ -1,5 +1,7 @@
 //! 変換候補の表示用の文字列と、確定する文字数の変換。
 
+use std::collections::HashMap;
+
 use kana_kanji_converter::converter_api::Candidate;
 use kana_kanji_converter::dictionary_management::entry::DicdataElementMetadata;
 use kana_kanji_converter::input_management::composing_text::{ComposingCount, ComposingText};
@@ -159,6 +161,54 @@ pub fn fitting_count(candidate: &Candidate, length: usize) -> usize {
 pub fn wire_count(before: &ComposingText, after: &ComposingText) -> i32 {
     let removed = before.input().len().saturating_sub(after.input().len());
     i32::try_from(removed).unwrap_or(i32::MAX)
+}
+
+/// 候補ごとの、確定したあとに残る読みと、確定する打鍵の数。
+///
+/// 入力を複製して `prefix_complete` するたびに、残りの読みを入力の全体から作り直すので、1 回の仕事が
+/// 入力の長さに比例する。候補は数百件あるのに、確定する件数の種類は少ないので、件数ごとに 1 回だけ計算する。
+pub struct Completions<'a> {
+    text: &'a ComposingText,
+    done: HashMap<Vec<(bool, isize)>, (i32, String)>,
+}
+
+impl<'a> Completions<'a> {
+    pub fn new(text: &'a ComposingText) -> Self {
+        Self {
+            text,
+            done: HashMap::new(),
+        }
+    }
+
+    /// `count` を確定したあとの (`wire_count`, 残る読み)。
+    pub fn of(&mut self, count: &ComposingCount) -> (i32, String) {
+        let mut key = Vec::new();
+        flatten(count, &mut key);
+        if let Some(found) = self.done.get(&key) {
+            return found.clone();
+        }
+
+        let mut after = self.text.clone();
+        after.prefix_complete(count);
+        let found = (
+            wire_count(self.text, &after),
+            after.convert_target().to_string(),
+        );
+        self.done.insert(key, found.clone());
+        found
+    }
+}
+
+/// `prefix_complete` が順に行う操作（種類と件数）の並び。同じ並びなら結果も同じ。
+fn flatten(count: &ComposingCount, into: &mut Vec<(bool, isize)>) {
+    match count {
+        ComposingCount::InputCount(n) => into.push((false, *n)),
+        ComposingCount::SurfaceCount(n) => into.push((true, *n)),
+        ComposingCount::Composite(left, right) => {
+            flatten(left, into);
+            flatten(right, into);
+        }
+    }
 }
 
 /// `ShrinkText` の offset を、エンジンに渡す件数にする。
@@ -379,6 +429,28 @@ mod tests {
             completed("kya", &ComposingCount::SurfaceCount(1)),
             (2, "ゃ".to_string())
         );
+    }
+
+    #[test]
+    fn completions_equal_completing_a_copy_and_are_reused() {
+        let input = "kyouhaharetadesu";
+        let before = typed(input);
+        let mut completions = Completions::new(&before);
+        let counts = [
+            ComposingCount::InputCount(3),
+            ComposingCount::SurfaceCount(2),
+            ComposingCount::composite(
+                ComposingCount::InputCount(2),
+                ComposingCount::SurfaceCount(1),
+            ),
+            ComposingCount::InputCount(3),
+            ComposingCount::InputCount(1000),
+        ];
+        for count in &counts {
+            assert_eq!(completions.of(count), completed(input, count));
+        }
+        // 同じ件数は 1 回だけ計算して使い回す
+        assert_eq!(completions.done.len(), counts.len() - 1);
     }
 
     #[test]

@@ -28,6 +28,18 @@ use swift_utils::StringUtils;
 /// 元は `NSCache`（`countLimit = 1`）。最後に使った 1 つだけを持つ。
 static SHARED_ZENZ_CACHE: Mutex<Option<(String, Arc<Zenz>)>> = Mutex::new(None);
 
+thread_local! {
+    /// この thread で `Zenz::candidate_evaluate` を呼んだ回数（本家に無い。ADR-051 の試験用）
+    static EVALUATION_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// この thread で `Zenz::candidate_evaluate`（モデルの推論）を呼んだ回数。
+/// 打ちかけの打鍵で推論を省くことを、試験で確かめるために使う。
+#[must_use]
+pub fn evaluation_count() -> u64 {
+    EVALUATION_COUNT.with(std::cell::Cell::get)
+}
+
 /// `final class Zenz`
 pub struct Zenz {
     pub resource_url: PathBuf,
@@ -104,6 +116,7 @@ impl Zenz {
         memoization_cache: &ZenzaiMemoizationCache,
         previous_evaluation_prompt: &mut Option<String>,
     ) -> CandidateEvaluationResult {
+        EVALUATION_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         let mut guard = lock_ignoring_poison(&self.zenz_context);
         let Some(zenz_context) = guard.as_mut() else {
             return CandidateEvaluationResult::Error;

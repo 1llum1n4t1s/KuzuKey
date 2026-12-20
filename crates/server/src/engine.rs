@@ -1,5 +1,6 @@
 //! 変換エンジンと、入力中の状態。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use kana_kanji_converter::converter_api::convert_request_options::{Metadata, ZenzaiMode};
@@ -22,8 +23,8 @@ use swift_utils::string_utils::StringUtils;
 use swift_utils::{characters, Character};
 
 use crate::candidate::{
-    candidate_reading, construct_candidate_string, fitting_count, shrink_count, wire_count,
-    with_capitalized, with_english_after_katakana,
+    candidate_reading, construct_candidate_string, fitting_count, shrink_count, with_capitalized,
+    with_english_after_katakana, Completions,
 };
 use crate::clauses::{
     divide, joined, learned, reads_as, split_clauses, Choice, ClauseConversion, Unit,
@@ -97,6 +98,8 @@ pub struct Engine {
     typo_edit: Option<typo::Edit>,
     /// 直し方を探して、採れる直し方がなかった範囲の読み（同じ範囲を打つたびに探し直さない）
     typo_searched: Vec<String>,
+    /// 打ち間違いの補正で、読み全体を点数だけで変換した結果（読みごと）。辞書・学習・設定が変わるまで同じ
+    scored_readings: HashMap<String, Option<Candidate>>,
     /// 打ち間違いの補正の点数の設定
     typo_tuning: typo::Tuning,
     /// 直前の補正の探索の記録（計測用）
@@ -180,6 +183,7 @@ impl Engine {
             corrected_reading: None,
             typo_edit: None,
             typo_searched: Vec::new(),
+            scored_readings: HashMap::new(),
             typo_tuning: typo::Tuning::default(),
             typo_trace: typo::Trace::default(),
             dictionary_top: None,
@@ -317,6 +321,7 @@ impl Engine {
         self.corrected_reading = None;
         self.typo_edit = None;
         self.typo_searched.clear();
+        self.scored_readings.clear();
     }
 
     /// 入力全体を確定する。確定した候補を学習してから、入力を空にする。
@@ -440,6 +445,7 @@ impl Engine {
             self.settings.load(path);
         }
         self.correction = None;
+        self.scored_readings.clear();
         // 切り替わる前の文脈は、別の文書のものかもしれないので使わない
         if self.uses_zenzai() != used_zenzai {
             self.context.clear();
@@ -450,6 +456,7 @@ impl Engine {
 
     /// ユーザー辞書のファイルが変わったときに、辞書を読み直す（設定の更新と、他の PC との同期の後）。
     pub fn reload_user_dictionary(&mut self) {
+        self.scored_readings.clear();
         self.load_user_dictionary();
         self.forget_alternatives();
     }
@@ -639,7 +646,10 @@ impl Engine {
             };
         }
 
-        let options = self.sentence_options();
+        let mut options = self.sentence_options();
+        // 打鍵ごとの変換だけ、ローマ字の打ちかけが残るときに推論せず、前の打鍵の先頭の候補を引き継ぐ
+        // （ADR-051）。Space や文節の操作など、利用者が明示的に変換する経路には入れない
+        options.zenzai_mode.defer_pending_input = true;
         let result = self
             .converter
             .request_candidates(&self.composing_text, &options)
@@ -663,6 +673,7 @@ impl Engine {
             .map(|candidate| (candidate, fitting_count(candidate, length)))
             .partition(|(candidate, fitting)| *fitting == candidate.data.len());
 
+        let mut completions = Completions::new(&self.composing_text);
         for (candidate, fitting) in within.into_iter().chain(beyond) {
             let text = construct_candidate_string(candidate, &hiragana);
             // 同じ文字列の候補は、最初のものだけを返す
@@ -670,9 +681,7 @@ impl Engine {
                 continue;
             }
 
-            let mut after = self.composing_text.clone();
-            after.prefix_complete(&candidate.composing_count);
-            let corresponding_count = wire_count(&self.composing_text, &after);
+            let (corresponding_count, subtext) = completions.of(&candidate.composing_count);
 
             let mut learnable = candidate.clone();
             learnable.data.truncate(fitting);
@@ -681,7 +690,7 @@ impl Engine {
                 .push((text.clone(), corresponding_count, learnable));
             suggestions.push(proto::Suggestion {
                 text,
-                subtext: after.convert_target().to_string(),
+                subtext,
                 corresponding_count,
                 learned,
                 reading: candidate_reading(candidate, fitting),

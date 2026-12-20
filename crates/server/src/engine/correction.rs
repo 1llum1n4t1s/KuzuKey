@@ -13,6 +13,8 @@ const CORRECTION_LIMIT: usize = 24;
 const MINIMUM_VALUE_PER_CHARACTER: f32 = -3.5;
 /// 全部かなになる打ち間違いで、いちばん点数の悪い語の前後に何打ぶんまで直すか。
 const MARGIN: usize = 2;
+/// 読み全体を点数だけで変換した結果を、覚えておく読みの数の上限。
+const SCORED_LIMIT: usize = 256;
 /// 補正した候補を先頭に置いたときの説明。
 const NOTE: &str = "打ち間違いの補正";
 /// 英字が 2 か所に残るときに、1 か所直した読みのうち、続けて直すものの数の上限。
@@ -288,11 +290,10 @@ impl Engine {
         self.typo_trace.searched = true;
         self.typo_trace.tried = readings.len();
 
-        let plain = self.plain_options();
         let mut best: Option<(String, String, Candidate)> = None;
         for (variant, kana) in readings {
             // 打ちかけのアルファベットは含めずに変換する
-            let Some(candidate) = self.convert_whole(typo::body(&kana), &plain) else {
+            let Some(candidate) = self.scored_whole(typo::body(&kana)) else {
                 continue;
             };
             if best.as_ref().is_none_or(|(_, other, best)| {
@@ -436,8 +437,7 @@ impl Engine {
         if delta < tuning.keep {
             return None;
         }
-        let plain = self.plain_options();
-        let whole = self.convert_whole(typo::body(&kana), &plain)?;
+        let whole = self.scored_whole(typo::body(&kana))?;
         let confident = delta >= tuning.adopt_first;
         Some(self.correction_of(kana, whole, confident, confident))
     }
@@ -561,8 +561,7 @@ impl Engine {
             return None;
         }
         self.typo_edit = Some(typo::Edit::between(keys, &variant));
-        let plain = self.plain_options();
-        let whole = self.convert_whole(typo::body(&kana), &plain)?;
+        let whole = self.scored_whole(typo::body(&kana))?;
         let confident = delta >= tuning.adopt_first;
         Some(self.correction_of(kana, whole, confident, confident))
     }
@@ -605,6 +604,24 @@ impl Engine {
         .then_some(kana)
     }
 
+    /// 読み `reading` 全体を、点数だけで（`plain_options`）変換した候補。
+    ///
+    /// 打つたびに、直した読みを全文から変換し直すと、入力が長いほど遅い。結果は読みだけで決まり、
+    /// 子音だけを打つ間は読みが変わらないので、読みごとに覚える（辞書・学習・設定が変わるまで）。
+    fn scored_whole(&mut self, reading: &str) -> Option<Candidate> {
+        if let Some(found) = self.scored_readings.get(reading) {
+            return found.clone();
+        }
+        let plain = self.plain_options();
+        let found = self.convert_whole(reading, &plain);
+        if self.scored_readings.len() >= SCORED_LIMIT {
+            self.scored_readings.clear();
+        }
+        self.scored_readings
+            .insert(reading.to_string(), found.clone());
+        found
+    }
+
     /// `reading` を別のセッションで変換し、全体を読む候補を返す。
     pub(super) fn convert_whole(
         &mut self,
@@ -627,5 +644,6 @@ impl Engine {
         self.correction = None;
         self.typo_edit = None;
         self.typo_searched.clear();
+        self.scored_readings.clear();
     }
 }

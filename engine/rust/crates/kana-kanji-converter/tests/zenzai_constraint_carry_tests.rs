@@ -41,6 +41,67 @@ fn test_last_word_is_not_carried() {
     assert_eq!(carried(&words[..1], "きょうは"), "");
 }
 
+fn cache_with(candidate: Option<Candidate>, constraint: &str) -> ZenzaiCache {
+    ZenzaiCache::new(
+        ComposingText::new(0, Vec::new(), String::new()),
+        PrefixConstraint::from_bytes(constraint.as_bytes().to_vec()),
+        candidate.clone(),
+        candidate,
+        None,
+    )
+}
+
+fn displayed(cache: &ZenzaiCache, convert_target: &str) -> String {
+    let next = ComposingText::new(0, Vec::new(), convert_target.to_string());
+    String::from_utf8_lossy(&cache.get_display_constraint(&next).constraint).into_owned()
+}
+
+/// ローマ字の打ちかけの間は、最後の語も残して前の先頭の候補を見せる（ADR-051）
+#[test]
+fn test_display_constraint_keeps_the_last_word() {
+    let words = [("今日", "キョウ"), ("は", "ハ"), ("いい", "イイ")];
+    let cache = cache_with(
+        Some(candidate(&words, DicdataElementMetadata::EMPTY)),
+        "無視される",
+    );
+    // 最後の語を落とす `get_new_constraint` と違い、読みに合う語を全部残す
+    assert_eq!(displayed(&cache, "きょうはいいk"), "今日はいい");
+    assert_eq!(displayed(&cache, "きょうは"), "今日は");
+    // 読みに合わない語は除く
+    assert_eq!(displayed(&cache, "きょうk"), "今日");
+    assert_eq!(displayed(&cache, "あ"), "");
+    // 前の候補が無ければ、前の制約を使う
+    let cache = cache_with(None, "今日");
+    assert_eq!(displayed(&cache, "きょうk"), "今日");
+}
+
+/// 打ちかけを除いた読みが、キャッシュを作った入力の読みと同じときだけ、打ちかけの打鍵は
+/// キャッシュをそのまま残してよい（ADR-051）
+#[test]
+fn test_pending_input_continues_only_from_the_same_reading() {
+    let cache = ZenzaiCache::new(
+        ComposingText::new(0, Vec::new(), "きょうは".to_string()),
+        PrefixConstraint::from_bytes(Vec::new()),
+        None,
+        None,
+        None,
+    );
+    let continues = |target: &str, dropped: usize| {
+        let next = ComposingText::new(0, Vec::new(), target.to_string());
+        cache.continues_with_pending_input(&next, dropped)
+    };
+    assert!(continues("きょうはk", 1));
+    assert!(continues("きょうはky", 2));
+    // 打ちかけが無ければ、読み全体を比べる
+    assert!(continues("きょうは", 0));
+    // 「ん」「っ」が確定した、1 字以上先へ進んだ、削除で戻った
+    assert!(!continues("きょうはんk", 1));
+    assert!(!continues("きょうはっk", 1));
+    assert!(!continues("きょうはかk", 1));
+    assert!(!continues("きょうk", 1));
+    assert!(!continues("あ", 5));
+}
+
 /// `draft` の語に戻した表記（切っていないなら `None`）
 fn kept(
     draft: &[(&str, &str)],
@@ -108,6 +169,22 @@ fn test_latin_word_must_not_split_kanji_word() {
     let runtime = [("ランタイム", "ランタイム")];
     let pieces = [("ラン", "ラン"), ("タイム", "タイム")];
     assert_eq!(kept(&runtime, &pieces, none), None);
+}
+
+/// 最後の語は、比べる相手の語の終わりより先に終われないので、切り直しにならない。
+/// `all_zenzai` は、最後の語だけが英字・読みのままのカタカナのときは、制約なしの変換を作らない（ADR-051）
+#[test]
+fn test_last_word_never_splits_a_word() {
+    let none = DicdataElementMetadata::EMPTY;
+    // 同じ読みの全体を、英字・読みのままのカタカナの 1 語にした候補
+    let draft = [("新", "シン"), ("ランタイム", "ランタイム")];
+    for last in ["LAN", "ランタイム", "Runtime"] {
+        let carried = [("新", "シン"), (last, "ランタイム")];
+        assert_eq!(kept(&draft, &carried, none), None, "{last}");
+    }
+    // 最後の語以外なら、切り直しになる
+    let split = [("新", "シン"), ("LAN", "ラン"), ("タイム", "タイム")];
+    assert!(kept(&draft, &split, none).is_some());
 }
 
 #[test]

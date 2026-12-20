@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz::evaluation_count;
 use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 
@@ -97,6 +98,81 @@ fn zenzai_changes_conversion_with_the_real_model() {
             expected.split('|').any(|text| text == typed),
             "{keys}: {typed}"
         );
+    }
+}
+
+/// ローマ字の打ちかけが残る打鍵は、打ちかけを除いた読みが前に推論した打鍵の読みと同じなら、推論せず
+/// （モデルを呼ばず）、前の打鍵の先頭の候補に打ちかけを足して見せる。読みが違う打鍵（「ん」「っ」が
+/// 確定する打鍵など）は推論する（ADR-051）。
+#[test]
+fn skips_inference_while_romaji_is_pending() {
+    let Ok(zenz) = std::env::var("KUZUKEY_ZENZ_GGUF") else {
+        return;
+    };
+    let mut engine = engine(&zenz, true);
+    let mut skipped_keys = 0;
+    for keys in [
+        "kyouhaiitenkidesune",
+        "watasinonamaehanakamuradesu",
+        "ittekimasu",
+    ] {
+        engine.clear_text();
+        // 最後に推論した打鍵の読み全体と、その打鍵が打ちかけを持たなかったときの先頭の候補
+        let mut inferred: Option<String> = None;
+        let mut settled: Option<String> = None;
+        for key in keys.chars() {
+            let before = evaluation_count();
+            let composing = engine.append_text(&key.to_string());
+            let inferences = evaluation_count() - before;
+            let hiragana = composing.hiragana.clone();
+            // 末尾の打ちかけ（ローマ字）と、それを除いた読み
+            let pending_count = hiragana
+                .chars()
+                .rev()
+                .take_while(char::is_ascii_alphabetic)
+                .count();
+            let (base, pending) = hiragana.split_at(hiragana.len() - pending_count);
+            if !pending.is_empty() && inferred.as_deref() == Some(base) {
+                // 推論しない。先頭の候補に、打ちかけの英字が続く候補が出る（先頭は予測が来ることがある）
+                assert_eq!(inferences, 0, "{keys} {key}");
+                skipped_keys += 1;
+                if let Some(settled) = &settled {
+                    let texts: Vec<&str> = composing
+                        .suggestions
+                        .iter()
+                        .take(8)
+                        .map(|s| s.text.as_str())
+                        .collect();
+                    assert!(
+                        texts
+                            .iter()
+                            .any(|text| text.starts_with(settled.as_str())
+                                && text.ends_with(pending)),
+                        "{keys} {key}: {settled} + {pending} not in {texts:?}"
+                    );
+                }
+            } else {
+                assert!(inferences >= 1, "{keys} {key}: {hiragana}");
+                inferred = Some(hiragana.clone());
+                settled = pending
+                    .is_empty()
+                    .then(|| composing.suggestions.first().map(|s| s.text.clone()))
+                    .flatten();
+            }
+        }
+    }
+    assert!(skipped_keys >= 10, "{skipped_keys}");
+
+    // 打ちかけを除いた読みが前の打鍵と違う打鍵は、打ちかけが残っていても推論する
+    // （n と子音で「ん」が、子音の重ねで「っ」が確定する）
+    for (before_keys, key) in [("kyouhaiten", 'k'), ("kyouhaiit", 't')] {
+        engine.clear_text();
+        for typed in before_keys.chars() {
+            engine.append_text(&typed.to_string());
+        }
+        let before = evaluation_count();
+        engine.append_text(&key.to_string());
+        assert!(evaluation_count() > before, "{before_keys}{key}");
     }
 }
 

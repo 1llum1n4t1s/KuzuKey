@@ -490,6 +490,7 @@ impl KanaKanjiConverter {
                     .as_ref()
                     .map(|(mode, base, personal)| (mode, base, personal)),
                 &zenzai_mode.version_dependent_mode,
+                zenzai_mode.defer_pending_input,
                 &mut self.dicdata_store_state,
             );
             self.update_current_session_state(|state| {

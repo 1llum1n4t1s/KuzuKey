@@ -200,6 +200,10 @@ pub struct ZenzaiMode {
     pub weight_url: PathBuf,
     pub inference_limit: isize,
     pub request_rich_candidates: bool,
+    /// ローマ字の打ちかけが残る入力で、打ちかけを除いた読みが前に推論した打鍵の読みと同じなら、
+    /// モデルの推論を省き、前の打鍵の先頭の候補を表示に使って結果をそのまま引き継ぐ（本家に無い。ADR-051）。
+    /// 打鍵ごとの変換だけで立てる。利用者が明示的に変換するときは立てない。既定は false
+    pub defer_pending_input: bool,
     pub personalization_mode: Option<PersonalizationMode>,
     pub version_dependent_mode: ZenzaiVersionDependentMode,
 }
@@ -213,6 +217,7 @@ impl ZenzaiMode {
             weight_url: PathBuf::new(),
             inference_limit: 10,
             request_rich_candidates: false,
+            defer_pending_input: false,
             personalization_mode: None,
             version_dependent_mode: ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode::default()),
         }
@@ -232,6 +237,7 @@ impl ZenzaiMode {
             weight_url: weight,
             inference_limit,
             request_rich_candidates,
+            defer_pending_input: false,
             personalization_mode,
             version_dependent_mode,
         }

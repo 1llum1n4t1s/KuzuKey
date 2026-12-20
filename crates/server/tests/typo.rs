@@ -39,6 +39,35 @@ fn typed(engine: &mut Engine, romaji: &str) -> (Vec<String>, f64) {
     (top, slowest)
 }
 
+/// 1 字ずつ打ち、打鍵ごとの候補の一覧（文字列と残り）を返す。`forget` なら、打つたびに覚えた変換を捨てる。
+fn listed(engine: &mut Engine, romaji: &str, forget: bool) -> Vec<Vec<String>> {
+    engine.clear_text();
+    romaji
+        .chars()
+        .map(|key| {
+            if forget {
+                engine.reload_user_dictionary();
+            }
+            engine
+                .append_text(&key.to_string())
+                .suggestions
+                .iter()
+                .map(|s| format!("{}|{}|{}", s.text, s.subtext, s.note))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn remembered_conversions_do_not_change_the_suggestions() {
+    let mut engine = engine(true);
+    for romaji in ["arigatpu", "kyouhaiitenkidseune", "kaigkiga", "konnnichha"] {
+        let remembered = listed(&mut engine, romaji, false);
+        let recomputed = listed(&mut engine, romaji, true);
+        assert_eq!(remembered, recomputed, "{romaji}");
+    }
+}
+
 #[test]
 fn corrects_only_mistyped_input() {
     let mut on = engine(true);
