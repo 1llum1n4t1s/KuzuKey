@@ -1,6 +1,6 @@
 //! 変換の品質の計測（手で流す）。`scripts/Measure-Quality.ps1` がベンチマークを取得して流す。
 //!
-//! AJIMEE-Bench と `data/quality-daily.tsv` を、1 字ずつ打った場合（入力中の変換）と、読みをまとめて
+//! AJIMEE-Bench と `data/quality-daily.tsv`・`data/quality-spoken.tsv`（話し言葉）・`data/quality-chat.tsv`（RealPersonaChat から作った雑談）を、1 字ずつ打った場合（入力中の変換）と、読みをまとめて
 //! 渡した場合（再変換の代わりの測り方。`reconvert` そのものは通さない）の両方で変換し、1 番目・10 番目までの正解率と文字の誤り率を出す。
 //! 1 件ずつの結果は `target/quality/<名前>-<打ち方>.tsv` に書くので、変更の前後を diff で比べる。
 
@@ -67,15 +67,21 @@ fn items() -> Vec<Item> {
             }
         })
         .collect();
-    items.extend(include_str!("data/quality-daily.tsv").lines().map(|line| {
-        let (reading, expected) = line.split_once('\t').unwrap();
-        Item {
-            group: "daily",
-            context: String::new(),
-            reading: reading.to_string(),
-            expected: expected.split('|').map(str::to_string).collect(),
-        }
-    }));
+    for (group, data) in [
+        ("daily", include_str!("data/quality-daily.tsv")),
+        ("spoken", include_str!("data/quality-spoken.tsv")),
+        ("chat", include_str!("data/quality-chat.tsv")),
+    ] {
+        items.extend(data.lines().map(|line| {
+            let (reading, expected) = line.split_once('\t').unwrap();
+            Item {
+                group,
+                context: String::new(),
+                reading: reading.to_string(),
+                expected: expected.split('|').map(str::to_string).collect(),
+            }
+        }));
+    }
     items
 }
 
@@ -214,7 +220,7 @@ fn measure_quality() {
             times[times.len() / 2],
             times[times.len() * 95 / 100]
         );
-        for group in ["ajimee-ctx", "ajimee-noctx", "daily"] {
+        for group in ["ajimee-ctx", "ajimee-noctx", "daily", "spoken", "chat"] {
             let group_scores: Vec<&Scored> = scores
                 .iter()
                 .filter(|(g, _)| *g == group)
