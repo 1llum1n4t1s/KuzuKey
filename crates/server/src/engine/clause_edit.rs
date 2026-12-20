@@ -386,7 +386,9 @@ impl Engine {
             .clone()
             .filter(|candidate| reads_as(candidate, &reading));
         let found = complete.or_else(|| {
+            let single = std::mem::replace(&mut self.zenzai_inference_limit, WHOLE_INFERENCE_LIMIT);
             let options = self.sentence_options();
+            self.zenzai_inference_limit = single;
             // 予測候補を避けて、読みの全体と一致する候補で区切る
             let candidates = self
                 .converter

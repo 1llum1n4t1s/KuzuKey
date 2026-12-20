@@ -21,7 +21,9 @@ impl Engine {
         self.composing_text
             .insert_str_at_cursor_position(&reading, &InputStyle::Direct);
         // 取り消して読みの入力に戻るときの表示（CANCEL の応答と同じ形）
+        let single = std::mem::replace(&mut self.zenzai_inference_limit, WHOLE_INFERENCE_LIMIT);
         let composing_text = self.convert();
+        self.zenzai_inference_limit = single;
         let units = segments
             .iter()
             .map(|segment| {

@@ -1,7 +1,7 @@
 //! 変換の品質の計測（手で流す）。`scripts/Measure-Quality.ps1` がベンチマークを取得して流す。
 //!
 //! AJIMEE-Bench と `data/quality-daily.tsv`・`data/quality-spoken.tsv`（話し言葉）・`data/quality-chat.tsv`（RealPersonaChat から作った雑談）を、1 字ずつ打った場合（入力中の変換）と、読みをまとめて
-//! 渡した場合（再変換の代わりの測り方。`reconvert` そのものは通さない）の両方で変換し、1 番目・10 番目までの正解率と文字の誤り率を出す。
+//! 渡した場合（`whole`。再変換の代わりの測り方で、`reconvert` は通さない）と、`reconvert` を通した場合の 3 通りで変換し、1 番目・10 番目までの正解率と文字の誤り率を出す。
 //! 1 件ずつの結果は `target/quality/<名前>-<打ち方>.tsv` に書くので、変更の前後を diff で比べる。
 
 #![cfg(feature = "zenzai-cpu")]
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use kuzukey_server::engine::Engine;
+use kuzukey_server::reading::Segment;
 use unicode_normalization::UnicodeNormalization;
 
 mod common;
@@ -120,10 +121,34 @@ fn score(candidates: &[String], expected: &[String]) -> Scored {
 }
 
 /// 変換した候補と、打鍵ごとの時間（ミリ秒）を返す。
-fn convert(engine: &mut Engine, item: &Item, typed: bool, times: &mut Vec<u128>) -> Vec<String> {
+fn convert(
+    engine: &mut Engine,
+    item: &Item,
+    typed: bool,
+    reconvert: bool,
+    times: &mut Vec<u128>,
+) -> Vec<String> {
     engine.clear_text();
     engine.forget_left();
     engine.set_context(&item.context, "");
+    if reconvert {
+        let start = Instant::now();
+        let response = engine.reconvert(&[Segment {
+            text: String::new(),
+            reading: item.reading.clone(),
+        }]);
+        times.push(start.elapsed().as_millis());
+        return response
+            .composing_text
+            .map(|composing| {
+                composing
+                    .suggestions
+                    .iter()
+                    .map(|s| format!("{}{}", s.text, s.subtext))
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
     let keys: Vec<String> = if typed {
         item.reading.chars().map(String::from).collect()
     } else {
@@ -191,12 +216,16 @@ fn measure_quality() {
     engine.load_config();
 
     let items = items();
-    for (mode, typed) in [("typed", true), ("whole", false)] {
+    for (mode, typed, reconvert) in [
+        ("typed", true, false),
+        ("whole", false, false),
+        ("reconvert", false, true),
+    ] {
         let mut times = Vec::new();
         let mut rows = Vec::new();
         let mut scores = Vec::new();
         for item in &items {
-            let candidates = convert(&mut engine, item, typed, &mut times);
+            let candidates = convert(&mut engine, item, typed, reconvert, &mut times);
             let scored = score(&candidates, &item.expected);
             rows.push(format!(
                 "{}\t{}\t{}\t{:.3}\t{}\t{}",

@@ -78,6 +78,14 @@ impl EnginePaths {
     }
 }
 
+/// 打鍵ごとの変換で使う Zenzai の推論回数。1 回なので、モデルが 1 字目で辞書の先頭候補を断ると、
+/// その字で始まる辞書の最良の列を見直さずに先頭に出す（ADR-041）。
+const KEYSTROKE_INFERENCE_LIMIT: isize = 1;
+
+/// 再変換と、Space 変換で読み全体を引き直すときの Zenzai の推論回数。利用者が明示的に求める変換なので、
+/// 打鍵ごとの変換より時間をかけて、モデルの断った字の後を探し直す（docs/design/zenzai-inference.md）。
+const WHOLE_INFERENCE_LIMIT: isize = 4;
+
 pub struct Engine {
     converter: KanaKanjiConverter,
     composing_text: ComposingText,
@@ -104,6 +112,8 @@ pub struct Engine {
     typo_tuning: typo::Tuning,
     /// 直前の補正の探索の記録（計測用）
     typo_trace: typo::Trace,
+    /// 次の変換で使う Zenzai の推論回数
+    zenzai_inference_limit: isize,
     /// 直前に辞書だけで変換した先頭。打ちかけのローマ字が残る打鍵で使う（`dictionary_words.rs`）
     dictionary_top: Option<Candidate>,
     /// 先頭の候補を並べ直した（`dictionary_words.rs`・`volitional.rs`）
@@ -186,6 +196,7 @@ impl Engine {
             scored_readings: HashMap::new(),
             typo_tuning: typo::Tuning::default(),
             typo_trace: typo::Trace::default(),
+            zenzai_inference_limit: KEYSTROKE_INFERENCE_LIMIT,
             dictionary_top: None,
             reordered: false,
             alternatives_session: None,
@@ -568,7 +579,7 @@ impl Engine {
         let zenzai_mode = if self.uses_zenzai() {
             ZenzaiMode::on(
                 self.paths.zenzai_weight_file.clone(),
-                1,
+                self.zenzai_inference_limit,
                 true,
                 None,
                 ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode {
