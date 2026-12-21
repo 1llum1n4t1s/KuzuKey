@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "dictionary"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "crawdad",
  "kana-kanji-converter",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "document-words"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "dictionary",
  "kana-kanji-converter",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "frontend"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "anyhow",
  "document-words",
@@ -1753,7 +1753,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gloss"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "bzip2",
 ]
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "kuzukey-server"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "encoding_rs",
  "kana-kanji-converter",
@@ -2486,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "kuzukey-windows"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "launcher"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -2655,7 +2655,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "macros"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -4099,7 +4099,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "async-stream",
  "futures-core",
@@ -5221,7 +5221,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "anyhow",
  "gloss",
@@ -5284,7 +5284,7 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "update-feed"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -5318,7 +5318,7 @@ dependencies = [
 
 [[package]]
 name = "user-dictionary-sync"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "getrandom 0.4.4",
  "serde",
