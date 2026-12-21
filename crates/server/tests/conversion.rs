@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use kuzukey_server::engine::Engine;
 use kuzukey_server::reading::Segment;
 use kuzukey_server::service::MyKuzukeyService;
+use kuzukey_server::typo::Tuning;
 use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
@@ -1184,6 +1185,17 @@ fn known_differences() -> Vec<((&'static str, usize), Difference)> {
     ]
 }
 
+/// 打ち間違いの補正の探索に、時間の上限を付けないサービス。リリースビルドの上限（40 ms）があると、
+/// 負荷で試す読みの数が変わり、2 つの経路の候補を比べられない。
+fn unhurried_service(settings_file: PathBuf) -> MyKuzukeyService {
+    let mut engine = Engine::new(common::paths("", Some(settings_file))).unwrap();
+    engine.set_typo_tuning(Tuning {
+        budget_ms: 0,
+        ..Tuning::default()
+    });
+    MyKuzukeyService::new(engine)
+}
+
 fn write_settings_directory(name: &str, dictionary: &str) -> PathBuf {
     let directory = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
@@ -1206,7 +1218,7 @@ fn cache_folders(directory: &std::path::Path) -> Vec<String> {
 #[tokio::test]
 async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
     let louds_directory = write_settings_directory("kuzukey-server-louds", COMPARISON_DICTIONARY);
-    let louds = service_with(Some(louds_directory.join("settings.json")));
+    let louds = unhurried_service(louds_directory.join("settings.json"));
     // user_dictionary_cache が普通のファイルだと、フォルダーを作れず動的の経路に戻る
     let dynamic_directory =
         write_settings_directory("kuzukey-server-dynamic", COMPARISON_DICTIONARY);
@@ -1215,7 +1227,7 @@ async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
         "not a directory",
     )
     .unwrap();
-    let dynamic = service_with(Some(dynamic_directory.join("settings.json")));
+    let dynamic = unhurried_service(dynamic_directory.join("settings.json"));
 
     // 片方は LOUDS のフォルダーを作り、もう片方は作っていない
     let folders = cache_folders(&louds_directory);
