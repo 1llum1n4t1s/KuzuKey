@@ -357,17 +357,34 @@ fn bundled_font(name: String) -> Result<tauri::ipc::Response, String> {
     fonts::bundled_font(&name).map(tauri::ipc::Response::new)
 }
 
-// 窓の背景色（src/index.css の --background と --foreground と同じ値）。(背景, 文字) を 0x00BBGGRR で返す。
-fn window_colors(dark: bool) -> (u32, u32) {
-    if dark {
-        (0x001E_1C1C, 0x00F7_F5F5)
-    } else {
-        (0x00F7_F5F5, 0x001F_1D1D)
+// 窓の背景色（src/index.css の --background と --foreground と同じ値。xp だけは XP の青いタイトルバーにする）。
+// (背景, 文字) を 0x00BBGGRR で返す。
+// `theme` は自動を除いた配色の名前。
+fn window_colors(theme: &str) -> (u32, u32) {
+    match theme {
+        "dark" => (0x001E_1C1C, 0x00F7_F5F5),
+        "onedark" => (0x002B_2521, 0x00BF_B2AB),
+        "pastel-pink" => (0x00F9_F5FF, 0x0040_344A),
+        "pastel-blue" => (0x00FD_FAF3, 0x004F_4024),
+        "pastel-aurora" => (0x00FD_F7F8, 0x004A_3234),
+        "xp" => (0x00E6_5800, 0x00FF_FFFF),
+        _ => (0x00F7_F5F5, 0x001F_1D1D),
+    }
+}
+
+// 配色の明暗。自動は None（Windows の設定に従う）。
+fn window_scheme(theme: &str) -> Option<tauri::Theme> {
+    match theme {
+        "light" | "pastel-pink" | "pastel-blue" | "pastel-aurora" | "xp" => {
+            Some(tauri::Theme::Light)
+        }
+        "dark" | "onedark" => Some(tauri::Theme::Dark),
+        _ => None,
     }
 }
 
 // タイトルバーと窓の枠を、窓の背景色に合わせる。境目が見えなくなる（Windows 11）。古い Windows では効かないだけ。
-fn apply_window_colors(window: &tauri::WebviewWindow, dark: bool) {
+fn apply_window_colors(window: &tauri::WebviewWindow, theme: &str) {
     use windows::Win32::{
         Foundation::HWND,
         Graphics::Dwm::{
@@ -375,7 +392,7 @@ fn apply_window_colors(window: &tauri::WebviewWindow, dark: bool) {
         },
     };
 
-    let (background, text) = window_colors(dark);
+    let (background, text) = window_colors(theme);
     let _ = window.set_background_color(Some(tauri::window::Color(
         (background & 0xFF) as u8,
         ((background >> 8) & 0xFF) as u8,
@@ -403,16 +420,12 @@ fn apply_window_colors(window: &tauri::WebviewWindow, dark: bool) {
     }
 }
 
-// 設定アプリの配色（自動・ライト・ダーク）。`resolved` は、自動のときの実際の配色（light か dark）。
+// 設定アプリの配色（`mode` は設定の名前）。`resolved` は、実際の明暗（light か dark）。
 #[tauri::command]
 fn set_window_theme(window: tauri::WebviewWindow, mode: String, resolved: String) {
-    let theme = match mode.as_str() {
-        "light" => Some(tauri::Theme::Light),
-        "dark" => Some(tauri::Theme::Dark),
-        _ => None,
-    };
-    let _ = window.set_theme(theme);
-    apply_window_colors(&window, resolved == "dark");
+    let scheme = window_scheme(&mode);
+    let _ = window.set_theme(scheme);
+    apply_window_colors(&window, if scheme.is_some() { &mode } else { &resolved });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -441,12 +454,12 @@ pub fn run() {
                         Some(config.appearance.theme.clone())
                     })
                     .unwrap_or_default();
-                let dark = match theme.as_str() {
-                    "dark" => true,
-                    "light" => false,
-                    _ => matches!(window.theme(), Ok(tauri::Theme::Dark)),
+                let colors = match window_scheme(&theme) {
+                    Some(_) => theme.as_str(),
+                    None if matches!(window.theme(), Ok(tauri::Theme::Dark)) => "dark",
+                    None => "light",
                 };
-                apply_window_colors(&window, dark);
+                apply_window_colors(&window, colors);
             }
             Ok(())
         })

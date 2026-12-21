@@ -69,7 +69,7 @@ const PAGE: &str = r##"                <style>
                         padding: 0.5rem 0.625rem;
                         font-size: var(--kz-size);
                         line-height: 1.3;
-                        border-radius: 8px;
+                        border-radius: var(--kz-item-radius);
                         display: flex;
                         align-items: center;
                     }
@@ -94,7 +94,7 @@ const PAGE: &str = r##"                <style>
                         flex: none;
                         margin-left: auto;
                         padding-left: 0.75rem;
-                        color: var(--kz-accent);
+                        color: var(--kz-note);
                         font-size: calc(var(--kz-size) * 0.83);
                     }
                     li span.width + span.note,
@@ -157,6 +157,7 @@ const PAGE: &str = r##"                <style>
                     }
                     li[data-selected] {
                         background-color: var(--kz-accent);
+                        background-image: var(--kz-accent-image);
                         color: var(--kz-on-accent);
                     }
                     li[data-selected]::before {
@@ -181,9 +182,10 @@ const PAGE: &str = r##"                <style>
                         overscroll-behavior: contain;
                         box-sizing: border-box;
                         padding: 10px 12px;
-                        border: 1px solid var(--kz-hairline);
-                        border-radius: 12px;
+                        border: var(--kz-frame) solid var(--kz-hairline);
+                        border-radius: var(--kz-radius);
                         background-color: var(--kz-surface);
+                        background-image: var(--kz-surface-image);
                         font-size: calc(var(--kz-size) * 0.93);
                         line-height: 1.6;
                         user-select: none;
@@ -258,8 +260,9 @@ const PAGE: &str = r##"                <style>
                         display: flex;
                         justify-content: space-between;
                         align-items: center;
-                        padding: 8px 10px 4px 10px;
-                        margin-top: 4px;
+                        padding: var(--kz-footer-padding);
+                        margin: var(--kz-footer-margin);
+                        background-color: var(--kz-footer-background);
                         border-top: 1px solid var(--kz-separator);
                         color: var(--kz-secondary);
                         font-size: calc(var(--kz-size) * 0.89);

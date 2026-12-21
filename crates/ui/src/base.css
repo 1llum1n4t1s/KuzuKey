@@ -32,8 +32,9 @@ body {
     filter: drop-shadow(0 2px 5px var(--kz-shadow));
 }
 main {
-    border: 1px solid var(--kz-hairline);
-    border-radius: 12px;
+    border: var(--kz-frame) solid var(--kz-hairline);
+    border-radius: var(--kz-radius);
     background-color: var(--kz-surface);
+    background-image: var(--kz-surface-image);
     box-sizing: border-box;
 }

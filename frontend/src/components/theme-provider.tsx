@@ -1,8 +1,20 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 
-// 自動（Windows の設定に合わせる）・ライト・ダーク。候補ウィンドウと同じ設定（`appearance.theme`）を使う
-export type Theme = "auto" | "light" | "dark"
+// 配色の一覧（crates/shared の THEMES と同じ名前）。候補ウィンドウと同じ設定（`appearance.theme`）を使う。
+// scheme は明暗で、自動は Windows の設定に合わせる。暗い配色を足すときは index.html にも書く
+export const THEMES = [
+  { value: "auto", label: "自動（Windows の設定）", scheme: null },
+  { value: "light", label: "ライト", scheme: "light" },
+  { value: "dark", label: "ダーク", scheme: "dark" },
+  { value: "onedark", label: "OneDark", scheme: "dark" },
+  { value: "pastel-pink", label: "パステルピンク", scheme: "light" },
+  { value: "pastel-blue", label: "パステルブルー", scheme: "light" },
+  { value: "pastel-aurora", label: "パステルオーロラ", scheme: "light" },
+  { value: "xp", label: "WindowsXP 風", scheme: "light" },
+] as const
+
+export type Theme = (typeof THEMES)[number]["value"]
 
 const STORAGE_KEY = "kuzukey-theme"
 
@@ -18,8 +30,8 @@ const ThemeProviderContext = createContext<ThemeProviderState>({
   setTheme: () => null,
 })
 
-const isTheme = (value: unknown): value is Theme =>
-  value === "auto" || value === "light" || value === "dark"
+export const isTheme = (value: unknown): value is Theme =>
+  THEMES.some((theme) => theme.value === value)
 
 const systemQuery = () => window.matchMedia("(prefers-color-scheme: dark)")
 
@@ -50,10 +62,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => query.removeEventListener("change", onChange)
   }, [])
 
-  const resolved = theme === "auto" ? (systemDark ? "dark" : "light") : theme
+  const resolved = THEMES.find((item) => item.value === theme)?.scheme ?? (systemDark ? "dark" : "light")
 
   useLayoutEffect(() => {
     document.documentElement.classList.toggle("dark", resolved === "dark")
+    document.documentElement.dataset.theme = theme
     // タイトルバーを窓の背景色に合わせる（Rust 側。ブラウザーで開いたときは何もしない）
     invoke("set_window_theme", { mode: theme, resolved }).catch(() => {})
   }, [theme, resolved])

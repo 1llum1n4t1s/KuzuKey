@@ -9,4 +9,94 @@
     --kz-accent: light-dark(#0071E3, #0A6CFF);
     --kz-on-accent: #FFFFFF;
     --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
+    /* 説明の文字の色と、面・選択中の行に重ねる模様。下の配色で必要なものだけ替える */
+    --kz-note: var(--kz-accent);
+    --kz-surface-image: none;
+    --kz-accent-image: none;
+    /* 枠の太さと角、下段の形。WindowsXP 風だけ替える */
+    --kz-frame: 1px;
+    --kz-radius: 12px;
+    --kz-item-radius: 8px;
+    --kz-footer-margin: 4px 0 0;
+    --kz-footer-padding: 8px 10px 4px;
+    --kz-footer-background: transparent;
+}
+/* 名前を選ぶ配色（crates/shared の THEMES と同じ名前） */
+:root[data-theme="onedark"],
+.kz-preview[data-theme="onedark"] {
+    color-scheme: dark;
+    --kz-surface: #282C34;
+    --kz-hairline: #3E4451;
+    --kz-label: #ABB2BF;
+    --kz-secondary: #8B93A3;
+    --kz-separator: #3E4451;
+    --kz-accent: #61AFEF;
+    --kz-on-accent: #1B1F27;
+    --kz-shadow: rgba(0, 0, 0, 0.55);
+}
+:root[data-theme="pastel-pink"],
+.kz-preview[data-theme="pastel-pink"] {
+    color-scheme: light;
+    --kz-surface: #FFF8FB;
+    --kz-hairline: #EAC1D3;
+    --kz-label: #4A3440;
+    --kz-secondary: #8A6275;
+    --kz-separator: #F5DCE7;
+    --kz-accent: #F7C5DA;
+    --kz-on-accent: #4A1F35;
+    --kz-shadow: rgba(150, 60, 100, 0.18);
+    --kz-note: #A8336A;
+}
+:root[data-theme="pastel-blue"],
+.kz-preview[data-theme="pastel-blue"] {
+    color-scheme: light;
+    --kz-surface: #F7FCFE;
+    --kz-hairline: #B8D8E8;
+    --kz-label: #24404F;
+    --kz-secondary: #4F7183;
+    --kz-separator: #D9ECF5;
+    --kz-accent: #BCE3F4;
+    --kz-on-accent: #123A4F;
+    --kz-shadow: rgba(40, 100, 140, 0.18);
+    --kz-note: #1B6A8F;
+}
+:root[data-theme="pastel-aurora"],
+.kz-preview[data-theme="pastel-aurora"] {
+    color-scheme: light;
+    --kz-surface: #FFFFFF;
+    --kz-hairline: #D0CBEC;
+    --kz-label: #34324A;
+    --kz-secondary: #696688;
+    --kz-separator: #E6E3F6;
+    --kz-accent: #D6D0F3;
+    --kz-on-accent: #2C2544;
+    --kz-shadow: rgba(100, 80, 150, 0.18);
+    --kz-note: #6A4FA3;
+    --kz-surface-image: linear-gradient(100deg, #F1FAFE, #FAF8FF 50%, #FFF3F8);
+    --kz-accent-image: linear-gradient(90deg, #BDE5F5, #D6D0F3 50%, #F7C5DA);
+}
+:root[data-theme="xp"],
+.kz-preview[data-theme="xp"] {
+    color-scheme: light;
+    --kz-surface: #FFFFFF;
+    --kz-hairline: #0054E3;
+    --kz-label: #000000;
+    --kz-secondary: #5E5B4E;
+    --kz-separator: #D6D2C2;
+    --kz-accent: #316AC5;
+    --kz-on-accent: #FFFFFF;
+    --kz-shadow: rgba(0, 0, 0, 0.35);
+    --kz-note: #0046D5;
+    --kz-surface-image: linear-gradient(#0058EE, #3A93FF 3px, #0054E3 6px, transparent 6px);
+    /* Luna は、青い太枠と上の帯、角のない選択行、ベージュの下段で作る */
+    --kz-frame: 3px;
+    --kz-radius: 8px 8px 0 0;
+    --kz-item-radius: 0;
+    --kz-footer-margin: 4px -6px -6px;
+    --kz-footer-padding: 6px 16px;
+    --kz-footer-background: #ECE9D8;
+}
+.kz-preview[data-theme="xp"] {
+    border: 1px solid #9DB3D6;
+    background-color: #FFFFFF;
 }

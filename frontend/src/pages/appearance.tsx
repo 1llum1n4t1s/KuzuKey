@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Type, ALargeSmall, Bold, BookOpen, SunMoon } from "lucide-react";
-import { useTheme, type Theme } from "@/components/theme-provider";
+import { isTheme, THEMES, useTheme } from "@/components/theme-provider";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/option-select";
@@ -17,11 +17,6 @@ const DEFAULT_SIZE = 14;
 // ui.exe が受け付ける名前（crates/shared の AppearanceConfig::sanitized と同じ条件）。それ以外は選べても使われない
 const usableFontName = (name: string) =>
     [...name].length <= 100 && !/[\u0000-\u001f\u007f-\u009f"\\'<>;{}]/.test(name);
-const THEMES = [
-    { value: "auto", label: "自動（Windows の設定）" },
-    { value: "light", label: "ライト" },
-    { value: "dark", label: "ダーク" },
-];
 const MIN_SIZE = 8;
 const MAX_SIZE = 48;
 // 見本の候補。1 ページの件数は crates/shared の CANDIDATE_PAGE_SIZE（5）と同じ
@@ -47,10 +42,10 @@ export const Appearance = () => {
         invoke<string[]>("list_fonts").then((names) => setFonts(names.filter(usableFontName))).catch(() => setFonts([]));
     }, []);
 
-    const theme = config && (THEMES.some((t) => t.value === config.appearance.theme) ? config.appearance.theme : "auto");
+    const theme = config && (isTheme(config.appearance.theme) ? config.appearance.theme : "auto");
     // 設定アプリの窓の配色を、表示中の値に合わせる（保存できずに戻ったときも）
     useEffect(() => {
-        if (theme) windowTheme.setTheme(theme as Theme);
+        if (theme) windowTheme.setTheme(theme);
     }, [theme]);
 
     const change = (value: Partial<AppConfig["appearance"]>) =>
@@ -135,7 +130,7 @@ export const Appearance = () => {
                                 {...label}
                                 className="w-56"
                                 value={theme}
-                                options={THEMES}
+                                options={[...THEMES]}
                                 onValueChange={(value) => change({ theme: value })}
                             />
                         )}

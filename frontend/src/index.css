@@ -81,6 +81,244 @@
   color-scheme: dark;
 }
 
+/* 名前を選ぶ配色。色は crates/ui/src/palette.css の同じ名前の配色にそろえる */
+:root[data-theme="onedark"] {
+  --background: #21252B;
+  --foreground: #ABB2BF;
+  --card: #282C34;
+  --card-foreground: #ABB2BF;
+  --popover: #282C34;
+  --popover-foreground: #ABB2BF;
+  --primary: #61AFEF;
+  --primary-foreground: #1B1F27;
+  --secondary: rgba(171, 178, 191, 0.12);
+  --secondary-foreground: #ABB2BF;
+  --muted: rgba(171, 178, 191, 0.12);
+  --muted-foreground: #8B93A3;
+  --accent: rgba(171, 178, 191, 0.12);
+  --accent-foreground: #ABB2BF;
+  --border: #3E4451;
+  --input: #4B5263;
+  --ring: #61AFEF;
+  --sidebar: #282C34;
+  --sidebar-foreground: #ABB2BF;
+  --sidebar-primary: #61AFEF;
+  --sidebar-primary-foreground: #1B1F27;
+  --sidebar-accent: rgba(171, 178, 191, 0.12);
+  --sidebar-accent-foreground: #ABB2BF;
+  --sidebar-border: #3E4451;
+  --sidebar-ring: #61AFEF;
+  color-scheme: dark;
+}
+
+:root[data-theme="pastel-pink"] {
+  --background: #FFF5F9;
+  --foreground: #4A3440;
+  --card: #FFFFFF;
+  --card-foreground: #4A3440;
+  --popover: #FFFFFF;
+  --popover-foreground: #4A3440;
+  --primary: #C2447A;
+  --primary-foreground: #FFFFFF;
+  --secondary: rgba(234, 193, 211, 0.30);
+  --secondary-foreground: #4A3440;
+  --muted: rgba(234, 193, 211, 0.30);
+  --muted-foreground: #8A6275;
+  --accent: rgba(234, 193, 211, 0.30);
+  --accent-foreground: #4A3440;
+  --border: #F3D9E5;
+  --input: #E3BFD0;
+  --ring: #C2447A;
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #4A3440;
+  --sidebar-primary: #C2447A;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: rgba(234, 193, 211, 0.30);
+  --sidebar-accent-foreground: #4A3440;
+  --sidebar-border: #F3D9E5;
+  --sidebar-ring: #C2447A;
+  color-scheme: light;
+}
+
+:root[data-theme="pastel-blue"] {
+  --background: #F3FAFD;
+  --foreground: #24404F;
+  --card: #FFFFFF;
+  --card-foreground: #24404F;
+  --popover: #FFFFFF;
+  --popover-foreground: #24404F;
+  --primary: #1E7BA6;
+  --primary-foreground: #FFFFFF;
+  --secondary: rgba(184, 216, 232, 0.30);
+  --secondary-foreground: #24404F;
+  --muted: rgba(184, 216, 232, 0.30);
+  --muted-foreground: #4F7183;
+  --accent: rgba(184, 216, 232, 0.30);
+  --accent-foreground: #24404F;
+  --border: #D9ECF5;
+  --input: #B8D8E8;
+  --ring: #1E7BA6;
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #24404F;
+  --sidebar-primary: #1E7BA6;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: rgba(184, 216, 232, 0.30);
+  --sidebar-accent-foreground: #24404F;
+  --sidebar-border: #D9ECF5;
+  --sidebar-ring: #1E7BA6;
+  color-scheme: light;
+}
+
+:root[data-theme="pastel-aurora"] {
+  --background: #F8F7FD;
+  --foreground: #34324A;
+  --card: #FFFFFF;
+  --card-foreground: #34324A;
+  --popover: #FFFFFF;
+  --popover-foreground: #34324A;
+  --primary: #7A5FC0;
+  --primary-foreground: #FFFFFF;
+  --secondary: rgba(208, 203, 236, 0.30);
+  --secondary-foreground: #34324A;
+  --muted: rgba(208, 203, 236, 0.30);
+  --muted-foreground: #696688;
+  --accent: rgba(208, 203, 236, 0.30);
+  --accent-foreground: #34324A;
+  --border: #E6E3F6;
+  --input: #CBC5EA;
+  --ring: #7A5FC0;
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #34324A;
+  --sidebar-primary: #7A5FC0;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: rgba(208, 203, 236, 0.30);
+  --sidebar-accent-foreground: #34324A;
+  --sidebar-border: #E6E3F6;
+  --sidebar-ring: #7A5FC0;
+  color-scheme: light;
+}
+
+:root[data-theme="xp"] {
+  --radius: 0.5rem;
+  --background: #E8EFFB;
+  --foreground: #12214A;
+  --card: #FFFFFF;
+  --card-foreground: #000000;
+  --popover: #FFFFFF;
+  --popover-foreground: #000000;
+  --primary: #316AC5;
+  --primary-foreground: #FFFFFF;
+  --secondary: rgba(49, 106, 197, 0.12);
+  --secondary-foreground: #000000;
+  --muted: rgba(49, 106, 197, 0.12);
+  --muted-foreground: #4A5A7F;
+  --accent: rgba(49, 106, 197, 0.16);
+  --accent-foreground: #000000;
+  --border: #AFC2E3;
+  --input: #7F9DB9;
+  --ring: #316AC5;
+  --sidebar: #E9F0FC;
+  --sidebar-foreground: #000000;
+  --sidebar-primary: #316AC5;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: rgba(49, 106, 197, 0.16);
+  --sidebar-accent-foreground: #000000;
+  --sidebar-border: #7F9DB9;
+  --sidebar-ring: #316AC5;
+  color-scheme: light;
+}
+
+/* WindowsXP 風の設定画面は、MSN Messenger の頃の作り（左の一覧を上のツールバーにして、薄い青の面に置く） */
+:root[data-theme="xp"] body {
+  background-image: linear-gradient(#F6F9FE, #CBDAF2);
+  background-attachment: fixed;
+}
+:root[data-theme="xp"] [data-slot="sidebar-wrapper"] {
+  flex-direction: column;
+}
+:root[data-theme="xp"] [data-slot="sidebar"] {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+:root[data-theme="xp"] [data-slot="sidebar-gap"] {
+  display: none;
+}
+:root[data-theme="xp"] [data-slot="sidebar-container"] {
+  position: static;
+  width: 100%;
+  height: auto;
+  padding: 0;
+}
+:root[data-theme="xp"] [data-slot="sidebar-inner"] {
+  flex-direction: row;
+  border: 0;
+  border-bottom: 1px solid #8FA8D4;
+  background-image: linear-gradient(#FFFFFF, #EDF3FD 55%, #C6D6F1);
+}
+/* 角丸は app-sidebar.tsx が !important で指定する。上書きできるのは、下の層の !important だけ */
+@layer base {
+  :root[data-theme="xp"] [data-slot="sidebar-inner"] {
+    border-radius: 0 !important;
+  }
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"],
+:root[data-theme="xp"] [data-slot="sidebar-footer"] {
+  flex-direction: row;
+  border: 0;
+  padding: 5px 8px;
+}
+:root[data-theme="xp"] [data-slot="sidebar-menu"] {
+  flex-direction: row;
+  width: auto;
+}
+:root[data-theme="xp"] [data-slot="sidebar-menu-item"] {
+  width: auto;
+}
+:root[data-theme="xp"] [data-slot="sidebar-menu-button"] {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 86px;
+  height: 60px;
+  padding: 4px;
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+:root[data-theme="xp"] [data-slot="sidebar-menu-button"] svg {
+  width: 28px;
+  height: 28px;
+}
+:root[data-theme="xp"] [data-slot="sidebar-menu-button"]:hover {
+  border-color: #9DB3D6;
+  background-image: linear-gradient(#FFFFFF, #D9E5F9);
+}
+:root[data-theme="xp"] [data-slot="sidebar-menu-button"][aria-current="page"] {
+  border-color: #6C8BC4;
+  background-image: linear-gradient(#D3E0F8, #FFFFFF);
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(1) svg {
+  color: #2B8A3E;
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(2) svg {
+  color: #1C6FC9;
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(3) svg {
+  color: #4D5796;
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(4) svg {
+  color: #8540B5;
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(5) svg {
+  color: #C25E12;
+}
+:root[data-theme="xp"] [data-slot="sidebar-footer"] [data-slot="sidebar-menu-item"]:nth-child(1) svg {
+  color: #1C6FC9;
+}
+:root[data-theme="xp"] [data-slot="select-trigger"] {
+  background-image: linear-gradient(#FFFFFF, #DCE6F9);
+}
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -160,9 +398,10 @@
 .kz-preview[data-theme="light"] { color-scheme: light; }
 .kz-preview[data-theme="dark"] { color-scheme: dark; }
 .kz-preview-surface {
-  border: 1px solid var(--kz-hairline);
-  border-radius: 12px;
+  border: var(--kz-frame) solid var(--kz-hairline);
+  border-radius: var(--kz-radius);
   background-color: var(--kz-surface);
+  background-image: var(--kz-surface-image);
   box-sizing: border-box;
   filter: drop-shadow(0 2px 5px var(--kz-shadow));
 }
@@ -181,7 +420,7 @@
 .kz-preview-list li {
   padding: 0.5rem 0.625rem;
   line-height: 1.3;
-  border-radius: 8px;
+  border-radius: var(--kz-item-radius);
   display: flex;
   align-items: center;
   white-space: nowrap;
@@ -195,8 +434,9 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 10px 4px;
-  margin-top: 4px;
+  padding: var(--kz-footer-padding);
+  margin: var(--kz-footer-margin);
+  background-color: var(--kz-footer-background);
   border-top: 1px solid var(--kz-separator);
   color: var(--kz-secondary);
   font-size: 0.89em;
@@ -214,6 +454,7 @@
 }
 .kz-preview-list li[data-selected] {
   background-color: var(--kz-accent);
+  background-image: var(--kz-accent-image);
   color: var(--kz-on-accent);
 }
 .kz-preview-list li[data-selected]::before {

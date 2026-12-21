@@ -9,8 +9,10 @@
       // 描画前に前回の配色を当てて、起動直後のちらつきを避ける
       (function () {
         var t = localStorage.getItem("kuzukey-theme");
-        var dark = t === "dark" || (t !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var light = t === "light" || t === "xp" || (t || "").indexOf("pastel-") === 0;
+        var dark = t === "dark" || t === "onedark" || (!light && window.matchMedia("(prefers-color-scheme: dark)").matches);
         if (dark) document.documentElement.classList.add("dark");
+        if (t) document.documentElement.dataset.theme = t;
       })();
     </script>
   </head>

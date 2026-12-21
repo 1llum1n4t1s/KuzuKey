@@ -34,7 +34,7 @@ pub struct AppearanceConfig {
     pub font_family: String,
     /// 候補の文字の大きさ（CSS の px）。
     pub font_size: f32,
-    /// 配色。`auto`（Windows の設定に従う）・`light`・`dark`。
+    /// 配色。`THEMES` のどれか（`auto` は Windows の設定に従う）。
     pub theme: String,
     /// 太字にする。
     pub bold: bool,
@@ -42,7 +42,16 @@ pub struct AppearanceConfig {
     pub show_gloss: bool,
 }
 
-pub const THEMES: [&str; 3] = ["auto", "light", "dark"];
+pub const THEMES: [&str; 8] = [
+    "auto",
+    "light",
+    "dark",
+    "onedark",
+    "pastel-pink",
+    "pastel-blue",
+    "pastel-aurora",
+    "xp",
+];
 
 /// 候補ウィンドウの 1 ページの件数。ui の番号表示と client の数字キー選択で共有する。
 pub const CANDIDATE_PAGE_SIZE: usize = 5;
