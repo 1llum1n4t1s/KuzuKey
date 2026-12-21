@@ -494,7 +494,7 @@ impl Engine {
             }
         }
 
-        let base = self.local_score(typed, start, end)?;
+        let base = self.local_score(typed, start, end, true)?;
         // 直した読みのうち、直した語の読みが辞書にある語のものを先に変換する（変換は 1 つ数 ms なので、
         // 上限までに、見込みのあるものを試し終える）
         let mut seen: Vec<String> = vec![format!("{}{pending}", typed.iter().collect::<String>())];
@@ -542,7 +542,7 @@ impl Engine {
                 break;
             }
             self.typo_trace.tried += 1;
-            let Some(score) = self.local_score(&fixed, variant_start, variant_end) else {
+            let Some(score) = self.local_score(&fixed, variant_start, variant_end, false) else {
                 continue;
             };
             if best.as_ref().is_none_or(|(other, _, _)| score > *other) {
@@ -566,11 +566,22 @@ impl Engine {
         Some(self.correction_of(kana, whole, confident, confident))
     }
 
-    /// 読み `typed` の `start..end` を変換した点数（長さで補正する）。
-    fn local_score(&mut self, chars: &[char], start: usize, end: usize) -> Option<f32> {
+    /// 読み `typed` の `start..end` を変換した点数（長さで補正する）。`learned` なら学習した語も使う。
+    ///
+    /// 直した読みの点数には学習を使わない。学習の加点は点数の差の閾値より大きく、よく使う語
+    /// （「フォト」）があると、正しく打った読み（「ごとに」）まで直してしまうため。打ったとおりの読みの
+    /// 点数には使う（覚えた語は直さない）。
+    fn local_score(
+        &mut self,
+        chars: &[char],
+        start: usize,
+        end: usize,
+        learned: bool,
+    ) -> Option<f32> {
         let tuning = self.typo_tuning;
         let text = slice(chars, start, end);
-        let options = self.scoring_options();
+        let mut options = self.scoring_options();
+        options.ignore_learning_memory = !learned;
         // 点数は、文字セットなどで候補を落とす前のもので比べる（落とした後の読みどおりのカタカナなどが
         // 直した読みの点数を押し上げて、直さなくてよいものを直さないため）
         let candidate = self
@@ -589,8 +600,8 @@ impl Engine {
         end: usize,
     ) -> Option<f32> {
         let (fixed_start, fixed_end) = edit_region(typed, fixed, start, end)?;
-        let before = self.local_score(typed, start, end)?;
-        let after = self.local_score(fixed, fixed_start, fixed_end)?;
+        let before = self.local_score(typed, start, end, true)?;
+        let after = self.local_score(fixed, fixed_start, fixed_end, false)?;
         Some(after - before)
     }
 

@@ -40,6 +40,7 @@ impl KanaKanjiConverter {
     /// `DicdataStoreState.updateIfRequired(options:)`
     fn update_if_required(&mut self, options: &ConvertRequestOptions) {
         self.dicdata_store_state.weak_one_off_katakana = options.weak_one_off_katakana;
+        self.dicdata_store_state.learning_memory_manager.ignored = options.ignore_learning_memory;
         self.dicdata_store_state
             .update_keyboard_language(options.keyboard_language);
         self.dicdata_store_state

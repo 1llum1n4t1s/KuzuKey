@@ -282,6 +282,9 @@ pub struct ConvertRequestOptions {
     /// 1 度しか覚えさせていないカタカナを弱く扱うか（本家に無い。ADR-040。既定は真）。
     /// 決めた回数に届くまで覚えさせない使い方では、偽にする
     pub weak_one_off_katakana: bool,
+    /// この変換で学習の記憶を参照しないか（本家に無い。既定は偽）。`LearningType::Nothing` と違い、
+    /// まだ保存していない学習は消えない
+    pub ignore_learning_memory: bool,
 }
 
 impl std::fmt::Debug for ConvertRequestOptions {
@@ -352,6 +355,7 @@ impl ConvertRequestOptions {
             request_query: RequestQuery::Default,
             left_words: Vec::new(),
             weak_one_off_katakana: true,
+            ignore_learning_memory: false,
         }
     }
 

@@ -984,6 +984,8 @@ pub struct LearningManager {
     /// 1 度の確定で、同じ語を 1 度だけ数えるか（ADR-040）。本家は、2 つの文節だけの文を文節の組と全体とで、
     /// 続けて確定した前の語を次の確定でも数える
     pub(super) counts_once: bool,
+    /// 記憶を残したまま、変換で参照しないか（`ConvertRequestOptions::ignore_learning_memory`）
+    pub(crate) ignored: bool,
 }
 
 impl LearningManager {
@@ -1017,6 +1019,7 @@ impl LearningManager {
             memory_collapsed: false,
             clock,
             counts_once: false,
+            ignored: false,
         }
     }
 
@@ -1043,7 +1046,12 @@ impl LearningManager {
 
     #[must_use]
     pub fn enabled(&self) -> bool {
-        !self.memory_collapsed && self.config.learning_type.need_using_memory()
+        !self.memory_collapsed && self.uses_memory()
+    }
+
+    /// 変換で記憶を参照するか。
+    fn uses_memory(&self) -> bool {
+        !self.ignored && self.config.learning_type.need_using_memory()
     }
 
     /// `updateConfig(_:)`。元の戻り値（キャッシュを捨てるべきか）は常に `false`。
@@ -1087,7 +1095,7 @@ impl LearningManager {
 
     #[must_use]
     pub fn temporary_perfect_match(&self, char_ids: &[u8]) -> Vec<DicdataElement> {
-        if !self.config.learning_type.need_using_memory() {
+        if !self.uses_memory() {
             return Vec::new();
         }
         self.temporary_memory.perfect_match(char_ids)
@@ -1100,7 +1108,7 @@ impl LearningManager {
         char_ids: &[u8],
         depth: Range<usize>,
     ) -> (IndexMap<usize, Vec<DicdataElement>>, usize) {
-        if !self.config.learning_type.need_using_memory() {
+        if !self.uses_memory() {
             return (IndexMap::new(), 0);
         }
         self.temporary_memory
@@ -1109,7 +1117,7 @@ impl LearningManager {
 
     #[must_use]
     pub fn temporary_prefix_match(&self, char_ids: &[u8]) -> Vec<DicdataElement> {
-        if !self.config.learning_type.need_using_memory() {
+        if !self.uses_memory() {
             return Vec::new();
         }
         self.temporary_memory.prefix_match(char_ids)
@@ -1121,7 +1129,7 @@ impl LearningManager {
         char_options: &[Vec<u8>],
         max_count: i64,
     ) -> Vec<DicdataElement> {
-        if !self.config.learning_type.need_using_memory() {
+        if !self.uses_memory() {
             return Vec::new();
         }
         self.temporary_memory

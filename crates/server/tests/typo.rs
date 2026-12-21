@@ -207,3 +207,38 @@ fn corrects_only_mistyped_input() {
     let clauses: Vec<String> = composing.clauses.iter().map(|c| c.text.clone()).collect();
     assert_eq!(clauses.concat(), "今日はいい天気ですね");
 }
+
+/// よく使う語（「フォト」）を覚えても、打鍵が 1 つ違いの正しい入力（「ごとに」）は直さない。
+#[test]
+fn learned_words_do_not_correct_correct_input() {
+    let directory =
+        std::env::temp_dir().join(format!("kuzukey-typo-learned-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let settings = directory.join("settings.json");
+    std::fs::write(
+        &settings,
+        r#"{"zenzai":{"enable":false},"learning":{"enable":true,"threshold":1},"input":{"typo_correction":true}}"#,
+    )
+    .unwrap();
+    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    engine.load_config();
+
+    for _ in 0..5 {
+        engine.clear_text();
+        let composing = engine.append_text("foto");
+        let index = composing
+            .suggestions
+            .iter()
+            .position(|s| s.text == "フォト")
+            .expect("フォト の候補");
+        engine.commit_text("フォト", i32::try_from(index).unwrap());
+    }
+    engine.save_learning();
+
+    let (top, _) = typed(&mut engine, "gotoni");
+    // 直した候補は、先頭にも 2 番目にも出さない
+    assert!(top[0] == "ごとに" && top[1] != "フォトに", "{top:?}");
+
+    drop(engine);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
