@@ -46,6 +46,14 @@ impl<'a> Package<'a> {
         Ok(xml)
     }
 
+    /// ファイルが無いときだけ `None`。あるのに読めないときはエラー
+    pub(crate) fn read_optional(&mut self, name: &str) -> Result<Option<String>, String> {
+        if self.archive.index_for_name(name).is_none() {
+            return Ok(None);
+        }
+        self.read(name).map(Some)
+    }
+
     /// `prefix` の後に番号が付いた XML（`slide3.xml` など）を、番号の順に返す
     pub(crate) fn numbered(&self, prefix: &str) -> Vec<String> {
         let mut names: Vec<(u32, String)> = self

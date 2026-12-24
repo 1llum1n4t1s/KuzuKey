@@ -11,9 +11,9 @@ pub fn text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
     let mut package = Package::open(bytes, "Excel のブック")?;
     package.read("xl/workbook.xml")?;
     // 文字のセルが無いブックには、共有の文字列の表が無い
-    let shared = match package.read("xl/sharedStrings.xml") {
-        Ok(xml) => shared_strings(&xml).ok_or_else(|| package.broken())?,
-        Err(_) => Vec::new(),
+    let shared = match package.read_optional("xl/sharedStrings.xml")? {
+        Some(xml) => shared_strings(&xml).ok_or_else(|| package.broken())?,
+        None => Vec::new(),
     };
     let mut sheets = Sheets {
         shared,

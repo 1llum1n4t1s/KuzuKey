@@ -4,13 +4,13 @@ use std::io::{Cursor, Write};
 
 use document_words::{pptx, xlsx};
 
-fn zipped(entries: &[(&str, &str)]) -> Vec<u8> {
+fn zipped<T: AsRef<[u8]>>(entries: &[(&str, T)]) -> Vec<u8> {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, xml) in entries {
         archive
             .start_file(*name, zip::write::SimpleFileOptions::default())
             .unwrap();
-        archive.write_all(xml.as_bytes()).unwrap();
+        archive.write_all(xml.as_ref()).unwrap();
     }
     archive.finish().unwrap().into_inner()
 }
@@ -48,6 +48,20 @@ fn cells_keep_every_use_of_a_word_and_skip_phonetics_and_numbers() {
     );
     // 上限を超えたら、そこでやめる
     assert_eq!(xlsx::text(&bytes, 3).unwrap(), "戸主権\t");
+}
+
+#[test]
+fn a_missing_shared_string_table_is_not_an_error_but_a_broken_one_is() {
+    let sheet: &[u8] =
+        br#"<worksheet><sheetData><row><c t="str"><v>word</v></c></row></sheetData></worksheet>"#;
+    let without = [
+        ("xl/workbook.xml", &b"<workbook/>"[..]),
+        ("xl/worksheets/sheet1.xml", sheet),
+    ];
+    assert_eq!(xlsx::text(&zipped(&without), 100).unwrap(), "word\t\n");
+    let mut broken = without.to_vec();
+    broken.push(("xl/sharedStrings.xml", b"<sst>\xff</sst>"));
+    assert!(xlsx::text(&zipped(&broken), 100).is_err());
 }
 
 #[test]

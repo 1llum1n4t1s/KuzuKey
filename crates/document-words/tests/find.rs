@@ -1,14 +1,23 @@
 //! 配布するものと同じ辞書（`scripts/Build-Dictionary.ps1`）で、文章から言葉を拾う。
 
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use document_words::{Finder, FoundWord};
 
-fn find(text: &str) -> Vec<FoundWord> {
+/// 辞書を読むのは遅いので、全部のテストで 1 つを使う
+static FINDER: LazyLock<Mutex<Finder>> = LazyLock::new(|| {
     let dictionary =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/dictionary/Dictionary");
-    Finder::load(&dictionary)
-        .expect("変換辞書がありません。先に scripts/Build-Dictionary.ps1 を実行してください")
+    let finder = Finder::load(&dictionary)
+        .expect("変換辞書がありません。先に scripts/Build-Dictionary.ps1 を実行してください");
+    Mutex::new(finder)
+});
+
+fn find(text: &str) -> Vec<FoundWord> {
+    FINDER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
         .find(text, 10, |word| word != "用益権")
 }
 
