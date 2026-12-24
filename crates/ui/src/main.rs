@@ -71,6 +71,10 @@ struct CandidateState {
     learned: String,
     /// 各候補の語釈（JSON。載っている候補が無ければ空の配列）。
     glosses: String,
+    /// 語釈を最後に引いたときの読み。
+    readings: Vec<String>,
+    /// 語釈を最後に引いたときの、語釈を出す設定。
+    show_gloss: bool,
     /// 各候補に添える、校正支援の説明（JSON。どの候補にも無ければ空の配列）。
     notes: String,
     /// 最新の選択位置。負の値は、選択モードではない。
@@ -244,6 +248,8 @@ async fn run() -> anyhow::Result<()> {
         candidates: "[]".to_string(),
         learned: "[]".to_string(),
         glosses: "[]".to_string(),
+        readings: Vec::new(),
+        show_gloss: false,
         notes: "[]".to_string(),
         selection: -1,
         expanded: false,
@@ -361,9 +367,13 @@ async fn run() -> anyhow::Result<()> {
 
                             let scale = scale_factor_at(&candidate_window, &caret);
                             let work = work_area(&caret);
-                            state.max_width = f64::from(work.right - work.left) / scale;
-                            let _ = candidate_webview
-                                .evaluate_script(&format!("setMaxWidth({})", state.max_width));
+                            // 打鍵のたびに届くので、変わったときだけページに測り直させる
+                            let max_width = f64::from(work.right - work.left) / scale;
+                            if max_width != state.max_width {
+                                state.max_width = max_width;
+                                let _ = candidate_webview
+                                    .evaluate_script(&format!("setMaxWidth({max_width})"));
+                            }
 
                             unsafe {
                                 let _ = SetWindowPos(
@@ -405,14 +415,6 @@ async fn run() -> anyhow::Result<()> {
                             let learned = serde_json::to_string(&learned)
                                 .context("Failed to serialize candidates")
                                 .unwrap();
-                            let glosses = if applied_appearance.show_gloss {
-                                glossary.lookup_all(&candidates, &readings)
-                            } else {
-                                Vec::new()
-                            };
-                            let glosses = serde_json::to_string(&glosses)
-                                .context("Failed to serialize glosses")
-                                .unwrap();
                             // どの候補にも説明が無ければ、空の配列にする（語釈と同じ）
                             let notes = if notes.iter().all(String::is_empty) {
                                 Vec::new()
@@ -424,11 +426,30 @@ async fn run() -> anyhow::Result<()> {
                                 .unwrap();
                             // 文節変換では Space のたびに同じ一覧が届く。描き直すと選択の無い
                             // 1 ページ目が一瞬出てちらつくので、同じ一覧なら選択の更新だけを待つ
-                            if serialized == state.candidates
+                            let same_list = serialized == state.candidates
                                 && learned == state.learned
-                                && glosses == state.glosses
-                                && notes == state.notes
+                                && notes == state.notes;
+                            let show_gloss = applied_appearance.show_gloss;
+                            // 語釈を引く材料も同じなら、引かない
+                            if same_list
+                                && readings == state.readings
+                                && show_gloss == state.show_gloss
                             {
+                                state.sync_visibility(&candidate_window);
+                                return;
+                            }
+                            let glosses = if show_gloss {
+                                glossary.lookup_all(&candidates, &readings)
+                            } else {
+                                Vec::new()
+                            };
+                            let glosses = serde_json::to_string(&glosses)
+                                .context("Failed to serialize glosses")
+                                .unwrap();
+                            state.readings = readings;
+                            state.show_gloss = show_gloss;
+                            // 読みが違っても語釈まで同じなら、描き直さない
+                            if same_list && glosses == state.glosses {
                                 state.sync_visibility(&candidate_window);
                                 return;
                             }

@@ -1517,24 +1517,26 @@ impl TextServiceFactory {
                     }
                     // server はカーソルを末尾へ戻してから分ける
                     let reopen = !after_cursor.is_empty() || was_unfocused;
-                    after_cursor.clear();
                     overridden = false;
 
                     if *edit == ClauseEdit::Cancel {
+                        after_cursor.clear();
                         clauses.clear();
                         candidates = candidates_from(response.composing_text)?;
                         (selection_index, corresponding_count) = live_selection(&candidates);
                         clause_list_open = false;
                         (preview, suffix) =
-                            self.show_input(&mut ipc_service, &candidates, manual, false)?;
+                            self.show_input(&mut ipc_service, &candidates, manual, reopen)?;
                         raw_input = candidates.input.clone();
                         raw_hiragana = candidates.hiragana.clone();
                         continue;
                     }
+                    // 分けられなければ、閉じた候補ウィンドウを次の打鍵で開き直せるように、途中のカーソルを残す
                     if response.clauses.is_empty() {
                         transition = composition.state.clone();
                         continue;
                     }
+                    after_cursor.clear();
 
                     let mut response = response;
                     // 先頭から確定した文節の文字列
@@ -1926,14 +1928,21 @@ impl TextServiceFactory {
                     (preview, suffix) = shown_text(&candidates, manual);
                     raw_input = candidates.input.clone();
                     raw_hiragana = candidates.hiragana.clone();
+                    // 途中のカーソルや注目を外している間は、候補ウィンドウを閉じている
+                    let reopen = !after_cursor.is_empty() || unfocused;
                     after_cursor.clear();
+                    unfocused = false;
 
                     if !first.is_empty() {
                         self.mark_partially_committed(&mut reconversion)?;
                     }
                     self.set_text_after(&first, &preview, &suffix)?;
-                    self.refresh_candidates(&mut ipc_service, &candidates, selection_index)?;
+                    // 残りの位置を伝えてから開き直す（前の位置に出さない）
                     self.update_pos()?;
+                    if reopen {
+                        self.candidate_ui_open(&candidates.texts, selection_index)?;
+                    }
+                    self.refresh_candidates(&mut ipc_service, &candidates, selection_index)?;
                 }
                 ClientAction::SetTextWithType(_) | ClientAction::CycleKana => {
                     let keys = super::settings::get(&mut ipc_service).keys;
