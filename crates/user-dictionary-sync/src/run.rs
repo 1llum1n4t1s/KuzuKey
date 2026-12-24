@@ -151,11 +151,6 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
         Ok(listing) => listing,
         Err(_) => return fail(ErrorKind::FolderUnavailable),
     };
-    let modified = |path: PathBuf| {
-        std::fs::metadata(path)
-            .ok()
-            .and_then(|metadata| modified_nanos(&metadata))
-    };
     let new_folder = memory.folder.as_deref() != Some(base);
     let day_passed =
         memory.last_full_read != 0 && now.saturating_sub(memory.last_full_read) >= DAY_MS;
@@ -163,8 +158,7 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
     // 辞書のファイルの更新時刻も見る（書き込みの途中で止まった編集を拾う）
     if !full
         && memory.listing.as_ref() == Some(&listing)
-        && memory.record_modified == modified(paths.sync_record())
-        && memory.dictionary_modified == modified(paths.dictionary())
+        && (memory.record_modified, memory.dictionary_modified) == modified_times(paths)
     {
         return Outcome {
             unchanged: true,
@@ -233,9 +227,6 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
         .unwrap_or_default();
     let seen_before = record.seen.clone();
     let mut dirty = first_join || recovered;
-    let mut collision = false;
-    let mut retry = false;
-    let mut unusable = 0_usize;
 
     // 記録が有れば、先に食い違いを解消する（この PC にだけある語は、この PC の追加）
     if !first_join {
@@ -248,60 +239,12 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
             dirty = true;
         }
     }
-    let own_name = format!("{device}.json");
-    for loaded in &loaded {
-        let name = &loaded.listed.name;
-        match &loaded.result {
-            Load::File(file) => {
-                if let Some(max) = file.state.max_stamp() {
-                    record.clock.observe(max);
-                }
-                if record.state.merge(&file.state) {
-                    record.revision += 1;
-                    dirty = true;
-                }
-                record.seen.insert(
-                    name.clone(),
-                    Seen {
-                        len: loaded.listed.len,
-                        modified: loaded.listed.modified,
-                        device: Some(file.device.clone()),
-                        newer: false,
-                    },
-                );
-                if *name == own_name {
-                    // 見出しの知らない項目は、公開し直すときも出す
-                    if record.own_extra != file.extra {
-                        record.own_extra.clone_from(&file.extra);
-                        dirty = true;
-                    }
-                    // 自分の名前のファイルが、前回公開した内容と違えば、同じ端末 ID の別の PC がある
-                    let digest = format::digest(&file.device, &file.state);
-                    if let Some(published) = &record.published {
-                        if digest != published.digest && !published.pending.contains(&digest) {
-                            collision = true;
-                        }
-                    }
-                }
-            }
-            Load::Unusable { newer } => {
-                unusable += 1;
-                record.seen.insert(
-                    name.clone(),
-                    Seen {
-                        len: loaded.listed.len,
-                        modified: loaded.listed.modified,
-                        device: None,
-                        newer: *newer,
-                    },
-                );
-            }
-            Load::Retry => retry = true,
-        }
-    }
-    if unusable > 0 {
-        shared::log_error!("Skipped {unusable} unusable files in the user dictionary sync folder");
-    }
+    let Taken {
+        changed,
+        collision,
+        retry,
+    } = take_in(&mut record, &loaded, &format!("{device}.json"));
+    dirty |= changed;
     // 初回合流は、他の PC の記録を先に取り込んでから、この PC の語を足す
     if first_join {
         let added = record
@@ -342,26 +285,10 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
 
     // 公開するか。公開するなら、内容と、書いた後に記録する値を決める
     let own_name = format!("{device}.json");
-    // 自分のファイルが読めない（壊れている・読めなかった）ときは、無いときと同じに、公開し直す
-    let own_listed = record
-        .seen
-        .get(&own_name)
-        .is_some_and(|seen| seen.device.is_some());
-    let previous = record.published.clone();
-    let due = previous.as_ref().is_none_or(|published| {
-        record.local_revision > published.local_revision
-            || (record.revision > published.revision && now.saturating_sub(published.at) >= DAY_MS)
-    });
-    let publish = due || day_passed || !own_listed || collision;
     let digest = format::digest(&device, &record.state);
-    let identical = previous
-        .as_ref()
-        .is_some_and(|published| published.digest == digest)
-        && own_listed
-        && !collision;
-    let write = publish && (!identical || day_passed);
+    let decision = decide_publish(&record, &own_name, &digest, now, day_passed, collision);
     let (local_revision, revision) = (record.local_revision, record.revision);
-    let bytes = write.then(|| {
+    let bytes = (decision == Decision::Write).then(|| {
         format::write_device_file(
             &device,
             context.computer,
@@ -371,25 +298,30 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
             &record.own_extra,
         )
     });
-    if write {
-        // 途中で止まっても、自分の公開を衝突と間違えないよう、先に書く内容の指紋を残す。
-        // 公開が続けて途中で止まっても、フォルダーにあるのはどれかなので、新しい順に何個か覚える
-        let mut pending = previous.unwrap_or_default();
-        pending.pending.retain(|older| *older != digest);
-        pending.pending.push(digest.clone());
-        let excess = pending.pending.len().saturating_sub(MAX_PENDING);
-        pending.pending.drain(..excess);
-        record.published = Some(pending);
-        dirty = true;
-    } else if publish {
-        record.published = Some(Published {
-            digest: digest.clone(),
-            pending: Vec::new(),
-            at: now,
-            local_revision,
-            revision,
-        });
-        dirty = true;
+    let published = Published {
+        digest,
+        pending: Vec::new(),
+        at: now,
+        local_revision,
+        revision,
+    };
+    match decision {
+        Decision::Write => {
+            // 途中で止まっても、自分の公開を衝突と間違えないよう、先に書く内容の指紋を残す。
+            // 公開が続けて途中で止まっても、フォルダーにあるのはどれかなので、新しい順に何個か覚える
+            let mut pending = record.published.clone().unwrap_or_default();
+            pending.pending.retain(|older| *older != published.digest);
+            pending.pending.push(published.digest.clone());
+            let excess = pending.pending.len().saturating_sub(MAX_PENDING);
+            pending.pending.drain(..excess);
+            record.published = Some(pending);
+            dirty = true;
+        }
+        Decision::MarkPublished => {
+            record.published = Some(published.clone());
+            dirty = true;
+        }
+        Decision::Skip => {}
     }
 
     let mut outcome = Outcome {
@@ -408,35 +340,32 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
         outcome.error = Some(ErrorKind::Other);
         return outcome;
     }
+    // 次の回と比べる更新時刻は、ロックを放す前に読む（放した後の編集を「変化なし」にしない）
+    let mut times = modified_times(paths);
     drop(lock);
 
-    // (5) ロックの外で公開する
+    // (5)(6) ロックの外で公開して、公開済みを記録する
     let mut own_stat = None;
-    if let Some(bytes) = &bytes {
-        match folder::publish(&directory, &device, bytes) {
-            Ok(()) => {
-                outcome.published = true;
-                own_stat = folder::stat(&directory, &own_name);
-            }
-            Err(_) => outcome.error = Some(ErrorKind::PublishFailed),
-        }
-    }
-
-    // (6) 公開済みを記録する。書けていなければ、記録しない（次の回でやり直す）
     let mut confirmed = true;
-    if outcome.published {
-        let published = Published {
-            digest,
-            pending: Vec::new(),
-            at: now,
-            local_revision,
-            revision,
-        };
-        match confirm_published(paths, &published, &device, own_stat.as_ref()) {
-            Ok(Some(devices)) => outcome.devices = devices,
-            // 公開している間に、フォルダーの変更などで記録が変わっていた。次の回で読み直す
-            Ok(None) => confirmed = false,
-            Err(error) => outcome.error = Some(kind_of(&error)),
+    if let Some(bytes) = &bytes {
+        match publish_and_confirm(paths, &directory, &device, bytes, &published) {
+            Some(sent) => {
+                outcome.published = true;
+                own_stat = sent.own_stat;
+                match sent.confirmation {
+                    Ok(Some(confirmation)) => {
+                        outcome.devices = confirmation.devices;
+                        // 公開している間の編集は、次の回で公開する
+                        confirmed = !confirmation.edited;
+                        // 辞書の更新時刻は、読んだときのものを残す（途中で止まった編集を次の回で拾う）
+                        times.0 = confirmation.record_modified;
+                    }
+                    // 公開している間に、フォルダーの変更などで記録が変わっていた。次の回で読み直す
+                    Ok(None) => confirmed = false,
+                    Err(error) => outcome.error = Some(kind_of(&error)),
+                }
+            }
+            None => outcome.error = Some(ErrorKind::PublishFailed),
         }
     }
 
@@ -449,8 +378,7 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
             remembered.sort_by(|a, b| a.name.cmp(&b.name));
         }
         memory.listing = Some(remembered);
-        memory.record_modified = modified(paths.sync_record());
-        memory.dictionary_modified = modified(paths.dictionary());
+        (memory.record_modified, memory.dictionary_modified) = times;
         memory.folder = Some(base.to_path_buf());
         if full {
             memory.last_full_read = now;
@@ -462,6 +390,157 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
         memory.listing = None;
     }
     outcome
+}
+
+/// 同期の記録と辞書のファイルの更新時刻。
+fn modified_times(paths: &Paths) -> (Option<u64>, Option<u64>) {
+    let modified = |path: PathBuf| {
+        std::fs::metadata(path)
+            .ok()
+            .and_then(|metadata| modified_nanos(&metadata))
+    };
+    (modified(paths.sync_record()), modified(paths.dictionary()))
+}
+
+/// 読んだファイルを取り込んで分かったこと。
+struct Taken {
+    /// 見たファイルの他に、記録（合成した状態や見出しの項目）が変わった。
+    changed: bool,
+    /// 自分の名前のファイルを、別の PC が書いていた。
+    collision: bool,
+    /// 読めなかったファイルがある。
+    retry: bool,
+}
+
+/// 読んだファイルを記録に取り込む。
+fn take_in(record: &mut SyncRecord, loaded: &[Loaded], own_name: &str) -> Taken {
+    let mut taken = Taken {
+        changed: false,
+        collision: false,
+        retry: false,
+    };
+    let mut unusable = 0_usize;
+    for loaded in loaded {
+        let name = &loaded.listed.name;
+        match &loaded.result {
+            Load::File(file) => {
+                if let Some(max) = file.state.max_stamp() {
+                    record.clock.observe(max);
+                }
+                if record.state.merge(&file.state) {
+                    record.revision += 1;
+                    taken.changed = true;
+                }
+                record.seen.insert(
+                    name.clone(),
+                    Seen {
+                        len: loaded.listed.len,
+                        modified: loaded.listed.modified,
+                        device: Some(file.device.clone()),
+                        newer: false,
+                    },
+                );
+                if name == own_name {
+                    // 見出しの知らない項目は、公開し直すときも出す
+                    if record.own_extra != file.extra {
+                        record.own_extra.clone_from(&file.extra);
+                        taken.changed = true;
+                    }
+                    // 自分の名前のファイルが、前回公開した内容と違えば、同じ端末 ID の別の PC がある
+                    let digest = format::digest(&file.device, &file.state);
+                    if let Some(published) = &record.published {
+                        if digest != published.digest && !published.pending.contains(&digest) {
+                            taken.collision = true;
+                        }
+                    }
+                }
+            }
+            Load::Unusable { newer } => {
+                unusable += 1;
+                record.seen.insert(
+                    name.clone(),
+                    Seen {
+                        len: loaded.listed.len,
+                        modified: loaded.listed.modified,
+                        device: None,
+                        newer: *newer,
+                    },
+                );
+            }
+            Load::Retry => taken.retry = true,
+        }
+    }
+    if unusable > 0 {
+        shared::log_error!("Skipped {unusable} unusable files in the user dictionary sync folder");
+    }
+    taken
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Decision {
+    /// 公開しない。
+    Skip,
+    /// フォルダーにある内容と同じなので、書かずに公開済みにする。
+    MarkPublished,
+    /// 自分のファイルを書く。
+    Write,
+}
+
+/// 公開するかを決める。`digest` は今の状態の指紋。
+fn decide_publish(
+    record: &SyncRecord,
+    own_name: &str,
+    digest: &str,
+    now: u64,
+    day_passed: bool,
+    collision: bool,
+) -> Decision {
+    // 自分のファイルが読めない（壊れている・読めなかった）ときは、無いときと同じに、公開し直す
+    let own_listed = record
+        .seen
+        .get(own_name)
+        .is_some_and(|seen| seen.device.is_some());
+    let previous = record.published.as_ref();
+    let due = previous.is_none_or(|published| {
+        record.local_revision > published.local_revision
+            || (record.revision > published.revision && now.saturating_sub(published.at) >= DAY_MS)
+    });
+    if !(due || day_passed || !own_listed || collision) {
+        return Decision::Skip;
+    }
+    let identical =
+        previous.is_some_and(|published| published.digest == digest) && own_listed && !collision;
+    if identical && !day_passed {
+        Decision::MarkPublished
+    } else {
+        Decision::Write
+    }
+}
+
+/// 自分のファイルを書けた後に分かったこと。
+struct Sent {
+    own_stat: Option<Listed>,
+    /// 公開済みの記録の結果（`confirm_published`）。
+    confirmation: Result<Option<Confirmation>, StoreError>,
+}
+
+/// ロックの外で公開して、公開済みを記録する。書けなければ、記録せずに None（次の回でやり直す）。
+fn publish_and_confirm(
+    paths: &Paths,
+    directory: &Path,
+    device: &str,
+    bytes: &[u8],
+    published: &Published,
+) -> Option<Sent> {
+    folder::publish(directory, device, bytes).ok()?;
+    let own_stat = folder::stat(directory, &format!("{device}.json"));
+    #[cfg(test)]
+    tests::before_confirm();
+    let confirmation = confirm_published(paths, published, device, own_stat.as_ref());
+    Some(Sent {
+        own_stat,
+        confirmation,
+    })
 }
 
 /// 列挙にあるのに、読んでもおらず、記録の `seen` にも（同じ大きさと更新時刻で）無いファイルがあるか。
@@ -546,13 +625,13 @@ fn recover_record(
 
 /// 公開できたことを記録する。記録の `published` が、この公開の前に書いた保留（`pending`）に今の指紋を
 /// 含むときだけ書く（フォルダーの変更などで記録が変わっていれば、前のフォルダーへの公開を済みにしない）。
-/// 書いたら、見つかった PC の数を返す。
+/// 公開している間の編集があっても、公開した分は記録して、`edited` で知らせる。
 fn confirm_published(
     paths: &Paths,
     published: &Published,
     device: &str,
     own_stat: Option<&Listed>,
-) -> Result<Option<u32>, StoreError> {
+) -> Result<Option<Confirmation>, StoreError> {
     let lock = store::lock(paths)?;
     let RecordState::Found(mut current) = lock.read_record_state()? else {
         return Ok(None);
@@ -564,6 +643,7 @@ fn confirm_published(
     {
         return Ok(None);
     }
+    let edited = current.local_revision != published.local_revision;
     current.published = Some(published.clone());
     if let Some(stat) = own_stat {
         current.seen.insert(
@@ -577,7 +657,21 @@ fn confirm_published(
         );
     }
     lock.write_record(&current)?;
-    Ok(Some(count_devices(&current.seen)))
+    Ok(Some(Confirmation {
+        devices: count_devices(&current.seen),
+        edited,
+        record_modified: modified_times(paths).0,
+    }))
+}
+
+/// 公開済みを記録できたときに分かったこと。
+#[derive(Debug)]
+struct Confirmation {
+    devices: u32,
+    /// 公開している間に、この PC の辞書が編集された。
+    edited: bool,
+    /// ロックの中で読んだ、同期の記録の更新時刻。
+    record_modified: Option<u64>,
 }
 
 #[cfg(test)]
@@ -588,6 +682,62 @@ mod tests {
     use shared::user_dictionary::UserWord;
 
     const OTHER: &str = "0123456789abcdef0123456789abcdef";
+
+    thread_local! {
+        /// 公開した後、公開済みを記録する前に 1 回だけ行う操作。
+        static BEFORE_CONFIRM: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
+    }
+
+    pub(super) fn before_confirm() {
+        if let Some(operation) = BEFORE_CONFIRM.take() {
+            operation();
+        }
+    }
+
+    #[test]
+    fn an_edit_made_while_publishing_is_published_in_the_next_run() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        let paths = Paths {
+            data_dir: pc.paths.data_dir.clone(),
+            local_dir: pc.paths.local_dir.clone(),
+        };
+        BEFORE_CONFIRM.set(Some(Box::new(move || {
+            store::edit(&paths, 1150, None, Some(&word("い", "伊", ""))).unwrap();
+        })));
+        assert!(pc.sync(base.path(), 1100).published);
+        let outcome = pc.sync(base.path(), 1200);
+        assert!(outcome.published && !outcome.unchanged);
+        let file =
+            format::parse_device_file(&std::fs::read(own_file(&pc, base.path())).unwrap()).unwrap();
+        assert_eq!(file.state.live_count(), 2);
+        assert!(pc.sync(base.path(), 1300).unchanged);
+    }
+
+    #[test]
+    fn an_edit_interrupted_while_publishing_is_published_in_the_next_run() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        let paths = Paths {
+            data_dir: pc.paths.data_dir.clone(),
+            local_dir: pc.paths.local_dir.clone(),
+        };
+        // 辞書を書いた後、同期の記録を書く前に止まった編集
+        BEFORE_CONFIRM.set(Some(Box::new(move || {
+            let lock = store::lock(&paths).unwrap();
+            let mut dictionary = lock.read_dictionary().unwrap().unwrap();
+            dictionary.entries.push(word("い", "伊", ""));
+            lock.write_dictionary(&dictionary).unwrap();
+        })));
+        assert!(pc.sync(base.path(), 1100).published);
+        assert!(pc.sync(base.path(), 1200).published);
+        let file =
+            format::parse_device_file(&std::fs::read(own_file(&pc, base.path())).unwrap()).unwrap();
+        assert_eq!(file.state.live_count(), 2);
+        assert!(pc.sync(base.path(), 1300).unchanged);
+    }
 
     /// 1 台の PC（自分用の保存先と同期の状態を持つ）。
     struct Pc {
@@ -1211,10 +1361,9 @@ mod tests {
         };
         // フォルダーの変更で、公開した記録が空になっていた
         store::forget_folder(&pc.paths).unwrap();
-        assert_eq!(
-            confirm_published(&pc.paths, &published, &device, None).unwrap(),
-            None
-        );
+        assert!(confirm_published(&pc.paths, &published, &device, None)
+            .unwrap()
+            .is_none());
         assert!(pc.record().unwrap().published.is_none());
         // 別の内容を公開する予定になっていても、済みにしない
         {
@@ -1226,12 +1375,11 @@ mod tests {
             });
             lock.write_record(&record).unwrap();
         }
-        assert_eq!(
-            confirm_published(&pc.paths, &published, &device, None).unwrap(),
-            None
-        );
+        assert!(confirm_published(&pc.paths, &published, &device, None)
+            .unwrap()
+            .is_none());
         // この公開を待っていれば、済みにして、見つけた台数を返す
-        {
+        let wait = |pc: &Pc| {
             let lock = store::lock(&pc.paths).unwrap();
             let mut record = lock.read_record().unwrap().unwrap();
             record.published = Some(Published {
@@ -1239,18 +1387,28 @@ mod tests {
                 ..Published::default()
             });
             lock.write_record(&record).unwrap();
-        }
+        };
+        wait(&pc);
         let stat = folder::stat(&folder::sync_dir(base.path()), &format!("{device}.json"));
-        assert_eq!(
-            confirm_published(&pc.paths, &published, &device, stat.as_ref()).unwrap(),
-            Some(1)
-        );
+        let confirmation = confirm_published(&pc.paths, &published, &device, stat.as_ref())
+            .unwrap()
+            .unwrap();
+        assert_eq!((confirmation.devices, confirmation.edited), (1, false));
+        assert_eq!(pc.record().unwrap().published, Some(published.clone()));
+        // 公開している間に編集されていれば、公開した分を済みにして、編集があったと返す
+        wait(&pc);
+        pc.add(2000, "い", "伊", "");
+        let confirmation = confirm_published(&pc.paths, &published, &device, None)
+            .unwrap()
+            .unwrap();
+        assert!(confirmation.edited);
         assert_eq!(pc.record().unwrap().published, Some(published));
         // 記録が無い・壊れているときも、何も書かない
         std::fs::write(pc.paths.sync_record(), "{broken").unwrap();
-        assert_eq!(
-            confirm_published(&pc.paths, &Published::default(), &device, None).unwrap(),
-            None
+        assert!(
+            confirm_published(&pc.paths, &Published::default(), &device, None)
+                .unwrap()
+                .is_none()
         );
     }
 
