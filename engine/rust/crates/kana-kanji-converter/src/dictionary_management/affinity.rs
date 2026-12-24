@@ -7,6 +7,8 @@
 //! - 同じ文の離れた内容語から見て、同じ読みのほかの名詞より合わない度合い。「保健師の指導を交えた」の後の
 //!   「けんしん」で、「検診」より「健診」を選べる。
 
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 
 use super::entry::{CIDData, DicdataElement, DicdataElementMetadata};
@@ -134,11 +136,24 @@ impl ScoreTable {
     /// 得点 0 を表す値。これより小さければ減点
     const ZERO: f32 = 100.0;
 
-    fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let (slots, rest) = bytes.as_chunks::<4>();
-        let slots: Vec<u32> = slots.iter().copied().map(u32::from_le_bytes).collect();
+    fn read(reader: &mut impl Read, length: usize) -> Option<Self> {
+        let mut slots = Vec::with_capacity(length);
+        let mut buffer = vec![0u8; 64 * 1024];
+        while slots.len() < length {
+            let size = (length - slots.len()).saturating_mul(4).min(buffer.len());
+            let chunk = buffer.get_mut(..size)?;
+            reader.read_exact(chunk).ok()?;
+            slots.extend(
+                chunk
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u32::from_le_bytes),
+            );
+        }
         // 空きが無い表は、表に無い組を引いたときに探し終わらない
-        (rest.is_empty() && slots.contains(&0)).then_some(Self { slots })
+        slots.contains(&0).then_some(Self { slots })
     }
 
     /// 組の得点の一覧から表を作る。得点は -5.9〜9.3 に収める
@@ -203,16 +218,31 @@ pub fn tables_to_bytes(tables: &[ScoreTable]) -> Vec<u8> {
 /// [`tables_to_bytes`] の逆。形式や表の数が違うか壊れていれば `None`
 #[must_use]
 pub fn tables_from_bytes<const N: usize>(bytes: &[u8]) -> Option<[ScoreTable; N]> {
-    let mut rest = bytes.strip_prefix(MAGIC)?;
+    read_tables(bytes, bytes.len() as u64)
+}
+
+/// `remaining` バイトの表を読む。ファイル全体を一度に持たず、少しずつ表へ読み込む
+fn read_tables<const N: usize>(
+    mut reader: impl Read,
+    mut remaining: u64,
+) -> Option<[ScoreTable; N]> {
+    let mut magic = [0; MAGIC.len()];
+    remaining = remaining.checked_sub(magic.len() as u64)?;
+    reader.read_exact(&mut magic).ok()?;
+    if &magic != MAGIC {
+        return None;
+    }
     let mut tables = Vec::with_capacity(N);
     for _ in 0..N {
-        let (length, after) = rest.split_first_chunk::<4>()?;
-        let length = (u32::from_le_bytes(*length) as usize).checked_mul(4)?;
-        let (table, after) = after.split_at_checked(length)?;
-        tables.push(ScoreTable::from_bytes(table)?);
-        rest = after;
+        let mut length = [0; 4];
+        remaining = remaining.checked_sub(4)?;
+        reader.read_exact(&mut length).ok()?;
+        let length = u32::from_le_bytes(length);
+        // 確保する前に、残りに収まるかを見る
+        remaining = remaining.checked_sub(u64::from(length) * 4)?;
+        tables.push(ScoreTable::read(&mut reader, length as usize)?);
     }
-    if !rest.is_empty() {
+    if remaining != 0 {
         return None;
     }
     tables.try_into().ok()
@@ -246,7 +276,9 @@ impl Affinity {
     /// 表を読む。形式が違うか壊れていれば `None`
     #[must_use]
     pub fn load(path: &Path, weights: Weights) -> Option<Self> {
-        let [content, neighbor, far] = tables_from_bytes(&std::fs::read(path).ok()?)?;
+        let file = File::open(path).ok()?;
+        let length = file.metadata().ok()?.len();
+        let [content, neighbor, far] = read_tables(file, length)?;
         Some(Self {
             content,
             neighbor,

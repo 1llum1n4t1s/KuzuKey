@@ -3,8 +3,8 @@
 use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{DualIndex, Lattice, LatticeDualIndexMap, LatticeNodeArray};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
+use super::super::registered_node::RegisteredNode;
 use crate::PValue;
-use crate::dictionary_management::affinity::{LeftWords, carry};
 use crate::dictionary_management::dicdata_store::IndexRange;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::input_management::ComposingText;
@@ -137,14 +137,17 @@ impl Kana2Kanji {
         next_nodes: &LatticeNodeArray,
         n_best: usize,
     ) {
+        // 後続が無ければ、写し元を作らない
+        if next_nodes.iter().next().is_none() {
+            return;
+        }
         let mut node = node.lock();
         let cc_latter = self.dicdata_store.get_cc_latter(node.data.rcid);
         let values: Vec<PValue> = node.values.clone();
         let role = node.role();
-        let left_words: Vec<LeftWords> = node
-            .prevs
-            .iter()
-            .map(|prev| carry(prev.left_words(), &node.data))
+        // prev ごとの経路は先に 1 回だけ作り、挿入するときは得点だけを替える
+        let registered: Vec<RegisteredNode> = (0..node.prevs.len())
+            .map(|index| node.get_registered_node(index, 0.0, None))
             .collect();
         for nextnode in next_nodes {
             let mut next = nextnode.lock();
@@ -160,7 +163,8 @@ impl Kana2Kanji {
                 + self.dicdata_store.get_neighbor_value(role, next_role);
             // nodeの持っている全てのprevnodeに対して
             for (index, &value) in values.iter().enumerate() {
-                let left = super::super::trap::at_ref(&left_words, index);
+                let template = super::super::trap::at_ref(&registered, index);
+                let left = &template.left_words();
                 let mut new_value: PValue =
                     cc_value + value + self.dicdata_store.get_affinity_value(left, next_role);
                 // 離れた語の得点は減点だけなので、足す前から入らないものは引かない
@@ -180,7 +184,7 @@ impl Kana2Kanji {
                 if lastindex == n_best {
                     continue;
                 }
-                let newnode = node.get_registered_node(index, new_value, None);
+                let newnode = template.with_total_value(new_value);
                 // カウントがオーバーしている場合は除去する
                 if next.prevs.len() >= n_best {
                     next.prevs.pop();

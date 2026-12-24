@@ -33,14 +33,3 @@ fn matches_swift_float_for_all_inputs() {
         bad.join("\n")
     );
 }
-
-#[test]
-fn std_parse_differs_on_swift_only_forms() {
-    // 標準の `f32::from_str` との差（置き換えた理由）。差が 0 になったらこの関数は不要。
-    let diff = golden()
-        .iter()
-        .filter(|(s, want)| s.parse::<f32>().ok().map(f32::to_bits) != *want)
-        .count();
-    println!("std parse diff: {diff}");
-    assert!(diff > 0);
-}

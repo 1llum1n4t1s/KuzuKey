@@ -731,6 +731,15 @@ impl KanaKanjiConverter {
         self.dicdata_store_state.save_memory()
     }
 
+    /// 忘却や期限切れで使わなくなった学習のファイルを消す（本家に無い。ADR-052）。
+    /// 保存（`commit_update_learning_data`・`forget_memory`）が成功した後に呼ぶ。
+    ///
+    /// # Errors
+    /// 学習のフォルダーを読めないとき、またはファイルを消せないとき。保存した内容は変わらない。
+    pub fn remove_stale_learning_files(&mut self) -> std::io::Result<()> {
+        self.dicdata_store_state.remove_stale_learning_files()
+    }
+
     /// `forgetMemory(_:)`
     ///
     /// # Errors

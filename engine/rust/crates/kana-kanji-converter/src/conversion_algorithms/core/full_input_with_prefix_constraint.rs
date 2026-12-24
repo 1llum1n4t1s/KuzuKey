@@ -7,7 +7,6 @@ use super::super::registered_node::RegisteredNode;
 use super::super::trap::{at_ref, to_index};
 use super::super::zenzai::PrefixConstraint;
 use crate::PValue;
-use crate::dictionary_management::affinity::{LeftWords, carry};
 use crate::dictionary_management::dicdata_store::IndexRange;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::dictionary_management::entry::DicdataElementMetadata;
@@ -165,8 +164,14 @@ impl Kana2Kanji {
                     }
 
                     let cc_latter = self.dicdata_store.get_cc_latter(node_guard.data.rcid);
-                    let left_words = carry(previous.left_words(), &node_guard.data);
-                    for next_node in &lattice.at(next_index) {
+                    let next_nodes = lattice.at(next_index);
+                    // 後続が無ければ、写し元を作らない
+                    if next_nodes.iter().next().is_none() {
+                        continue;
+                    }
+                    let registered = node_guard.get_registered_node(0, 0.0, Some(match_state));
+                    let left_words = registered.left_words();
+                    for next_node in &next_nodes {
                         let mut next_guard = next_node.lock();
                         let new_value = value
                             + cc_latter.get(to_index(next_guard.data.lcid))
@@ -220,8 +225,7 @@ impl Kana2Kanji {
                                 continue;
                             }
                         }
-                        let new_node =
-                            node_guard.get_registered_node(0, new_value, Some(match_state));
+                        let new_node = registered.with_total_value(new_value);
                         if let Some(slot) = next_guard.prevs.first_mut() {
                             *slot = new_node;
                         } else {
@@ -307,6 +311,11 @@ impl Kana2Kanji {
                         }
                     }
                 } else {
+                    let next_nodes = lattice.at(next_index);
+                    // 後続が無ければ、写し元を作らない
+                    if next_nodes.iter().next().is_none() {
+                        continue;
+                    }
                     // Precompute matched/total lengths per prev for (prev + current word)
                     let mt_per_prev: Vec<(usize, usize)> = node_guard
                         .prevs
@@ -321,13 +330,16 @@ impl Kana2Kanji {
                         .collect();
                     let cc_latter = self.dicdata_store.get_cc_latter(node_guard.data.rcid);
                     let node_values: Vec<PValue> = node_guard.values.clone();
-                    let left_words: Vec<LeftWords> = node_guard
-                        .prevs
+                    // prev ごとの経路は先に 1 回だけ作り、挿入するときは得点だけを替える
+                    let registered: Vec<RegisteredNode> = mt_per_prev
                         .iter()
-                        .map(|prev| carry(prev.left_words(), &node_guard.data))
+                        .enumerate()
+                        .map(|(index, &state)| {
+                            node_guard.get_registered_node(index, 0.0, Some(state))
+                        })
                         .collect();
                     // nodeの繋がる次にあり得る全てのnextnodeに対して
-                    for nextnode in &lattice.at(next_index) {
+                    for nextnode in &next_nodes {
                         let mut next_guard = nextnode.lock();
                         // クラスの連続確率を計算する。
                         let cc_value: PValue = cc_latter.get(to_index(next_guard.data.lcid))
@@ -336,7 +348,8 @@ impl Kana2Kanji {
                                 .get_neighbor_value(node_guard.role(), next_guard.role());
                         // nodeの持っている全てのprevnodeに対して
                         for (index, &value) in node_values.iter().enumerate() {
-                            let left = at_ref(&left_words, index);
+                            let template = at_ref(&registered, index);
+                            let left = &template.left_words();
                             let mut new_value: PValue = cc_value
                                 + value
                                 + self
@@ -413,11 +426,7 @@ impl Kana2Kanji {
                             if next_guard.prevs.len() >= n_best {
                                 next_guard.prevs.pop();
                             }
-                            let newnode = node_guard.get_registered_node(
-                                index,
-                                new_value,
-                                Some(*at_ref(&mt_per_prev, index)),
-                            );
+                            let newnode = template.with_total_value(new_value);
                             // removeしてからinsertした方が速い (insertはO(N)なので)
                             next_guard.prevs.insert(lastindex, newnode);
                         }

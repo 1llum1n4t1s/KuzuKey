@@ -16,7 +16,7 @@ use kana_kanji_converter::dictionary_management::entry::{
     CIDData, DicdataElement, DicdataElementMetadata, MIDData,
 };
 use kana_kanji_converter::dictionary_management::learning_memory::{
-    LearningConfig, LearningManager, LongTermLearningMemory,
+    LearningConfig, LearningManager, LongTermLearningMemory, TemporalLearningMemoryTrie,
 };
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
 use kana_kanji_converter::input_management::{ComposingCount, ComposingText, InputStyle};
@@ -420,4 +420,110 @@ fn test_coarse_forget_memory() {
             .iter()
             .any(|d| d.word == element.word && d.ruby == element.ruby)
     );
+}
+
+/// `count` 語を長期記憶に書き出す（ノードが 2048 を超えるとシャードが 2 つになる）。
+fn write_words(directory: &Path, count: u16) {
+    let mut trie = TemporalLearningMemoryTrie::new();
+    for i in 0..count {
+        let chars = [(i / 200 + 1) as u8, (i % 200 + 1) as u8];
+        let word = format!("語{i}");
+        trie.memorize(
+            &element(&word, &word, CIDData::一般名詞, -10.0),
+            &chars,
+            1000,
+        );
+    }
+    LongTermLearningMemory::update(&trie, directory).expect("update");
+}
+
+fn file_names(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .expect("read dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// 2 シャード分を書いてから減らし、名前が似ているだけのファイルを置く。
+fn shrunk(name: &str) -> TmpDir {
+    let dir = TmpDir::new(name);
+    write_words(dir.path(), 3000);
+    write_words(dir.path(), 10);
+    for name in [
+        "memory01.loudstxt3",
+        "memory1.loudstxt3.bak",
+        "memoryX.loudstxt3",
+        "user1.loudstxt3",
+    ] {
+        fs::write(dir.path().join(name), []).expect("write");
+    }
+    dir
+}
+
+#[test]
+fn test_remove_stale_shards_after_shrinking() {
+    let dir = shrunk("LearningMemoryShrink");
+    let mut expected = file_names(dir.path());
+    // 保存だけでは、本家と同じく余りが残る。
+    assert!(expected.iter().any(|name| name == "memory1.loudstxt3"));
+    assert!(expected.iter().any(|name| name == "memory1.loudstxt3.2"));
+    expected.retain(|name| name != "memory1.loudstxt3" && name != "memory1.loudstxt3.2");
+
+    LongTermLearningMemory::remove_stale_shards(dir.path()).expect("remove");
+
+    assert_eq!(file_names(dir.path()), expected);
+    let louds = Louds::load_memory(dir.path()).expect("louds");
+    let index = louds.search_node_index(&[1, 6]).expect("node");
+    let words = Louds::get_memory_data_for_loudstxt3(
+        "memory0",
+        &[i64::try_from(index).expect("index")],
+        None,
+        dir.path(),
+    );
+    assert_eq!(words.first().map(|word| word.word.as_str()), Some("語5"));
+}
+
+#[test]
+fn test_remove_stale_shards_keeps_files_in_use() {
+    let dir = TmpDir::new("LearningMemoryKeep");
+    write_words(dir.path(), 3000);
+    let before = file_names(dir.path());
+
+    LongTermLearningMemory::remove_stale_shards(dir.path()).expect("remove");
+
+    assert_eq!(file_names(dir.path()), before);
+}
+
+#[test]
+fn test_remove_stale_shards_does_nothing_while_paused() {
+    let dir = shrunk("LearningMemoryPaused");
+    fs::write(dir.path().join(".pause"), []).expect("write");
+    let before = file_names(dir.path());
+
+    LongTermLearningMemory::remove_stale_shards(dir.path()).expect("remove");
+
+    assert_eq!(file_names(dir.path()), before);
+}
+
+#[test]
+fn test_remove_stale_shards_does_nothing_when_counts_do_not_match() {
+    let dir = shrunk("LearningMemoryMismatch");
+    fs::copy(
+        dir.path().join("memory1.loudstxt3"),
+        dir.path().join("memory0.loudstxt3"),
+    )
+    .expect("copy");
+    let before = file_names(dir.path());
+
+    LongTermLearningMemory::remove_stale_shards(dir.path()).expect("remove");
+
+    assert_eq!(file_names(dir.path()), before);
 }

@@ -116,7 +116,7 @@ impl Louds {
         let text_start = 2 + count * 10;
 
         let mut field_start = text_start;
-        let mut ruby: Option<String> = None;
+        let mut ruby: Option<&str> = None;
         let mut dicdata: Vec<DicdataElement> = Vec::with_capacity(count);
         // 末尾の空の word を残すため、終端の位置まで含める。
         for offset in text_start..=binary.len() {
@@ -126,19 +126,15 @@ impl Louds {
                 let Ok(field) = std::str::from_utf8(field_bytes) else {
                     return Vec::new();
                 };
-                if let Some(ruby) = &ruby {
+                if let Some(ruby) = ruby {
                     if dicdata.len() >= count {
                         return Vec::new();
                     }
                     let row_offset = 2 + dicdata.len() * 10;
-                    let word = if field.is_empty() {
-                        ruby.as_str()
-                    } else {
-                        field
-                    };
+                    let word = if field.is_empty() { ruby } else { field };
                     dicdata.push(DicdataElement::new(
                         word,
-                        ruby.as_str(),
+                        ruby,
                         i64::from(read_u16_le(binary, row_offset)),
                         i64::from(read_u16_le(binary, row_offset + 2)),
                         i64::from(read_u16_le(binary, row_offset + 4)),
@@ -150,7 +146,7 @@ impl Louds {
                     if field.is_empty() {
                         return Vec::new();
                     }
-                    ruby = Some(field.to_owned());
+                    ruby = Some(field);
                 }
                 field_start = offset + 1;
             }

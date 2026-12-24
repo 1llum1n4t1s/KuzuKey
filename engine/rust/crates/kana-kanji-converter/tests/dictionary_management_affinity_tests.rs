@@ -95,7 +95,10 @@ fn scores_are_given_only_to_recorded_pairs() {
 
     // 形式の違うもの、途中で切れたもの、表の数が違うもの、空きの無いものは読まない
     let full = [&bytes[..8], &[1, 0, 0, 0], &[1; 4]].concat();
-    for broken in [&bytes[1..], &bytes[..bytes.len() - 1]] {
+    // 余ったバイトがあるものと、長さが残りより大きいものも読まない
+    let extra = [&bytes[..], &[0]].concat();
+    let too_long = [&bytes[..8], &[0xff; 4]].concat();
+    for broken in [&bytes[1..], &bytes[..bytes.len() - 1], &extra, &too_long] {
         fs::write(&path, broken).expect("write");
         assert!(Affinity::load(&path, WEIGHTS).is_none());
     }

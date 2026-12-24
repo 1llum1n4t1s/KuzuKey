@@ -8,7 +8,8 @@ use std::fs;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use indexmap::IndexMap;
 use swift_utils::data_utils::{FromNativeBytes, to_array};
@@ -23,6 +24,41 @@ use crate::PValue;
 
 /// `MemoryLayout<MetadataElement>.size`
 const METADATA_SIZE: usize = 5;
+
+/// 保存のときに、ファイルを並べて処理するスレッドの数の上限
+const SAVE_THREADS: usize = 4;
+
+/// `0..count` の `task` を、呼んだスレッドを含む最大 [`SAVE_THREADS`] 本で処理する。
+/// 全部の終わりを待ち、番号が最も小さい失敗を返す。スレッドを作れなければ、残った本数（最少 1 本）で進める
+fn run_parallel(count: usize, task: impl Fn(usize) -> io::Result<()> + Sync) -> io::Result<()> {
+    let next = AtomicUsize::new(0);
+    let failure: Mutex<Option<(usize, io::Error)>> = Mutex::new(None);
+    let work = || {
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= count {
+                break;
+            }
+            if let Err(error) = task(index) {
+                let mut first = failure.lock().unwrap_or_else(PoisonError::into_inner);
+                if first.as_ref().is_none_or(|(other, _)| index < *other) {
+                    *first = Some((index, error));
+                }
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..SAVE_THREADS.min(count) {
+            // 作れないときは、呼んだスレッドが残りを処理する
+            let _ = std::thread::Builder::new().spawn_scoped(scope, work);
+        }
+        work();
+    });
+    failure
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .map_or(Ok(()), |(_, error)| Err(error))
+}
 
 /// `private struct MetadataElement`（ファイル上は 5 バイト: lastUsedDay・lastUpdatedDay（UInt16）・count（UInt8））。
 #[derive(Clone, Copy, Debug)]
@@ -267,6 +303,73 @@ impl LongTermLearningMemory {
                     && repeated.any(|(word, _)| katakana(word) < letters)
             })
             .collect()
+    }
+
+    /// シャードが減った後に残る `memory{N}.loudstxt3` と `memory{N}.loudstxt3.2` を消す（本家に無い。ADR-052）。
+    /// 保存とは別に呼ぶ。`.pause` があるとき（前の保存が終わっていない）と、今のシャード数を
+    /// 書いた内容から確かめられないときは、何も消さない。消したファイルがあれば true を返す。
+    ///
+    /// # Errors
+    /// フォルダーを読めないとき、またはファイルを消せないとき（残りは消してから返す）。
+    pub fn remove_stale_shards(directory_url: &Path) -> io::Result<bool> {
+        if Self::file_exist(&Self::pause_file_url(directory_url)) {
+            return Ok(false);
+        }
+        let Some(entry_count) = Self::written_entry_count(directory_url) else {
+            return Ok(false);
+        };
+        let shard_count = entry_count.div_ceil(Self::TXT_FILE_SPLIT);
+        let mut stale = Vec::new();
+        for file in Self::contents_of_directory(directory_url)? {
+            let number = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("memory"))
+                .and_then(|rest| {
+                    rest.strip_suffix(".loudstxt3")
+                        .or_else(|| rest.strip_suffix(".loudstxt3.2"))
+                });
+            let is_stale = number.is_some_and(|number| {
+                number
+                    .parse::<usize>()
+                    .is_ok_and(|value| value >= shard_count && value.to_string() == number)
+            });
+            if is_stale {
+                stale.push(file);
+            }
+        }
+        // 余りはほとんど無いので、全シャードを読む確認は、あるときだけにする
+        if stale.is_empty() || !Self::shards_match(directory_url, entry_count) {
+            return Ok(false);
+        }
+        let mut removed = Ok(true);
+        for file in stale {
+            match fs::remove_file(&file) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    removed = removed.and(Err(error));
+                }
+                _ => {}
+            }
+        }
+        removed
+    }
+
+    /// `memory.memorymetadata` に書いてある件数
+    fn written_entry_count(directory_url: &Path) -> Option<usize> {
+        let metadata = fs::read(Self::metadata_file_url(false, directory_url)).ok()?;
+        Some(u32::from_ne_bytes(*metadata.first_chunk::<4>()?) as usize)
+    }
+
+    /// 保存してある全シャードの件数が、`entry_count` と合うか
+    fn shards_match(directory_url: &Path, entry_count: usize) -> bool {
+        let split = Self::TXT_FILE_SPLIT;
+        entry_count > 0
+            && (0..entry_count.div_ceil(split)).all(|index| {
+                fs::read(Self::loudstxt3_file_url(index, false, directory_url)).is_ok_and(|data| {
+                    Louds::loudstxt3_entry_count(&data)
+                        == Some(split.min(entry_count - index * split))
+                })
+            })
     }
 
     /// 関連するファイルを全て削除する
@@ -531,16 +634,19 @@ impl LongTermLearningMemory {
         };
 
         // MARK: `.pause`を作る前に、`.2`の中身をディスクへ確定させる
-        for file in [
-            &louds_file_temp,
-            &louds_chars_file_temp,
-            &metadata_file_temp,
-        ] {
-            crate::file_system::sync_file(file)?;
-        }
-        for i in 0..loudstxt3_file_count {
-            crate::file_system::sync_file(&Self::loudstxt3_file_url(i, true, directory_url))?;
-        }
+        let mut temporary_files = vec![
+            louds_file_temp.clone(),
+            louds_chars_file_temp.clone(),
+            metadata_file_temp.clone(),
+        ];
+        temporary_files.extend(
+            (0..loudstxt3_file_count).map(|i| Self::loudstxt3_file_url(i, true, directory_url)),
+        );
+        run_parallel(temporary_files.len(), |index| {
+            temporary_files
+                .get(index)
+                .map_or(Ok(()), |file| crate::file_system::sync_file(file))
+        })?;
 
         // MARK: `.pause`ファイルを書き出す
         crate::file_system::write_data(&Self::pause_file_url(directory_url), &[])?;
@@ -568,23 +674,38 @@ impl LongTermLearningMemory {
         removing_read2_file: bool,
     ) -> io::Result<()> {
         let default_louds_chars = Self::louds_chars_file_url(true, directory_url);
-        Self::overwrite(
-            louds_chars_file_temp.unwrap_or(&default_louds_chars),
-            &Self::louds_chars_file_url(false, directory_url),
-        )?;
         let default_metadata = Self::metadata_file_url(true, directory_url);
-        Self::overwrite(
-            metadata_file_temp.unwrap_or(&default_metadata),
-            &Self::metadata_file_url(false, directory_url),
-        )?;
+        let mut copies = vec![
+            (
+                louds_chars_file_temp
+                    .unwrap_or(&default_louds_chars)
+                    .to_path_buf(),
+                Self::louds_chars_file_url(false, directory_url),
+            ),
+            (
+                metadata_file_temp
+                    .unwrap_or(&default_metadata)
+                    .to_path_buf(),
+                Self::metadata_file_url(false, directory_url),
+            ),
+        ];
         if let Some(count) = loudstxt3_file_count {
-            for i in 0..count {
-                Self::overwrite(
-                    &Self::loudstxt3_file_url(i, true, directory_url),
-                    &Self::loudstxt3_file_url(i, false, directory_url),
-                )?;
-            }
+            copies.extend((0..count).map(|i| {
+                (
+                    Self::loudstxt3_file_url(i, true, directory_url),
+                    Self::loudstxt3_file_url(i, false, directory_url),
+                )
+            }));
+            run_parallel(copies.len(), |index| {
+                copies
+                    .get(index)
+                    .map_or(Ok(()), |(from, to)| Self::overwrite(from, to))
+            })?;
         } else {
+            // 復旧は 1 つずつ
+            for (from, to) in &copies {
+                Self::overwrite(from, to)?;
+            }
             for file in Self::contents_of_directory(directory_url)? {
                 let path = file.to_string_lossy().into_owned();
                 if let Some(target) = path.strip_suffix(".loudstxt3.2") {
@@ -1345,6 +1466,20 @@ impl LearningManager {
         // 状態を更新する
         self.memory_collapsed = LongTermLearningMemory::memory_collapsed(&memory_url);
         result.map(|()| true)
+    }
+
+    /// 長期記憶の、使わなくなったシャードのファイルを消す（[`LongTermLearningMemory::remove_stale_shards`]）。
+    /// 学習を書かない設定のときは何もしない。消したファイルがあれば true を返す。
+    ///
+    /// # Errors
+    /// フォルダーを読めないとき、またはファイルを消せないとき。
+    pub fn remove_stale_files(&self) -> io::Result<bool> {
+        match self.config.memory_url.as_deref() {
+            Some(memory_url) if self.config.learning_type.need_update_memory() => {
+                LongTermLearningMemory::remove_stale_shards(memory_url)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// `resetMemory()`

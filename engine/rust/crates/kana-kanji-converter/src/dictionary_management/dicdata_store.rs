@@ -476,22 +476,28 @@ impl DicdataStore {
         }
 
         // ここから先は元の実装でも user / user_shortcuts / memory の失敗後に落ちてくる（標準辞書の同名ファイルを探す）。
-        let key = key_of(query);
-        if self.imported_loudses.contains(&key) {
-            return self.loudses.get(&key).cloned();
+        let key = nfc(query);
+        if self.imported_loudses.contains(&*key) {
+            return self.loudses.get(&*key).cloned();
         }
 
         // 一部のASCII文字は共通のエスケープ関数で処理する
         let identifier = DictionaryBuilder::escaped_identifier(query);
 
-        if let Some(louds) = Louds::load(&identifier, &self.dictionary_url) {
-            let louds = Arc::new(louds);
-            self.loudses.insert(key.clone(), Arc::clone(&louds));
-            self.imported_loudses.insert(key);
+        // 先読みはファイル名（エスケープ後）をキーにするので、あれば文字のキーへ移して使う。
+        // user などはエスケープで変わらないので、今までどおり読み直す
+        let preloaded = (identifier != query)
+            .then(|| self.loudses.remove(&identifier))
+            .flatten();
+        if let Some(louds) =
+            preloaded.or_else(|| Louds::load(&identifier, &self.dictionary_url).map(Arc::new))
+        {
+            self.loudses.insert(key.to_string(), Arc::clone(&louds));
+            self.imported_loudses.insert(key.into_owned());
             Some(louds)
         } else {
             // このケースでもinsertは行う
-            self.imported_loudses.insert(key);
+            self.imported_loudses.insert(key.into_owned());
             debug!(
                 "Error: IDが識別子のloudsファイルの読み込みに失敗しました。",
                 identifier, query
@@ -593,33 +599,29 @@ impl DicdataStore {
                 .iter()
                 .map(|character| self.character2char_id(character))
                 .collect();
-            let keys: Vec<String> = if use_memory {
-                vec![
-                    first_character.as_str().to_string(),
-                    "user".to_string(),
-                    "memory".to_string(),
-                ]
+            let keys: &[&str] = if use_memory {
+                &[first_character.as_str(), "user", "memory"]
             } else {
-                vec![first_character.as_str().to_string(), "user".to_string()]
+                &[first_character.as_str(), "user"]
             };
             let mut updated = false;
             let mut available_max_index = 0;
-            for key in keys {
-                let map_key = key_of(&key);
-                if !target_louds.contains_key(&map_key)
-                    && let Some(louds) = self.load_louds(&key, state)
+            for &key in keys {
+                let map_key = nfc(key);
+                if !target_louds.contains_key(&*map_key)
+                    && let Some(louds) = self.load_louds(key, state)
                 {
                     target_louds.insert(
-                        map_key.clone(),
+                        map_key.to_string(),
                         TargetLouds {
-                            original_key: key.clone(),
+                            original_key: key.to_string(),
                             louds,
                             indices: Vec::new(),
                             stack: Vec::new(),
                         },
                     );
                 }
-                let Some(slot) = target_louds.get_mut(&map_key) else {
+                let Some(slot) = target_louds.get_mut(&*map_key) else {
                     continue;
                 };
                 let louds = Arc::clone(&slot.louds);
@@ -799,7 +801,7 @@ impl DicdataStore {
                 .or_default()
                 .push(local_index(index));
         }
-        let cache = |file_id: &str| self.loudstxts.get(&key_of(file_id)).map(Vec::as_slice);
+        let cache = |file_id: &str| self.loudstxts.get(&*nfc(file_id)).map(Vec::as_slice);
         let mut data: Vec<DicdataElement> = Vec::new();
         if identifier == "user"
             && let Some(user_dictionary_url) = state.user_dictionary_url.as_deref()

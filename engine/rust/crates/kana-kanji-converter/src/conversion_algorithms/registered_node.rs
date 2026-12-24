@@ -109,6 +109,15 @@ impl RegisteredNode {
         }
     }
 
+    /// 得点だけを替えた写し。辞書データと `prev` の鎖は共有する。
+    #[must_use]
+    pub fn with_total_value(&self, total_value: PValue) -> Self {
+        Self {
+            total_value,
+            ..self.clone()
+        }
+    }
+
     /// `data`: このノードが保持する辞書データ
     #[must_use]
     pub fn data(&self) -> &DicdataElement {

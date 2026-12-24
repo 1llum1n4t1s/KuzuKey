@@ -281,13 +281,13 @@ mod tests {
         }
     }
 
-    /// 環境変数 `KUZUKEY_ZENZ_GGUF` に同梱モデル（zenz-v3.2-small）の GGUF があるときだけ、実モデルで確かめる。
+    /// 実モデルで確かめる。環境変数 `KUZUKEY_ZENZ_GGUF` に同梱モデル（zenz-v3.2-small）の GGUF を指定して、
+    /// `engine/rust` で `cargo test -p kana-kanji-converter --features zenzai-cpu --lib fork_only -- --ignored`。
     /// 期待値は、fork（azooKey/llama.cpp `10131b2`）の `llama-tokenize --ids --no-bos` の出力。
     #[test]
+    #[ignore = "Zenzai のモデルが要る"]
     fn loads_fork_only_pre_tokenizer_with_the_forks_vocab() {
-        let Ok(path) = std::env::var("KUZUKEY_ZENZ_GGUF") else {
-            return;
-        };
+        let path = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
         let model = Model::load(&path, true);
         assert!(model.is_some(), "モデルを読めない: {path}");
         let Some(model) = model else { return };

@@ -310,6 +310,17 @@ impl DicdataStoreState {
         saved.map(|_| ())
     }
 
+    /// 使わなくなった学習のファイルを消し、読み込み済みのシャードを捨てる（本家に無い。ADR-052）。
+    ///
+    /// # Errors
+    /// 消せないとき。
+    pub fn remove_stale_learning_files(&mut self) -> std::io::Result<()> {
+        if self.learning_memory_manager.remove_stale_files()? {
+            self.reset_memory_louds_cache();
+        }
+        Ok(())
+    }
+
     /// `resetMemory()`
     ///
     /// # Errors

@@ -135,6 +135,29 @@ fn test_get_mm_value_checks_only_the_combined_index() {
     assert_eq!(store.get_mm_value(1, -1), store.get_mm_value(0, 501));
 }
 
+/// 先読みした LOUDS は、後でファイルが無くなっても引ける（読み直さない）。
+#[test]
+fn test_preloaded_louds_is_not_read_again() {
+    let dir = TmpDir::new("ReviewFixPreload");
+    let louds_dir = dir.path().join("louds");
+    fs::create_dir_all(&louds_dir).expect("create louds dir");
+    let char2_u8 = HashMap::from([(Character::new("ガ").expect("ga"), 1)]);
+    DictionaryBuilder::export_dictionary(
+        &[noun("蛾", "ガ")],
+        &louds_dir,
+        "",
+        true,
+        &char2_u8,
+        None,
+    )
+    .expect("export");
+
+    let mut store = DicdataStore::new(dir.path(), true);
+    let mut state = store.prepare_state();
+    fs::remove_dir_all(&louds_dir).expect("remove louds");
+    assert!(store.load_louds("ガ", &mut state).is_some());
+}
+
 #[test]
 fn test_prefix_search_returns_original_first_key() {
     let dir = TmpDir::new("ReviewFixKey");
