@@ -29,7 +29,7 @@ unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Swift の `Regex`（`dict read --ruby/--word`）に近い構文（先読み・後方参照・所有量指定子）を持つ正規表現。research/swift-regex.md
-fancy-regex = "0.21"
+fancy-regex = "0.22"
 
 # zenz-v3.5 (arch zenz-hc4) を読めるように移植した llama.cpp を使う。詳しくは third_party/llama-cpp-sys-2/KUZUKEY.md。
 # llama-cpp-2 の版を上げると、この差し替えは警告だけで外れる。上げるときは移植し直す。

@@ -8,7 +8,7 @@ dictionary = { path = "../dictionary" }
 kana-kanji-converter = { path = "../../engine/rust/crates/kana-kanji-converter" }
 
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints.rust]
