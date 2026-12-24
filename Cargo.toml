@@ -23,6 +23,13 @@ exclude = ["engine", "third_party"]
 [patch.crates-io]
 llama-cpp-sys-2 = { path = "third_party/llama-cpp-sys-2" }
 
+# 変換エンジンは、最適化しないとテストと開発版の変換が遅い
+[profile.dev.package.kana-kanji-converter]
+opt-level = 2
+
+[profile.dev.package.swift-utils]
+opt-level = 2
+
 # 配布する exe と DLL を小さくする。`panic` は変えない（client の DLL は全アプリに読み込まれる）。
 [profile.release]
 lto = true

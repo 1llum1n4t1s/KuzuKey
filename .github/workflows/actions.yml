@@ -6,11 +6,17 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+# 同じ PR の古い run は打ち切る。手動の run は run ごとに別の group にする。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # ビルドとテストは、待ち時間を短くするため別の job で並列に動かす。
 # キャッシュは main の run だけが保存する（PR の分で容量を使い切らない。release.yml は build の分を復元する）。
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 90
 
     # この job が保存したキャッシュは署名つきの配信に使うので、action は release.yml と同じく SHA で固定する。
     steps:
@@ -85,6 +91,7 @@ jobs:
 
   test:
     runs-on: windows-latest
+    timeout-minutes: 60
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

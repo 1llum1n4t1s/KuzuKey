@@ -17,7 +17,7 @@ updates:
 
   - package-ecosystem: "cargo"
     # engine/rust と engine/rust/app は本家に無い Rust 移植で、ルートとは別の workspace
-    # （engine/ に触れる PR は自動マージせず、手で取り込む）
+    # （engine/・prototypes/・crates/dictionary/scripts/ に触れる PR は自動マージせず、手で取り込む）
     directories:
       - "/"
       - "/engine/rust"
