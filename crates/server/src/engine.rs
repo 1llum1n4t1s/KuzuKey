@@ -20,7 +20,7 @@ use kana_kanji_converter_default_dictionary::{
 use shared::proto;
 use shared::proto::edit_clauses_request::Action;
 use swift_utils::string_utils::StringUtils;
-use swift_utils::{characters, Character};
+use swift_utils::{character_count, characters, Character};
 
 use crate::candidate::{
     candidate_reading, construct_candidate_string, fitting_count, shrink_count, with_capitalized,
@@ -29,6 +29,7 @@ use crate::candidate::{
 use crate::clauses::{
     divide, joined, learned, reads_as, split_clauses, Choice, ClauseConversion, Unit,
 };
+use crate::corrections::{self, Corrections, Kind, Record};
 use crate::digits::{self, Widths};
 use crate::history::{History, Pending};
 use crate::proofread;
@@ -40,6 +41,7 @@ use kana_kanji_converter::dictionary_management::entry::{DicdataElement, Dicdata
 mod alternatives;
 mod clause_edit;
 mod correction;
+mod correction_records;
 mod dictionary_words;
 mod kinds;
 mod learning;
@@ -139,6 +141,7 @@ pub struct Engine {
     /// 直前の一覧の先頭に出した予測
     predictions: Vec<predictions::Prediction>,
     history: History,
+    corrections: Corrections,
     /// 確定の途中の入力
     unit: Pending,
 }
@@ -210,9 +213,18 @@ impl Engine {
             client_fresh: false,
             predictions: Vec::new(),
             history: History::default(),
+            corrections: Corrections::default(),
             unit: Pending::default(),
         };
         engine.history = History::new(engine.paths.history_file.clone());
+        // 入力した文を含むので、入力の履歴と同じ場所に置く
+        engine.corrections = Corrections::new(
+            engine
+                .paths
+                .history_file
+                .as_deref()
+                .map(|file| file.with_file_name(corrections::FILENAME)),
+        );
         engine.selections = Selections::new(engine.learning_directory().as_deref());
         if let Some(directory) = engine.learning_directory() {
             if let Err(error) = std::fs::create_dir_all(&directory) {
@@ -235,7 +247,7 @@ impl Engine {
     }
 
     pub fn append_text(&mut self, text: &str) -> proto::ComposingText {
-        self.clauses = None;
+        self.drop_clauses();
         self.insert_typed(text);
         let response = self.convert();
         self.with_predictions(response)
@@ -304,14 +316,14 @@ impl Engine {
     }
 
     pub fn remove_text(&mut self) -> proto::ComposingText {
-        self.clauses = None;
+        self.drop_clauses();
         self.composing_text.delete_backward_from_cursor_position(1);
         let response = self.convert();
         self.with_predictions(response)
     }
 
     pub fn move_cursor(&mut self, offset: i32) -> proto::ComposingText {
-        self.clauses = None;
+        self.drop_clauses();
         self.composing_text
             .move_cursor_from_cursor_position(offset as isize);
         let response = self.convert();
@@ -321,7 +333,7 @@ impl Engine {
     pub fn clear_text(&mut self) {
         self.composing_text = ComposingText::default();
         self.discard_candidates();
-        self.clauses = None;
+        self.drop_clauses();
     }
 
     /// 入力が変わったので、前の変換から得た派生状態（候補・打ち間違いの補正）を捨てる。
@@ -340,16 +352,18 @@ impl Engine {
     pub fn commit_text(&mut self, committed_text: &str, index: i32) {
         let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let reading = self.composing_text.convert_target().to_string();
-        let words = match self
-            .clauses
-            .take()
-            // 数字の幅の違い（`candidates.number_width` が半角のとき、全角のまま確定する）は、同じ確定として扱う
-            .filter(|clauses| {
-                let text = clauses.text(&widths);
-                text == committed_text || digits::half(&text) == digits::half(committed_text)
-            }) {
+        // 数字の幅の違い（`candidates.number_width` が半角のとき、全角のまま確定する）は、同じ確定として扱う
+        let same = self.clauses.as_ref().is_some_and(|clauses| {
+            let text = clauses.text(&widths);
+            text == committed_text || digits::half(&text) == digits::half(committed_text)
+        });
+        if !same {
+            self.drop_clauses();
+        }
+        let words = match self.clauses.take() {
             Some(clauses) => {
                 self.learn_clauses(&clauses);
+                self.record_clauses(&clauses, committed_text);
                 self.push_unit(&reading, committed_text);
                 if !clauses.units.iter().all(Unit::is_candidate) {
                     self.unit.invalidate();
@@ -358,6 +372,13 @@ impl Engine {
             }
             None => match self.learn(committed_text, None, index) {
                 Some((predicted, words)) => {
+                    self.record_listed(
+                        &reading,
+                        predicted.as_deref(),
+                        committed_text,
+                        index,
+                        false,
+                    );
                     self.push_unit(predicted.as_deref().unwrap_or(&reading), committed_text);
                     words
                 }
@@ -398,7 +419,7 @@ impl Engine {
         committed_text: &str,
         index: i32,
     ) -> proto::ComposingText {
-        self.clauses = None;
+        self.drop_clauses();
         // 候補に無い文字列（F6〜F10 の表示）を確定すると、空で来る
         if committed_text.is_empty() {
             self.forget_left();
@@ -423,6 +444,16 @@ impl Engine {
         let before = self.composing_text.convert_target().to_string();
         self.composing_text.prefix_complete(&count);
         let consumed = before.strip_suffix(self.composing_text.convert_target());
+        if let Some(predicted) = &predicted {
+            let partial = !self.composing_text.convert_target().is_empty();
+            self.record_listed(
+                &before,
+                predicted.as_deref(),
+                committed_text,
+                index,
+                partial,
+            );
+        }
         match predicted.and_then(|predicted| predicted.or(consumed.map(str::to_string))) {
             Some(reading) => self.push_unit(&reading, committed_text),
             None => self.unit.invalidate(),
@@ -678,7 +709,8 @@ impl Engine {
 
         // 打った読みより先まで読む候補（予測）は、表示が打ったかなに戻る。先頭に出ないように
         // 読みに収まる候補の後ろへ回し、打っていない語は学習の対象から外す
-        let length = characters(&hiragana).len();
+        let reading_characters = characters(&hiragana);
+        let length = reading_characters.len();
         let (within, beyond): (Vec<_>, Vec<_>) = result
             .iter()
             .map(|candidate| (candidate, fitting_count(candidate, length)))
@@ -686,7 +718,7 @@ impl Engine {
 
         let mut completions = Completions::new(&self.composing_text);
         for (candidate, fitting) in within.into_iter().chain(beyond) {
-            let text = construct_candidate_string(candidate, &hiragana);
+            let text = construct_candidate_string(candidate, &reading_characters);
             // 同じ文字列の候補は、最初のものだけを返す
             if suggestions.iter().any(|s| s.text == text) {
                 continue;
@@ -741,6 +773,10 @@ impl Engine {
         reading: &str,
         suggestions: &mut Vec<proto::Suggestion>,
     ) {
+        // 直す幅が無い（候補の文字列の重なりは、足す側で除いてある）
+        if !widths.any_wide() && digits::other_width(reading).is_none() {
+            return;
+        }
         // `suggestions` と `last_candidates` は同じ順に並ぶ
         let pairs: Vec<_> = suggestions
             .drain(..)

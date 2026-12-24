@@ -36,10 +36,13 @@ export type AppConfig = {
         prediction: boolean;
         number_width: string;
     };
-    learning: { enable: boolean; threshold: number };
+    learning: { enable: boolean; threshold: number; record_corrections: boolean };
     update: { auto_update: boolean };
     dictionary_sync: { enable: boolean; folder: string };
 };
+
+/** 項目をまとめた節（`version` 以外）。 */
+type ConfigSection = Exclude<keyof AppConfig, "version">;
 
 export const describeError = (error: unknown) =>
     typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
@@ -108,5 +111,14 @@ export function useConfig() {
         }
     }, []);
 
-    return { config, error, reload, save };
+    /** 1 つの節の項目を保存する。 */
+    const change = useCallback(
+        <K extends ConfigSection>(section: K, value: Partial<AppConfig[K]>) =>
+            save((data) => {
+                data[section] = { ...data[section], ...value };
+            }),
+        [save],
+    );
+
+    return { config, error, reload, save, change };
 }

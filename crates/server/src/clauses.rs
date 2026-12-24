@@ -6,8 +6,9 @@ use kana_kanji_converter::dictionary_management::entry::{DicdataElement, Dicdata
 use kana_kanji_converter::input_management::composing_text::ComposingCount;
 use shared::proto;
 use swift_utils::string_utils::StringUtils;
-use swift_utils::{characters, Character};
+use swift_utils::{character_count, Character};
 
+use crate::corrections::Kind;
 use crate::digits::{self, Widths};
 
 /// 候補が、学習で覚えた語を含むか。
@@ -163,6 +164,17 @@ impl Unit {
 pub(crate) struct ClauseConversion {
     pub units: Vec<Unit>,
     pub focus: usize,
+    /// 訂正の記録に使う、始めたときの表示。記録しないときは None
+    pub origin: Option<Origin>,
+}
+
+/// 文節変換を始めたときの表示と、そこから先に確定した文節。
+pub(crate) struct Origin {
+    pub kind: Kind,
+    pub reading: String,
+    pub text: String,
+    pub committed_reading: String,
+    pub committed_text: String,
 }
 
 impl ClauseConversion {
@@ -260,7 +272,7 @@ pub fn split_clauses(data: &[DicdataElement]) -> Vec<(usize, String, Vec<Dicdata
     let mut clauses: Vec<(usize, String, Vec<DicdataElement>)> = Vec::new();
     let mut last_rcid = None;
     for element in data {
-        let length = characters(&element.ruby).len();
+        let length = character_count(&element.ruby);
         let starts_clause = !element.word.is_empty()
             && last_rcid.is_some_and(|rcid| DicdataStore::is_clause(rcid, element.lcid));
         match clauses.last_mut() {
@@ -346,6 +358,7 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
 #[cfg(test)]
 mod tests {
     use kana_kanji_converter::dictionary_management::entry::{CIDData, DicdataElementMetadata};
+    use swift_utils::characters;
 
     use super::*;
 

@@ -1,6 +1,6 @@
 //! 読み全体の、ほかの区切り方・表記の候補。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use kuzukey_server::engine::Engine;
 use shared::proto::Suggestion;
@@ -9,17 +9,6 @@ mod common;
 
 fn engine(settings_file: Option<PathBuf>) -> Engine {
     Engine::new(common::paths("./zenz.gguf", settings_file)).unwrap()
-}
-
-fn write_settings(directory: &Path) -> PathBuf {
-    std::fs::create_dir_all(directory).unwrap();
-    let path = directory.join("settings.json");
-    std::fs::write(
-        &path,
-        r#"{"zenzai":{"enable":false,"profile":"","backend":"cpu"}}"#,
-    )
-    .unwrap();
-    path
 }
 
 fn type_keys(engine: &mut Engine, keys: &str) -> Vec<Suggestion> {
@@ -75,9 +64,11 @@ fn reused_work_does_not_change_the_candidates() {
 /// 足した候補を確定すると覚えて、次から先頭に出る。
 #[test]
 fn learns_a_chosen_sentence() {
-    let directory =
-        std::env::temp_dir().join(format!("kuzukey-alternatives-{}", std::process::id()));
-    let mut engine = engine(Some(write_settings(&directory)));
+    let home = common::Home::new(
+        "alternatives",
+        r#"{"zenzai":{"enable":false,"profile":"","backend":"cpu"}}"#,
+    );
+    let mut engine = engine(Some(home.settings_file()));
     engine.load_config();
     let before = type_keys(&mut engine, "kasanakunatta");
     let index = before
@@ -90,7 +81,4 @@ fn learns_a_chosen_sentence() {
     let after = type_keys(&mut engine, "kasanakunatta");
     assert_eq!(after[0].text, "傘無くなった", "{:?}", texts(&after));
     assert!(after[0].learned);
-
-    drop(engine);
-    std::fs::remove_dir_all(&directory).unwrap();
 }

@@ -4,7 +4,6 @@
 
 use std::path::PathBuf;
 
-use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 
 mod common;
@@ -14,12 +13,8 @@ mod common;
 fn a_dictionary_word_is_not_split_by_zenzai() {
     let model = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/zenz/zenz.gguf");
     assert!(model.is_file(), "モデルがありません: {}", model.display());
-    let directory =
-        std::env::temp_dir().join(format!("kuzukey-dictionary-words-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let settings = directory.join("settings.json");
-    std::fs::write(&settings, r#"{"zenzai":{"enable":true,"profile":""}}"#).unwrap();
-    let mut engine = Engine::new(common::paths(model, Some(settings))).unwrap();
+    let settings = r#"{"zenzai":{"enable":true,"profile":""}}"#;
+    let mut engine = common::Home::new("dictionary-words", settings).into_engine(model);
     engine.load_config();
 
     for (context, reading, expected) in [
@@ -65,7 +60,4 @@ fn a_dictionary_word_is_not_split_by_zenzai() {
             );
         }
     }
-
-    drop(engine);
-    std::fs::remove_dir_all(directory).unwrap();
 }

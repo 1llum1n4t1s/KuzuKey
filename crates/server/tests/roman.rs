@@ -1,21 +1,14 @@
 //! ローマ字立ち直り（`input.roman_recovery`）の打鍵ごとの読み。
 
-use kuzukey_server::engine::Engine;
-
 mod common;
 
 fn readings(recovery: bool, inputs: &[&str]) -> Vec<String> {
-    let data = std::env::temp_dir().join(format!(
-        "kuzukey-roman-test-{}-{recovery}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&data).unwrap();
-    let settings = data.join("settings.json");
     let json = format!(r#"{{"input":{{"roman_recovery":{recovery}}}}}"#);
-    std::fs::write(&settings, json).unwrap();
-    let mut engine = Engine::new(common::paths(data.join("zenz.gguf"), Some(settings))).unwrap();
+    let home = common::Home::new(&format!("roman-test-{recovery}"), &json);
+    let zenz = home.path().join("zenz.gguf");
+    let mut engine = home.into_engine(zenz);
 
-    let readings = inputs
+    inputs
         .iter()
         .map(|input| {
             engine.clear_text();
@@ -26,9 +19,7 @@ fn readings(recovery: bool, inputs: &[&str]) -> Vec<String> {
                 .last()
                 .unwrap()
         })
-        .collect();
-    std::fs::remove_dir_all(&data).unwrap();
-    readings
+        .collect()
 }
 
 #[test]

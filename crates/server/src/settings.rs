@@ -16,6 +16,10 @@ pub struct ZenzaiSettings {
     pub learning: bool,
     /// 何回確定したら覚えるか（`learning.threshold`。1〜10）。設定が無いときは 1。
     pub learning_threshold: u32,
+    /// 訂正の記録（`learning.record_corrections`）。設定が無いときは無効。
+    pub record_corrections: bool,
+    /// ライブ変換（`input.live_conversion`）。設定が無いときは有効。
+    pub live_conversion: bool,
     /// ローマ字立ち直り（`input.roman_recovery`）。設定が無いときは有効。
     pub roman_recovery: bool,
     /// 打ち間違いの補正（`input.typo_correction`）。設定が無いときは有効。
@@ -42,6 +46,8 @@ impl Default for ZenzaiSettings {
             profile: String::new(),
             learning: true,
             learning_threshold: 1,
+            record_corrections: false,
+            live_conversion: true,
             roman_recovery: true,
             typo_correction: true,
             proofreading: true,
@@ -79,6 +85,12 @@ impl ZenzaiSettings {
         }
         if let Some(threshold) = value["learning"]["threshold"].as_u64() {
             self.learning_threshold = u32::try_from(threshold.clamp(1, 10)).unwrap_or(1);
+        }
+        if let Some(record) = value["learning"]["record_corrections"].as_bool() {
+            self.record_corrections = record;
+        }
+        if let Some(live_conversion) = value["input"]["live_conversion"].as_bool() {
+            self.live_conversion = live_conversion;
         }
         if let Some(roman_recovery) = value["input"]["roman_recovery"].as_bool() {
             self.roman_recovery = roman_recovery;

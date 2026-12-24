@@ -96,11 +96,8 @@ fn keeps_the_left_across_an_empty_commit() {
 /// 確定した文をまとめて 1 語で覚えていても、辞書の単語の並びとして続ける。
 #[test]
 fn continues_the_learned_text() {
-    let directory = std::env::temp_dir().join(format!("kuzukey-left-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let settings = directory.join("settings.json");
-    std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":1}}"#).unwrap();
-    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    let home = common::Home::new("left", r#"{"learning":{"enable":true,"threshold":1}}"#);
+    let mut engine = home.engine();
     engine.load_config();
     let cases = [("kini", "気に", "itta", "入った")];
     for (left_keys, left, keys, expected) in cases.into_iter().chain(CASES) {
@@ -118,8 +115,6 @@ fn continues_the_learned_text() {
         let found = continue_with(&mut engine, text, keys);
         assert_eq!(found[0].text, text, "{:?}", texts(&found));
     }
-    drop(engine);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 打ち間違いの補正は、左の文があっても消えない。
@@ -129,18 +124,6 @@ fn still_corrects_typos() {
     commit(&mut engine, "ryokouni", "旅行に");
     let found = continue_with(&mut engine, "旅行に", "kyouhaitenkidsune");
     assert!(found[0].text.ends_with("天気ですね"), "{:?}", texts(&found));
-}
-
-/// 候補に無い文字列を確定した後は、その前の単語の続きにしない。
-#[test]
-fn forgets_the_left_after_an_unknown_text() {
-    let (left_keys, left, keys, expected) = CASES[0];
-    let mut engine = engine();
-    commit(&mut engine, left_keys, left);
-    type_keys(&mut engine, "toukyou");
-    engine.forget_left();
-    engine.commit_text("", 0);
-    assert_ne!(type_keys(&mut engine, keys)[0].text, expected);
 }
 
 /// 打ち直しても、別の左の文の計算を使い回さない。

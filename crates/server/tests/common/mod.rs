@@ -1,8 +1,76 @@
 //! 配布するものと同じ辞書を使うための共通部分。
 
-use std::path::PathBuf;
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use kuzukey_server::engine::EnginePaths;
+use kuzukey_server::engine::{Engine, EnginePaths};
+
+/// 設定と学習データを置く一時フォルダー。終わったら消す。
+/// 使う Engine やサービスより先に変数を宣言する（先に落としてから、フォルダーを消すため）。
+#[allow(dead_code)]
+pub struct Home(PathBuf);
+
+#[allow(dead_code)]
+impl Home {
+    /// `settings` は settings.json の中身。
+    pub fn new(name: &str, settings: &str) -> Self {
+        static SERIAL: AtomicUsize = AtomicUsize::new(0);
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let directory =
+            std::env::temp_dir().join(format!("kuzukey-{name}-{}-{serial}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let home = Self(directory);
+        std::fs::write(home.settings_file(), settings).unwrap();
+        home
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.0.join("settings.json")
+    }
+
+    pub fn engine(&self) -> Engine {
+        Engine::new(paths("", Some(self.settings_file()))).unwrap()
+    }
+
+    /// `zenz` のモデルを指定した、このフォルダーを持つ Engine。
+    pub fn into_engine(self, zenz: impl Into<PathBuf>) -> TempEngine {
+        let engine = Engine::new(paths(zenz, Some(self.settings_file()))).unwrap();
+        TempEngine { engine, home: self }
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// 一時フォルダーの設定を使う Engine。欄の順に、Engine を落としてからフォルダーを消す。
+#[allow(dead_code)]
+pub struct TempEngine {
+    engine: Engine,
+    pub home: Home,
+}
+
+impl Deref for TempEngine {
+    type Target = Engine;
+
+    fn deref(&self) -> &Engine {
+        &self.engine
+    }
+}
+
+impl DerefMut for TempEngine {
+    fn deref_mut(&mut self) -> &mut Engine {
+        &mut self.engine
+    }
+}
 
 /// `scripts/Build-Dictionary.ps1` が作った辞書。
 pub fn dictionary_directory() -> PathBuf {

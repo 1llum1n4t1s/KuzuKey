@@ -48,7 +48,7 @@ impl Engine {
         let Some(spliced) = self.usable(vec![spliced]).pop() else {
             return;
         };
-        let text = construct_candidate_string(&spliced, reading);
+        let text = construct_candidate_string(&spliced, &characters(reading));
         // `suggestions` と `last_candidates` は同じ順に並ぶ
         if let Some(index) = suggestions.iter().position(|s| s.text == text) {
             if let Some(front) = suggestions.get_mut(..=index) {

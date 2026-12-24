@@ -128,17 +128,9 @@ impl Selections {
         self.loaded = true;
         self.unsaved = false;
         self.forgotten.clear();
-        let mut cleared = Ok(());
-        if let Some(path) = &self.path {
-            for path in [path.clone(), path.with_extension("tmp")] {
-                if let Err(error) = std::fs::remove_file(path) {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        cleared = cleared.and(Err(error));
-                    }
-                }
-            }
-        }
-        cleared
+        self.path
+            .as_deref()
+            .map_or(Ok(()), |path| crate::remove_with_temporary(path, "tmp"))
     }
 }
 

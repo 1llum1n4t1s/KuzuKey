@@ -10,6 +10,7 @@ AppContainer のアプリに読み込まれた client は `%APPDATA%\KuzuKey\set
 - 変換候補の文字の種類と文字セット（`candidates`、`crates/server/src/engine/kinds.rs`・`charset.rs`）も server だけが持つ。候補の数字の幅（`candidates.number_width`。`half` なら全角で打っても候補は半角。打った読みの表示は打った幅のままで、数字だけの候補には全角も後ろに並べる）は `digits::Widths` が使う。
 - 予測候補（`candidates.prediction`）も server だけが持つ。
 - パスワードの欄など、残してはいけない入力かは client が入力欄から判定し、`SetContextRequest.private_input` で渡す。server はその入力を学習にも入力履歴にも残さない。
+- 訂正の記録（`learning.record_corrections`、`crates/server/src/corrections.rs`・`engine/correction_records.rs`）も server だけが持つ。文節の変換は、始めたときの表示（`ClauseConversion.origin`）と、先に確定した文節も合わせた全体を比べる。`private_input` の入力は残さず、「入力履歴の消去」で一緒に消す。
 - 校正支援（`input.proofreading`、`crates/server/src/proofread.rs`）も server だけが持つ。直した候補に添える説明は、server が `Suggestion.note`・`EditClausesResponse.notes` で返し、client が `SetCandidateRequest.notes` で ui に渡す。
 
 ## 接続と入力の始まり

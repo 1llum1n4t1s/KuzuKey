@@ -78,6 +78,30 @@ impl MyKuzukeyService {
             .map_err(|error| Status::internal(format!("conversion failed: {error}")))
     }
 
+    /// `run` の後、まだ書いていない学習があれば保存を予約する。予約まで同じスレッドで行うので、接続が切れて
+    /// 要求の future が捨てられても保存される。
+    #[allow(clippy::result_large_err)]
+    async fn run_and_save<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Engine) -> T + Send + 'static,
+    ) -> Result<T, Status> {
+        let engine = Arc::clone(&self.engine);
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let (result, save) = {
+                let mut guard = lock(&engine);
+                let result = operation(&mut guard);
+                (result, guard.request_save())
+            };
+            if save {
+                save_learning_later(&runtime, engine);
+            }
+            result
+        })
+        .await
+        .map_err(|error| Status::internal(format!("conversion failed: {error}")))
+    }
+
     /// 1 字の読みの辞書の予測を、要求を待たせないように 1 つずつ引いて覚えさせる。
     pub fn warm_predictions_later(&self) {
         let engine = Arc::clone(&self.engine);
@@ -89,18 +113,17 @@ impl MyKuzukeyService {
             }
         });
     }
+}
 
-    /// 応答を返した後に、学習をまとめて保存する。
-    fn save_learning_later(&self) {
-        let engine = Arc::clone(&self.engine);
-        tokio::spawn(async move {
-            tokio::time::sleep(SAVE_DELAY).await;
-            let saved = tokio::task::spawn_blocking(move || lock(&engine).save_learning()).await;
-            if let Err(error) = saved {
-                shared::log_error!("Failed to save the learning data: {error}");
-            }
-        });
-    }
+/// 後で、学習をまとめて保存する。
+fn save_learning_later(runtime: &tokio::runtime::Handle, engine: Arc<Mutex<Engine>>) {
+    runtime.spawn(async move {
+        tokio::time::sleep(SAVE_DELAY).await;
+        let saved = tokio::task::spawn_blocking(move || lock(&engine).save_learning()).await;
+        if let Err(error) = saved {
+            shared::log_error!("Failed to save the learning data: {error}");
+        }
+    });
 }
 
 #[tonic::async_trait]
@@ -149,18 +172,13 @@ impl KuzukeyService for MyKuzukeyService {
             committed_index,
             unknown_text,
         } = request.into_inner();
-        let save = self
-            .run(move |engine| {
-                if unknown_text {
-                    engine.forget_left();
-                }
-                engine.commit_text(&committed_text, committed_index);
-                engine.request_save()
-            })
-            .await?;
-        if save {
-            self.save_learning_later();
-        }
+        self.run_and_save(move |engine| {
+            if unknown_text {
+                engine.forget_left();
+            }
+            engine.commit_text(&committed_text, committed_index);
+        })
+        .await?;
         Ok(Response::new(ClearTextResponse {}))
     }
 
@@ -173,15 +191,11 @@ impl KuzukeyService for MyKuzukeyService {
             committed_text,
             committed_index,
         } = request.into_inner();
-        let (composing_text, save) = self
-            .run(move |engine| {
-                let composing_text = engine.shrink_text(offset, &committed_text, committed_index);
-                (composing_text, engine.request_save())
+        let composing_text = self
+            .run_and_save(move |engine| {
+                engine.shrink_text(offset, &committed_text, committed_index)
             })
             .await?;
-        if save {
-            self.save_learning_later();
-        }
 
         Ok(Response::new(ShrinkTextResponse {
             composing_text: Some(composing_text),
@@ -257,19 +271,13 @@ impl KuzukeyService for MyKuzukeyService {
         let request = request.into_inner();
         let (action, value) = (request.action(), request.value);
         let text = request.text;
-        let (response, save) = self
-            .run(move |engine| {
-                let response = match action {
-                    Action::SetText => engine.set_clause_text(&text),
-                    Action::Insert => engine.insert_into_clause(&text),
-                    _ => engine.edit_clauses(action, value),
-                };
-                (response, engine.request_save())
+        let response = self
+            .run_and_save(move |engine| match action {
+                Action::SetText => engine.set_clause_text(&text),
+                Action::Insert => engine.insert_into_clause(&text),
+                _ => engine.edit_clauses(action, value),
             })
             .await?;
-        if save {
-            self.save_learning_later();
-        }
         Ok(Response::new(response))
     }
 
@@ -292,15 +300,9 @@ impl KuzukeyService for MyKuzukeyService {
         request: Request<ForgetCandidateRequest>,
     ) -> Result<Response<ForgetCandidateResponse>, Status> {
         let request = request.into_inner();
-        let (forgotten, save) = self
-            .run(move |engine| {
-                let forgotten = engine.forget_candidate(request.index, &request.text);
-                (forgotten, engine.request_save())
-            })
+        let forgotten = self
+            .run_and_save(move |engine| engine.forget_candidate(request.index, &request.text))
             .await?;
-        if save {
-            self.save_learning_later();
-        }
         Ok(Response::new(ForgetCandidateResponse { forgotten }))
     }
 
@@ -382,6 +384,58 @@ mod tests {
             assert_eq!(context, if zenzai { "" } else { "前の文書" });
         }
 
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    // 接続が切れて要求の future が捨てられても、始まった確定の学習は保存される
+    #[tokio::test]
+    async fn saves_the_learning_of_a_dropped_request() {
+        let directory =
+            std::env::temp_dir().join(format!("kuzukey-save-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let service = service(Some(directory.join("settings.json")));
+        let text = service
+            .run(|engine| {
+                engine.append_text("kyouhaiitenki").suggestions[0]
+                    .text
+                    .clone()
+            })
+            .await
+            .unwrap();
+        let saved = || {
+            std::fs::read_dir(directory.join("learning"))
+                .is_ok_and(|mut files| files.next().is_some())
+        };
+        assert!(!saved());
+
+        // engine のロックを持って確定の処理を待たせ、その間に future を捨てる
+        let engine = Arc::clone(&service.engine);
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = lock(&engine);
+            locked.send(()).unwrap();
+            released.recv().unwrap();
+        });
+        is_locked.recv().unwrap();
+        let mut request = service.clear_text(Request::new(ClearTextRequest {
+            committed_text: text,
+            committed_index: 0,
+            unknown_text: false,
+        }));
+        std::future::poll_fn(|context| {
+            assert!(request.as_mut().poll(context).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(request);
+        release.send(()).unwrap();
+        holder.join().unwrap();
+
+        tokio::time::sleep(SAVE_DELAY + Duration::from_secs(2)).await;
+        assert!(saved());
+
+        drop(service);
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

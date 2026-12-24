@@ -266,8 +266,19 @@ impl Engine {
 
     /// エンジンの記憶から忘れる。長期記憶を書き直せなければ、ログに残す。
     pub(super) fn forget_memory(&mut self, candidate: &Candidate) {
-        if let Err(error) = self.converter.forget_memory(candidate) {
-            shared::log_error!("Failed to forget the learned words: {error}");
+        match self.converter.forget_memory(candidate) {
+            Ok(()) => self.remove_stale_learning_files(),
+            Err(error) => shared::log_error!("Failed to forget the learned words: {error}"),
+        }
+    }
+
+    /// 忘却や保存で使わなくなった学習のファイルを消す（ADR-052）。失敗しても保存した内容は変わらない。
+    fn remove_stale_learning_files(&mut self) {
+        if let Err(error) = self.converter.remove_stale_learning_files() {
+            shared::log_error!(
+                "Failed to remove the stale learning files: {:?}",
+                error.kind()
+            );
         }
     }
 
@@ -291,7 +302,10 @@ impl Engine {
 
     /// 学習の保存を予約する必要があるか。true を返したら、呼び出し側が後で `save_learning` を呼ぶ。
     pub fn request_save(&mut self) -> bool {
-        let unsaved = self.learning_unsaved || self.selections.unsaved() || self.history.unsaved();
+        let unsaved = self.learning_unsaved
+            || self.selections.unsaved()
+            || self.history.unsaved()
+            || self.corrections.unsaved();
         let request = unsaved && !self.save_requested;
         self.save_requested |= request;
         request
@@ -305,10 +319,13 @@ impl Engine {
                 shared::log_error!("Failed to save the learning data: {error}");
                 // 次の予約で書き直す
                 self.learning_unsaved = true;
+            } else {
+                self.remove_stale_learning_files();
             }
         }
         self.selections.save();
         self.history.save();
+        self.corrections.save();
     }
 
     /// 設定ファイルの場所（テストでは None）。
@@ -316,13 +333,14 @@ impl Engine {
         self.paths.settings_file.clone()
     }
 
-    /// 学習した入力履歴を消す。
+    /// 学習した入力履歴と、訂正の記録を消す。
     ///
     /// # Errors
     /// 消せないファイルがあるとき。
     pub fn reset_learning(&mut self) -> std::io::Result<()> {
         // 履歴は学習のフォルダーと別の場所にある。片方が失敗しても、残りは消す
         let history = self.history.clear();
+        let history = history.and(self.corrections.clear());
         self.unit = Pending::default();
         let Some(directory) = self.learning_directory() else {
             return history;

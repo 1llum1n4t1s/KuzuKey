@@ -1,6 +1,5 @@
 //! 入力中の予測候補と入力の履歴。同梱する辞書を使う。
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use kuzukey_server::engine::Engine;
@@ -12,33 +11,10 @@ use tonic::Request;
 
 mod common;
 
+use common::Home;
+
 const SENTENCE: &str = "現在のオーケストレーション設定を表示";
 const SENTENCE_KEYS: &str = "genzainooーkesutoreーshonsetteiwohyouji";
-
-/// 設定と学習データを置く一時フォルダー。終わったら消す
-struct Home(PathBuf);
-
-impl Home {
-    fn new(name: &str, settings: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("kuzukey-predictions-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("settings.json"), settings).unwrap();
-        Self(directory)
-    }
-
-    fn engine(&self) -> Engine {
-        let settings = Some(self.0.join("settings.json"));
-        Engine::new(common::paths("", settings)).unwrap()
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn predictions(response: &ComposingText) -> &[Suggestion] {
     &response.suggestions[..usize::try_from(response.prediction_count).unwrap()]
@@ -169,7 +145,7 @@ fn predicts_a_committed_sentence_from_one_character() {
     assert!(engine.request_save());
     engine.save_learning();
 
-    let history = std::fs::read_to_string(home.0.join("history.json")).unwrap();
+    let history = std::fs::read_to_string(home.path().join("history.json")).unwrap();
     assert_eq!(
         history,
         format!(r#"[["げんざいのおーけすとれーしょんせっていをひょうじ","{SENTENCE}",2]]"#)
@@ -181,7 +157,7 @@ fn predicts_a_committed_sentence_from_one_character() {
     );
 
     restarted.reset_learning().unwrap();
-    assert!(!home.0.join("history.json").exists());
+    assert!(!home.path().join("history.json").exists());
     assert!(remembered(&mut restarted, "ge").is_empty());
 }
 
@@ -246,7 +222,7 @@ fn does_not_remember_text_that_is_not_a_candidate() {
     engine.request_save();
     engine.save_learning();
 
-    assert!(!home.0.join("history.json").exists());
+    assert!(!home.path().join("history.json").exists());
 }
 
 #[test]
@@ -272,7 +248,7 @@ fn does_not_remember_clauses_that_are_not_candidates() {
 
     engine.request_save();
     engine.save_learning();
-    assert!(!home.0.join("history.json").exists());
+    assert!(!home.path().join("history.json").exists());
 }
 
 #[test]
@@ -292,7 +268,7 @@ fn remembers_an_input_used_up_by_a_partial_commit() {
     engine.request_save();
     engine.save_learning();
 
-    let history = std::fs::read_to_string(home.0.join("history.json")).unwrap();
+    let history = std::fs::read_to_string(home.path().join("history.json")).unwrap();
     assert_eq!(history, r#"[["げんいん","原因",1]]"#);
 }
 
@@ -329,7 +305,7 @@ fn remembers_nothing_after_a_partial_commit_in_a_private_field() {
     engine.request_save();
     engine.save_learning();
 
-    assert!(!home.0.join("history.json").exists());
+    assert!(!home.path().join("history.json").exists());
 }
 
 #[test]
@@ -342,7 +318,7 @@ fn remembers_nothing_in_a_private_field() {
     assert!(response.suggestions.iter().all(|s| !s.learned));
     engine.request_save();
     engine.save_learning();
-    assert!(!home.0.join("history.json").exists());
+    assert!(!home.path().join("history.json").exists());
 }
 
 #[test]
@@ -356,7 +332,7 @@ fn keeps_no_history_without_learning() {
     assert!(response.prediction_count > 0);
     engine.request_save();
     engine.save_learning();
-    assert!(!home.0.join("history.json").exists());
+    assert!(!home.path().join("history.json").exists());
 }
 
 #[test]

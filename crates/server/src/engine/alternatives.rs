@@ -56,13 +56,14 @@ impl Engine {
 
         let mut at = leading_sentences(reading, suggestions).min(self.last_candidates.len());
         let wire = i32::try_from(self.composing_text.input().len()).unwrap_or(i32::MAX);
+        let reading_characters = characters(reading);
         for candidate in self
             .usable(found.unwrap_or_default())
             .into_iter()
             .filter(|candidate| reads_as(candidate, reading))
             .take(limit)
         {
-            let text = construct_candidate_string(&candidate, reading);
+            let text = construct_candidate_string(&candidate, &reading_characters);
             if let Some(existing) = suggestions.iter().position(|s| s.text == text) {
                 // 後ろのほうにある同じ文（かなだけの候補を除く）は、ここへ動かす
                 if existing > at && !is_kana(&text, reading) {

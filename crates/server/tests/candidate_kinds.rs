@@ -1,31 +1,20 @@
 //! 変換候補に含める文字の種類と文字セット（設定の `candidates`）。
 
-use std::path::PathBuf;
-
-use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 
 mod common;
 
 struct Fixture {
-    engine: Engine,
-    directory: PathBuf,
+    engine: common::TempEngine,
 }
 
 impl Fixture {
     /// `candidates` は、設定ファイルの `candidates` の JSON。
     fn new(name: &str, candidates: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("kuzukey-kinds-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let settings_file = directory.join("settings.json");
-        std::fs::write(
-            &settings_file,
-            format!(r#"{{"learning":{{"enable":false}},"candidates":{candidates}}}"#),
-        )
-        .unwrap();
-        let engine = Engine::new(common::paths("./zenz.gguf", Some(settings_file))).unwrap();
-        Self { engine, directory }
+        let settings = format!(r#"{{"learning":{{"enable":false}},"candidates":{candidates}}}"#);
+        let home = common::Home::new(&format!("kinds-{name}"), &settings);
+        let engine = home.into_engine("./zenz.gguf");
+        Self { engine }
     }
 
     fn type_keys(&mut self, keys: &str) -> Vec<String> {
@@ -42,12 +31,6 @@ impl Fixture {
     fn clause(&mut self, keys: &str) -> Vec<String> {
         self.type_keys(keys);
         self.engine.edit_clauses(Action::Start, 0).candidates
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 

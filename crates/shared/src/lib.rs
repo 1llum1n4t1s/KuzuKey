@@ -251,6 +251,8 @@ pub struct LearningConfig {
     pub enable: bool,
     /// 同じ読みで同じ語を何回確定したら覚えるか（1〜10。1 は、すぐに覚える）。
     pub threshold: u32,
+    /// true なら、最初の変換と違うものを確定した入力を、誤変換を調べるための記録に残す。
+    pub record_corrections: bool,
 }
 
 impl Default for LearningConfig {
@@ -258,6 +260,7 @@ impl Default for LearningConfig {
         LearningConfig {
             enable: true,
             threshold: 1,
+            record_corrections: false,
         }
     }
 }

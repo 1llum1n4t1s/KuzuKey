@@ -518,9 +518,11 @@ fn dump_typo_scores() {
     let mut rng = Rng(seed);
     let mut rows = String::new();
     let mut count = 0;
-    for (index, item) in items().into_iter().enumerate() {
-        // 日常の読み（後ろの 40 件）は全部、AJIMEE-Bench は `stride` 件に 1 件
-        if index < 400 && index % stride != 0 {
+    let items = items();
+    let bench = items.len() - include_str!("data/quality-daily.tsv").lines().count();
+    for (index, item) in items.into_iter().enumerate() {
+        // 日常の読み（後ろの quality-daily.tsv の分）は全部、AJIMEE-Bench は `stride` 件に 1 件
+        if index < bench && index % stride != 0 {
             continue;
         }
         let Some(keys) = romaji(&item.reading) else {

@@ -77,18 +77,21 @@ macro_rules! log_error {
     };
 }
 
-fn record(path: &Path, level: &str, message: &dyn Display) {
+/// 今の時刻（`2026-01-02 03:04:05`。この PC の時間帯）。
+pub fn local_time() -> String {
     let mut time = SYSTEMTIME::default();
     // SAFETY: time は呼び出しの間生きている。
     unsafe { GetLocalTime(&mut time) };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond,
+    )
+}
+
+fn record(path: &Path, level: &str, message: &dyn Display) {
     let line = format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} v{} pid={} {level} {}\n",
-        time.wYear,
-        time.wMonth,
-        time.wDay,
-        time.wHour,
-        time.wMinute,
-        time.wSecond,
+        "{} v{} pid={} {level} {}\n",
+        local_time(),
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
         redact(&message.to_string()),

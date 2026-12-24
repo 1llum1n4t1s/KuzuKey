@@ -5,17 +5,16 @@ use std::collections::HashMap;
 use kana_kanji_converter::converter_api::Candidate;
 use kana_kanji_converter::dictionary_management::entry::DicdataElementMetadata;
 use kana_kanji_converter::input_management::composing_text::{ComposingCount, ComposingText};
-use swift_utils::characters;
+use swift_utils::{character_count, Character};
 
-/// 候補の読みが `hiragana` の残りを超えるときは、残りのかなをそのまま足して終える。
+/// 候補の読みが `reading` の残りを超えるときは、残りのかなをそのまま足して終える。
 /// 文字数は Swift の `Character`（書記素クラスタ）で数える。
-pub fn construct_candidate_string(candidate: &Candidate, hiragana: &str) -> String {
-    let chars = characters(hiragana);
-    let mut remaining = chars.as_slice();
+pub fn construct_candidate_string(candidate: &Candidate, reading: &[Character]) -> String {
+    let mut remaining = reading;
     let mut result = String::new();
 
     for element in &candidate.data {
-        let ruby_length = characters(&element.ruby).len();
+        let ruby_length = character_count(&element.ruby);
         let Some(rest) = remaining.get(ruby_length..) else {
             result.extend(remaining.iter().map(|c| c.as_str()));
             break;
@@ -147,7 +146,7 @@ pub fn fitting_count(candidate: &Candidate, length: usize) -> usize {
         .data
         .iter()
         .take_while(|element| {
-            let left = rest.checked_sub(characters(&element.ruby).len());
+            let left = rest.checked_sub(character_count(&element.ruby));
             rest = left.unwrap_or(0);
             left.is_some()
         })
@@ -234,6 +233,7 @@ mod tests {
         DicdataElement, DicdataElementMetadata,
     };
     use kana_kanji_converter::input_management::InputStyle;
+    use swift_utils::characters;
 
     use super::*;
 
@@ -270,7 +270,7 @@ mod tests {
     fn candidate_string_replaces_readings_with_words() {
         let candidate = candidate(&[("今日", "キョウ"), ("は", "ハ")]);
         assert_eq!(
-            construct_candidate_string(&candidate, "きょうはれ"),
+            construct_candidate_string(&candidate, &characters("きょうはれ")),
             "今日は"
         );
     }
@@ -278,7 +278,8 @@ mod tests {
     #[test]
     fn candidate_string_keeps_the_rest_when_reading_is_longer() {
         let candidate = candidate(&[("今日", "キョウ"), ("晴れ", "ハレ")]);
-        assert_eq!(construct_candidate_string(&candidate, "きょうは"), "今日は");
+        let reading = characters("きょうは");
+        assert_eq!(construct_candidate_string(&candidate, &reading), "今日は");
     }
 
     #[test]
@@ -286,7 +287,7 @@ mod tests {
         // 「か」＋結合濁点は 1 文字
         let candidate = candidate(&[("蛾", "ガ"), ("木", "キ")]);
         assert_eq!(
-            construct_candidate_string(&candidate, "か\u{3099}き"),
+            construct_candidate_string(&candidate, &characters("か\u{3099}き")),
             "蛾木"
         );
     }

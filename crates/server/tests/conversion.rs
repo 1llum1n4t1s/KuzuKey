@@ -182,13 +182,11 @@ async fn editing_the_reading_discards_the_clauses() {
     assert_eq!(append(&service, "a").await.hiragana, "あ");
 }
 
-/// 学習を一時フォルダーに書くサービス。使い終えたらフォルダーを消す。
-fn learning_service(name: &str) -> (MyKuzukeyService, PathBuf) {
-    let directory = std::env::temp_dir().join(format!("kuzukey-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let settings = directory.join("settings.json");
-    std::fs::write(&settings, r#"{"learning":{"enable":true}}"#).unwrap();
-    (service_with(Some(settings)), directory)
+/// 学習を一時フォルダーに書くサービス。フォルダーは `Home` が落ちるときに消える。
+fn learning_service(name: &str) -> (common::Home, MyKuzukeyService) {
+    let home = common::Home::new(name, r#"{"learning":{"enable":true}}"#);
+    let service = service_with(Some(home.settings_file()));
+    (home, service)
 }
 
 /// 入力履歴を消せなかったときは、成功を返さない。
@@ -197,8 +195,8 @@ fn learning_service(name: &str) -> (MyKuzukeyService, PathBuf) {
 async fn reports_a_history_that_cannot_be_removed() {
     use std::os::windows::fs::OpenOptionsExt;
 
-    let (service, directory) = learning_service("reset-failure");
-    let file = directory.join("learning/memory.louds");
+    let (home, service) = learning_service("reset-failure");
+    let file = home.path().join("learning/memory.louds");
     std::fs::write(&file, []).unwrap();
     // 共有を許さずに開くと、消せない
     let held = std::fs::OpenOptions::new()
@@ -214,9 +212,6 @@ async fn reports_a_history_that_cannot_be_removed() {
     assert_eq!(reset().await.unwrap_err().code(), tonic::Code::Internal);
     drop(held);
     reset().await.unwrap();
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 打った読みを、先頭の候補のまま通常の確定をする。確定した文字列を返す。
@@ -228,7 +223,7 @@ async fn commit_first_suggestion(service: &MyKuzukeyService, keys: &str) -> Stri
 
 #[tokio::test]
 async fn keeps_the_clauses_after_a_normal_commit() {
-    let (service, directory) = learning_service("clause-after-commit");
+    let (_home, service) = learning_service("clause-after-commit");
     let committed = commit_first_suggestion(&service, "kyouhaiitenkidesu").await;
 
     append(&service, "kyouhaiitenkidesu").await;
@@ -241,14 +236,11 @@ async fn keeps_the_clauses_after_a_normal_commit() {
         cancelled.composing_text.unwrap().suggestions[0].text,
         committed
     );
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
 async fn learns_the_choices_of_committed_clauses() {
-    let (service, directory) = learning_service("clause-learning");
+    let (_home, service) = learning_service("clause-learning");
 
     append(&service, "kyouhaiitenkidesu").await;
     let started = edit(&service, Action::Start, 0).await;
@@ -289,46 +281,41 @@ async fn learns_the_choices_of_committed_clauses() {
     let started = edit(&service, Action::Start, 0).await;
     assert_eq!(started.clauses.len(), selected.clauses.len());
     assert_eq!(started.clauses[0].text, chosen);
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 何度も確定した語があるとき、1 度だけのカタカナでは順位を入れ替えない。2 度目からは普通に覚える。
-#[tokio::test]
-async fn a_single_katakana_commit_does_not_beat_a_repeated_word() {
+#[test]
+fn a_single_katakana_commit_does_not_beat_a_repeated_word() {
     for (keys, usual, katakana) in [
         ("tokusimatarou", "徳島太郎", "トクシマタロウ"),
         ("ringo", "林檎", "リンゴ"),
     ] {
-        let (service, directory) = learning_service("katakana");
-        let choose = async |word: &str| {
-            append(&service, keys).await;
-            commit(&service, word.to_string()).await;
+        let home = common::Home::new("katakana", r#"{"learning":{"enable":true}}"#);
+        let mut engine = home.engine();
+        let choose = |engine: &mut Engine, word: &str| {
+            engine.append_text(keys);
+            engine.commit_text(word, 0);
         };
-        let first = async || {
-            let text = append(&service, keys).await.suggestions[0].text.clone();
-            commit(&service, String::new()).await;
+        let first = |engine: &mut Engine| {
+            let text = engine.append_text(keys).suggestions[0].text.clone();
+            engine.commit_text("", 0);
             text
         };
-        choose(usual).await;
-        choose(usual).await;
+        choose(&mut engine, usual);
+        choose(&mut engine, usual);
         // ファイルに保存した回数も、まだ保存していない回数と合わせて数える
-        tokio::time::sleep(std::time::Duration::from_secs(7)).await;
-        choose(katakana).await;
-        assert_eq!(first().await, usual);
-        choose(katakana).await;
-        assert_eq!(first().await, katakana);
-
-        drop(service);
-        std::fs::remove_dir_all(&directory).unwrap();
+        engine.save_learning();
+        choose(&mut engine, katakana);
+        assert_eq!(first(&mut engine), usual);
+        choose(&mut engine, katakana);
+        assert_eq!(first(&mut engine), katakana);
     }
 }
 
 /// 1 度の確定は、品詞の違う語をつないだ文でも、部分確定でも、1 度と数える。
 #[tokio::test]
 async fn counts_each_commit_once() {
-    let (service, directory) = learning_service("count-once");
+    let (_home, service) = learning_service("count-once");
     let choose = async |keys: &str, word: &str| {
         append(&service, keys).await;
         commit(&service, word.to_string()).await;
@@ -361,22 +348,19 @@ async fn counts_each_commit_once() {
         .unwrap();
     commit(&service, "を食べる".to_string()).await;
     assert_eq!(first("ringo").await, "林檎");
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 2 回目で覚える設定では、カタカナも 2 回目から先頭に出る。
 #[tokio::test]
 async fn learns_katakana_on_the_configured_commit() {
-    let (service, directory) = learning_service("katakana-threshold");
+    let (home, service) = learning_service("katakana-threshold");
     drop(service);
     std::fs::write(
-        directory.join("settings.json"),
+        home.settings_file(),
         r#"{"learning":{"enable":true,"threshold":2}}"#,
     )
     .unwrap();
-    let service = service_with(Some(directory.join("settings.json")));
+    let service = service_with(Some(home.settings_file()));
     for (word, shown) in [
         ("林檎", None),
         ("林檎", None),
@@ -390,22 +374,19 @@ async fn learns_katakana_on_the_configured_commit() {
         commit(&service, String::new()).await;
         assert!(shown.is_none_or(|shown| shown == text), "{word}: {text}");
     }
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
 async fn learns_after_the_configured_number_of_commits() {
-    let (service, directory) = learning_service("threshold");
+    let (home, service) = learning_service("threshold");
     std::fs::write(
-        directory.join("settings.json"),
+        home.settings_file(),
         r#"{"learning":{"enable":true,"threshold":2}}"#,
     )
     .unwrap();
     let service = {
         drop(service);
-        service_with(Some(directory.join("settings.json")))
+        service_with(Some(home.settings_file()))
     };
 
     let suggestions = append(&service, "kanji").await.suggestions;
@@ -440,9 +421,6 @@ async fn learns_after_the_configured_number_of_commits() {
     }
     // 1 回目では順位を変えず、2 回目で覚える
     assert_eq!(shown, [first, chosen]);
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
@@ -502,14 +480,14 @@ async fn deletes_a_wide_digit_from_a_clause() {
 
 #[tokio::test]
 async fn learns_a_typed_clause_word_on_the_configured_commit() {
-    let (service, directory) = learning_service("typed-threshold");
+    let (home, service) = learning_service("typed-threshold");
     drop(service);
     std::fs::write(
-        directory.join("settings.json"),
+        home.settings_file(),
         r#"{"learning":{"enable":true,"threshold":2}}"#,
     )
     .unwrap();
-    let service = service_with(Some(directory.join("settings.json")));
+    let service = service_with(Some(home.settings_file()));
     // クライアントと同じく 1 打鍵ずつ送り、文節変換で選んで確定する
     let mut positions = Vec::new();
     for _ in 0..3 {
@@ -532,9 +510,6 @@ async fn learns_a_typed_clause_word_on_the_configured_commit() {
     // 1 回目では順位を変えず、2 回目で上がる
     assert_eq!(positions[1], positions[0], "{positions:?}");
     assert!(positions[2] < positions[1], "{positions:?}");
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
@@ -561,15 +536,15 @@ async fn shows_a_conversion_of_the_typed_reading_first() {
 /// 確定しても打っていない語を数えない。
 #[tokio::test]
 async fn does_not_learn_words_beyond_the_typed_reading() {
-    let (service, directory) = learning_service("beyond");
+    let (home, service) = learning_service("beyond");
     drop(service);
     // 回数を数えた語が `selections.json` に残るように、覚える回数を大きくする
     std::fs::write(
-        directory.join("settings.json"),
+        home.settings_file(),
         r#"{"learning":{"enable":true,"threshold":9}}"#,
     )
     .unwrap();
-    let service = service_with(Some(directory.join("settings.json")));
+    let service = service_with(Some(home.settings_file()));
 
     // 出た候補を 1 つずつ確定する。クライアントと同じく 1 打鍵ずつ送る
     let type_word = async || {
@@ -597,7 +572,7 @@ async fn does_not_learn_words_beyond_the_typed_reading() {
     // 保存は応答の後にまとめて行われる
     tokio::time::sleep(std::time::Duration::from_secs(7)).await;
 
-    let saved = std::fs::read_to_string(directory.join("learning/selections.json")).unwrap();
+    let saved = std::fs::read_to_string(home.path().join("learning/selections.json")).unwrap();
     let entries: Vec<(String, String, u32)> = serde_json::from_str(&saved).unwrap();
     assert!(
         entries
@@ -605,9 +580,6 @@ async fn does_not_learn_words_beyond_the_typed_reading() {
             .all(|(reading, _, _)| "カンジ".contains(reading.as_str())),
         "{saved}"
     );
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[tokio::test]
@@ -903,7 +875,7 @@ async fn deletes_a_clause() {
 /// 覚えた候補には印が付き、忘れると印が外れて元の順に戻る。覚えていない候補は忘れられない。
 #[tokio::test]
 async fn forgets_a_learned_candidate() {
-    let (service, directory) = learning_service("forget");
+    let (home, service) = learning_service("forget");
     let type_kanji = async || {
         service
             .clear_text(Request::new(ClearTextRequest::default()))
@@ -948,21 +920,23 @@ async fn forgets_a_learned_candidate() {
             .into_inner()
             .forgotten
     );
+    // 忘れてシャードが減ると残る、古いファイル
+    let stale = home.path().join("learning/memory5.loudstxt3");
+    std::fs::create_dir_all(home.path().join("learning")).unwrap();
+    std::fs::write(&stale, b"").unwrap();
     assert!(forget(index, "幹事").await.unwrap().into_inner().forgotten);
+    assert!(!stale.exists());
     assert!(!forget(index, "幹事").await.unwrap().into_inner().forgotten);
 
     let after = type_kanji().await;
     assert_eq!(position(&after), original, "{after:?}");
     assert!(after.iter().all(|s| !s.learned), "{after:?}");
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 入力を続けたまま忘れても、前の変換の途中結果から覚えた語が戻らない。語をつないだ記憶（「紙を」）も残らない。
 #[tokio::test]
 async fn forgotten_words_do_not_come_back() {
-    let (service, directory) = learning_service("forget-again");
+    let (_home, service) = learning_service("forget-again");
     let type_keys = async |keys: &str| {
         service
             .clear_text(Request::new(ClearTextRequest::default()))
@@ -1020,9 +994,6 @@ async fn forgotten_words_do_not_come_back() {
         let typed = type_keys(keys).await;
         assert!(typed.iter().all(|s| !s.learned), "{keys}: {typed:?}");
     }
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 約 20 語のユーザー辞書（中黒・ゔ・長音・短縮よみ・同じ読みの複数語・前方一致になる読みを含む）。
@@ -1454,11 +1425,8 @@ fn reconverts_a_committed_text() {
 /// 打った英字が無い文節には、ローマ字の候補を出す設定でも「きょうは,」のような候補を足さない。
 #[test]
 fn adds_no_romaji_choice_without_typed_keys() {
-    let directory = std::env::temp_dir().join(format!("kuzukey-no-romaji-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let settings = directory.join("settings.json");
-    std::fs::write(&settings, r#"{"candidates":{"romaji":true}}"#).unwrap();
-    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    let home = common::Home::new("no-romaji", r#"{"candidates":{"romaji":true}}"#);
+    let mut engine = home.engine();
 
     let response = engine.reconvert(&phrases(&[("今日は、", "きょうは、")]));
     assert!(
@@ -1466,9 +1434,6 @@ fn adds_no_romaji_choice_without_typed_keys() {
         "{:?}",
         response.candidates
     );
-
-    drop(engine);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 文節が固定できる、4 つの文節。
@@ -1595,11 +1560,8 @@ fn commits_a_decided_clause_left_at_the_head_by_a_deletion() {
 
 #[test]
 fn learns_a_decided_clause_once_when_committed() {
-    let directory = std::env::temp_dir().join(format!("kuzukey-decide-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let settings = directory.join("settings.json");
-    std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":2}}"#).unwrap();
-    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    let home = common::Home::new("decide", r#"{"learning":{"enable":true,"threshold":2}}"#);
+    let mut engine = home.engine();
     let segments = phrases(&[("今日の", "きょうの"), ("感じ", "かんじ"), ("です", "です")]);
     let choose = |engine: &mut Engine| {
         engine.reconvert(&segments);
@@ -1626,18 +1588,12 @@ fn learns_a_decided_clause_once_when_committed() {
     let selected = choose(&mut engine);
     engine.commit_text(&joined_text(&selected), 0);
     assert!(learned(&mut engine));
-
-    drop(engine);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn learns_only_the_reconverted_clauses() {
-    let directory = std::env::temp_dir().join(format!("kuzukey-reconvert-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let settings = directory.join("settings.json");
-    std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":1}}"#).unwrap();
-    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    let home = common::Home::new("reconvert", r#"{"learning":{"enable":true,"threshold":1}}"#);
+    let mut engine = home.engine();
     let segments = phrases(&[("今日の", "きょうの"), ("感じ", "かんじ")]);
     let learned_clauses = |engine: &mut Engine| {
         let first = engine.reconvert(&segments);
@@ -1660,9 +1616,6 @@ fn learns_only_the_reconverted_clauses() {
     assert!(!first.learned.contains(&true), "{:?}", first.candidates);
     let index = second.candidates.iter().position(|c| c == "幹事").unwrap();
     assert!(second.learned[index], "{:?}", second.candidates);
-
-    drop(engine);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// 内蔵辞書に足した苗字と下の名前（ADR-045）が候補に出る。

@@ -21,7 +21,9 @@ impl Engine {
 
     /// 設定で出さないことにした、読みのままの候補か。
     pub(super) fn is_hidden_kana(&self, text: &str, reading: &str) -> bool {
-        if !has_kana(reading) {
+        let settings = &self.settings;
+        if (settings.hiragana && settings.katakana && settings.half_katakana) || !has_kana(reading)
+        {
             return false;
         }
         (!self.settings.hiragana && text == reading)

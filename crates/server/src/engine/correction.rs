@@ -56,7 +56,7 @@ fn kana_lengths(keys: &str) -> Vec<usize> {
 
 /// 読み（打ちかけを除く）を長さで補正した変換の点数。大きいほど自然。
 fn adjusted(candidate: &Candidate, body: &str, tuning: &typo::Tuning) -> f32 {
-    candidate.value + tuning.length_bonus * characters(body).len() as f32
+    candidate.value + tuning.length_bonus * character_count(body) as f32
 }
 
 /// 打ったとおりの変換の、読みに収まる語の範囲（読みの文字の位置の、始まりと終わり）。
@@ -67,7 +67,7 @@ fn word_ranges(candidate: &Candidate, length: usize) -> Vec<(usize, usize)> {
         .iter()
         .take(fitting_count(candidate, length))
         .map(|element| {
-            let range = (at, at + characters(&element.ruby).len());
+            let range = (at, at + character_count(&element.ruby));
             at = range.1;
             range
         })
@@ -248,7 +248,7 @@ impl Engine {
             }
         }
         Correction {
-            text: construct_candidate_string(&candidate, fixed),
+            text: construct_candidate_string(&candidate, &characters(fixed)),
             reading: kana,
             candidate,
             confident,
@@ -306,11 +306,11 @@ impl Engine {
         if let Some((variant, kana, candidate)) = &best {
             self.typo_trace.best_keys = Some(variant.clone());
             self.typo_trace.per_character =
-                Some(candidate.value / characters(typo::body(kana)).len().max(1) as f32);
+                Some(candidate.value / character_count(typo::body(kana)).max(1) as f32);
         }
         // 辞書の点数が読みの長さに比べて低いものは、直せていないとみなす（英単語など）
         let (_, kana, candidate) = best.filter(|(_, kana, candidate)| {
-            let length = u16::try_from(characters(typo::body(kana)).len()).unwrap_or(u16::MAX);
+            let length = u16::try_from(character_count(typo::body(kana))).unwrap_or(u16::MAX);
             candidate.value >= MINIMUM_VALUE_PER_CHARACTER * f32::from(length)
         })?;
         Some(self.correction_of(kana, candidate, false, true))
@@ -373,7 +373,7 @@ impl Engine {
             return None;
         }
         // 打ったとおりの変換（直前に返した先頭の候補）。読みに収まる語だけを使う
-        let length = characters(body).len();
+        let length = character_count(body);
         let top = self.last_candidates.first().map(|(_, _, c)| c.clone())?;
         let ranges = word_ranges(&top, length);
         let typed: Vec<char> = body.chars().collect();

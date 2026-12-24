@@ -6,9 +6,12 @@ impl Engine {
     /// 文節変換の開始と操作。文節の状態が無いときの操作は、空の応答を返す。
     pub fn edit_clauses(&mut self, action: Action, value: i32) -> proto::EditClausesResponse {
         match action {
-            Action::Start => self.clauses = self.start_clauses(value != 0),
+            Action::Start => {
+                self.drop_clauses();
+                self.clauses = self.start_clauses(value != 0);
+            }
             Action::Cancel => {
-                self.clauses = None;
+                self.drop_clauses();
                 return proto::EditClausesResponse {
                     composing_text: Some(self.convert()),
                     ..Default::default()
@@ -45,8 +48,14 @@ impl Engine {
                         .min(unit.choices.len().saturating_sub(1));
                 }
             }
-            Action::DeleteChar => self.delete_clause_char(&mut clauses),
-            Action::DeleteClause => self.delete_clause(&mut clauses),
+            Action::DeleteChar => {
+                self.end_origin(&mut clauses);
+                self.delete_clause_char(&mut clauses);
+            }
+            Action::DeleteClause => {
+                self.end_origin(&mut clauses);
+                self.delete_clause(&mut clauses);
+            }
             Action::Start | Action::Cancel | Action::SetText | Action::Insert => {}
         }
 
@@ -125,6 +134,7 @@ impl Engine {
         let Some(mut clauses) = self.clauses.take() else {
             return proto::EditClausesResponse::default();
         };
+        self.end_origin(&mut clauses);
         let focus = clauses.focus;
         let Some((mut shown, old)) = clauses.units.get(focus).map(|unit| {
             let shown = unit.chosen().map_or(&unit.reading, |choice| &choice.text);
@@ -135,7 +145,7 @@ impl Engine {
         };
         let end = reading_end(&clauses, focus);
         let readings = readings(&clauses);
-        let total = characters(&readings).len();
+        let total = character_count(&readings);
         // 打ち間違いを直した読みで区切ったときは、直した読みに置き換える
         if self.composing_text.convert_target() != readings {
             self.composing_text =
@@ -177,7 +187,7 @@ impl Engine {
         let removed = clauses.units.remove(clauses.focus);
         clauses.focus = clauses.focus.min(clauses.units.len().saturating_sub(1));
         settle_focus(clauses);
-        self.delete_reading(clauses, &before, end, characters(&removed.reading).len());
+        self.delete_reading(clauses, &before, end, character_count(&removed.reading));
     }
 
     /// 変換対象の、`end` 字目までの `count` 字を消す。`before` は消す前の読み全体、
@@ -189,7 +199,7 @@ impl Engine {
         end: usize,
         count: usize,
     ) {
-        let total = characters(before).len();
+        let total = character_count(before);
         if self.composing_text.convert_target() == before && end <= total {
             let after = isize::try_from(total - end).unwrap_or(0);
             self.composing_text.move_cursor_from_cursor_position(-after);
@@ -220,6 +230,22 @@ impl Engine {
         let Some(mut clauses) = self.clauses.take() else {
             return proto::EditClausesResponse::default();
         };
+        // 表示の先頭か末尾の 1 字だけにする操作（ATOK の PageDown・PageUp）は、変換の訂正ではない
+        let shortened = clauses
+            .units
+            .get(clauses.focus)
+            .and_then(Unit::chosen)
+            .is_some_and(|choice| {
+                let shown = characters(&choice.text);
+                shown.len() > 1
+                    && [shown.first(), shown.last()]
+                        .into_iter()
+                        .flatten()
+                        .any(|c| c.as_str() == text)
+            });
+        if shortened {
+            self.end_origin(&mut clauses);
+        }
         if let Some(unit) = clauses.units.get_mut(clauses.focus) {
             self.choose_text(unit, text, true);
         }
@@ -301,13 +327,26 @@ impl Engine {
         let input = self.composing_text.input();
         let (mut start, mut surface) = (0, 0);
         let count = clauses.units.len();
+        // 打鍵の先頭から n 個の読みの文字数。文節ごとに作り直さないように、まとめて数える
+        let lengths: Vec<usize> = if count < 2 {
+            Vec::new()
+        } else {
+            (0..=input.len())
+                .map(|end| {
+                    let target = ComposingText::get_convert_target(input.iter().take(end));
+                    character_count(&target)
+                })
+                .collect()
+        };
         let mut keys = Vec::with_capacity(count);
         for (index, unit) in clauses.units.iter().enumerate() {
-            surface += characters(&unit.reading).len();
+            surface += character_count(&unit.reading);
             let end = if index + 1 == count {
                 input.len()
             } else {
-                input_boundary(input, surface).max(start)
+                // `input_boundary` と同じ境目
+                let found = lengths.iter().rposition(|&length| length <= surface);
+                found.unwrap_or(0).max(start)
             };
             keys.push(input.get(start..end).map(typed_keys).unwrap_or_default());
             start = end;
@@ -336,10 +375,14 @@ impl Engine {
         {
             return;
         }
-        let length = characters(&first.reading).len();
+        let length = character_count(&first.reading);
         let text = first.chosen().map_or(&first.reading, |choice| &choice.text);
         self.extend_left(text, first.words());
         self.push_unit(&first.reading, text);
+        if let Some(origin) = &mut clauses.origin {
+            origin.committed_reading.push_str(&first.reading);
+            origin.committed_text.push_str(text);
+        }
         if !first.is_candidate() {
             self.unit.invalidate();
         }
@@ -376,7 +419,7 @@ impl Engine {
         if reading.is_empty() {
             return None;
         }
-        let length = characters(&reading).len();
+        let length = character_count(&reading);
         // 表示は、候補の語のうち読みに収まるものと、残りのかな（`construct_candidate_string`）
         let shown = shown.map(|mut candidate| {
             candidate.data.truncate(fitting_count(&candidate, length));
@@ -408,7 +451,13 @@ impl Engine {
             }
         }
         self.join_katakana_word(&mut units);
-        Some(ClauseConversion { units, focus: 0 })
+        let mut clauses = ClauseConversion {
+            units,
+            focus: 0,
+            origin: None,
+        };
+        self.mark_origin(&mut clauses, Kind::Clauses);
+        Some(clauses)
     }
 
     /// カタカナの続く文節（「ウォー」+「ドッグスを」）の読みが、合わせて辞書の 1 語（`うぉーどっぐす`）なら、
@@ -436,7 +485,7 @@ impl Engine {
                     .collect();
                 let data: Vec<DicdataElement> = joined.iter().flat_map(Unit::words).collect();
                 let count = joined.len();
-                let length = characters(&reading).len();
+                let length = character_count(&reading);
                 let candidate = Candidate::new(
                     text.clone(),
                     0.0,
@@ -543,7 +592,7 @@ impl Engine {
         let Some(rest) = clauses.units.get(focus..end) else {
             return;
         };
-        let Some(current) = rest.first().map(|unit| characters(&unit.reading).len()) else {
+        let Some(current) = rest.first().map(|unit| character_count(&unit.reading)) else {
             return;
         };
         let rest = characters(
@@ -725,12 +774,12 @@ fn reading_end(clauses: &ClauseConversion, index: usize) -> usize {
         .units
         .iter()
         .take(index + 1)
-        .map(|unit| characters(&unit.reading).len())
+        .map(|unit| character_count(&unit.reading))
         .sum()
 }
 
 /// 文節の読みをつないだもの。
-fn readings(clauses: &ClauseConversion) -> String {
+pub(super) fn readings(clauses: &ClauseConversion) -> String {
     clauses
         .units
         .iter()
@@ -745,7 +794,7 @@ fn input_boundary(input: &[InputElement], surface: usize) -> usize {
         .rev()
         .find(|&end| {
             let target = ComposingText::get_convert_target(input.iter().take(end));
-            characters(&target).len() <= surface
+            character_count(&target) <= surface
         })
         .unwrap_or(0)
 }

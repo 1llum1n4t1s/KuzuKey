@@ -36,7 +36,13 @@ impl Engine {
                 Unit::new(segment.reading.clone(), Some(original))
             })
             .collect();
-        let mut response = self.clause_response(ClauseConversion { units, focus: 0 });
+        let mut clauses = ClauseConversion {
+            units,
+            focus: 0,
+            origin: None,
+        };
+        self.mark_origin(&mut clauses, Kind::Reconversion);
+        let mut response = self.clause_response(clauses);
         response.composing_text = Some(composing_text);
         response
     }

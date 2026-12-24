@@ -7,15 +7,13 @@ use shared::proto::edit_clauses_request::Action;
 
 mod common;
 
-fn engine(enable: bool) -> Engine {
+fn engine(enable: bool) -> common::TempEngine {
     let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").unwrap_or_default();
-    let settings = std::env::temp_dir().join(format!("kuzukey-typo-test-{enable}.json"));
     let json = format!(
         r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}}}}"#,
         !zenz.is_empty()
     );
-    std::fs::write(&settings, json).unwrap();
-    let mut engine = Engine::new(common::paths(zenz, Some(settings))).unwrap();
+    let mut engine = common::Home::new(&format!("typo-test-{enable}"), &json).into_engine(zenz);
     engine.load_config();
     engine
 }

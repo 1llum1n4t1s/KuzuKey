@@ -54,11 +54,11 @@ fn commit(engine: &mut Engine, reading: &str, text: &str) {
 
 #[test]
 fn learning_keeps_the_chosen_noun_only_for_the_same_phrase() {
-    let directory = std::env::temp_dir().join(format!("kuzukey-volitional-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let settings = directory.join("settings.json");
-    std::fs::write(&settings, r#"{"learning":{"enable":true,"threshold":1}}"#).unwrap();
-    let mut engine = Engine::new(common::paths("", Some(settings))).unwrap();
+    let home = common::Home::new(
+        "volitional",
+        r#"{"learning":{"enable":true,"threshold":1}}"#,
+    );
+    let mut engine = home.engine();
     engine.load_config();
 
     // 別の文で「使用」を覚えていても、「に」の後の「しよう」はかなのまま
@@ -76,6 +76,4 @@ fn learning_keeps_the_chosen_noun_only_for_the_same_phrase() {
     // 「に使用」を選んで覚えた文は、そのまま
     commit(&mut engine, "でんげんにしよう", "電源に使用");
     assert_eq!(first(&mut engine, "でんげんにしよう"), "電源に使用");
-    drop(engine);
-    std::fs::remove_dir_all(directory).unwrap();
 }
