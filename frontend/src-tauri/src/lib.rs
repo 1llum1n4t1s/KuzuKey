@@ -41,14 +41,7 @@ impl AppState {
     }
 
     /// 設定を読み直すよう server に知らせる。動いていなければ、次の起動で読まれる。
-    fn notify_server(&self) {
-        if let Err(error) = self.ipc.clone().update_config() {
-            eprintln!("Failed to notify the server: {error}");
-        }
-    }
-
-    /// `notify_server` を、`async` のコマンドから呼ぶ版。IPC は別のランタイムで待つので、
-    /// 非同期の処理の中で直接待たず、待つ専用のスレッドに任せる。
+    /// IPC は別のランタイムで待つので、非同期の処理の中で直接待たず、待つ専用のスレッドに任せる。
     async fn notify_server_async(&self) {
         let ipc = self.ipc.clone();
         let sent = tauri::async_runtime::spawn_blocking(move || ipc.clone().update_config()).await;
@@ -100,7 +93,10 @@ fn get_config(state: tauri::State<AppState>) -> Result<AppConfig, String> {
 
 /// 設定を保存して、server に読み直させる。書けなかったときは、持っている設定を変えずに理由を返す。
 #[tauri::command]
-fn update_config(state: tauri::State<AppState>, new_config: AppConfig) -> Result<(), String> {
+async fn update_config(
+    state: tauri::State<'_, AppState>,
+    new_config: AppConfig,
+) -> Result<(), String> {
     {
         let mut settings = state.settings.lock().unwrap();
         // 今のファイルが読めない（壊れている）間は、上書きしない
@@ -109,7 +105,7 @@ fn update_config(state: tauri::State<AppState>, new_config: AppConfig) -> Result
         *settings = Ok(new_config);
     }
     // server の応答を待つ間は、ロックを持たない
-    state.notify_server();
+    state.notify_server_async().await;
     Ok(())
 }
 
@@ -316,12 +312,17 @@ async fn export_user_dictionary(
 
 /// 学習した入力履歴を消す。server に頼むので、server が動いていなければ失敗する。
 #[tauri::command]
-fn reset_learning(state: tauri::State<AppState>) -> Result<(), String> {
-    state.ipc.clone().reset_learning().map_err(|error| {
-        eprintln!("Failed to reset learning: {error}");
-        "変換サーバーに依頼できませんでした。Windows にサインインし直してから、もう一度消去してください。"
-            .to_string()
-    })
+async fn reset_learning(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mut ipc = state.ipc.clone();
+    tauri::async_runtime::spawn_blocking(move || ipc.reset_learning())
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|sent| sent.map_err(|error| error.to_string()))
+        .map_err(|error| {
+            eprintln!("Failed to reset learning: {error}");
+            "変換サーバーに依頼できませんでした。Windows にサインインし直してから、もう一度消去してください。"
+                .to_string()
+        })
 }
 
 // Zenzai が使えるか。モデル（zenz.gguf）が Inno の導入先（server が読む場所）にあり、
@@ -345,15 +346,15 @@ fn zenzai_available() -> Result<(), String> {
     Ok(())
 }
 
-// 選べるフォント（インストール済みのファミリー名）。
+// 選べるフォント（インストール済みのファミリー名）。時間がかかるので、`async`（画面のスレッドの外）で動かす。
 #[tauri::command]
-fn list_fonts() -> Result<Vec<String>, String> {
+async fn list_fonts() -> Result<Vec<String>, String> {
     fonts::system_font_families()
 }
 
 // 同梱フォントのバイト列。設定アプリのプレビューで、同梱フォントを `FontFace` として読み込むのに使う。
 #[tauri::command]
-fn bundled_font(name: String) -> Result<tauri::ipc::Response, String> {
+async fn bundled_font(name: String) -> Result<tauri::ipc::Response, String> {
     fonts::bundled_font(&name).map(tauri::ipc::Response::new)
 }
 

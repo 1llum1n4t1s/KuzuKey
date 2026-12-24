@@ -50,7 +50,7 @@ impl IPCService {
 
     fn send_update_config(&mut self, reset_learning: bool) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::UpdateConfigRequest { reset_learning });
-        // 応答しない server を待ち続けない（コマンドは画面のスレッドで動く）
+        // 応答しない server を待ち続けない（保存の順番待ちが後ろで詰まる）
         self.runtime.clone().block_on(async {
             time::timeout(SERVER_TIMEOUT, self.kuzukey_client.update_config(request)).await
         })??;

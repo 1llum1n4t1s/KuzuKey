@@ -1,8 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
-import { CaseSensitive, Check, Hash, History, ListFilter, Repeat, Sparkles } from "lucide-react";
+import { CaseSensitive, Check, Hash, History, ListFilter, NotebookPen, Repeat, Sparkles } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -15,7 +14,7 @@ import {
     AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { OptionSelect } from "@/components/option-select";
-import { LoadState, Page, Section, SettingCard, SettingRow, SubRow } from "@/components/page";
+import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
 import { ZenzaiSettings } from "@/components/zenzai-settings";
 import { describeError, useConfig } from "@/lib/config";
 
@@ -47,7 +46,7 @@ const NUMBER_WIDTHS = [
 ];
 
 export const Conversion = () => {
-    const { config, error, reload, save } = useConfig();
+    const { config, error, reload, save, change } = useConfig();
 
     const clearHistory = async () => {
         try {
@@ -88,9 +87,7 @@ export const Conversion = () => {
                                             aria-pressed={on}
                                             className="justify-start"
                                             onClick={() =>
-                                                save((data) => {
-                                                    data.candidates = { ...data.candidates, [key]: !on };
-                                                })
+                                                change("candidates", { [key]: !on })
                                             }
                                         >
                                             <Check className={on ? undefined : "invisible"} />
@@ -101,23 +98,13 @@ export const Conversion = () => {
                             </div>
                         )}
                     </SettingRow>
-                    <SettingRow
+                    <SwitchRow
                         icon={<Sparkles />}
                         title="予測候補"
                         description="入力中に、入力履歴と辞書の言葉を一覧の先頭に出します。Tab キーで選びます"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.candidates.prediction}
-                                onCheckedChange={(value) =>
-                                    save((data) => {
-                                        data.candidates = { ...data.candidates, prediction: value };
-                                    })
-                                }
-                            />
-                        )}
-                    </SettingRow>
+                        checked={config.candidates.prediction}
+                        onCheckedChange={(value) => change("candidates", { prediction: value })}
+                    />
                     <SettingRow
                         icon={<Hash />}
                         title="候補の数字"
@@ -130,9 +117,7 @@ export const Conversion = () => {
                                 value={config.candidates.number_width}
                                 options={NUMBER_WIDTHS}
                                 onValueChange={(value) =>
-                                    save((data) => {
-                                        data.candidates = { ...data.candidates, number_width: value };
-                                    })
+                                    change("candidates", { number_width: value })
                                 }
                             />
                         )}
@@ -149,9 +134,7 @@ export const Conversion = () => {
                                 value={config.candidates.charset}
                                 options={CHARSETS}
                                 onValueChange={(value) =>
-                                    save((data) => {
-                                        data.candidates = { ...data.candidates, charset: value };
-                                    })
+                                    change("candidates", { charset: value })
                                 }
                             />
                         )}
@@ -160,23 +143,13 @@ export const Conversion = () => {
             </Section>
             <Section title="学習">
                 <SettingCard>
-                    <SettingRow
+                    <SwitchRow
                         icon={<History />}
                         title="入力履歴の学習"
                         description="入力の精度を高めるために、入力履歴を使用します"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.learning.enable}
-                                onCheckedChange={(value) =>
-                                    save((data) => {
-                                        data.learning = { ...data.learning, enable: value };
-                                    })
-                                }
-                            />
-                        )}
-                    </SettingRow>
+                        checked={config.learning.enable}
+                        onCheckedChange={(value) => change("learning", { enable: value })}
+                    />
                     <SettingRow
                         icon={<Repeat />}
                         title="覚えるまでの回数"
@@ -190,13 +163,18 @@ export const Conversion = () => {
                                 value={String(config.learning.threshold)}
                                 options={thresholdOptions(config.learning.threshold)}
                                 onValueChange={(value) =>
-                                    save((data) => {
-                                        data.learning = { ...data.learning, threshold: Number(value) };
-                                    })
+                                    change("learning", { threshold: Number(value) })
                                 }
                             />
                         )}
                     </SettingRow>
+                    <SwitchRow
+                        icon={<NotebookPen />}
+                        title="訂正の記録"
+                        description="最初に出た変換と違うものを確定したとき、読みと両方の表記をこの PC に残します。誤変換を調べるためのもので、変換には使いません"
+                        checked={config.learning.record_corrections}
+                        onCheckedChange={(value) => change("learning", { record_corrections: value })}
+                    />
                     <SubRow>
                         <AlertDialog>
                             <AlertDialogTrigger className={buttonVariants({ variant: "secondary" })}>
@@ -206,7 +184,7 @@ export const Conversion = () => {
                                 <AlertDialogHeader>
                                     <AlertDialogTitle>入力履歴を消去しますか？</AlertDialogTitle>
                                     <AlertDialogDescription>
-                                        覚えた変換がすべて消え、元に戻せません。ユーザー辞書は消えません。
+                                        覚えた変換と訂正の記録がすべて消え、元に戻せません。ユーザー辞書は消えません。
                                     </AlertDialogDescription>
                                 </AlertDialogHeader>
                                 <AlertDialogFooter>

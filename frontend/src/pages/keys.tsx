@@ -1,9 +1,8 @@
 import { useId } from "react";
 import { SlidersHorizontal, SquareStack } from "lucide-react";
-import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/option-select";
-import { LoadState, Page, Section, SettingCard, SettingRow, SubRow } from "@/components/page";
-import { useConfig, type KeyConfig } from "@/lib/config";
+import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
+import { useConfig } from "@/lib/config";
 
 const TEMPLATES = [
     { value: "ms-ime", label: "Microsoft IME" },
@@ -55,13 +54,8 @@ const ASSIGNMENTS: { key: Assignment; label: string; options: { value: string; l
 ];
 
 export const Keys = () => {
-    const { config, error, reload, save } = useConfig();
+    const { config, error, reload, change } = useConfig();
     const id = useId();
-
-    const change = (value: Partial<KeyConfig>) =>
-        save((data) => {
-            data.keys = { ...data.keys, ...value };
-        });
 
     if (!config) {
         return (
@@ -87,7 +81,7 @@ export const Keys = () => {
                                 className="w-56"
                                 value={keys.template}
                                 options={TEMPLATES}
-                                onValueChange={(template) => change({ template })}
+                                onValueChange={(template) => change("keys", { template })}
                             />
                         )}
                     </SettingRow>
@@ -136,7 +130,7 @@ export const Keys = () => {
             </Section>
             <Section title="キーの割り当て">
                 <SettingCard>
-                    <SettingRow
+                    <SwitchRow
                         icon={<SlidersHorizontal />}
                         title="各キーに機能を割り当てる"
                         description={
@@ -144,11 +138,9 @@ export const Keys = () => {
                                 ? "下のキーに、選んだ機能を割り当てます"
                                 : "オンにすると、無変換・変換・Ctrl + Space・Shift + Space に機能を割り当てられます"
                         }
-                    >
-                        {(label) => (
-                            <Switch {...label} checked={keys.custom} onCheckedChange={(custom) => change({ custom })} />
-                        )}
-                    </SettingRow>
+                        checked={keys.custom}
+                        onCheckedChange={(custom) => change("keys", { custom })}
+                    />
                     {keys.custom &&
                         ASSIGNMENTS.map((assignment) => (
                             <SubRow key={assignment.key} className="flex items-center justify-between">
@@ -160,7 +152,7 @@ export const Keys = () => {
                                     className="w-56"
                                     value={keys[assignment.key]}
                                     options={assignment.options}
-                                    onValueChange={(value) => change({ [assignment.key]: value })}
+                                    onValueChange={(value) => change("keys", { [assignment.key]: value })}
                                 />
                             </SubRow>
                         ))}

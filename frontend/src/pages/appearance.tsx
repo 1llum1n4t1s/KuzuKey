@@ -3,13 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { Type, ALargeSmall, Bold, BookOpen, SunMoon } from "lucide-react";
 import { isTheme, THEMES, useTheme } from "@/components/theme-provider";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/option-select";
 import appIcon from "../../src-tauri/icons/64x64.png";
-import { LoadState, Page, Section, SettingCard, SettingRow } from "@/components/page";
+import { LoadState, Page, Section, SettingCard, SettingRow, SwitchRow } from "@/components/page";
 import { BUNDLED_FAMILY } from "@/lib/bundled-font";
 import { useFlushOnClose } from "@/lib/close";
-import { useConfig, type AppConfig } from "@/lib/config";
+import { useConfig } from "@/lib/config";
 
 // 設定ファイルでは、同梱の IBM Plex Sans JP を空文字で表す（Select は空の値を持てないので、画面では別の値に置き換える）
 const BUNDLED_VALUE = "__bundled__";
@@ -32,7 +31,7 @@ const clampSize = (size: number) =>
     Math.min(MAX_SIZE, Math.max(MIN_SIZE, Math.round(size)));
 
 export const Appearance = () => {
-    const { config, error, reload, save } = useConfig();
+    const { config, error, reload, change } = useConfig();
     const windowTheme = useTheme();
     const [fonts, setFonts] = useState<string[]>([]);
     // 文字の大きさの入力途中の値。null なら保存済みの値を表示する
@@ -48,11 +47,6 @@ export const Appearance = () => {
         if (theme) windowTheme.setTheme(theme);
     }, [theme]);
 
-    const change = (value: Partial<AppConfig["appearance"]>) =>
-        save((data) => {
-            data.appearance = { ...data.appearance, ...value };
-        });
-
     // 入力の途中（空・範囲外）では保存せず、確定したときに範囲へ丸めて保存する
     const commitSize = () => {
         if (!config || sizeDraft === null) return;
@@ -60,7 +54,7 @@ export const Appearance = () => {
         const parsed = Number(sizeDraft);
         if (sizeDraft.trim() === "" || !Number.isFinite(parsed)) return;
         const next = clampSize(parsed);
-        if (next !== clampSize(config.appearance.font_size)) change({ font_size: next });
+        if (next !== clampSize(config.appearance.font_size)) change("appearance", { font_size: next });
     };
     useFlushOnClose(commitSize);
 
@@ -131,7 +125,7 @@ export const Appearance = () => {
                                 className="w-56"
                                 value={theme}
                                 options={[...THEMES]}
-                                onValueChange={(value) => change({ theme: value })}
+                                onValueChange={(value) => change("appearance", { theme: value })}
                             />
                         )}
                     </SettingRow>
@@ -147,7 +141,7 @@ export const Appearance = () => {
                                 contentClassName="max-h-80"
                                 value={selectValue}
                                 options={fontOptions}
-                                onValueChange={(value) => change({ font_family: value === BUNDLED_VALUE ? "" : value })}
+                                onValueChange={(value) => change("appearance", { font_family: value === BUNDLED_VALUE ? "" : value })}
                             />
                         )}
                     </SettingRow>
@@ -175,32 +169,20 @@ export const Appearance = () => {
                             />
                         )}
                     </SettingRow>
-                    <SettingRow
+                    <SwitchRow
                         icon={<Bold />}
                         title="太字"
                         description="候補と入力モード表示の文字を太くします"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.appearance.bold}
-                                onCheckedChange={(value) => change({ bold: value })}
-                            />
-                        )}
-                    </SettingRow>
-                    <SettingRow
+                        checked={config.appearance.bold}
+                        onCheckedChange={(value) => change("appearance", { bold: value })}
+                    />
+                    <SwitchRow
                         icon={<BookOpen />}
                         title="語釈を表示"
                         description="選んでいる候補の意味を、候補ウィンドウに出します（Wiktionary・日本語 WordNet・Wikipedia・AI の補足）"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.appearance.show_gloss}
-                                onCheckedChange={(value) => change({ show_gloss: value })}
-                            />
-                        )}
-                    </SettingRow>
+                        checked={config.appearance.show_gloss}
+                        onCheckedChange={(value) => change("appearance", { show_gloss: value })}
+                    />
                 </SettingCard>
             </Section>
         </Page>

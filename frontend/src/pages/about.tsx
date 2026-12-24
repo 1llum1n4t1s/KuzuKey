@@ -4,8 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { CircleHelp, Download, Mail, Shield } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Card, LoadState, Section, SettingCard, SettingRow } from "@/components/page";
+import { Card, LoadState, Section, SettingCard, SettingRow, SwitchRow } from "@/components/page";
 import { SupportDialog } from "@/components/support-dialog";
 import appIcon from "../../src-tauri/icons/128x128.png";
 import { useConfig } from "@/lib/config";
@@ -123,29 +122,19 @@ function Version() {
 
 /** 版と更新。設定を読み込めないときも、版と手動の更新は使える。 */
 function Updates() {
-    const { config, error, reload, save } = useConfig();
+    const { config, error, reload, change } = useConfig();
     return (
         <Section title="バージョンと更新プログラム">
             <SettingCard>
                 <Version />
                 {config && (
-                    <SettingRow
+                    <SwitchRow
                         icon={<Download />}
                         title="自動アップデート"
                         description="新しい版を自動で確かめて取得し、次に管理者がサインインしたときに入れ替えます"
-                    >
-                        {(label) => (
-                            <Switch
-                                {...label}
-                                checked={config.update.auto_update}
-                                onCheckedChange={(value) =>
-                                    save((data) => {
-                                        data.update = { ...data.update, auto_update: value };
-                                    })
-                                }
-                            />
-                        )}
-                    </SettingRow>
+                        checked={config.update.auto_update}
+                        onCheckedChange={(value) => change("update", { auto_update: value })}
+                    />
                 )}
             </SettingCard>
             {!config && <LoadState what="設定" error={error} reload={reload} />}

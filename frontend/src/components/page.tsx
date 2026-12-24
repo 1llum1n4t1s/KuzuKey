@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useLocation } from "react-router";
 import { Slot } from "@radix-ui/react-slot";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { MENU } from "@/lib/menu";
 import { cn } from "@/lib/utils";
 
@@ -102,6 +103,25 @@ export function SettingRow({
                 "aria-describedby": description ? descriptionId : undefined,
             })}
         </div>
+    );
+}
+
+/** 操作がスイッチの SettingRow。 */
+export function SwitchRow({
+    checked,
+    onCheckedChange,
+    ...row
+}: {
+    icon?: React.ReactNode;
+    title: string;
+    description?: React.ReactNode;
+    checked: boolean;
+    onCheckedChange: (value: boolean) => void;
+}) {
+    return (
+        <SettingRow {...row}>
+            {(label) => <Switch {...label} checked={checked} onCheckedChange={onCheckedChange} />}
+        </SettingRow>
     );
 }
 
