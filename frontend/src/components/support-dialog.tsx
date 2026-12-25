@@ -207,7 +207,6 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                                         className="w-32"
                                         inputMode="numeric"
                                         autoComplete="one-time-code"
-                                        maxLength={6}
                                         required
                                         autoFocus
                                         value={code}

@@ -40,12 +40,14 @@ export function ZenzaiSettings({
         const text = draftRef.current;
         if (text === null || text === sentRef.current || (composingRef.current && !closing)) return;
         sentRef.current = text;
+        const profile = text.trim();
         save((data) => {
-            data.zenzai = { ...data.zenzai, profile: text };
+            data.zenzai = { ...data.zenzai, profile };
         }).then((saved) => {
             sentRef.current = null;
             // 保存できなかった文字は入力欄に残し、次に欄を離れたときに保存し直す
-            if (saved && draftRef.current === text) {
+            // 前後の空白は、入力中に消えないように、欄を離れるまで入力欄に残す
+            if (saved && draftRef.current === text && text === profile) {
                 draftRef.current = null;
                 setDraft(null);
             }
@@ -122,7 +124,10 @@ export function ZenzaiSettings({
                                 edit(event.currentTarget.value);
                                 commit();
                             }}
-                            onBlur={() => commit()}
+                            onBlur={() => {
+                                if (draftRef.current !== null && !composingRef.current) edit(draftRef.current.trim());
+                                commit();
+                            }}
                         />
                     )}
                 </SettingRow>

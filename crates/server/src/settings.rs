@@ -78,7 +78,7 @@ impl ZenzaiSettings {
             self.enable = enable;
         }
         if let Some(profile) = zenzai["profile"].as_str() {
-            self.profile = profile.to_string();
+            self.profile = profile.trim().to_string();
         }
         if let Some(learning) = value["learning"]["enable"].as_bool() {
             self.learning = learning;

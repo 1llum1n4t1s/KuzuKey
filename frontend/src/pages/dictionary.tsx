@@ -158,17 +158,16 @@ export const UserDictionary = () => {
                 .sort((a, b) => READING_ORDER.compare(a.entry.reading, b.entry.reading)),
         [entries],
     );
+    const term = shownFilter.trim();
     const rows = useMemo(
         () =>
-            shownFilter === ""
+            term === ""
                 ? sorted
                 : sorted.filter(
                       ({ entry }) =>
-                          entry.reading.includes(shownFilter) ||
-                          entry.word.includes(shownFilter) ||
-                          entry.comment.includes(shownFilter),
+                          entry.reading.includes(term) || entry.word.includes(term) || entry.comment.includes(term),
                   ),
-        [sorted, shownFilter],
+        [sorted, term],
     );
     const visibleRows = rows.length > shownRows ? rows.slice(0, shownRows) : rows;
 
