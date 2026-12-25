@@ -4,6 +4,8 @@
 
 通信は tonic の gRPC を名前付きパイプ（`\\.\pipe\kuzukey_server_<セッション ID>`、`\\.\pipe\kuzukey_ui_<セッション ID>`）上で行います。パイプはサインインのセッションごとに分け、接続する側は作った側が同じセッションかを確かめます。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため）。変換中の入力は server に全アプリで 1 つだけです。
 
+client が応答を待つ時間には上限があります（応答しない server・ui のために、入力中のアプリを固めないため）。server は engine を使う要求を受け付けた順に処理し、client が待つのをやめた要求も行います（確定の学習を失わないため）。期限と打ち切った後の扱いは [settings-flow.md](../agents/settings-flow.md) にあります。
+
 ## 設定
 
 設定は `%APPDATA%\KuzuKey\settings.json` に保存し、server・ui・設定アプリが `AppConfig` で読みます。client はキー設定とライブ変換の設定を server に `GetClientConfig` で尋ねます（AppContainer のアプリに読み込まれた DLL は `%APPDATA%` を読めないため）。接続・入力の始まり・左文脈を送る条件は [settings-flow.md](../agents/settings-flow.md) にあります。ui は候補を出すたびに外観設定（フォント・配色）を読み直します。
