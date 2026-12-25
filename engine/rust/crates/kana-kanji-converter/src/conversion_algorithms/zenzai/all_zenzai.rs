@@ -334,6 +334,7 @@ fn resolved_lattice_head(lattice: &Lattice) -> Arc<ZenzResolvedLatticeHead> {
             ZenzResolvedLatticeNode {
                 data: node.data.clone(),
                 range: node.range,
+                one_off_katakana: node.one_off_katakana,
             }
         })
         .collect();
@@ -349,7 +350,11 @@ fn restored_lattice(head: &ZenzResolvedLatticeHead, lattice_input_data: &Composi
         vec![
             head.nodes
                 .iter()
-                .map(|node| LatticeNode::new(node.data.clone(), node.range))
+                .map(|node| {
+                    let mut restored = LatticeNode::new(node.data.clone(), node.range);
+                    restored.one_off_katakana = node.one_off_katakana;
+                    restored
+                })
                 .collect::<Vec<LatticeNode>>(),
         ],
     )
@@ -683,8 +688,8 @@ impl Kana2Kanji {
                 // 初回のみ
                 lattice = draft_lattice;
             }
-            let draft_prevs: Vec<RegisteredNode> = draft_result.lock().prevs.clone();
-            let candidates: Vec<Candidate> = draft_result
+            let mut draft_prevs: Vec<RegisteredNode> = draft_result.lock().prevs.clone();
+            let mut candidates: Vec<Candidate> = draft_result
                 .lock()
                 .get_candidate_data()
                 .iter()
@@ -692,7 +697,15 @@ impl Kana2Kanji {
                 .collect();
             constructed_candidates
                 .extend(draft_prevs.iter().cloned().zip(candidates.iter().cloned()));
-            let best = best_candidate(&candidates);
+            let mut best = best_candidate(&candidates);
+            if let Some((index, _)) = &best
+                && let Some((node, candidate)) =
+                    self.respelled_draft(at_ref(&draft_prevs, *index), &lattice, &constraint)
+            {
+                best = Some((candidates.len(), candidate.clone()));
+                candidates.push(candidate);
+                draft_prevs.push(node);
+            }
             draft_iteration += 1;
             let Some((mut index, mut candidate)) = best else {
                 swift_utils::debug!("best was not found!");
@@ -979,6 +992,24 @@ impl Kana2Kanji {
         self.draft_for_pending_input(&lattice_input_data, zenzai_cache, dicdata_store_state)
     }
 
+    /// 下書き `draft` の中で覚えた表記を選び直したもの（本家に無い。ADR-053）。変わらなければ `None`
+    ///
+    /// 制約は、制約つきの変換と同じ決まりで守る。モデルが覚えた語を断った後
+    /// （`ignore_memory_and_user_dictionary`）は選び直さない。
+    fn respelled_draft(
+        &mut self,
+        draft: &RegisteredNode,
+        lattice: &Lattice,
+        constraint: &PrefixConstraint,
+    ) -> Option<(RegisteredNode, Candidate)> {
+        if constraint.ignore_memory_and_user_dictionary {
+            return None;
+        }
+        let node = self.dicdata_store.respell(draft, lattice, constraint)?;
+        let candidate = self.process_clause_candidate(&node.get_candidate_data());
+        Some((node, candidate))
+    }
+
     fn draft_for_pending_input(
         &mut self,
         lattice_input_data: &ComposingText,
@@ -1013,8 +1044,10 @@ impl Kana2Kanji {
             .map(|data| self.process_clause_candidate(data))
             .collect();
         let (index, _) = best_candidate(&candidates)?;
+        let draft = at_ref(&draft_prevs, index);
+        let respelled = self.respelled_draft(draft, &lattice, &constraint);
         let eos_node = LatticeNode::eos_node();
-        eos_node.lock().prevs = vec![at_ref(&draft_prevs, index).clone()];
+        eos_node.lock().prevs = vec![respelled.map_or_else(|| draft.clone(), |(node, _)| node)];
         Some((eos_node, lattice, zenzai_cache.for_pending_input()))
     }
 

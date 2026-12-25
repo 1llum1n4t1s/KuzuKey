@@ -953,6 +953,80 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_forgetting_that_stopped_halfway_is_finished_by_the_next_save() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let (mut engine, directory) = learning_engine("failed-forget");
+        commit(&mut engine, "toukyou", "東京");
+        assert!(memorized(&mut engine, "東京"));
+        assert!(!engine.request_save());
+        let suggestions = engine.append_text("toukyou").suggestions;
+        let index = suggestions.iter().position(|s| s.text == "東京").unwrap();
+        let memory = engine.learning_directory().unwrap();
+        let lock = |name| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(memory.join(name))
+                .unwrap()
+        };
+        let index = index.try_into().unwrap();
+        // 読めなければ何も書かれない
+        let held = lock("memory.memorymetadata");
+        assert!(engine.forget_candidate(index, "東京").is_err());
+        assert!(!memory.join(".pause").exists());
+        drop(held);
+        // 最後に書くファイルを掴んで、コピーの途中で失敗させる
+        let held = lock("memory.louds");
+        assert!(engine.forget_candidate(index, "東京").is_err());
+        assert!(memory.join(".pause").exists());
+        assert!(engine.request_save());
+
+        drop(held);
+        engine.save_learning();
+        assert!(!memory.join(".pause").exists());
+        assert!(engine.forget_candidate(index, "東京").unwrap());
+        // 忘れ終えていれば、失敗とは区別する
+        assert!(!engine.forget_candidate(index, "東京").unwrap());
+        assert!(!memorized(&mut engine, "東京"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_forgetting_still_clears_the_selection_counts() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let (mut engine, directory) = learning_engine_with(
+            "failed-forget-count",
+            r#"{"learning":{"enable":true,"threshold":2}}"#,
+        );
+        commit(&mut engine, "toukyou", "東京");
+        commit(&mut engine, "toukyou", "東京");
+        assert!(memorized(&mut engine, "東京"));
+        let suggestions = engine.append_text("toukyou").suggestions;
+        let index = suggestions.iter().position(|s| s.text == "東京").unwrap();
+        let memory = engine.learning_directory().unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(memory.join("memory.louds"))
+            .unwrap();
+        assert!(engine
+            .forget_candidate(index.try_into().unwrap(), "東京")
+            .is_err());
+        drop(held);
+        engine.save_learning();
+        assert!(!memorized(&mut engine, "東京"));
+        // 忘れた語は、またしきい値の回数だけ選ぶまで覚えない
+        assert!(!engine.selections.reaches("トウキョウ", "東京", 2));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
     #[test]
     fn learns_a_wide_digit_reading_committed_as_typed_with_half_candidates() {
         let (mut engine, directory) = learning_engine_with(

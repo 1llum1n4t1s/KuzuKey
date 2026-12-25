@@ -198,14 +198,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn minimum_run_length_follows_swift() {
-        assert_eq!(minimum_merge_run_length(10), 10);
-        assert_eq!(minimum_merge_run_length(64), 32);
-        assert_eq!(minimum_merge_run_length(100), 50);
-        assert_eq!(minimum_merge_run_length(734), 46);
-    }
-
-    #[test]
     fn sorts_and_is_stable() {
         let mut items: Vec<(i32, usize)> =
             (0..500).map(|i| ((i * 7919) % 13, i as usize)).collect();

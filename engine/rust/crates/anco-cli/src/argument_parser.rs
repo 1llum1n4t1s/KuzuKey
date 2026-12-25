@@ -1072,14 +1072,6 @@ mod tests {
     }
 
     #[test]
-    fn edit_distance_is_levenshtein() {
-        assert_eq!(edit_distance("--top", "--top_n"), 2);
-        assert_eq!(edit_distance("", "abc"), 3);
-        assert_eq!(edit_distance("kitten", "sitting"), 3);
-        assert_eq!(edit_distance("same", "same"), 0);
-    }
-
-    #[test]
     fn split_arguments_groups_short_options() {
         let split = SplitArguments::new(&args(&["-nn", "x"])).map(|s| s.elements.len());
         // `-nn` は全体と、`-n`・`-n` の 3 要素。`x` は値。

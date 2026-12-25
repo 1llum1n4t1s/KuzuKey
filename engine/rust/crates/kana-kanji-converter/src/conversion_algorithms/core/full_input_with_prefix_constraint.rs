@@ -150,7 +150,10 @@ impl Kana2Kanji {
                         ) {
                             continue;
                         }
-                        let value = value + self.dicdata_store.get_eos_value(node_guard.data.rcid);
+                        let value = value
+                            + self
+                                .dicdata_store
+                                .get_input_end_value(&node_guard.data, node_guard.range);
                         let new_node = node_guard.get_registered_node(0, value, Some(match_state));
                         let mut result_guard = result.lock();
                         match result_guard.prevs.first_mut() {
@@ -272,7 +275,9 @@ impl Kana2Kanji {
                             )
                         })
                         .collect();
-                    let eos_value = self.dicdata_store.get_eos_value(node_guard.data.rcid);
+                    let eos_value = self
+                        .dicdata_store
+                        .get_input_end_value(&node_guard.data, node_guard.range);
                     for index in 0..node_guard.prevs.len() {
                         let (matched, total) = *at_ref(&mt_per_prev, index);
                         // 学習データやユーザ辞書由来の場合は素通しする

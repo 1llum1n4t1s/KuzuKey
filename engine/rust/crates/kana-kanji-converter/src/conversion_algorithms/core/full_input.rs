@@ -79,7 +79,7 @@ impl Kana2Kanji {
                     if guard.prevs.is_empty() {
                         continue;
                     }
-                    if self.dicdata_store.should_be_removed(&guard.data) {
+                    if self.dicdata_store.should_be_removed_node(&guard) {
                         continue;
                     }
                     // 生起確率を取得する。
@@ -124,7 +124,9 @@ impl Kana2Kanji {
         let mut node = node.lock();
         for index in 0..node.prevs.len() {
             let value = *super::super::trap::at_ref(&node.values, index)
-                + self.dicdata_store.get_eos_value(node.data.rcid);
+                + self
+                    .dicdata_store
+                    .get_input_end_value(&node.data, node.range);
             let newnode = node.get_registered_node(index, value, None);
             result_node.lock().prevs.push(newnode);
         }
@@ -151,10 +153,7 @@ impl Kana2Kanji {
             .collect();
         for nextnode in next_nodes {
             let mut next = nextnode.lock();
-            if self
-                .dicdata_store
-                .should_be_removed_value(next.data.value(), next.word_count())
-            {
+            if self.dicdata_store.should_be_removed_node(&next) {
                 continue;
             }
             let next_role = next.role();

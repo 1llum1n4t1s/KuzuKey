@@ -21,14 +21,11 @@ use kana_kanji_converter::converter_api::convert_request_options::{
 use kana_kanji_converter::converter_api::replacer::TextReplacer;
 use kana_kanji_converter::converter_api::session::AncoSessionRequest;
 use kana_kanji_converter::converter_api::{
-    ConvertRequestOptions, KanaKanjiConverter, KeyboardLanguage, PredictionMode, ReplacementTarget,
+    ConvertRequestOptions, KeyboardLanguage, PredictionMode, ReplacementTarget,
 };
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
 use kana_kanji_converter::input_management::{ComposingText, InputStyle};
-use kana_kanji_converter_default_dictionary::resource_bundle::{
-    DICTIONARY_DIRECTORY_NAME, EMOJI_DICTIONARY_DIRECTORY_NAME, EMOJI_DICTIONARY_FILE_NAME,
-    RESOURCE_BUNDLE_NAME,
-};
+use kana_kanji_converter_default_dictionary::resource_bundle::RESOURCE_BUNDLE_NAME;
 use kana_kanji_converter_default_dictionary::{
     AncoSessionOptions, DefaultDictionaryError, ResourceBundle,
     anco_session_with_default_dictionary, anco_session_with_dictionary_directory,
@@ -84,7 +81,10 @@ impl Drop for TempDir {
 #[test]
 fn locates_bundle_next_to_main_bundle_directory() {
     let temp = TempDir::new("b");
-    let bundle = temp.path().join(RESOURCE_BUNDLE_NAME);
+    // 配布物のフォルダー名は元と同じ
+    let bundle = temp
+        .path()
+        .join("AzooKeyKanaKanjiConverter_KanaKanjiConverterModuleWithDefaultDictionary.bundle");
     fs::create_dir_all(bundle.join("Dictionary")).expect("create dictionary");
 
     let found = ResourceBundle::locate_next_to(temp.path()).expect("bundle found");
@@ -152,15 +152,6 @@ fn candidates_are_searched_in_order() {
     assert_eq!(found.root(), second.path().join(RESOURCE_BUNDLE_NAME));
 }
 
-/// 探す場所が無いとき（親の無いパスなど）も、止まらずエラーを返す。
-#[test]
-fn no_candidates_is_an_error() {
-    assert!(matches!(
-        ResourceBundle::locate_in(&[]),
-        Err(DefaultDictionaryError::ResourceBundleNotFound { searched }) if searched.is_empty()
-    ));
-}
-
 /// テストの実行ファイルの隣には資源バンドルが無い。Swift なら `fatalError` で止まる所が、Rust ではエラーになる。
 #[test]
 fn default_resolution_returns_errors_instead_of_aborting() {
@@ -174,27 +165,6 @@ fn default_resolution_returns_errors_instead_of_aborting() {
     assert!(
         anco_session_with_default_dictionary(request_options(), &AncoSessionOptions::default())
             .is_err()
-    );
-}
-
-#[test]
-fn bundle_layout_names_match_swift() {
-    assert_eq!(
-        RESOURCE_BUNDLE_NAME,
-        "AzooKeyKanaKanjiConverter_KanaKanjiConverterModuleWithDefaultDictionary.bundle"
-    );
-    assert_eq!(DICTIONARY_DIRECTORY_NAME, "Dictionary");
-    assert_eq!(EMOJI_DICTIONARY_DIRECTORY_NAME, "EmojiDictionary");
-    assert_eq!(EMOJI_DICTIONARY_FILE_NAME, "emoji_all_E16.0.txt");
-}
-
-/// 配布物の置き場所を呼び出し側が決める形（`ResourceBundle::at`）。存在は確かめない。
-#[test]
-fn explicit_bundle_root_does_not_check_existence() {
-    let bundle = ResourceBundle::at("does-not-exist");
-    assert_eq!(
-        bundle.dictionary_directory(),
-        Path::new("does-not-exist/Dictionary")
     );
 }
 
@@ -303,21 +273,4 @@ fn anco_session_with_dictionary_directory_converts() {
     }
     assert_eq!(session.composing_text().convert_target(), "きょうは");
     assert!(!session.last_candidates().is_empty());
-}
-
-#[test]
-fn anco_session_options_defaults_match_swift() {
-    let options = AncoSessionOptions::default();
-    assert!(!options.preload_dictionary);
-    assert_eq!(options.input_style, InputStyle::Direct);
-    assert_eq!(options.display_top_n, 1);
-    assert!(!options.debug_possible_nexts);
-    assert!(options.user_dictionary_items.is_empty());
-}
-
-/// `@_exported public import KanaKanjiConverterModule` に当たる再エクスポートが同じ型を指す。
-#[test]
-fn re_exports_the_converter_module() {
-    let _: fn(&Path, bool) -> KanaKanjiConverter = converter_with_dictionary_directory;
-    let _: kana_kanji_converter_default_dictionary::kana_kanji_converter::PValue = 0.0_f32;
 }

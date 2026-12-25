@@ -7,7 +7,8 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{Local, TimeZone};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use swift_utils::number_description::double_description;
 use swift_utils::{StringUtils, debug};
@@ -16,7 +17,7 @@ use super::date_format::{CalendarIdentifier, DateFormatter, LocaleIdentifier};
 use super::random::{random_double_in, random_index, random_int_in};
 use super::util::{
     drop_first, drop_last, has_prefix_string, has_suffix_string, mul_or_trap, parse_int,
-    same_string, split_characters, unwrap_or_trap,
+    same_string, split_characters,
 };
 
 /// `TemplateLiteralType`
@@ -89,25 +90,24 @@ impl TemplateData {
     #[must_use]
     pub fn new(template: &str, name: &str) -> Self {
         let rest = drop_first(template, 1);
-        if has_prefix_string(&rest, "date") {
-            Self {
-                name: name.to_owned(),
-                literal_type: TemplateLiteralType::Date,
-                literal: TemplateLiteral::Date(DateTemplateLiteral::import(template)),
-            }
+        let literal = if has_prefix_string(&rest, "date") {
+            DateTemplateLiteral::import(template).map(TemplateLiteral::Date)
         } else if has_prefix_string(&rest, "random") {
-            Self {
-                name: name.to_owned(),
-                literal_type: TemplateLiteralType::Random,
-                literal: TemplateLiteral::Random(RandomTemplateLiteral::import(template)),
-            }
+            RandomTemplateLiteral::import(template).map(TemplateLiteral::Random)
         } else {
+            None
+        };
+        let literal = literal.unwrap_or_else(|| {
             debug!("不明", template, name);
-            Self {
-                name: name.to_owned(),
-                literal_type: TemplateLiteralType::Date,
-                literal: TemplateLiteral::Date(DateTemplateLiteral::example()),
-            }
+            TemplateLiteral::Date(DateTemplateLiteral::example())
+        });
+        Self {
+            name: name.to_owned(),
+            literal_type: match literal {
+                TemplateLiteral::Date(_) => TemplateLiteralType::Date,
+                TemplateLiteral::Random(_) => TemplateLiteralType::Random,
+            },
+            literal,
         }
     }
 
@@ -341,24 +341,24 @@ impl DateTemplateLiteral {
         formatter.string(target, utc_offset(target))
     }
 
-    /// `import(from:escaped:)`
+    /// `import(from:escaped:)`。元が停止する値（暦・言語が不明、ずらす秒数の桁あふれ）は `None`（ADR-056）
     #[must_use]
-    pub fn import(string: &str) -> Self {
+    pub fn import(string: &str) -> Option<Self> {
         let splited = split_characters(string, " ", true);
         let format = parse(&splited, "format");
         let calendar_type = parse(&splited, "type");
         let language = parse(&splited, "language");
         let delta = parse(&splited, "delta");
         let delta_unit = parse(&splited, "deltaunit");
-        Self {
+        let delta_unit = parse_int(&delta_unit).unwrap_or(0);
+        parse_int(&delta).unwrap_or(0).checked_mul(delta_unit)?;
+        Some(Self {
             format: format.template_data_specific_unescaped(),
-            // INFALLIBLE: 元の `CalendarType(rawValue:)!` と同じく、不正な値は停止する。
-            calendar_type: unwrap_or_trap(CalendarType::from_raw_value(&calendar_type)),
-            // INFALLIBLE: 元の `Language(rawValue:)!` と同じく、不正な値は停止する。
-            language: unwrap_or_trap(Language::from_raw_value(&language)),
+            calendar_type: CalendarType::from_raw_value(&calendar_type)?,
+            language: Language::from_raw_value(&language)?,
             delta,
-            delta_unit: parse_int(&delta_unit).unwrap_or(0),
-        }
+            delta_unit,
+        })
     }
 }
 
@@ -384,12 +384,14 @@ impl TemplateLiteralProtocol for DateTemplateLiteral {
 
 /// 時間帯（この環境の時間帯）の、その時刻での UTC との差（秒）
 fn local_utc_offset(unix_seconds: f64) -> i64 {
-    Local
-        .timestamp_opt(unix_seconds.floor() as i64, 0)
-        .single()
-        .map_or(0, |time| {
-            i64::from(chrono::Offset::fix(time.offset()).local_minus_utc())
-        })
+    // 扱える範囲の外は、近い端の差にする
+    let edge = if unix_seconds < 0.0 {
+        Timestamp::MIN
+    } else {
+        Timestamp::MAX
+    };
+    let time = Timestamp::from_second(unix_seconds.floor() as i64).unwrap_or(edge);
+    i64::from(TimeZone::system().to_offset(time).seconds())
 }
 
 /// `RandomTemplateLiteral.ValueType`
@@ -490,35 +492,39 @@ impl RandomTemplateLiteral {
         Self { value }
     }
 
-    /// `import(from:escaped:)`
+    /// `import(from:escaped:)`。元が停止する値（型が不明、値の欠け、乱数の範囲にできない数値）は `None`（ADR-056）
     #[must_use]
-    pub fn import(string: &str) -> Self {
+    pub fn import(string: &str) -> Option<Self> {
         let splited = split_characters(string, " ", true);
         let value_type = parse(&splited, "type");
         let value_string = parse(&splited, "value").template_data_specific_unescaped();
-        // INFALLIBLE: 元の `ValueType(rawValue:)!` と同じく、不正な値は停止する。
-        let value_type = unwrap_or_trap(ValueType::from_raw_value(&value_type));
+        let value_type = ValueType::from_raw_value(&value_type)?;
         let value = match value_type {
             ValueType::Int => {
                 let splited = split_characters(&value_string, ",", true);
-                RandomValue::Int {
-                    from: parse_int(super::util::at_ref(&splited, 0)).unwrap_or(0),
-                    to: parse_int(super::util::at_ref(&splited, 1)).unwrap_or(0),
+                let from = parse_int(splited.first()?).unwrap_or(0);
+                let to = parse_int(splited.get(1)?).unwrap_or(0);
+                if from > to {
+                    return None;
                 }
+                RandomValue::Int { from, to }
             }
             ValueType::Double => {
                 let splited = split_characters(&value_string, ",", true);
-                RandomValue::Double {
-                    from: parse_double(super::util::at_ref(&splited, 0)).unwrap_or(f64::NAN),
-                    to: parse_double(super::util::at_ref(&splited, 1)).unwrap_or(f64::NAN),
+                let from = parse_double(splited.first()?)?;
+                let to = parse_double(splited.get(1)?)?;
+                // NaN・無限・逆順と、幅があふれる範囲は乱数を引けない
+                if !(from <= to && (to - from).is_finite()) {
+                    return None;
                 }
+                RandomValue::Double { from, to }
             }
             ValueType::String => {
                 // `components(separatedBy: ",")`: 空の要素も残す
                 RandomValue::String(value_string.split(',').map(str::to_owned).collect())
             }
         };
-        Self { value }
+        Some(Self { value })
     }
 }
 

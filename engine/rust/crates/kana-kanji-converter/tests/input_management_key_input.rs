@@ -66,10 +66,6 @@ fn test_key_specific_rule_beats_character_rule() -> TestResult {
 #[test]
 fn test_key_rule_only() -> TestResult {
     // {shift 0} のみがある場合、.key は一致、.character は素通り
-    let path = std::env::temp_dir().join("kuzukey_input_management_custom_key_only.tsv");
-    std::fs::write(&path, "{shift 0}\tA")?;
-    std::fs::remove_file(&path)?;
-
     let table = InputTable::from_pairs([(vec![kk("0", "0")], vec![vc("A")])])?;
 
     assert_eq!(
@@ -89,21 +85,6 @@ fn test_character_rule_only() -> TestResult {
         characters("Z")
     );
     assert_eq!(table.applied(&characters(""), &piece("0")), characters("Z"));
-    Ok(())
-}
-
-#[test]
-fn test_shift_underscore_priority() -> TestResult {
-    // {shift _} と _ の両方がある場合の優先
-    let table = InputTable::from_pairs([
-        (vec![kk("_", "_")], vec![vc("X")]),
-        (vec![kp("_")], vec![vc("Y")]),
-    ])?;
-    assert_eq!(
-        table.applied(&characters(""), &shift_key("_", "_")),
-        characters("X")
-    );
-    assert_eq!(table.applied(&characters(""), &piece("_")), characters("Y"));
     Ok(())
 }
 

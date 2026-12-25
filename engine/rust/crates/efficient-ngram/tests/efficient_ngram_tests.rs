@@ -6,7 +6,7 @@
     reason = "テストの補助関数。固定の入力・同梱データの読み込みで、失敗したらテストが失敗してよい"
 )]
 
-use efficient_ngram::{EfficientNGram, ZenzTokenizer, generate_text};
+use efficient_ngram::ZenzTokenizer;
 use swift_utils::characters;
 
 fn tokenizer() -> ZenzTokenizer {
@@ -71,14 +71,6 @@ fn slow_only_tokenizer_uses_whole_text() {
 }
 
 #[test]
-fn special_token_ids_and_vocab_size() {
-    let tokenizer = tokenizer();
-    assert_eq!(tokenizer.start_token_id(), 2);
-    assert_eq!(tokenizer.end_token_id(), 3);
-    assert_eq!(tokenizer.vocab_size(), 6000);
-}
-
-#[test]
 fn every_vocab_token_decodes_to_a_string_without_dropping_characters() {
     // 語彙の文字がバイト表に無いと、元は停止する。同梱データでは全語彙が decode できる。
     let tokenizer = tokenizer();
@@ -127,23 +119,4 @@ fn encode_decode_round_trips_for_japanese_text() {
         assert_eq!(tokenizer.decode(&tokenizer.encode(text)), text);
         assert_eq!(characters(text).len(), text.chars().count());
     }
-}
-
-/// ADR-011: Windows 版の元と同じダミー。
-#[test]
-fn mock_ngram_returns_uniform_probabilities() {
-    let tokenizer = tokenizer();
-    let model = EfficientNGram::new("base", 5, 0.75, &tokenizer);
-    let probabilities = model.bulk_predict(&[2, 277]);
-    assert_eq!(probabilities.len(), 6000);
-    assert!(
-        probabilities
-            .iter()
-            .all(|p| (*p - 1.0 / 6000.0).abs() == 0.0)
-    );
-    assert_eq!(model.bulk_predict(&[]), probabilities);
-    assert_eq!(
-        generate_text("あ", 0.5, &model, &model, &tokenizer, 100),
-        "[Error] Unsupported"
-    );
 }

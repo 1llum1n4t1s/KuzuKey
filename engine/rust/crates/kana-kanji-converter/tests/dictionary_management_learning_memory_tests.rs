@@ -527,3 +527,144 @@ fn test_remove_stale_shards_does_nothing_when_counts_do_not_match() {
 
     assert_eq!(file_names(dir.path()), before);
 }
+
+/// ほかのプロセスが掴んでいるのと同じ状態にする（共有を一切許さずに開く）
+#[cfg(windows)]
+fn lock_file(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("lock")
+}
+
+#[cfg(windows)]
+#[test]
+fn test_save_fails_instead_of_dropping_unreadable_memory() {
+    for locked in ["memory.memorymetadata", "memory0.loudstxt3"] {
+        let dir = TmpDir::new("LearningMemoryLocked");
+        let mut manager = LearningManager::new(&resource_url());
+        let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+        let old = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+        manager.update(std::slice::from_ref(&old));
+        assert!(manager.save().expect("save"));
+
+        let new = element("テスター", "テスター", CIDData::一般名詞, -12.0);
+        manager.update(std::slice::from_ref(&new));
+        let lock = lock_file(&dir.path().join(locked));
+        assert!(manager.save().is_err(), "{locked}");
+        drop(lock);
+
+        assert!(manager.save().expect("save"), "{locked}");
+        let data = fs::read(dir.path().join("memory0.loudstxt3")).expect("read");
+        let words: HashSet<String> = parse_all(&data).into_iter().map(|d| d.word).collect();
+        let expected: HashSet<String> = [old.word, new.word].into_iter().collect();
+        assert_eq!(words, expected, "{locked}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn test_reset_removes_the_rest_when_one_file_is_locked() {
+    let dir = TmpDir::new("LearningMemoryReset");
+    let first = dir.path().join("memory.louds");
+    let second = dir.path().join("memory0.loudstxt3");
+    fs::write(&first, []).expect("write");
+    fs::write(&second, []).expect("write");
+    let lock = lock_file(&first);
+    assert!(LongTermLearningMemory::reset(dir.path()).is_err());
+    assert!(!second.exists());
+    drop(lock);
+}
+
+#[test]
+fn test_forget_without_character_table_keeps_memory_files() {
+    let dir = TmpDir::new("LearningMemoryNoCharTable");
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+    let old = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    manager.update(std::slice::from_ref(&old));
+    assert!(manager.save().expect("save"));
+    let files = || {
+        ["memory.memorymetadata", "memory0.loudstxt3", "memory.louds"]
+            .map(|name| fs::read(dir.path().join(name)).expect("read"))
+    };
+    let before = files();
+
+    manager.char2_u8.clear();
+    assert!(manager.forget_memory(std::slice::from_ref(&old)).is_err());
+    assert_eq!(files(), before);
+}
+
+#[cfg(windows)]
+#[test]
+fn test_reset_keeps_everything_when_the_pause_file_is_locked() {
+    let dir = TmpDir::new("LearningMemoryPauseLeft");
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+    let old = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+    manager.update(std::slice::from_ref(&old));
+    assert!(manager.save().expect("save"));
+    // 保存の後も残る `.2` に `.pause` が加わると、更新が途中で終わった状態になる
+    let pause = dir.path().join(".pause");
+    fs::write(&pause, []).expect("write");
+    let lock = lock_file(&pause);
+    assert!(manager.reset_memory().is_err());
+    drop(lock);
+
+    // 掴みが解ければ、保存も消去もできる
+    let new = element("テスター", "テスター", CIDData::一般名詞, -12.0);
+    manager.update(std::slice::from_ref(&new));
+    assert!(manager.save().expect("save"));
+    assert!(!pause.exists());
+    let data = fs::read(dir.path().join("memory0.loudstxt3")).expect("read");
+    let mut words: Vec<String> = parse_all(&data).into_iter().map(|d| d.word).collect();
+    words.sort();
+    let mut expected = vec![old.word, new.word];
+    expected.sort();
+    assert_eq!(words, expected);
+    manager.reset_memory().expect("reset");
+    let left: Vec<_> = fs::read_dir(dir.path())
+        .expect("read_dir")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn test_interrupted_save_is_counted_once_after_recovery() {
+    let files = |interrupted: bool| {
+        let dir = TmpDir::new("LearningMemoryInterrupted");
+        let mut manager = LearningManager::new(&resource_url());
+        let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+        let word = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+        manager.update(std::slice::from_ref(&word));
+        assert!(manager.save().expect("save"));
+        manager.update(std::slice::from_ref(&word));
+        if interrupted {
+            // `.louds` は最後にコピーするので、`.pause` を作った後に失敗する
+            let lock = lock_file(&dir.path().join("memory.louds"));
+            assert!(manager.save().is_err());
+            drop(lock);
+        }
+        assert!(manager.save().expect("save"));
+        assert!(!dir.path().join(".pause").exists());
+        ["memory.memorymetadata", "memory0.loudstxt3"]
+            .map(|name| fs::read(dir.path().join(name)).expect("read"))
+    };
+    assert_eq!(files(true), files(false));
+}
+
+#[test]
+fn test_reset_after_an_interrupted_save_enables_learning_again() {
+    let dir = TmpDir::new("LearningMemoryResetPaused");
+    fs::write(dir.path().join("memory.louds"), []).expect("write");
+    fs::write(dir.path().join(".pause"), []).expect("write");
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+    assert!(!manager.enabled());
+    manager.reset_memory().expect("reset");
+    assert!(manager.enabled());
+}

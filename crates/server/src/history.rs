@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use kana_kanji_converter::input_management::{InputStyleManager, InputTableID};
 use swift_utils::string_utils::StringUtils;
 
+use crate::counts::Counts;
+
 /// 覚えておく件数。超えたら古いものから捨てる
 const CAPACITY: usize = 1000;
 
@@ -57,44 +59,39 @@ impl Pending {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct History {
-    path: Option<PathBuf>,
-    entries: Vec<(String, String, u32)>,
-    loaded: bool,
-    unsaved: bool,
-    /// 読めない状態が続いている（ログは続きにつき 1 回）
-    unreadable: bool,
-    /// 読めない間に忘れた (読み, 表記)。読みが None なら、その表記の全部。読めたときに戻さない
-    forgotten: Vec<(Option<String>, String)>,
+    table: Counts,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 impl History {
     pub fn new(path: Option<PathBuf>) -> Self {
         Self {
-            path,
-            ..Self::default()
+            table: Counts::new(path, "the input history", CAPACITY),
         }
     }
 
     pub fn unsaved(&self) -> bool {
-        self.unsaved
+        self.table.unsaved
     }
 
     /// 確定した入力を覚える。同じものは回数を足して、いちばん新しくする。
     pub fn record(&mut self, reading: String, text: String) {
-        self.load();
-        let found = self
+        let table = &mut self.table;
+        table.load();
+        let found = table
             .entries
             .iter()
             .position(|(r, t, _)| *r == reading && *t == text);
-        let count = found.map_or(0, |index| self.entries.remove(index).2);
-        self.entries.push((reading, text, count.saturating_add(1)));
-        if self.entries.len() > CAPACITY {
-            let excess = self.entries.len() - CAPACITY;
-            self.entries.drain(..excess);
-        }
-        self.unsaved = true;
+        let count = found.map_or(0, |index| table.entries.remove(index).2);
+        table.entries.push((reading, text, count.saturating_add(1)));
+        table.truncate();
+        table.unsaved = true;
     }
 
     /// 打った読み `typed` で始まり、`threshold` 回以上確定した (読み, 表記) を `limit` 件まで返す。
@@ -116,8 +113,9 @@ impl History {
                 .map(|next| next.to_hiragana())
                 .collect()
         };
-        self.load();
+        self.table.load();
         let mut found: Vec<(f64, &str, &str)> = self
+            .table
             .entries
             .iter()
             .rev()
@@ -144,112 +142,21 @@ impl History {
 
     /// 1 件を消す。無ければ false。
     pub fn remove(&mut self, reading: &str, text: &str) -> bool {
-        self.forget(Some(reading), text)
+        self.table.forget(Some(reading), text)
     }
 
     /// 表記が `text` の件を、読みによらず消す。無ければ false。
     pub fn remove_text(&mut self, text: &str) -> bool {
-        self.forget(None, text)
-    }
-
-    fn forget(&mut self, reading: Option<&str>, text: &str) -> bool {
-        self.load();
-        if !self.loaded {
-            self.forgotten
-                .push((reading.map(str::to_string), text.to_string()));
-        }
-        let before = self.entries.len();
-        self.entries
-            .retain(|(r, t, _)| reading.is_some_and(|reading| r != reading) || t != text);
-        let removed = self.entries.len() != before;
-        self.unsaved |= removed;
-        removed
-    }
-
-    /// ファイルは最初に使うときに読む。壊れているときは、空から覚え直す。
-    /// 読めないときは未読込のままにして、次に使うときに読み直す（その間は保存しない）。
-    fn load(&mut self) {
-        if self.loaded {
-            return;
-        }
-        if let Some(path) = &self.path {
-            match std::fs::read(path) {
-                Ok(bytes) => match serde_json::from_slice::<Vec<(String, String, u32)>>(&bytes) {
-                    Ok(mut entries) => {
-                        // 読めなかった間に忘れたものは戻さない
-                        let before = entries.len();
-                        entries.retain(|(r, t, _)| {
-                            !self.forgotten.iter().any(|(reading, text)| {
-                                t == text && reading.as_ref().is_none_or(|reading| r == reading)
-                            })
-                        });
-                        self.unsaved |= entries.len() != before;
-                        // 読めなかった間に覚えたものは、後ろに残す。ファイルにもある件は、回数を足す
-                        for (reading, text, count) in &mut self.entries {
-                            let earlier = entries
-                                .iter()
-                                .find(|(r, t, _)| r == reading && t == text)
-                                .map_or(0, |(_, _, count)| *count);
-                            *count = count.saturating_add(earlier);
-                        }
-                        entries.retain(|(r, t, _)| {
-                            !self.entries.iter().any(|(r2, t2, _)| r == r2 && t == t2)
-                        });
-                        entries.append(&mut self.entries);
-                        self.entries = entries;
-                    }
-                    // 本文は入力した文字を含むので、ログには出さない
-                    Err(_) => shared::log_error!("Failed to parse the input history"),
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    if !std::mem::replace(&mut self.unreadable, true) {
-                        shared::log_error!("Failed to read the input history: {error}");
-                    }
-                    return;
-                }
-            }
-        }
-        self.loaded = true;
-        self.unreadable = false;
-        self.forgotten.clear();
+        self.table.forget(None, text)
     }
 
     pub fn save(&mut self) {
-        // 読めていないファイルを、少ない件数で上書きしない
-        if !self.loaded || !std::mem::take(&mut self.unsaved) {
-            return;
-        }
-        let Some(path) = &self.path else {
-            return;
-        };
-        // 書いている途中で終わっても、前の内容を失わない
-        let temporary = path.with_extension("tmp");
-        let written = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| serde_json::to_vec(&self.entries).map_err(std::io::Error::from))
-            .and_then(|bytes| std::fs::write(&temporary, bytes))
-            .and_then(|()| std::fs::rename(&temporary, path));
-        if let Err(error) = written {
-            shared::log_error!("Failed to save the input history: {error}");
-            // 入力した文を含むので、書きかけを残さない
-            let _ = std::fs::remove_file(&temporary);
-            // 次の予約で書き直す
-            self.unsaved = true;
-        }
+        self.table.save();
     }
 
     /// 全部消す。ファイルを消せなければ、最初の失敗を返す（残りも消す）。
     pub fn clear(&mut self) -> std::io::Result<()> {
-        self.entries.clear();
-        self.loaded = true;
-        self.unsaved = false;
-        self.unreadable = false;
-        self.forgotten.clear();
-        self.path
-            .as_deref()
-            .map_or(Ok(()), |path| crate::remove_with_temporary(path, "tmp"))
+        self.table.clear()
     }
 }
 
@@ -334,7 +241,7 @@ mod tests {
         let mut history = History::new(Some(path.clone()));
         assert!(texts(&mut history, "よみ0", 1).is_empty());
         assert_eq!(texts(&mut history, "よみ1000", 1), ["語1000"]);
-        assert_eq!(history.entries.len(), CAPACITY);
+        assert_eq!(history.table.entries.len(), CAPACITY);
         history.clear().unwrap();
         history.clear().unwrap();
         assert!(!path.exists());
@@ -391,10 +298,10 @@ mod tests {
         // 回数は 2 + 1 回で、いちばん新しい位置に置く
         assert_eq!(texts(&mut history, "げ", 3), ["原因"]);
         assert_eq!(
-            history.entries.last(),
+            history.table.entries.last(),
             Some(&("げんいん".to_string(), "原因".to_string(), 3))
         );
-        assert_eq!(history.entries.len(), 2);
+        assert_eq!(history.table.entries.len(), 2);
         history.save();
         let mut reread = History::new(Some(path.clone()));
         assert_eq!(texts(&mut reread, "げ", 3), ["原因"]);

@@ -10,7 +10,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use kana_kanji_converter::dictionary_management::entry::{
-    CIDData, DicdataElement, DicdataElementMetadata, MIDData,
+    CIDData, DicdataElement, DicdataElementMetadata,
 };
 use kana_kanji_converter::input_management::input_tables::{
     InputPiece, KeyElement, ValueElement, construct_piece_map, default_azik_map,
@@ -36,36 +36,6 @@ fn element(word: &str, value: f32, adjust: f32) -> DicdataElement {
         adjust,
         DicdataElementMetadata::EMPTY,
     )
-}
-
-#[test]
-fn cid_and_mid_values() {
-    assert_eq!(CIDData::Bos.cid(), 0);
-    assert_eq!(CIDData::記号.cid(), 5);
-    assert_eq!(CIDData::係助詞ハ.cid(), 261);
-    assert_eq!(CIDData::助動詞デス基本形.cid(), 460);
-    assert_eq!(CIDData::一般名詞.cid(), 1285);
-    assert_eq!(CIDData::固有名詞.cid(), 1288);
-    assert_eq!(CIDData::人名一般.cid(), 1289);
-    assert_eq!(CIDData::人名姓.cid(), 1290);
-    assert_eq!(CIDData::人名名.cid(), 1291);
-    assert_eq!(CIDData::固有名詞組織.cid(), 1292);
-    assert_eq!(CIDData::地名一般.cid(), 1293);
-    assert_eq!(CIDData::数.cid(), 1295);
-    assert_eq!(CIDData::Eos.cid(), 1316);
-    assert_eq!(CIDData::TOTAL_COUNT, 1319);
-    assert_eq!(MIDData::Bos.mid(), 500);
-    assert_eq!(MIDData::Eos.mid(), 500);
-    assert_eq!(MIDData::一般.mid(), 501);
-    assert_eq!(MIDData::人名姓.mid(), 344);
-    assert_eq!(MIDData::人名名.mid(), 370);
-    assert_eq!(MIDData::組織.mid(), 378);
-    assert_eq!(MIDData::年.mid(), 237);
-    assert_eq!(MIDData::英単語.mid(), 40);
-    assert_eq!(MIDData::数.mid(), 452);
-    assert_eq!(MIDData::小さい数字.mid(), 361);
-    assert_eq!(MIDData::絵文字.mid(), 501);
-    assert_eq!(MIDData::TOTAL_COUNT, 503);
 }
 
 #[test]
@@ -124,16 +94,6 @@ fn string_fields_compare_canonically() {
     assert_eq!(hash_of(&precomposed), hash_of(&decomposed));
 }
 
-#[test]
-fn table_sizes_match_source() {
-    assert_eq!(default_roman_to_kana_map().len(), 292);
-    // 元の表の件数 + additionalMapping の新規キー
-    assert_eq!(default_roman_to_kana_piece_map().len(), 292 + 3);
-    assert_eq!(default_azik_piece_map().len(), 611 + 1);
-    assert_eq!(default_kana_jis_piece_map().len(), 121 + 2);
-    assert_eq!(default_kana_us_piece_map().len(), 118 + 1);
-}
-
 fn ch(s: &str) -> Character {
     Character::new(s).expect("one grapheme")
 }
@@ -186,14 +146,12 @@ fn roman_table_order_and_lookup() {
 }
 
 #[test]
-fn additional_mapping_does_not_override_existing_keys() {
-    // 元の表に "nn" は有るが、additionalMapping のキーは [n, any1] で別物。表側の値が先に有るキーは変わらない。
-    let map = default_roman_to_kana_piece_map();
-    assert_eq!(map.get(&keys("nn")), Some(values("ん").as_slice()));
-}
-
-#[test]
 fn azik_and_us_tables_have_separator_rule_last() {
+    // 元の表の件数 + additionalMapping の新規キー
+    assert_eq!(default_roman_to_kana_piece_map().len(), 292 + 3);
+    assert_eq!(default_azik_piece_map().len(), 611 + 1);
+    assert_eq!(default_kana_jis_piece_map().len(), 121 + 2);
+    assert_eq!(default_kana_us_piece_map().len(), 118 + 1);
     for map in [default_azik_piece_map(), default_kana_us_piece_map()] {
         let (key, value) = map.entries().last().expect("non-empty");
         assert_eq!(

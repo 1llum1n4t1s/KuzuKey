@@ -189,6 +189,7 @@ impl DicdataStoreState {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clear();
             self.static_conversion_cache_eligibility = None;
+            self.clear_reading_values();
             self.user_dictionary_louds = None;
             self.user_dictionary_has_loaded = false;
             self.user_shortcuts_louds = None;
@@ -198,7 +199,22 @@ impl DicdataStoreState {
 
     /// `updateKeyboardLanguage(_:)`
     pub fn update_keyboard_language(&mut self, new_language: KeyboardLanguage) {
+        if self.keyboard_language != new_language {
+            self.clear_reading_values();
+        }
         self.keyboard_language = new_language;
+    }
+
+    pub(crate) fn update_weak_one_off_katakana(&mut self, weak: bool) {
+        if self.weak_one_off_katakana != weak {
+            self.clear_reading_values();
+        }
+        self.weak_one_off_katakana = weak;
+    }
+
+    /// 学習の外の、[`LearningManager`] が覚えた経路の点（ADR-053）に効くものが変わったときに捨てる
+    fn clear_reading_values(&mut self) {
+        self.learning_memory_manager.reading_values.clear();
     }
 
     /// `updateLearningConfig(_:)`
@@ -241,6 +257,7 @@ impl DicdataStoreState {
         shortcuts: Vec<DicdataElement>,
     ) {
         self.static_conversion_cache_eligibility = None;
+        self.clear_reading_values();
         self.dynamic_user_dictionary = dicdata;
         for element in &mut self.dynamic_user_dictionary {
             element.metadata = DicdataElementMetadata::IS_FROM_USER_DICTIONARY;
@@ -393,5 +410,44 @@ impl DicdataStoreState {
                     .update_with_part(&kept, replacement_data);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 覚えた経路の点（ADR-053）は、学習とユーザー辞書を変えると残らない
+    #[test]
+    fn reading_values_are_dropped_when_what_they_are_made_of_changes() {
+        let dropped = |change: &dyn Fn(&mut DicdataStoreState)| {
+            let mut state = DicdataStoreState::new(Path::new("no-dictionary"));
+            state.update_learning_config(LearningConfig {
+                learning_type: LearningType::InputAndOutput,
+                max_memory_count: 16,
+                memory_url: None,
+            });
+            state
+                .learning_memory_manager
+                .reading_values
+                .insert("ヨミ".to_owned(), Some(-1.0));
+            change(&mut state);
+            state.learning_memory_manager.reading_values.is_empty()
+        };
+        assert!(dropped(&|state| state.learning_memory_manager.update(&[])));
+        assert!(dropped(&|state| {
+            assert!(state.learning_memory_manager.forget_memory(&[]).is_ok());
+        }));
+        assert!(dropped(&|state| assert!(state.reset_memory().is_ok())));
+        assert!(dropped(
+            &|state| state.update_user_dictionary_url(Path::new("user"), false)
+        ));
+        assert!(dropped(&|state| {
+            state.import_dynamic_user_dictionary(Vec::new(), Vec::new());
+        }));
+        assert!(dropped(
+            &|state| state.update_keyboard_language(KeyboardLanguage::EnUS)
+        ));
+        assert!(dropped(&|state| state.update_weak_one_off_katakana(false)));
     }
 }

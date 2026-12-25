@@ -286,7 +286,9 @@ fn forgetting_a_listed_candidate_also_forgets_its_history() {
         .iter()
         .position(|s| s.text == SENTENCE)
         .unwrap();
-    assert!(engine.forget_candidate(i32::try_from(index).unwrap(), SENTENCE));
+    assert!(engine
+        .forget_candidate(i32::try_from(index).unwrap(), SENTENCE)
+        .unwrap());
 
     let response = start(&mut engine, "ge", false);
     assert!(!texts(&response.suggestions).contains(&SENTENCE));
@@ -361,9 +363,9 @@ fn forgetting_a_history_item_also_forgets_the_learned_sentence() {
     );
 
     start(&mut engine, "ge", false);
-    assert!(!engine.forget_candidate(0, "別の文"));
-    assert!(engine.forget_candidate(0, SENTENCE));
-    assert!(!engine.forget_candidate(0, SENTENCE));
+    assert!(!engine.forget_candidate(0, "別の文").unwrap());
+    assert!(engine.forget_candidate(0, SENTENCE).unwrap());
+    assert!(!engine.forget_candidate(0, SENTENCE).unwrap());
 
     for keys in ["ge", long] {
         let response = start(&mut engine, keys, false);
@@ -389,7 +391,7 @@ fn forgetting_a_single_word_keeps_its_learning() {
 
     let response = start(&mut engine, "ge", false);
     assert_eq!(response.suggestions[0].text, "原因");
-    assert!(engine.forget_candidate(0, "原因"));
+    assert!(engine.forget_candidate(0, "原因").unwrap());
     let response = start(&mut engine, "gennin", false);
     assert!(response
         .suggestions

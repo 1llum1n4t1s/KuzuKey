@@ -5,6 +5,10 @@ use super::*;
 /// 1 回の「忘れる」で、同じ表記の別の区切りを探し直す回数の上限。
 const FORGET_LIMIT: usize = 4;
 
+/// 覚えた語を忘れようとしたが、長期記憶を書き直せなかった。
+#[derive(Clone, Copy, Debug)]
+pub struct NotForgotten;
+
 impl Engine {
     pub(super) fn learning_directory(&self) -> Option<PathBuf> {
         self.data_directory()
@@ -138,9 +142,12 @@ impl Engine {
 
     /// いま出している候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。
     /// 一覧が変わっていた・覚えた語を含まないときは false。
-    pub fn forget_candidate(&mut self, index: i32, text: &str) -> bool {
+    ///
+    /// # Errors
+    /// 長期記憶を書き直せなかったとき。一覧の印は残るので、もう一度忘れられる。
+    pub fn forget_candidate(&mut self, index: i32, text: &str) -> Result<bool, NotForgotten> {
         let Ok(index) = usize::try_from(index) else {
-            return false;
+            return Ok(false);
         };
         // 通常の候補を忘れるときは、同じ表記の入力の履歴も忘れる
         let mut removed = false;
@@ -175,7 +182,7 @@ impl Engine {
             },
         };
         let Some(mut candidate) = candidate else {
-            return removed;
+            return Ok(removed);
         };
         let (word, ruby) = candidate
             .data
@@ -190,7 +197,7 @@ impl Engine {
                 .contains(DicdataElementMetadata::IS_LEARNED)
         });
         if candidate.data.is_empty() {
-            return removed;
+            return Ok(removed);
         }
         // エンジンは語をつないだもの（「紙を」）も覚えるので、候補全体をつないだ語も忘れる
         let mut forgotten = candidate.clone();
@@ -204,7 +211,7 @@ impl Engine {
             0.0,
             DicdataElementMetadata::EMPTY,
         ));
-        self.forget_memory(&forgotten);
+        let mut done = self.forget_memory(&forgotten);
         // 前の変換の途中結果は覚えた語の評価を持ったままなので、使い回させない
         self.stop_composition();
         self.correction = None;
@@ -230,11 +237,14 @@ impl Engine {
             }
             let mut other = candidate.clone();
             other.data.clone_from(&rest);
-            self.forget_memory(&other);
+            done &= self.forget_memory(&other);
             candidate.data.append(&mut rest);
         }
         for element in &candidate.data {
             self.selections.forget(&element.ruby, &element.word);
+        }
+        if !done {
+            return Err(NotForgotten);
         }
         // 一覧の印も外す（同じ一覧のまま、もう一度忘れようとしても何もしない）
         let forget = |data: &mut Vec<DicdataElement>| {
@@ -261,14 +271,25 @@ impl Engine {
                 }
             }
         }
-        true
+        Ok(true)
     }
 
-    /// エンジンの記憶から忘れる。長期記憶を書き直せなければ、ログに残す。
-    pub(super) fn forget_memory(&mut self, candidate: &Candidate) {
+    /// エンジンの記憶から忘れる。長期記憶を書き直せなければ、ログに残して false を返す。
+    pub(super) fn forget_memory(&mut self, candidate: &Candidate) -> bool {
+        // 打ち間違いの補正が覚えた変換と判断は、忘れる前の学習の点を持っている
+        self.scored_readings.clear();
+        self.typo_searched.clear();
         match self.converter.forget_memory(candidate) {
-            Ok(()) => self.remove_stale_learning_files(),
-            Err(error) => shared::log_error!("Failed to forget the learned words: {error}"),
+            Ok(()) => {
+                self.remove_stale_learning_files();
+                true
+            }
+            Err(error) => {
+                shared::log_error!("Failed to forget the learned words: {error}");
+                // 書き直しが途中で止まっていれば、次の保存で続きから直す
+                self.learning_unsaved = true;
+                false
+            }
         }
     }
 

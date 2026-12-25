@@ -73,19 +73,13 @@
 
 Swift のテスト名 → Rust のテスト名。期待値は元のまま。Rust のテストは各 crate の `tests/` にある。
 
-### SwiftUtils → `crates/swift-utils/tests/swift_utils_tests.rs`（24 件、全部移した）
+### SwiftUtils → `crates/swift-utils/tests/swift_utils_tests.rs`（24 件のうち 1 件）
+
+残りは、同じ関数を `swift_golden.rs` が Swift の実測と照合するので消した（`testPerformanceExample` は検証が無く、`withMutableValue` は使う所が無いので関数ごと消した）。
 
 | Swift（クラス.テスト） | Rust（モジュール::関数） |
 | --- | --- |
-| CharacterUtilsTests.testIsKogana / testIsDakuten / testIsHandakuten / testKogaki / testOgaki | character_utils_tests::test_is_kogana / test_is_dakuten / test_is_handakuten / test_kogaki / test_ogaki |
-| CharacterUtilsTests.testDakuten / testMudakuten / testHandakuten / testMuhandakuten | character_utils_tests::test_dakuten / test_mudakuten / test_handakuten / test_muhandakuten |
-| CharacterUtilsTests.testToHiragana / testToKatakana / testRequestChange | character_utils_tests::test_to_hiragana / test_to_katakana / test_request_change |
-| StringExtensionTests.testToKatakana / testToHiragana | string_extension_tests::test_to_katakana / test_to_hiragana |
 | StringTests（StringUtilsTests.swift）.testEnglishDictionaryWordsAndPrefixes | string_tests::test_english_dictionary_words_and_prefixes |
-| StringTests.testIsKana / testOnlyRomanAlphabetOrNumber / testOnlyRomanAlphabet / testContainsRomanAlphabet / testIsEnglishSentence | string_tests::test_is_kana / test_only_roman_alphabet_or_number / test_only_roman_alphabet / test_contains_roman_alphabet / test_is_english_sentence |
-| StringTests.testToKatakana / testToHiragana | string_tests::test_to_katakana / test_to_hiragana |
-| StringTests.testPerformanceExample | string_tests::test_performance_example（Swift は `measure` だけで検証なし。Rust は空のテスト） |
-| WithMutableValueTests.testWithMutableValue | with_mutable_value_tests::test_with_mutable_value |
 
 ### EfficientNGramTests → `crates/efficient-ngram/tests/efficient_ngram_tests.rs`（3 件）
 
@@ -111,19 +105,19 @@ Swift のテストに無い挙動は、Swift 6.4.3 で実行して採取した�
 - `swift-utils/tests/golden/replace.json` → `swift_golden.rs::replacing_occurrences_matches_swift`（12,005 件）
 - `kana-kanji-converter/tests/wave0_tests.rs::tables_match_swift_source_entry_by_entry`: 4 つの入力表を、元の Swift ソースの `"key": "value",` 行と全件・同じ順序で突き合わせる（ROMAN 292・AZIK 611・JIS 121・US 118）
 
-### InputManagement → `crates/kana-kanji-converter/tests/input_management_*.rs`（46 件、全部移した）
+### InputManagement → `crates/kana-kanji-converter/tests/input_management_*.rs`（46 件のうち、重なる 5 件を消した）
 
 期待値は元のまま。Swift の `Dictionary` リテラルは、書いた順のペアの列で渡す。`custom.tsv` などの一時ファイルは、並列実行で競合しないよう Rust ではテストごとに別名にした。
 
 | Swift（クラス.テスト） | Rust（ファイル::関数） |
 | --- | --- |
-| ComposingTextTests.testIsEmpty / testInsertAtCursorPosition / testMovingCursorAndInsert / testDeleteForward / testMovingCursorAndDeleteForward / testDifferenceSuffix / testIndexMap | input_management_composing_text::test_is_empty / test_insert_at_cursor_position / test_moving_cursor_and_insert / test_delete_forward / test_moving_cursor_and_delete_forward / test_difference_suffix / test_index_map |
+| ComposingTextTests.testInsertAtCursorPosition / testMovingCursorAndInsert / testDeleteForward / testMovingCursorAndDeleteForward / testDifferenceSuffix / testIndexMap | input_management_composing_text::test_insert_at_cursor_position / test_moving_cursor_and_insert / test_delete_forward / test_moving_cursor_and_delete_forward / test_difference_suffix / test_index_map |
 | ComposingTextTests.testNEndOfTextConversion / testNEndOfTextComposition / testEndOfTextDeletion / testPrefixCompleteWithNInput / testPrefixCompleteWithAZIK | input_management_composing_text::test_n_end_of_text_conversion / test_n_end_of_text_composition / test_end_of_text_deletion / test_prefix_complete_with_n_input / test_prefix_complete_with_azik |
-| InputStyleManagerTests.testCustomTableLoading / testCustomTableLoadingWithBlankLines / testCustomTableLoadingWithCommentLines / testCustomTableLoadingWithSpecialTokens / testTableRegisteration | input_management_input_style_manager::test_custom_table_loading / test_custom_table_loading_with_blank_lines / test_custom_table_loading_with_comment_lines / test_custom_table_loading_with_special_tokens / test_table_registeration |
+| InputStyleManagerTests.testCustomTableLoadingWithBlankLines・testCustomTableLoadingWithCommentLines（1 件に統合） / testCustomTableLoadingWithSpecialTokens | input_management_input_style_manager::test_custom_table_loading_with_blank_and_comment_lines / test_custom_table_loading_with_special_tokens |
 | InputTableExportTests.testExportTable_EncodesCharactersAndTokens / testExportTable_EncodesShiftKeys / testExportTable_ThrowsOnUnsupportedKey / testKeepingOriginalOrder / testDefaultTableExport | input_management_input_table_export::test_export_table_encodes_characters_and_tokens / test_export_table_encodes_shift_keys / test_export_table_throws_on_unsupported_key / test_keeping_original_order / test_default_table_export |
 | InputTableFormatTests.testFullyValid / testInvalidTabCount / testUnknownBraceTokenKey / testUnknownBraceTokenValue / testUnclosedBrace / testShiftNotAtTail / testLineNumberWithFormerComment / testDuplicateDifferentValue / testDuplicateSameValue | input_management_input_table_format::test_fully_valid / test_invalid_tab_count / test_unknown_brace_token_key / test_unknown_brace_token_value / test_unclosed_brace / test_shift_not_at_tail / test_line_number_with_former_comment / test_duplicate_different_value / test_duplicate_same_value |
 | Roman2KanaTests（InputTablesTests.swift）.testToHiragana / testAny1Cases / testKanaJIS / testKanaUS / testDesktopRomanToKana / testAZIKCompatibility / testTableMerge | input_management_input_tables::test_to_hiragana / test_any1_cases / test_kana_jis / test_kana_us / test_desktop_roman_to_kana / test_azik_compatibility / test_table_merge |
-| KeyInputTests.testKeySpecificRuleBeatsCharacterRule / testKeyRuleOnly / testCharacterRuleOnly / testShiftUnderscorePriority / testAnyCharacterCapturesKeyIntention / testKeyAtTailMatches / testKeyAtTailPriorityOverCharacter / testComposingTextWithKey | input_management_key_input::test_key_specific_rule_beats_character_rule / test_key_rule_only / test_character_rule_only / test_shift_underscore_priority / test_any_character_captures_key_intention / test_key_at_tail_matches / test_key_at_tail_priority_over_character / test_composing_text_with_key |
+| KeyInputTests.testKeySpecificRuleBeatsCharacterRule / testKeyRuleOnly / testCharacterRuleOnly / testAnyCharacterCapturesKeyIntention / testKeyAtTailMatches / testKeyAtTailPriorityOverCharacter / testComposingTextWithKey | input_management_key_input::test_key_specific_rule_beats_character_rule / test_key_rule_only / test_character_rule_only / test_any_character_captures_key_intention / test_key_at_tail_matches / test_key_at_tail_priority_over_character / test_composing_text_with_key |
 
 ### Entry・InputTables に当たる Swift テスト → wave 1 で移す
 
@@ -136,7 +130,7 @@ Entry と InputTables だけで完結する Swift テストは無い。次は、
 - DictionaryManagement/DicdataStoreTests.swift・DictionaryBuilderTests.swift・LearningMemoryTests.swift・LOUDSTests.swift・TemporalLearningMemoryTrieTests.swift
 - KanaKanjiConverterModuleWithDefaultDictionaryTests/（ConverterTests.swift・ZenzaiTests.swift・DicdataStoreTests.swift）→ 移し終えた（`#if Zenzai` の15件を除く。「ConverterAPI」「DictionaryManagement」の節と、wave 2 の節）
 
-Entry と InputTables の Rust の確認は、Swift のソースから読み取った挙動の単体テスト（`crates/kana-kanji-converter/tests/wave0_tests.rs`、11 件）で行う。表の件数（292・611・121・118）と additionalMapping の並びを含む。
+Entry と InputTables の Rust の確認は、Swift のソースから読み取った挙動の単体テスト（`crates/kana-kanji-converter/tests/wave0_tests.rs`、8 件）で行う。表の件数（292・611・121・118）と additionalMapping の並びを含む。
 
 ### DataStructure → `crates/kana-kanji-converter/tests/data_structure_*_tests.rs`（Swift 23 件 → Rust 23 件、全部通る）
 
@@ -180,17 +174,17 @@ Swift のソース → Rust（`src/dictionary_management/`）: `DicdataStore.swi
 
 元の不具合として残したもの: 温度記憶が `penalty.isZero` のとき二重に入る、`penaltizedElementIfFeasible` が補正前の要素を返す、`loadLOUDS`/`getDicdataFromLoudstxt3` が user・user_shortcuts・memory の失敗後に標準辞書の同名を引く、`preloadDictionary` が `importedLoudses` を更新しない、`availableMaxIndex` がノード番号、`getZeroHintPredictionDicdata` の `\r\n` 非分割。Dictionary/Set の列挙順が出力に出る所は `indexmap` の出現順にした（ADR-010）。
 
-### ConversionAlgorithms → `crates/kana-kanji-converter/tests/conversion_algorithms_*.rs`（Swift 5 件 → Rust 5 件、全部通る＋実辞書の golden）
+### ConversionAlgorithms → `crates/kana-kanji-converter/tests/conversion_algorithms_*.rs`（Swift 5 件 → Rust 4 件、全部通る＋実辞書の golden）
 
 Swift のソース → Rust（`src/conversion_algorithms/`）: `Lattice.swift` → `lattice.rs`、`LatticeNode.swift` → `lattice_node.rs`、`RegisteredNode.swift` → `registered_node.rs`、`Kana2Kanji.swift` → `kana2kanji.rs`、`Prediction.swift` → `prediction.rs`、`PostCompositionPredictionCandidate.swift` → `post_composition_prediction_candidate.rs`、`Core/FullInputProcessing.swift` → `core/full_input.rs`、`Core/FullInputProcessingWithPrefixConstraint.swift` → `core/full_input_with_prefix_constraint.rs`、`Core/PredictionProcessing.swift` → `core/prediction_processing.rs`、`Core/PrefixCompletionProcessing.swift` → `core/prefix_completion.rs`、`Core/SuffixReplacementProcessing.swift` → `core/suffix_replacement.rs`、`Core/UnchangedInputProcessing.swift` → `core/unchanged_input.rs`。仮置きを本物に置き換えたもの: `Candidate`・`CandidateData`・`ClauseDataUnit`（`converter_api/candidate.rs`）、`LatticeNode`・`RegisteredNode`・`LatticeIndex`・`LatticeRange`・`PredictionType`・`PostCompositionPredictionCandidate`。新しい仮置き: `zenzai::PrefixConstraint`（Zenzai 側の型。Core が使う分だけ）、`ZenzaiVersionDependentMode`（`converter_api/convert_request_options.rs`）。
 
 | Swift（クラス.テスト） | Rust（ファイル::関数） |
 | --- | --- |
 | LatticeTests.testDualIndexMap | `conversion_algorithms_lattice_tests.rs`::test_dual_index_map |
-| RegisteredNodeTests.testBOSNode / testFromLastCandidate / testGetCandidateData | `conversion_algorithms_registered_node_tests.rs`::test_bos_node / test_from_last_candidate / test_get_candidate_data |
+| RegisteredNodeTests.testFromLastCandidate / testGetCandidateData | `conversion_algorithms_registered_node_tests.rs`::test_from_last_candidate / test_get_candidate_data |
 | ClauseDataUnitTests.testMerge | `conversion_algorithms_clause_data_unit_tests.rs`::test_merge |
 
-`swift-test-baseline.md` で Windows の Swift が通る 5 件を全部移した（期待値は元のまま。範囲外の添字は `get(i)` で確かめる）。ZenzPromptBuilderTests・ZenzaiTypoIncrementalTests・FixedSizeHeapTests は Zenzai 側なので対象外。
+`swift-test-baseline.md` で Windows の Swift が通る 5 件を移し、初期値を写すだけの `testBOSNode` は消した（期待値は元のまま。範囲外の添字は `get(i)` で確かめる）。ZenzPromptBuilderTests・ZenzaiTypoIncrementalTests・FixedSizeHeapTests は Zenzai 側なので対象外。
 
 テストの少ない変換本体は実辞書で golden 照合（`tests/conversion_algorithms_golden.rs`、`tests/golden/conversion_inputs.json`・`conversion_algorithms.json`、Swift 6.4.3 の実測。作り方は `tools/swift-golden/converter/README.md`）:
 
@@ -207,9 +201,9 @@ Swift のソース → Rust（`src/conversion_algorithms/zenzai/`）: `Zenzai/ze
 
 | Swift（クラス.テスト） | Rust（ファイル::関数） |
 | --- | --- |
-| ZenzPromptBuilderTests（22 件） | `zenzai_prompt_builder_tests.rs`::同名の snake_case（20 件）と、`converter_api_zenzai_memoization_cache_tests.rs`（`testZenzaiMemoizationCacheSurvivesStopComposition`・`testZenzaiMemoizationCacheIsScopedToConverterAndCanBePurged` の 2 件。移植済み） |
+| ZenzPromptBuilderTests（22 件） | `zenzai_prompt_builder_tests.rs`::同名の snake_case（18 件。スレッド数を選ぶ関数の 2 件は消した）と、`converter_api_zenzai_memoization_cache_tests.rs`（`testZenzaiMemoizationCacheSurvivesStopComposition`・`testZenzaiMemoizationCacheIsScopedToConverterAndCanBePurged` の 2 件。移植済み） |
 | ZenzaiTypoIncrementalTests.testIncrementalCheckpointMatchesFullSearchExactly | `zenzai_typo_incremental_tests.rs`::test_incremental_checkpoint_matches_full_search_exactly |
-| FixedSizeHeapTests.testInsertIfPossibleKeepsTopKElements / testInsertIfPossibleReturnValueWhenFull | `zenzai_fixed_size_heap_tests.rs`::test_insert_if_possible_keeps_top_k_elements / test_insert_if_possible_return_value_when_full |
+| FixedSizeHeapTests.testInsertIfPossibleKeepsTopKElements | `zenzai_fixed_size_heap_tests.rs`::test_insert_if_possible_keeps_top_k_elements |
 | ZenzaiTests.testIncrementalLatticeMatchesFullRebuildForRomanAndAZIKTailRewrites | `zenzai_converter_tests.rs`::test_incremental_lattice_matches_full_rebuild_for_roman_and_azik_tail_rewrites |
 
 追加の Rust テスト（Swift に対応なし）: `zenzai_fixed_size_heap_tests.rs`::heap_matches_swift_collections_with_many_ties（`tests/golden/heap.json` の照合。swift-collections 1.7.7 の `Heap` の同点時の挙動）。
@@ -225,7 +219,7 @@ Foundation の暦・乱数に頼る所は、時刻（UNIX 秒と UTC との差�
 
 | Swift（ファイル・クラス） | Rust（ファイル） | 件数 |
 | --- | --- | --- |
-| ConverterAPI/CandidateTests・KanaKanjiConverterModuleTests・CommaSeparatedNumberConversionTests・EmailAddressConversionTests・ConverterTests・TimeExpressionTests・UnicodeConversionTests・WarekiConversionTests・TemplateConversionTests | `converter_api_{candidate,kana_kanji_converter_module,comma_separated_number,email_address_conversion,converter,time_expression,unicode_conversion,wareki_conversion,template_conversion}_tests.rs` | 11 |
+| ConverterAPI/CandidateTests・CommaSeparatedNumberConversionTests・EmailAddressConversionTests・ConverterTests・TimeExpressionTests・UnicodeConversionTests・WarekiConversionTests・TemplateConversionTests | `converter_api_{candidate,comma_separated_number,email_address_conversion,converter,time_expression,unicode_conversion,wareki_conversion,template_conversion}_tests.rs` | 10 |
 | ConverterAPI/EnglishDictionaryTests | `converter_api_english_dictionary_tests.rs` | 11 |
 | ConverterAPI/PredictiveInputCacheTests | `converter_api_predictive_input_cache_tests.rs` | 9 |
 | DefaultDictionary/TextReplacerTests | `converter_api_text_replacer_tests.rs`（絵文字辞書 E16.0 を直接指す） | 1 |
@@ -245,7 +239,7 @@ Swift の実測との照合（`tests/converter_api_golden.rs`、データは `te
 - `test_date_formatter_matches_swift`: `DateFormatter` 3192 件（ja_JP・en_US、gregorian・japanese、G y M L d E a h H K k m s S と引用符、改暦前のユリウス暦、元号 233 件）。`D`・`w`・`Q`・`u`・`e`・`c`・`z`・`Z` の各文字は対応していない（テンプレートの書式で使われる範囲を超える）。
 - `test_width_transform_matches_swift`: `fullwidthToHalfwidth` の順・逆（U+0000–U+2FFFF の全文字）。
 
-### KanaKanjiConverterModuleWithDefaultDictionary → `crates/kana-kanji-converter-default-dictionary/`（Swift のテストは移すものなし。Rust の新規 16 件）
+### KanaKanjiConverterModuleWithDefaultDictionary → `crates/kana-kanji-converter-default-dictionary/`（Swift のテストは移すものなし。Rust の新規 11 件）
 
 Swift のソース → Rust（`src/`）: `KanaKanjiConverterModuleWithDefaultDictionary.swift` の `DicdataStore.withDefaultDictionary` → `default_dictionary::dicdata_store_with_default_dictionary`、`KanaKanjiConverter.withDefaultDictionary` → `converter_with_default_dictionary`、`TextReplacer.withDefaultEmojiDictionary` → `text_replacer_with_default_emoji_dictionary`、`AncoSession+DefaultDictionary.swift` の `init(defaultDictionaryRequestOptions:...)` → `anco_session_with_default_dictionary`（`requestOptions` 以外の引数は `AncoSessionOptions`。既定値は元と同じ）。`Bundle.module` の解決は `resource_bundle::ResourceBundle`。`@_exported import KanaKanjiConverterModule` は `pub use kana_kanji_converter`。
 
@@ -253,7 +247,7 @@ Swift のソース → Rust（`src/`）: `KanaKanjiConverterModuleWithDefaultDic
 
 Swift の `.withDefaultDictionary` を使うテストは、`swift-test-baseline.md` の Windows で通る 220 件では、`ConverterTests`（16 件）・`ConverterSessionTests`（3）・`DicdataStoreTests`（11）・`TextReplacerTests`（1）・`ScenarioTests`（3）・`AncoSessionTests`（10）で、すべて wave 1 で移している。残りの `ZenzaiTests` 14 件・`ZenzaiTypoFingerprintTests` 1 件は `#if Zenzai || ZenzaiCPU` の中でモデルが要り、基準の外（未移植のまま）。このため wave 2 で新しく移す Swift テストは 0 件。
 
-Rust の新規テスト（`tests/default_dictionary_tests.rs`、16 件）: バンドルの探し方（下の実測 A・B・C・D と、探す順、候補なし、テストの実行ファイルの隣では `Err` になること、名前の定数）、`*_with_dictionary_directory` の4つが実辞書で変換・検索・絵文字検索・セッション入力を行えること（期待値は既存のテストと同じ）、`AncoSessionOptions` の既定値、再エクスポート。
+Rust の新規テスト（`tests/default_dictionary_tests.rs`、11 件）: バンドルの探し方（下の実測 A・B・C・D と、探す順、テストの実行ファイルの隣では `Err` になること）、`*_with_dictionary_directory` の4つが実辞書で変換・検索・絵文字検索・セッション入力を行えること（期待値は既存のテストと同じ）。
 
 ### Bundle.module の解決（Windows、Swift 6.4.3 の実測）
 

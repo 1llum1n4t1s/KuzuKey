@@ -36,7 +36,7 @@ use super::trap::{at, at_mut, at_ref, sub, sub_from, to_index, unwrap_or_trap};
 use super::typo_correction::{ProcessRange, TypoCorrectionGenerator, TypoGeneratorItem};
 use crate::PValue;
 use crate::conversion_algorithms::{LatticeIndex, LatticeNode, LatticeRange};
-use crate::converter_api::KeyboardLanguage;
+use crate::converter_api::{Candidate, KeyboardLanguage};
 use crate::input_management::ComposingText;
 use swift_utils::data_utils::to_array;
 
@@ -189,7 +189,7 @@ pub struct DicdataStore {
     /// 単語どうしの相性（ADR-036）
     affinity: Affinity,
     /// 学習した語に足す点数（ADR-037）
-    learned: PValue,
+    pub(super) learned: PValue,
     /// いま変換している読みの左にある、確定した文の終わり（ADR-038）
     pub(super) left: Option<Arc<LeftContext>>,
     /// 直前に計算した `left`。同じ文の続きを変換する間、使い回す
@@ -206,6 +206,11 @@ const WORD_PREDICTION_CACHE_LIMIT: usize = 32;
 
 /// 覚える読みの数の上限。超えたら、引くのが重い 1 字の読みの分だけを残して捨てる
 const WORD_PREDICTION_CACHE_READINGS: usize = 1024;
+
+// 覚えた語の点の上限と、読み全体が覚えた語 1 つのときの加点（ADR-053）
+const LEARNED_MARGIN: PValue = 0.5;
+const LEARNED_MARGIN_PER_CHARACTER: PValue = 0.5;
+const LEARNED_INPUT_PER_CHARACTER: PValue = 1.0;
 
 /// 辞書のキー（`String` の `==` は正規等価なので NFC にそろえる）
 fn key_of(string: &str) -> String {
@@ -411,9 +416,23 @@ impl DicdataStore {
         -2.0 / (word_count as PValue) < -d
     }
 
+    /// 覚えた語は、上限で抑えた点（ADR-053）が閾値を下回っても候補に残す。本家の辞書では点を抑えない
+    fn keeps_learned(&self, data: &DicdataElement) -> bool {
+        self.learned != 0.0 && data.metadata.contains(DicdataElementMetadata::IS_LEARNED)
+    }
+
+    /// ラティスのノードを捨てるかどうか。覚えた語と、その後ろの部分は残す
+    pub(crate) fn should_be_removed_node(&self, node: &LatticeNode) -> bool {
+        let learned = self.learned != 0.0 && node.from_learned || self.keeps_learned(&node.data);
+        !learned && self.should_be_removed_value(node.data.value(), node.word_count())
+    }
+
     /// 計算時に利用。無視すべきデータかどうか。
     #[must_use]
     pub fn should_be_removed(&self, data: &DicdataElement) -> bool {
+        if self.keeps_learned(data) {
+            return false;
+        }
         let d = data.value() - self.threshold;
         if d < 0.0 {
             return true;
@@ -1095,9 +1114,12 @@ impl DicdataStore {
             .collect();
         let memory: Vec<&DicdataElement> = nodes.iter().map(|node| &node.data).collect();
         let one_off = self.one_off_katakana(&memory, state);
-        for (node, one_off) in nodes.iter_mut().zip(one_off) {
-            if !one_off {
-                node.data.adjust += self.learned;
+        // 本家の辞書（`learned` が 0）では点を変えない
+        if self.learned != 0.0 {
+            for (node, one_off) in nodes.iter_mut().zip(one_off) {
+                node.one_off_katakana = one_off;
+                let value = self.learned_value(&node.data, one_off, state);
+                node.data.adjust += value - node.data.value();
                 node.values = vec![node.data.value()];
             }
         }
@@ -1109,8 +1131,56 @@ impl DicdataStore {
         lattice_nodes
     }
 
+    /// 文の変換で使う、覚えた語の点（ADR-053）。`learned` を足した点を上限で抑え、同じ読みを
+    /// 覚えた語なしで変換した経路より、読みの長さと確定の回数・新しさの分だけ高い点を超えないようにする
+    fn learned_value(
+        &mut self,
+        data: &DicdataElement,
+        one_off: bool,
+        state: &mut DicdataStoreState,
+    ) -> PValue {
+        let raw = data.value();
+        let mut value = raw + self.learned;
+        if let Some(best) = self.reading_value(&data.ruby, state) {
+            let length = character_count(&data.ruby) as PValue;
+            // 覚えた語の点から長さの分を除いた、回数と新しさの点（0〜3）
+            let strength = raw + 4.0 + 4.0 / length;
+            let limit = best
+                - self.get_cc_value(CIDData::Bos.cid(), data.lcid)
+                - self.get_eos_value(data.rcid)
+                + LEARNED_MARGIN
+                + LEARNED_MARGIN_PER_CHARACTER * length
+                + strength;
+            value = value.min(limit);
+        }
+        if one_off {
+            (value - self.learned).min(raw)
+        } else {
+            value
+        }
+    }
+
+    /// 変換する読みの終わりで、単語 `data` に足す点。文末につながる点と、読み全体が覚えた語 1 つの
+    /// ときの加点（ADR-053）。加点は語の点に入れないので、次の 1 字を足した変換には残らない
+    pub(crate) fn get_input_end_value(
+        &mut self,
+        data: &DicdataElement,
+        range: LatticeRange,
+    ) -> PValue {
+        let value = self.get_eos_value(data.rcid);
+        let is_whole = matches!(
+            range.start_index(),
+            LatticeIndex::Surface(0) | LatticeIndex::Input(0)
+        ) && data.metadata.contains(DicdataElementMetadata::IS_LEARNED);
+        if self.learned == 0.0 || !is_whole {
+            return value;
+        }
+        let length = character_count(&data.ruby) as PValue;
+        value + self.learned + LEARNED_INPUT_PER_CHARACTER * length
+    }
+
     /// 覚えた語のうち、`learned` を足さない 1 度だけのカタカナ（ADR-040）。本家の辞書では無い
-    fn one_off_katakana(
+    pub(super) fn one_off_katakana(
         &self,
         learned: &[&DicdataElement],
         state: &DicdataStoreState,
@@ -1231,6 +1301,38 @@ impl DicdataStore {
             result.extend(self.add_learned_value(memory, &exact, include_exact_match, key, state));
         }
         result
+    }
+
+    /// 文の終わりの読み `key` の予測から `data` を外すか。上限（ADR-053）の無い点で文の変換より上に来るので、
+    /// 読みがちょうど同じ学習語を外す（まだ保存していない語は予測に出る）
+    pub(crate) fn overrides_sentence(&self, data: &DicdataElement, key: &str) -> bool {
+        self.learned != 0.0
+            && data.metadata.contains(DicdataElementMetadata::IS_LEARNED)
+            && data.ruby == key
+    }
+
+    /// 予測のうち、読み全体 `key` とちょうど同じ学習語（まだ保存していないもの）を、文の変換の最高点 `top` より
+    /// 上にする。文の変換の点には文末や選び直しの加点（ADR-053）が入り、選んだばかりの表記が負けるため。
+    /// 学習語どうしの点の差は変えない
+    pub(crate) fn prefer_just_learned(
+        &self,
+        predictions: &mut [Candidate],
+        key: &str,
+        top: PValue,
+    ) {
+        let is_whole = |candidate: &Candidate| matches!(candidate.data.as_slice(), [data] if self.overrides_sentence(data, key));
+        let best = predictions
+            .iter()
+            .filter(|candidate| is_whole(candidate))
+            .map(|candidate| candidate.value)
+            .fold(PValue::NEG_INFINITY, PValue::max);
+        if !best.is_finite() || best > top {
+            return;
+        }
+        let shift = top - best + LEARNED_MARGIN;
+        for candidate in predictions.iter_mut().filter(|c| is_whole(c)) {
+            candidate.value += shift;
+        }
     }
 
     /// 予測に出す学習した語に `learned` を足す。予測は文の変換と同じ点数で並べるので、こちらにも足す。

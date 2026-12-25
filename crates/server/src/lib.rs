@@ -2,6 +2,7 @@ pub mod candidate;
 pub mod charset;
 pub mod clauses;
 mod corrections;
+mod counts;
 pub mod dictionary_sync;
 mod digits;
 pub mod engine;

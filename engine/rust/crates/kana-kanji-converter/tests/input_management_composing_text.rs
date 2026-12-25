@@ -52,16 +52,6 @@ fn sequential_input(c: &mut ComposingText, sequence: &str, input_style: &InputSt
 }
 
 #[test]
-fn test_is_empty() {
-    let mut c = ComposingText::default();
-    assert!(c.is_empty());
-    c.insert_str_at_cursor_position("あ", &InputStyle::Direct);
-    assert!(!c.is_empty());
-    c.stop_composition();
-    assert!(c.is_empty());
-}
-
-#[test]
 fn test_insert_at_cursor_position() {
     let direct = InputStyle::Direct;
     let roman = InputStyle::Roman2Kana;

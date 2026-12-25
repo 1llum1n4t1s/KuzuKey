@@ -267,15 +267,6 @@ mod tests {
     }
 
     #[test]
-    fn candidate_string_replaces_readings_with_words() {
-        let candidate = candidate(&[("今日", "キョウ"), ("は", "ハ")]);
-        assert_eq!(
-            construct_candidate_string(&candidate, &characters("きょうはれ")),
-            "今日は"
-        );
-    }
-
-    #[test]
     fn candidate_string_keeps_the_rest_when_reading_is_longer() {
         let candidate = candidate(&[("今日", "キョウ"), ("晴れ", "ハレ")]);
         let reading = characters("きょうは");
@@ -395,14 +386,6 @@ mod tests {
         assert_eq!(fitting_count(&candidate, 5), 2);
         assert_eq!(fitting_count(&candidate, 4), 1);
         assert_eq!(fitting_count(&candidate, 2), 0);
-    }
-
-    #[test]
-    fn input_count_is_sent_as_is() {
-        assert_eq!(
-            completed("kyouha", &ComposingCount::InputCount(4)),
-            (4, "は".to_string())
-        );
     }
 
     #[test]

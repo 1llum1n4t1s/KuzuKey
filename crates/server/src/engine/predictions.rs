@@ -2,6 +2,7 @@
 //!
 //! 一覧の index が予測の数より小さければ予測、それ以外は予測の数を引いた位置の `last_candidates` を指す。
 
+use super::learning::NotForgotten;
 use std::collections::HashSet;
 
 use kana_kanji_converter::dictionary_management::entry::MIDData;
@@ -136,10 +137,11 @@ impl Engine {
     }
 
     /// 入力の履歴の 1 件を忘れる。学習の記憶にある同じ文も忘れる（辞書の 1 語なら、その学習は残す）。
-    pub(super) fn forget_history(&mut self, reading: &str, text: &str) -> bool {
-        if !self.history.remove(reading, text) {
-            return false;
-        }
+    pub(super) fn forget_history(
+        &mut self,
+        reading: &str,
+        text: &str,
+    ) -> Result<bool, NotForgotten> {
         let katakana = reading.to_katakana();
         if self
             .converter
@@ -147,7 +149,7 @@ impl Engine {
             .iter()
             .any(|element| element.word == text)
         {
-            return true;
+            return Ok(self.history.remove(reading, text));
         }
         let sentence = Candidate::new(
             text,
@@ -167,9 +169,13 @@ impl Engine {
             false,
             false,
         );
-        self.forget_memory(&sentence);
+        let done = self.forget_memory(&sentence);
         self.stop_composition();
         self.correction = None;
-        true
+        if !done {
+            // 履歴も残し、もう一度忘れられるようにする
+            return Err(NotForgotten);
+        }
+        Ok(self.history.remove(reading, text))
     }
 }

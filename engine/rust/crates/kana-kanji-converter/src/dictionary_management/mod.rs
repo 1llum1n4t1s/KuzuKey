@@ -11,6 +11,7 @@ pub mod learning_memory;
 pub mod learning_type;
 pub mod left_context;
 mod numeric_table;
+mod respelling;
 pub mod scoring;
 pub mod spell_out;
 mod trap;

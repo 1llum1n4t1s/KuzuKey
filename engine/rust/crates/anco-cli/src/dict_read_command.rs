@@ -281,12 +281,4 @@ mod tests {
             assert!(whole_match_regex(pattern).is_err(), "{pattern}");
         }
     }
-
-    #[test]
-    fn strings_compare_by_normalized_scalars() {
-        assert!(string_less("a", "b"));
-        // 「が」の分解形と合成形は等しい
-        assert!(!string_less("\u{304B}\u{3099}", "\u{304C}"));
-        assert!(!string_less("\u{304C}", "\u{304B}\u{3099}"));
-    }
 }

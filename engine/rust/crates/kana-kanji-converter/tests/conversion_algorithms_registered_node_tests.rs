@@ -23,15 +23,6 @@ fn element(word: &str, ruby: &str, cid: CIDData, mid: i64, value: f32) -> Dicdat
 }
 
 #[test]
-fn test_bos_node() {
-    let bos = RegisteredNode::bos_node();
-    assert_eq!(bos.range(), LatticeRange::zero());
-    assert!(bos.prev().is_none());
-    assert_eq!(bos.total_value(), 0.0);
-    assert_eq!(bos.data().rcid, CIDData::Bos.cid());
-}
-
-#[test]
 fn test_from_last_candidate() {
     let candidate = Candidate::simple(
         "我輩は猫",

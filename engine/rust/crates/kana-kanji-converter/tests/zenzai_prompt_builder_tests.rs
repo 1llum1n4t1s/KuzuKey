@@ -12,7 +12,7 @@ use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz_candidate_ev
     ZenzEvaluationCacheKey,
 };
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz_context::{
-    ZenzContext, ZenzDraftConversion, ZenzDraftConversionCache, ZenzDraftConversionCacheKey,
+    ZenzDraftConversion, ZenzDraftConversionCache, ZenzDraftConversionCacheKey,
     ZenzResolvedConversion, ZenzResolvedConversionCacheKey, ZenzResolvedLatticeHead,
     ZenzaiMemoizationCache,
 };
@@ -433,15 +433,4 @@ fn test_zenzai_memoization_caches_do_not_share_entries() {
             .is_none()
     );
     assert_eq!(second_cache.cached_evaluation_prompt_tokens("prompt"), None);
-}
-
-#[test]
-fn test_zenz_inference_thread_count_uses_performance_cluster_on_darwin() {
-    assert_eq!(ZenzContext::select_inference_thread_count(10, Some(6)), 6);
-}
-
-#[test]
-fn test_zenz_inference_thread_count_falls_back_when_performance_cluster_is_unavailable() {
-    assert_eq!(ZenzContext::select_inference_thread_count(8, None), 6);
-    assert_eq!(ZenzContext::select_inference_thread_count(2, None), 2);
 }

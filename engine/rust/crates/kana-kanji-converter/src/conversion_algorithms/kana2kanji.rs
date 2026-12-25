@@ -1,6 +1,9 @@
 //! `ConversionAlgorithms/Kana2Kanji.swift`
 
+use super::lattice::Lattice;
+use super::lattice_node::LatticeNodeRef;
 use super::trap::unwrap_or_trap;
+use super::zenzai::PrefixConstraint;
 use crate::PValue;
 use crate::converter_api::{Candidate, CandidateData};
 use crate::dictionary_management::dicdata_store::DicdataStore;
@@ -47,5 +50,26 @@ impl Kana2Kanji {
             }
         }
         Candidate::simple(text, value, composing_count, last_mid, data.data.clone())
+    }
+
+    /// 最良の候補の中で覚えた表記を選び直し、変わったら `result` に加える（本家に無い。ADR-053）
+    pub(crate) fn add_respelled(&mut self, result: &LatticeNodeRef, lattice: &Lattice) {
+        let mut best: Option<(usize, PValue)> = None;
+        let candidates = result.lock().get_candidate_data();
+        for (index, data) in candidates.iter().enumerate() {
+            let value = self.process_clause_candidate(data).value;
+            if best.is_none_or(|(_, best)| best < value) {
+                best = Some((index, value));
+            }
+        }
+        let Some(node) = best.and_then(|(index, _)| result.lock().prevs.get(index).cloned()) else {
+            return;
+        };
+        if let Some(node) =
+            self.dicdata_store
+                .respell(&node, lattice, &PrefixConstraint::from_bytes(Vec::new()))
+        {
+            result.lock().prevs.insert(0, node);
+        }
     }
 }

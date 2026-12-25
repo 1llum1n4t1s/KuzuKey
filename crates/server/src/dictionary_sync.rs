@@ -20,6 +20,8 @@ const START_DELAY: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(60);
 const FOLDER_FAILURE_DELAY: Duration = Duration::from_secs(5 * 60);
 const BUSY_DELAY: Duration = Duration::from_secs(5);
+/// 続けて busy でもこの回数までは短い間隔でやり直す（それ以上は直らない原因とみなし、`POLL` に戻す）
+const BUSY_RETRIES: u32 = 3;
 
 /// スレッドを起こす合図。待っている間に鳴らされたら、次の待ちはすぐ終わる。
 #[derive(Default)]
@@ -83,6 +85,7 @@ fn worker(settings_file: Option<&Path>, reload: &dyn Fn(), waker: &Waker) {
     let mut last_success = status::read(&paths).map_or(0, |status| status.last_success_at);
     let mut active = false;
     let mut delay = START_DELAY;
+    let mut busy_runs = 0_u32;
     loop {
         waker.wait(delay);
         delay = POLL;
@@ -101,9 +104,13 @@ fn worker(settings_file: Option<&Path>, reload: &dyn Fn(), waker: &Waker) {
             reload();
         }
         if outcome.busy {
-            delay = BUSY_DELAY;
+            busy_runs = busy_runs.saturating_add(1);
+            if busy_runs <= BUSY_RETRIES {
+                delay = BUSY_DELAY;
+            }
             continue;
         }
+        busy_runs = 0;
         let now = store::now_millis();
         let succeeded = outcome.error.is_none();
         if succeeded {

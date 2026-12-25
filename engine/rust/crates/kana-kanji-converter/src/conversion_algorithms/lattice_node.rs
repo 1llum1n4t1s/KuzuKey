@@ -28,6 +28,12 @@ pub struct LatticeNode {
     /// 元は `didSet` で `registeredNodePayload` を消す。Rust は `get_registered_node` が、キャッシュした
     /// payload の `range` と現在の `range` を比べて、違えば作り直す（結果は同じ）。
     pub range: LatticeRange,
+    /// 1 度だけのカタカナの覚えた語（ADR-040）。点数を書き換える前に判定したもので、書き換えた後の点数
+    /// からは回数を逆算できないので、ノードに持つ。語の等価やハッシュには入れない
+    pub(crate) one_off_katakana: bool,
+    /// 左の文をまたぐ、覚えた語の後ろの部分。`IS_LEARNED` は持たせない（読み全体の加点と選び直しの対象に
+    /// しないため）が、覚えた語と同じく点数では捨てない
+    pub(crate) from_learned: bool,
     registered_node_payload: Option<Arc<RegisteredNodePayload>>,
     /// `data.word` の書記素数。`data` は構築後に変わらないので、ペナルティ計算のために1回だけ数える。
     word_count: usize,
@@ -49,6 +55,8 @@ impl LatticeNode {
             prevs: Vec::new(),
             values,
             range,
+            one_off_katakana: false,
+            from_learned: false,
             registered_node_payload: None,
         }
     }

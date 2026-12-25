@@ -89,6 +89,8 @@ pub struct ZenzResolvedConversion {
 pub struct ZenzResolvedLatticeNode {
     pub data: DicdataElement,
     pub range: LatticeRange,
+    /// [`LatticeNode`](crate::conversion_algorithms::LatticeNode) の同じ名前の印
+    pub one_off_katakana: bool,
 }
 
 /// `ZenzResolvedLatticeHead`（不変。キャッシュ間で共有する）
@@ -536,6 +538,14 @@ impl ZenzContext {
             logits_start_index - prefix_cache_count,
         ) else {
             swift_utils::debug!("Neural backend decode failed");
+            // KV は切り詰めた後なので、記録も合わせる。古い列のままだと次の位置が飛び、失敗し続ける（ADR-055）
+            self.prev_input_by_seq.insert(
+                seq_id,
+                tokens
+                    .get(..prefix_cache_count)
+                    .unwrap_or_default()
+                    .to_vec(),
+            );
             return None;
         };
         // update cached input for next call (for KV cache management)
@@ -636,5 +646,24 @@ impl ZenzContext {
     #[must_use]
     pub fn token_to_piece(&self, token: NeuralToken) -> Vec<u8> {
         self.shared_model.token_piece(token)
+    }
+}
+
+#[cfg(all(test, feature = "zenzai"))]
+mod tests {
+    use super::*;
+
+    /// `cargo test -p kana-kanji-converter --features zenzai-cpu --lib after_a_failed -- --ignored`
+    #[test]
+    #[ignore = "Zenzai のモデルが要る"]
+    fn decodes_again_after_a_failed_decode() {
+        let path = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+        let mut context = ZenzContext::create_context(&path).expect("context を作れない");
+        let tokens = vec![243; 20];
+        assert!(context.get_logits(&tokens[..10], 9, 0).is_some());
+        // 上限を超える長さは失敗する。KV は共通の先頭 4 トークンまで切り詰められる
+        let too_long = [&tokens[..4], &[285; 600]].concat();
+        assert!(context.get_logits(&too_long, 603, 0).is_none());
+        assert!(context.get_logits(&tokens, 19, 0).is_some());
     }
 }

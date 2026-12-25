@@ -14,9 +14,7 @@ pub mod stdout;
 pub mod string_utils;
 pub mod swift_unicode;
 mod swift_unicode_tables;
-pub mod with_mutable_value;
 
 pub use character::{Character, character_count, characters, has_prefix_string, nfc};
 pub use character_utils::CharacterUtils;
 pub use string_utils::StringUtils;
-pub use with_mutable_value::with_mutable_value;

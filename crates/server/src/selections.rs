@@ -1,28 +1,35 @@
 //! 同じ読みで同じ語を確定した回数。設定の回数（`learning.threshold`）に届くまでは、エンジンに覚えさせない。
 //! 回数は学習データのフォルダーの `selections.json`（`[[読み, 語, 回数], …]`。新しいものほど後ろ）に残す。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
+
+use crate::counts::Counts;
 
 /// 覚えておく組の数。超えたら、長く確定していないものから捨てる
 const CAPACITY: usize = 5000;
 
 pub(crate) const FILENAME: &str = "selections.json";
 
-#[derive(Default)]
 pub(crate) struct Selections {
-    path: Option<PathBuf>,
-    entries: Vec<(String, String, u32)>,
-    loaded: bool,
-    unsaved: bool,
-    /// 読めない間に忘れた (読み, 語)。読めたときに、ファイルの回数を戻さない
-    forgotten: Vec<(String, String)>,
+    table: Counts,
+}
+
+impl Default for Selections {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 impl Selections {
     pub fn new(directory: Option<&Path>) -> Self {
         Self {
-            path: directory.map(|directory| directory.join(FILENAME)),
-            ..Self::default()
+            table: Counts::new(
+                directory.map(|directory| directory.join(FILENAME)),
+                "the selection counts",
+                CAPACITY,
+            ),
         }
     }
 
@@ -31,106 +38,38 @@ impl Selections {
         if threshold <= 1 {
             return true;
         }
-        self.load();
-        let found = self
+        let table = &mut self.table;
+        table.load();
+        let found = table
             .entries
             .iter()
             .rposition(|(r, w, _)| r == reading && w == word);
-        let count = found.map_or(0, |index| self.entries.remove(index).2);
+        let count = found.map_or(0, |index| table.entries.remove(index).2);
         let count = count.saturating_add(1).min(threshold);
-        self.entries
+        table
+            .entries
             .push((reading.to_string(), word.to_string(), count));
-        if self.entries.len() > CAPACITY {
-            let excess = self.entries.len() - CAPACITY;
-            self.entries.drain(..excess);
-        }
-        self.unsaved = true;
+        table.truncate();
+        table.unsaved = true;
         count >= threshold
     }
 
     pub fn unsaved(&self) -> bool {
-        self.unsaved
-    }
-
-    /// ファイルは最初に数えるときに読む。壊れているときは、空から数え直す。
-    /// 読めないときは未読込のままにして、次に数えるときに読み直す（その間は保存しない）。
-    fn load(&mut self) {
-        if self.loaded {
-            return;
-        }
-        if let Some(path) = &self.path {
-            match std::fs::read(path) {
-                Ok(bytes) => match serde_json::from_slice::<Vec<(String, String, u32)>>(&bytes) {
-                    Ok(mut entries) => {
-                        // 読めなかった間に忘れた語の回数は、戻さない
-                        let before = entries.len();
-                        entries.retain(|(r, w, _)| {
-                            !self
-                                .forgotten
-                                .iter()
-                                .any(|(reading, word)| r == reading && w == word)
-                        });
-                        self.unsaved |= entries.len() != before;
-                        self.entries = entries;
-                    }
-                    Err(error) => {
-                        shared::log_error!("Failed to parse the selection counts: {error}")
-                    }
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    shared::log_error!("Failed to read the selection counts: {error}");
-                    return;
-                }
-            }
-        }
-        self.loaded = true;
-        self.forgotten.clear();
+        self.table.unsaved
     }
 
     pub fn save(&mut self) {
-        // 読めていないファイルを、少ない件数で上書きしない
-        if !self.loaded || !std::mem::take(&mut self.unsaved) {
-            return;
-        }
-        let Some(path) = &self.path else {
-            return;
-        };
-        // 書いている途中で終わっても、前の内容を失わない
-        let temporary = path.with_extension("tmp");
-        let written = serde_json::to_vec(&self.entries)
-            .map_err(std::io::Error::from)
-            .and_then(|bytes| std::fs::write(&temporary, bytes))
-            .and_then(|()| std::fs::rename(&temporary, path));
-        if let Err(error) = written {
-            shared::log_error!("Failed to save the selection counts: {error}");
-            // 入力した語を含むので、書きかけを残さない
-            let _ = std::fs::remove_file(&temporary);
-            // 次の予約で書き直す
-            self.unsaved = true;
-        }
+        self.table.save();
     }
 
     /// 語の回数を消す（記憶を消したので、また覚える回数から数え直す）。
     pub fn forget(&mut self, reading: &str, word: &str) {
-        self.load();
-        if !self.loaded {
-            self.forgotten.push((reading.to_string(), word.to_string()));
-        }
-        let before = self.entries.len();
-        self.entries.retain(|(r, w, _)| r != reading || w != word);
-        self.unsaved |= self.entries.len() != before;
+        self.table.forget(Some(reading), word);
     }
 
     /// 数えた回数を消す。ファイルを消せなければ、最初の失敗を返す（残りも消す）。
     pub fn clear(&mut self) -> std::io::Result<()> {
-        self.entries.clear();
-        self.loaded = true;
-        self.unsaved = false;
-        self.forgotten.clear();
-        self.path
-            .as_deref()
-            .map_or(Ok(()), |path| crate::remove_with_temporary(path, "tmp"))
+        self.table.clear()
     }
 }
 
@@ -210,6 +149,28 @@ mod tests {
         drop(held);
         selections.save();
         assert!(Selections::new(Some(&directory)).reaches("カミ", "紙", 3));
+
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn counts_made_while_unreadable_are_added_to_the_saved_ones() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let directory = test_directory("added");
+        let path = directory.join(FILENAME);
+        std::fs::write(&path, r#"[["カミ","紙",1]]"#).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+
+        let mut selections = Selections::new(Some(&directory));
+        assert!(!selections.reaches("カミ", "紙", 3));
+        drop(held);
+        assert!(selections.reaches("カミ", "紙", 3));
 
         std::fs::remove_dir_all(&directory).unwrap();
     }

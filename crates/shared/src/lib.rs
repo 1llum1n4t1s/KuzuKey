@@ -359,10 +359,37 @@ pub fn write_atomically(path: &std::path::Path, contents: &str) -> std::io::Resu
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
     let temporary = path.with_file_name(name);
-    let result =
-        std::fs::write(&temporary, contents).and_then(|()| std::fs::rename(&temporary, path));
+    write_via_temporary(path, &temporary, contents.as_bytes(), true, |from, to| {
+        std::fs::rename(from, to)
+    })
+}
+
+/// `temporary` に書いてディスクへ確定させ、閉じてから `rename` で `path` に置き換える。確定させないと、
+/// 電源断で置き換えた後の中身が失われる。`sync_required` が false なら、確定の失敗を無視する
+/// （クラウドやネットワークのフォルダーには、確定を受け付けないものがある）。失敗したときは一時ファイルを消す。
+///
+/// # Errors
+/// 書けない・確定できない・置き換えられないとき。
+pub fn write_via_temporary(
+    path: &std::path::Path,
+    temporary: &std::path::Path,
+    bytes: &[u8],
+    sync_required: bool,
+    rename: impl FnOnce(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let written = std::fs::File::create(temporary).and_then(|mut file| {
+        file.write_all(bytes)?;
+        let synced = file.sync_all();
+        if sync_required {
+            synced?;
+        }
+        Ok(())
+    });
+    let result = written.and_then(|()| rename(temporary, path));
     if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+        let _ = std::fs::remove_file(temporary);
     }
     result
 }
@@ -471,10 +498,8 @@ mod tests {
         assert_eq!(config.dictionary_sync, DictionarySyncConfig::default());
         assert!(!config.dictionary_sync.enable);
         assert_eq!(config.dictionary_sync.folder, "");
-    }
 
-    #[test]
-    fn missing_appearance_fields_take_defaults() {
+        // 見た目の一部だけがある場合も、残りは既定値
         let json = r#"{"version":"0.1.0","zenzai":{"enable":false,"profile":"","backend":"cpu"},"appearance":{"font_size":20}}"#;
         let config: AppConfig = serde_json::from_str(json).unwrap();
         assert_eq!(config.appearance.font_size, 20.0);

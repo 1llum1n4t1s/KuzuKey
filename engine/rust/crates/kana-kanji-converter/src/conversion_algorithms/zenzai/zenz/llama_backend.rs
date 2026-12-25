@@ -12,6 +12,8 @@
 //! - モデル: 上流の llama.cpp は fork 専用の pre-tokenizer（`gpt2-small-japanese-char`）を読めないので、
 //!   読み込みに失敗したときだけ、語彙の扱いを fork と同じにするメタデータの上書きを付けて読み直す（`FORK_VOCAB_OVERRIDES`）。
 //! - `n_seq_max`: 元は既定の 1 のまま sequence 1 も使う（評価用 0 と入力予測用 1）。ここでは 2 にする。
+//!   KV は統一する（`kv_unified = true`）。分けると 1 系列の上限が `n_ctx / n_seq_max` = 256 になり、
+//!   長い入力の推論が失敗する（元の 1 系列は 512。ADR-055）。
 //! - batch の `n_seq_max` は 1（各トークンが属する sequence は 1 つ）。
 //! - `llama_memory_seq_rm` の結果（部分除去の失敗）は元と同じく捨てる。
 //! - flash attention は `llama_flash_attn_type` の `ENABLED`（元の `flash_attn = true` 相当）。
@@ -189,6 +191,7 @@ impl Context {
             .with_n_batch(512)
             .with_n_ubatch(64)
             .with_n_seq_max(2)
+            .with_kv_unified(true)
             .with_n_threads(threads)
             .with_n_threads_batch(threads)
             .with_no_perf(true)
@@ -278,6 +281,24 @@ mod tests {
         for (key, value) in FORK_VOCAB_OVERRIDES {
             assert!(CString::new(key).is_ok(), "{key}");
             assert!(value.value().is_some(), "{key}");
+        }
+    }
+
+    /// 1 系列で `n_ctx` の半分を超える長さを推論できること。動かし方は下のテストと同じで、
+    /// フィルターを `one_sequence` にする。
+    #[test]
+    #[ignore = "Zenzai のモデルが要る"]
+    fn one_sequence_can_use_more_than_half_of_the_context() {
+        let path = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+        let model = Arc::new(NeuralRuntimeModel::new(&path).expect("モデルを読めない"));
+        let mut context = Context::create(&model, 4, true).expect("context を作れない");
+        for count in [257, 500] {
+            assert!(context.remove_sequence(0, 0));
+            let tokens = vec![243; count];
+            assert!(
+                context.decode(&tokens, 0, 0, count - 1).is_some(),
+                "{count}"
+            );
         }
     }
 

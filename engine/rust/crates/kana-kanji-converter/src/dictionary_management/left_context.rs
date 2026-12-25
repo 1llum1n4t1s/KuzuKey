@@ -23,25 +23,32 @@ use crate::input_management::{ComposingText, InputStyle};
 /// 作り直す左の終わりの、読みの長さの上限。辞書の語がまたがるのは近くの数語なので、長くは見ない
 const RUBY_LIMIT: usize = 10;
 /// 1 つの位置で残す、単語の並びの数の上限
-const PATH_LIMIT: usize = 8;
+pub(super) const PATH_LIMIT: usize = 8;
+/// [`DicdataStore::reading_value`] で覚える読みの数の上限。超えたら全部捨てる
+const READING_VALUE_LIMIT: usize = 4096;
 
 /// ある位置までの単語の並びのうち、次の単語の点数に効くものだけ
 #[derive(Clone, Copy, Debug)]
-struct Path {
-    rcid: i64,
-    role: Role,
-    left: LeftWords,
-    value: PValue,
+pub(super) struct Path {
+    pub(super) rcid: i64,
+    pub(super) role: Role,
+    pub(super) left: LeftWords,
+    pub(super) value: PValue,
 }
 
 impl Path {
     /// 文頭
-    const START: Self = Self {
+    pub(super) const START: Self = Self {
         rcid: CIDData::Bos.cid(),
         role: Role::Break,
         left: LeftWords::EMPTY,
         value: 0.0,
     };
+
+    /// 次の単語から見て同じ並びか
+    pub(super) fn continues_as(&self, other: &Self) -> bool {
+        self.rcid == other.rcid && self.role == other.role && self.left == other.left
+    }
 }
 
 /// 左の終わりを作れる単語の並び
@@ -53,7 +60,7 @@ pub struct LeftContext {
     /// 左の終わりの読み
     ruby: Vec<Character>,
     /// 左の終わりまでの並び。いちばん良いものの点数を 0 にする
-    ends: Vec<Path>,
+    pub(super) ends: Vec<Path>,
     /// 左の途中の位置（読みの文字数）と、そこから左の終わりまでの表記と、そこまでの並び
     middles: Vec<(usize, String, Vec<Path>)>,
 }
@@ -72,9 +79,7 @@ fn join(characters: &[Character]) -> String {
 
 /// 点数の高い順に並べて入れる。次の単語から見て同じ並びは、良いほうだけを残す
 fn push_path(paths: &mut Vec<Path>, path: Path) {
-    if let Some(index) = paths.iter().position(|other| {
-        other.rcid == path.rcid && other.role == path.role && other.left == path.left
-    }) {
+    if let Some(index) = paths.iter().position(|other| other.continues_as(&path)) {
         if paths
             .get(index)
             .is_some_and(|other| other.value >= path.value)
@@ -120,7 +125,7 @@ impl DicdataStore {
     }
 
     /// 並びの後ろに単語が続くときに足す点数（単語そのものの点数は含まない）
-    fn link(&mut self, path: &Path, data: &DicdataElement) -> PValue {
+    pub(super) fn link(&mut self, path: &Path, data: &DicdataElement) -> PValue {
         let next = role(&data.word, data.lcid);
         path.value
             + self.get_cc_value(path.rcid, data.lcid)
@@ -172,12 +177,79 @@ impl DicdataStore {
         self.left = left;
         nodes
             .into_iter()
-            .filter(|node| !self.should_be_removed(&node.data))
+            .filter(|node| !self.should_be_removed_node(node))
             .filter_map(|node| match node.range.end_index() {
                 LatticeIndex::Surface(end) => Some((node.data, end)),
                 LatticeIndex::Input(_) => None,
             })
             .collect()
+    }
+
+    /// `ruby` だけを文頭から文末まで変換したときの、最良の経路の点（ADR-053）。辞書・ユーザー辞書と、
+    /// `ruby` より短い読みの学習語で作る。読みが同じ学習語は数えない。作れないときは `None`。
+    /// 結果は、学習やユーザー辞書が変わるまで覚える
+    pub(super) fn reading_value(
+        &mut self,
+        ruby: &str,
+        state: &mut DicdataStoreState,
+    ) -> Option<PValue> {
+        if let Some(&value) = state.learning_memory_manager.reading_values.get(ruby) {
+            return value;
+        }
+        let text = ruby.to_hiragana();
+        let count = character_count(&text);
+        let mut positions: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
+        positions.insert(0, vec![Path::START]);
+        for index in 0..count {
+            let Some(paths) = positions.get(&index).cloned() else {
+                continue;
+            };
+            let words = if index == 0 {
+                // 読み全体の長さの語だけは、学習を使わずに引く
+                let mut words = if count > 1 {
+                    self.words_from(&text, 0, Some(0..count - 1), state)
+                } else {
+                    Vec::new()
+                };
+                let ignored = state.learning_memory_manager.ignored;
+                state.learning_memory_manager.ignored = true;
+                words.extend(self.words_from(&text, 0, Some(count - 1..count), state));
+                state.learning_memory_manager.ignored = ignored;
+                words
+            } else {
+                self.words_from(&text, index, None, state)
+            };
+            for (data, end) in words {
+                if end <= index || end > count {
+                    continue;
+                }
+                let next = role(&data.word, data.lcid);
+                for path in &paths {
+                    let value = self.link(path, &data) + data.value();
+                    push_path(
+                        positions.entry(end).or_default(),
+                        Path {
+                            rcid: data.rcid,
+                            role: next,
+                            left: carry(path.left, &data),
+                            value,
+                        },
+                    );
+                }
+            }
+        }
+        let value = positions
+            .remove(&count)
+            .unwrap_or_default()
+            .iter()
+            .map(|path| path.value + self.get_eos_value(path.rcid))
+            .reduce(PValue::max);
+        let values = &mut state.learning_memory_manager.reading_values;
+        if values.len() >= READING_VALUE_LIMIT {
+            values.clear();
+        }
+        values.insert(ruby.to_owned(), value);
+        value
     }
 
     /// 学習は確定した文をまとめて 1 語で覚え、大きな点を足す。そのままでは左の終わりの品詞が分からず、
@@ -374,6 +446,7 @@ impl DicdataStore {
                     to: (end - count) as isize,
                 };
                 let mut node = LatticeNode::new(part, range);
+                node.from_learned = data.metadata.contains(DicdataElementMetadata::IS_LEARNED);
                 node.prevs.push(RegisteredNode::after_left(value, before));
                 nodes.push(node);
             }

@@ -180,6 +180,8 @@ message ForgetCandidateRequest {
 }
 message ForgetCandidateResponse {
   bool forgotten = 1;
+  // 覚えた語はあるが、長期記憶を書き直せずに残った（もう一度忘れられる）
+  bool failed = 2;
 }
 
 // 確定済みの文字列（アプリで選択していた表記そのもの）を文節変換し直す。前後の文章は先に SetContext で送る。

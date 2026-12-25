@@ -98,6 +98,30 @@ fn zenzai_changes_conversion_with_the_real_model() {
     }
 }
 
+/// 文節だけを打って選び直した表記は、同じ読みを打つとモデルの選ぶ表記より先に出る（ADR-053）。
+#[test]
+#[ignore = "Zenzai のモデルが要る"]
+fn a_clause_just_chosen_comes_first() {
+    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"},"learning":{"enable":true,"threshold":1}}"#;
+    let mut engine = common::Home::new("zenzai-test-chosen", json).into_engine(&zenz);
+    engine.load_config();
+    for (reading, chosen) in [("しりょうを", "史料を"), ("ひょうじ", "標示")] {
+        engine.clear_text();
+        let suggestions = engine.append_text(reading).suggestions;
+        assert_ne!(suggestions[0].text, chosen);
+        let index = suggestions.iter().position(|s| s.text == chosen).unwrap();
+        engine.commit_text(chosen, i32::try_from(index).unwrap());
+        engine.clear_text();
+        engine.forget_left();
+        let mut typed = Vec::new();
+        for key in reading.chars() {
+            typed = engine.append_text(&key.to_string()).suggestions;
+        }
+        assert_eq!(typed[0].text, chosen);
+    }
+}
+
 /// ローマ字の打ちかけが残る打鍵は、打ちかけを除いた読みが前に推論した打鍵の読みと同じなら、推論せず
 /// （モデルを呼ばず）、前の打鍵の先頭の候補に打ちかけを足して見せる。読みが違う打鍵（「ん」「っ」が
 /// 確定する打鍵など）は推論する（ADR-051）。

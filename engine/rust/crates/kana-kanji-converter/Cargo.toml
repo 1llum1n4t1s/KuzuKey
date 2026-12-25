@@ -15,7 +15,7 @@ llama-cpp-sys-2 = { workspace = true, optional = true }
 # feature `zenzai` だけ: モデルを借りる llama.cpp の context を、モデルと一緒に持つための（安全な API の）自己参照
 self_cell = { version = "1", optional = true }
 serde_json.workspace = true
-chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+jiff = "1.1.1"
 
 [features]
 default = []

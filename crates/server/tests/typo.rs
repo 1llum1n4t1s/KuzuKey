@@ -161,6 +161,8 @@ fn corrects_only_mistyped_input() {
         ("arigatoi", "ありがとう"),
         ("benkyuo", "勉強"),
         ("wataahiha", "私は"),
+        // 前の打鍵で探し終えた範囲の外で、最後の語の読みを打ち間違えたもの
+        ("wakariyasuti", "わかりやすい"),
     ] {
         let (top, _) = typed(&mut on, romaji);
         assert_eq!(top[0], expected, "{romaji}: {top:?}");
@@ -239,4 +241,37 @@ fn learned_words_do_not_correct_correct_input() {
 
     drop(engine);
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_forgotten_word_does_not_come_back_from_the_corrections() {
+    let home = common::Home::new("typo-forget", r#"{"learning":{"enable":true}}"#);
+    let mut engine = home.engine();
+    engine.load_config();
+    let type_keys = |engine: &mut Engine, keys: &str| {
+        engine.clear_text();
+        engine.forget_left();
+        let mut suggestions = Vec::new();
+        for key in keys.chars() {
+            suggestions = engine.append_text(&key.to_string()).suggestions;
+        }
+        suggestions
+    };
+    for _ in 0..3 {
+        let shown = type_keys(&mut engine, "kanji");
+        let index = shown.iter().position(|s| s.text == "幹事").unwrap();
+        engine.commit_text("幹事", i32::try_from(index).unwrap());
+    }
+
+    // 直した読み（かんじ）の変換を覚えた後で忘れ、読みの変わらない子音を足す
+    let shown = type_keys(&mut engine, "kznji");
+    let index = shown
+        .iter()
+        .position(|s| s.text == "幹事" && s.learned)
+        .unwrap_or_else(|| panic!("{shown:?}"));
+    assert!(engine
+        .forget_candidate(i32::try_from(index).unwrap(), "幹事")
+        .unwrap());
+    let shown = engine.append_text("k").suggestions;
+    assert!(shown.iter().all(|s| !s.learned), "{shown:?}");
 }

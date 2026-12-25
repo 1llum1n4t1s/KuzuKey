@@ -534,43 +534,27 @@ async fn shows_a_conversion_of_the_typed_reading_first() {
 
 /// 打ったかなに戻る予測（「感じで」の「かんじ」）は、読みに収まる同じ文字列の候補に置き換わり、
 /// 確定しても打っていない語を数えない。
-#[tokio::test]
-async fn does_not_learn_words_beyond_the_typed_reading() {
-    let (home, service) = learning_service("beyond");
-    drop(service);
+#[test]
+fn does_not_learn_words_beyond_the_typed_reading() {
     // 回数を数えた語が `selections.json` に残るように、覚える回数を大きくする
-    std::fs::write(
-        home.settings_file(),
-        r#"{"learning":{"enable":true,"threshold":9}}"#,
-    )
-    .unwrap();
-    let service = service_with(Some(home.settings_file()));
+    let home = common::Home::new("beyond", r#"{"learning":{"enable":true,"threshold":9}}"#);
+    let mut engine = home.engine();
+    engine.load_config();
 
     // 出た候補を 1 つずつ確定する。クライアントと同じく 1 打鍵ずつ送る
-    let type_word = async || {
-        service
-            .clear_text(Request::new(ClearTextRequest::default()))
-            .await
-            .unwrap();
+    let type_word = |engine: &mut Engine| {
+        engine.commit_text("", 0);
         for key in "kanji".chars() {
-            append(&service, &key.to_string()).await;
+            engine.append_text(&key.to_string());
         }
-        append(&service, "").await.suggestions
+        engine.append_text("").suggestions
     };
-    let count = type_word().await.len();
+    let count = type_word(&mut engine).len();
     for index in 0..count {
-        let text = type_word().await[index].text.clone();
-        service
-            .clear_text(Request::new(ClearTextRequest {
-                committed_text: text,
-                committed_index: index as i32,
-                unknown_text: false,
-            }))
-            .await
-            .unwrap();
+        let text = type_word(&mut engine)[index].text.clone();
+        engine.commit_text(&text, index as i32);
     }
-    // 保存は応答の後にまとめて行われる
-    tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+    engine.save_learning();
 
     let saved = std::fs::read_to_string(home.path().join("learning/selections.json")).unwrap();
     let entries: Vec<(String, String, u32)> = serde_json::from_str(&saved).unwrap();

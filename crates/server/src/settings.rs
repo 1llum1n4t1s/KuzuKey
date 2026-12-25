@@ -151,13 +151,23 @@ impl Default for ClientSettings {
     }
 }
 
-/// `app`（exe の名前）で読み込まれた client が使う設定。読めなければ既定値。
-pub fn client_settings(path: Option<&Path>, app: &str) -> ClientSettings {
-    let Some(bytes) = path.and_then(|path| std::fs::read(path).ok()) else {
-        return ClientSettings::default();
+/// `app`（exe の名前）で読み込まれた client が使う設定。ファイルが無い・壊れているときは既定値。
+///
+/// # Errors
+/// ファイルがあるのに読めないとき。既定値を返すと client がそれを使い続けるので、尋ね直させる。
+pub fn client_settings(path: Option<&Path>, app: &str) -> std::io::Result<ClientSettings> {
+    let Some(path) = path else {
+        return Ok(ClientSettings::default());
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ClientSettings::default())
+        }
+        Err(error) => return Err(error),
     };
     let Some(value) = shared::parse_settings_json(&bytes) else {
-        return ClientSettings::default();
+        return Ok(ClientSettings::default());
     };
     let input = &value["input"];
     let app = app.to_lowercase();
@@ -171,11 +181,11 @@ pub fn client_settings(path: Option<&Path>, app: &str) -> ClientSettings {
                 .is_some_and(|name| !app.is_empty() && name.to_lowercase() == app)
         })
         .map_or(&input["initial_mode"], |rule| &rule["mode"]);
-    ClientSettings {
+    Ok(ClientSettings {
         live_conversion: input["live_conversion"].as_bool().unwrap_or(true),
         keys_json: value.get("keys").map(Value::to_string).unwrap_or_default(),
         start_in_kana: mode.as_str() == Some("kana"),
-    }
+    })
 }
 
 /// ユーザー辞書の同期の設定（`dictionary_sync`）。項目ごとに読み、無い項目・型が違う項目は無効（既定）にする。
@@ -292,35 +302,31 @@ mod tests {
     }
 
     #[test]
-    fn reads_learning_switch() {
-        let mut settings = current();
-        settings.apply_json(br#"{"learning":{"enable":true}}"#);
-        assert!(settings.learning);
-        settings.apply_json(br#"{"learning":{"enable":false}}"#);
-        assert!(!settings.learning);
-        settings.apply_json(br#"{"learning":{"threshold":99}}"#);
-        assert_eq!(settings.learning_threshold, 10);
-        assert!(ZenzaiSettings::default().learning);
-    }
-
-    #[test]
-    fn reads_roman_recovery_switch() {
-        let mut settings = current();
-        settings.apply_json(br#"{"input":{"roman_recovery":true}}"#);
-        assert!(settings.roman_recovery);
-        settings.apply_json(br#"{"input":{"roman_recovery":false}}"#);
-        assert!(!settings.roman_recovery);
-        assert!(ZenzaiSettings::default().roman_recovery);
-    }
-
-    #[test]
-    fn reads_proofreading_switch() {
-        let mut settings = current();
-        settings.apply_json(br#"{"input":{"proofreading":true}}"#);
-        assert!(settings.proofreading);
-        settings.apply_json(br#"{"input":{"proofreading":false}}"#);
-        assert!(!settings.proofreading);
-        assert!(ZenzaiSettings::default().proofreading);
+    fn reads_the_switches() {
+        type Switch = fn(&ZenzaiSettings) -> bool;
+        let switches: [(&str, &str, Switch); 6] = [
+            ("learning", "enable", |s| s.learning),
+            ("learning", "record_corrections", |s| s.record_corrections),
+            ("input", "live_conversion", |s| s.live_conversion),
+            ("input", "roman_recovery", |s| s.roman_recovery),
+            ("input", "typo_correction", |s| s.typo_correction),
+            ("input", "proofreading", |s| s.proofreading),
+        ];
+        for (section, name, read) in switches {
+            let mut settings = current();
+            for value in [true, false] {
+                let json = format!(r#"{{"{section}":{{"{name}":{value}}}}}"#);
+                settings.apply_json(json.as_bytes());
+                assert_eq!(read(&settings), value, "{json}");
+            }
+        }
+        // 覚えるまでの回数は 10 で頭打ち
+        assert_eq!(
+            applied(r#"{"learning":{"threshold":99}}"#).learning_threshold,
+            10
+        );
+        let default = ZenzaiSettings::default();
+        assert!(default.learning && default.roman_recovery && default.proofreading);
     }
 
     #[test]
@@ -354,22 +360,40 @@ mod tests {
     }
 
     #[test]
-    fn keeps_current_values_for_missing_or_mistyped_items() {
+    fn keeps_current_values_for_unreadable_items_and_broken_json() {
         for json in [
             "{}",
             r#"{"zenzai":{}}"#,
             r#"{"zenzai":null}"#,
             r#"{"zenzai":{"enable":"no","profile":1},"learning":{"enable":"yes"}}"#,
             "[]",
+            "",
+            "{",
+            r#"{"zenzai":{"enable":false,"#,
         ] {
             assert_eq!(applied(json), current(), "{json}");
         }
     }
 
     #[test]
-    fn keeps_current_values_for_broken_json() {
-        for json in ["", "{", r#"{"zenzai":{"enable":false,"#] {
-            assert_eq!(applied(json), current(), "{json}");
-        }
+    fn client_settings_are_an_error_only_when_the_file_cannot_be_read() {
+        let directory =
+            std::env::temp_dir().join(format!("kuzukey-client-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.json");
+        let defaults = ClientSettings::default();
+        assert_eq!(client_settings(Some(&path), "").unwrap(), defaults);
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(client_settings(Some(&path), "").unwrap(), defaults);
+        // 共有を許さずに開かれている設定は、ある が読めない
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(client_settings(Some(&path), "").is_err());
+        drop(held);
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 }

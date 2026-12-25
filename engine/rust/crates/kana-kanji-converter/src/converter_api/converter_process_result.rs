@@ -15,6 +15,7 @@ use super::util::{
     sort_by_less, to_index, to_isize, unwrap_or_trap,
 };
 use super::{Candidate, CandidateData, ConversionResult};
+use crate::PValue;
 use crate::conversion_algorithms::lattice::{DualIndex, Lattice};
 use crate::conversion_algorithms::lattice_node::LatticeNodeRef;
 use crate::conversion_algorithms::post_composition_prediction_candidate::{
@@ -39,7 +40,8 @@ fn less_by_ruby_count_then_value(a: &Candidate, b: &Candidate) -> bool {
 impl KanaKanjiConverter {
     /// `DicdataStoreState.updateIfRequired(options:)`
     fn update_if_required(&mut self, options: &ConvertRequestOptions) {
-        self.dicdata_store_state.weak_one_off_katakana = options.weak_one_off_katakana;
+        self.dicdata_store_state
+            .update_weak_one_off_katakana(options.weak_one_off_katakana);
         self.dicdata_store_state.learning_memory_manager.ignored = options.ignore_learning_memory;
         self.dicdata_store_state
             .update_keyboard_language(options.keyboard_language);
@@ -221,11 +223,19 @@ impl KanaKanjiConverter {
             if options.require_japanese_prediction.is_enabled()
                 && let Some(best_candidate_data) = best_candidate_data_for_prediction
             {
-                let predictions = self.get_prediction_candidate(
+                let mut predictions = self.get_prediction_candidate(
                     best_candidate_data,
                     input_data,
                     options,
                     prefix_text_ref,
+                );
+                self.converter.dicdata_store.prefer_just_learned(
+                    &mut predictions,
+                    &input_data.convert_target().to_katakana(),
+                    best_five_sentence_candidates
+                        .iter()
+                        .map(|candidate| candidate.value)
+                        .fold(PValue::NEG_INFINITY, PValue::max),
                 );
                 let candidates = min_count(
                     Self::get_unique_candidate(predictions, &HashSet::new()),
@@ -460,13 +470,14 @@ impl KanaKanjiConverter {
     }
 
     /// `convertToLattice(_:N_best:zenzaiMode:needTypoCorrection:)`: 入力からラティスを構築する関数。
+    /// 2 つ目は Zenzai で変換したか（有効でも、モデルを読めなければ使わない）
     fn convert_to_lattice(
         &mut self,
         input_data: &ComposingText,
         n_best: usize,
         zenzai_mode: &super::convert_request_options::ZenzaiMode,
         need_typo_correction: bool,
-    ) -> Option<(LatticeNodeRef, Lattice)> {
+    ) -> Option<((LatticeNodeRef, Lattice), bool)> {
         if input_data.convert_target().is_empty() {
             return None;
         }
@@ -498,7 +509,7 @@ impl KanaKanjiConverter {
                 state.previous_input_data = Some(input_data.clone());
                 state.zenzai_cache = Some(cache);
             });
-            return Some((result, nodes));
+            return Some(((result, nodes), true));
         }
 
         let Some(previous_input_data) = self
@@ -516,7 +527,7 @@ impl KanaKanjiConverter {
             self.update_current_session_state(|state| {
                 state.previous_input_data = Some(input_data.clone());
             });
-            return Some(result);
+            return Some((result, false));
         };
 
         let lattice = self
@@ -532,7 +543,7 @@ impl KanaKanjiConverter {
             self.update_current_session_state(|state| {
                 state.previous_input_data = Some(input_data.clone());
             });
-            return Some(result);
+            return Some((result, false));
         }
 
         // 文節確定の後の場合
@@ -553,7 +564,7 @@ impl KanaKanjiConverter {
                 state.previous_input_data = Some(input_data.clone());
                 state.completed_data = None;
             });
-            return Some(result);
+            return Some((result, false));
         }
 
         // TODO（元のコメント）: 元々はsuffixになっていないが、文節確定の後であるケースで、確定された文節を考慮できるようにする
@@ -571,7 +582,7 @@ impl KanaKanjiConverter {
             state.previous_input_data = Some(input_data.clone());
         });
 
-        Some(result)
+        Some((result, false))
     }
 
     /// 入力中の読みから予測する語を、点の高い順に `limit` 件まで返す（ADR-046。本家に無い）。
@@ -694,7 +705,11 @@ impl KanaKanjiConverter {
                 &options.zenzai_mode,
                 need_typo_correction,
             )
-            .map_or_else(Self::empty_result, |result| {
+            .map_or_else(Self::empty_result, |(result, used_zenzai)| {
+                // Zenzai では、モデルに見せる前に選び直している
+                if !used_zenzai {
+                    self.converter.add_respelled(&result.0, &result.1);
+                }
                 self.process_result(input_data, result, options)
             });
         // ほかの呼び出し（確定後の予測など）には効かせない

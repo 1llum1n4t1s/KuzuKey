@@ -308,16 +308,28 @@ const DATE_EXPRESSION: [&str; 6] = [
 /// `randomExpression`
 const RANDOM_EXPRESSION: [&str; 3] = ["<random type=\"", "\" value=\"", "\">"];
 
-fn replace_templates(text: &str, segments: &[&str], preview: impl Fn(&str) -> String) -> String {
+/// `preview` が `None` のタグ（不正な値）は、そのまま残す
+fn replace_templates(
+    text: &str,
+    segments: &[&str],
+    preview: impl Fn(&str) -> Option<String>,
+) -> String {
     let mut new_text: Vec<char> = text.chars().collect();
-    while let Some((start, end)) = find_template(&new_text, segments) {
+    let mut from = 0;
+    while let Some((start, end)) = find_template(new_text.get(from..).unwrap_or_default(), segments)
+    {
+        let (start, end) = (from + start, from + end);
         let template_string: String = new_text
             .get(start..end)
             .unwrap_or_default()
             .iter()
             .collect();
-        let value = preview(&template_string);
-        new_text.splice(start..end, value.chars());
+        match preview(&template_string) {
+            Some(value) => {
+                new_text.splice(start..end, value.chars());
+            }
+            None => from = start + 1,
+        }
     }
     new_text.into_iter().collect()
 }
@@ -332,10 +344,10 @@ impl Candidate {
         }
         // Fine Filtering: 正確にチェックする
         let new_text = replace_templates(text, &DATE_EXPRESSION, |template| {
-            DateTemplateLiteral::import(template).preview_string()
+            DateTemplateLiteral::import(template).map(|literal| literal.preview_string())
         });
         replace_templates(&new_text, &RANDOM_EXPRESSION, |template| {
-            RandomTemplateLiteral::import(template).preview_string()
+            RandomTemplateLiteral::import(template).map(|literal| literal.preview_string())
         })
     }
 

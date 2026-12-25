@@ -375,7 +375,7 @@ impl Kana2Kanji {
             .input()
             .last()
             .map_or(InputStyle::Direct, |element| element.input_style.clone());
-        let dicdata: Vec<DicdataElement> = match &input_style {
+        let mut dicdata: Vec<DicdataElement> = match &input_style {
             InputStyle::Direct => self.dicdata_store.get_prediction_louds_dicdata(
                 &last_ruby,
                 dicdata_store_state,
@@ -418,6 +418,11 @@ impl Kana2Kanji {
                 }
             }
         };
+
+        // 読み全体が覚えた語 1 つなら、選んだ表記をそのまま先頭に出す
+        if !datas.is_empty() {
+            dicdata.retain(|data| !self.dicdata_store.overrides_sentence(data, &last_ruby));
+        }
 
         let mut result: Vec<Candidate> = Vec::new();
         let cc_latter = self.dicdata_store.get_cc_latter(last_rcid);

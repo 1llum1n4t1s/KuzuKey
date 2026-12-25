@@ -374,37 +374,67 @@ impl Engine {
         }
         // 打ったとおりの変換（直前に返した先頭の候補）。読みに収まる語だけを使う
         let length = character_count(body);
-        let top = self.last_candidates.first().map(|(_, _, c)| c.clone())?;
-        let ranges = word_ranges(&top, length);
+        let shown = self.last_candidates.first().map(|(_, _, c)| c.clone())?;
+        let shown_ranges = word_ranges(&shown, length);
         let typed: Vec<char> = body.chars().collect();
+        // 続きを予測している（途中まで打った語）か、自然な変換なら探さない
+        self.typo_trace.per_character = Some(shown.value / length as f32);
+        let natural = self.typo_tuning.search_below * length as f32;
+        let search = shown_ranges.len() == shown.data.len() && shown.value < natural;
+        if self.typo_edit.is_none() && !search {
+            return None;
+        }
+        // 直す場所は、比べる点数と同じ、点数だけの変換の区切りで選ぶ。Zenzai の区切りは点数で選んだもの
+        // ではないので、直すべき語が細かく分かれたり、末尾（打ちかけとみなして除く語）に隠れたりする
+        let started = std::time::Instant::now();
+        let mut plain = self.scored_whole(body)?;
+        let ranges = word_ranges(&plain, length);
+
+        // 区切りが違っても、見せた変換で覚えた語だった範囲は直さない
+        for (element, &(from, to)) in plain.data.iter_mut().zip(&ranges) {
+            let learned = shown
+                .data
+                .iter()
+                .zip(&shown_ranges)
+                .any(|(word, &(start, end))| {
+                    word.metadata.contains(DicdataElementMetadata::IS_LEARNED)
+                        && from < end
+                        && start < to
+                });
+            if learned {
+                element.metadata.insert(DicdataElementMetadata::IS_LEARNED);
+            }
+        }
 
         // 前に採った直し方を、まだ使えるか確かめて当てる
         if let Some(edit) = self.typo_edit.take() {
-            if let Some(found) = self.keep_edit(&edit, keys, pending, &typed, &ranges) {
+            if let Some(found) = self.keep_edit(&edit, keys, pending, &typed, &plain, &ranges) {
                 self.typo_edit = Some(edit);
                 return Some(found);
             }
         }
-        // 続きを予測している（途中まで打った語）か、自然な変換なら探さない
-        self.typo_trace.per_character = Some(top.value / length as f32);
-        if ranges.len() != top.data.len()
-            || top.value >= self.typo_tuning.search_below * length as f32
-        {
+        if !search {
             return None;
         }
-        let started = std::time::Instant::now();
-        let found = self.search_edit(keys, pending, &typed, &top, &ranges);
+        let mut repeated = false;
+        let mut found = self.search_edit(keys, pending, &typed, &plain, &ranges, &mut repeated);
+        // 点の悪い語のまわりを前の打鍵で探し終えていたら、見せた変換の区切りでも探す
+        if repeated && ranges != shown_ranges {
+            found = self.search_edit(keys, pending, &typed, &shown, &shown_ranges, &mut repeated);
+        }
         self.typo_trace.micros = started.elapsed().as_micros();
         found
     }
 
     /// 前に採った直し方 `edit` を `keys` に当てた読みを、点数がまだ十分よければ返す。
+    /// 続きを打って、直した場所が覚えた語 (`top`) になったら当てない。
     fn keep_edit(
         &mut self,
         edit: &typo::Edit,
         keys: &str,
         pending: &str,
         typed: &[char],
+        top: &Candidate,
         ranges: &[(usize, usize)],
     ) -> Option<Correction> {
         let tuning = self.typo_tuning;
@@ -432,6 +462,25 @@ impl Engine {
             .and_then(|at| lengths.get(at))
             .copied()
             .unwrap_or(0);
+        // 打ちかけの子音も 1 字と数える打鍵の位置ではなく、読みどうしの違う範囲で重なりを見る
+        let first = typed.iter().zip(&fixed).take_while(|(a, b)| a == b).count();
+        let tail = typed
+            .iter()
+            .rev()
+            .zip(fixed.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+            .min(typed.len().min(fixed.len()) - first);
+        // 文字を足すだけの直しでは空の範囲になり、足した場所を中に含む語だけが重なる
+        let last = typed.len() - tail;
+        let learned = top.data.iter().zip(ranges).any(|(word, &(start, end))| {
+            word.metadata.contains(DicdataElementMetadata::IS_LEARNED)
+                && first < end
+                && start < last
+        });
+        if learned {
+            return None;
+        }
         let (start, end) = region(ranges, from.min(to), to)?;
         let delta = self.local_delta(typed, &fixed, start, end)?;
         if delta < tuning.keep {
@@ -443,6 +492,7 @@ impl Engine {
     }
 
     /// 打鍵の `keys` の、いちばん点の悪い語の前後を 1 か所直して、点数がよくなる読みを探す。
+    /// その範囲を前に探し終えていて何もしなかったら、`repeated` を真にする。
     fn search_edit(
         &mut self,
         keys: &str,
@@ -450,6 +500,7 @@ impl Engine {
         typed: &[char],
         top: &Candidate,
         ranges: &[(usize, usize)],
+        repeated: &mut bool,
     ) -> Option<Correction> {
         let tuning = self.typo_tuning;
         let started = std::time::Instant::now();
@@ -465,6 +516,12 @@ impl Engine {
             .iter()
             .zip(ranges)
             .take(judged)
+            // 覚えた語は直さない
+            .filter(|(element, _)| {
+                !element
+                    .metadata
+                    .contains(DicdataElementMetadata::IS_LEARNED)
+            })
             .map(|(element, &(from, to))| (element.value() / (to - from).max(1) as f32, (from, to)))
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
         let (start, end) = region(ranges, from, to)?;
@@ -478,6 +535,7 @@ impl Engine {
         // 同じ範囲を、前に探して採れなかったなら探さない
         let searched = slice(typed, start, end);
         if self.typo_searched.contains(&searched) {
+            *repeated = true;
             return None;
         }
         // 直す打鍵は、その語の打鍵に近いものから（上限や時間で、遠いものが落ちるように）

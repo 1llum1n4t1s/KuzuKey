@@ -97,7 +97,7 @@ impl Kana2Kanji {
                         if guard.prevs.is_empty() {
                             continue;
                         }
-                        if self.dicdata_store.should_be_removed(&guard.data) {
+                        if self.dicdata_store.should_be_removed_node(&guard) {
                             continue;
                         }
                         // 変換した文字数
@@ -125,7 +125,7 @@ impl Kana2Kanji {
                         continue;
                     }
                     // この関数はこの時点で呼び出して、後のnode.registered.isEmptyで最終的に弾くのが良い。
-                    if self.dicdata_store.should_be_removed(&guard.data) {
+                    if self.dicdata_store.should_be_removed_node(&guard) {
                         continue;
                     }
                     // 生起確率を取得する。

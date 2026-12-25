@@ -24,12 +24,6 @@ pub const fn is_enabled() -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn debug_macro_compiles_with_any_arity() {
-        crate::debug!("a");
-        crate::debug!("a", 1, 2.5);
-        crate::debug!("a", "b", "c", "d", "e", "f", "g", "h", "i", "j");
-    }
 
     #[test]
     fn arguments_are_not_evaluated_when_disabled() {

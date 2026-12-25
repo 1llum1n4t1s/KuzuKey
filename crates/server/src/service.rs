@@ -1,8 +1,10 @@
 //! gRPC のサービス。変換は時間がかかるので、`spawn_blocking` の中で行う。
 
+use std::future::Future as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::task::Poll;
 use std::time::Duration;
 
 use shared::proto::edit_clauses_request::Action;
@@ -28,6 +30,9 @@ const WARM_PAUSE: Duration = Duration::from_millis(5);
 pub struct MyKuzukeyService {
     // 編集と候補の計算を同じロックの中で行い、間に別の要求が割り込まないようにする
     engine: Arc<Mutex<Engine>>,
+    // engine の Mutex は待った順に渡らないので、受け付けた順の列はこちらで作る。期限切れで client が
+    // 見限った古い要求が、後の要求を追い越さないようにする
+    order: Arc<tokio::sync::Mutex<()>>,
     // client に渡す設定は、変換や学習の保存を待たずに読む（engine のロックを取らない）
     settings_file: Option<PathBuf>,
     // engine が前後の文章を入力の始まりでしか使わないか。推論中でも client に答えられるよう、ロックの外に持つ
@@ -52,6 +57,7 @@ impl MyKuzukeyService {
             settings_file: engine.settings_file(),
             context_at_start: Arc::new(AtomicBool::new(!engine.uses_zenzai())),
             engine: Arc::new(Mutex::new(engine)),
+            order: Arc::default(),
             dictionary_sync: OnceLock::new(),
         }
     }
@@ -73,8 +79,32 @@ impl MyKuzukeyService {
         operation: impl FnOnce(&mut Engine) -> T + Send + 'static,
     ) -> Result<T, Status> {
         let engine = Arc::clone(&self.engine);
-        tokio::task::spawn_blocking(move || operation(&mut lock(&engine)))
+        self.in_order(move || operation(&mut lock(&engine))).await
+    }
+
+    /// `work` を、呼ばれた順に 1 つずつ別のスレッドで行う。列に並んだ後は、要求の future が捨てられても行う
+    /// （確定の学習を失わないため）。
+    #[allow(clippy::result_large_err)]
+    async fn in_order<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Status> {
+        let mut turn = Box::pin(Arc::clone(&self.order).lock_owned());
+        // 1 回だけ poll して、ここで列に並ぶ（後で別のタスクから待つと、並ぶ順が入れ替わりうる）
+        let ready = std::future::poll_fn(|context| Poll::Ready(turn.as_mut().poll(context))).await;
+        let task = tokio::spawn(async move {
+            let turn = match ready {
+                Poll::Ready(turn) => turn,
+                Poll::Pending => turn.await,
+            };
+            tokio::task::spawn_blocking(move || {
+                let _turn = turn;
+                work()
+            })
             .await
+        });
+        task.await
+            .and_then(|result| result)
             .map_err(|error| Status::internal(format!("conversion failed: {error}")))
     }
 
@@ -87,7 +117,7 @@ impl MyKuzukeyService {
     ) -> Result<T, Status> {
         let engine = Arc::clone(&self.engine);
         let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || {
+        self.in_order(move || {
             let (result, save) = {
                 let mut guard = lock(&engine);
                 let result = operation(&mut guard);
@@ -99,7 +129,6 @@ impl MyKuzukeyService {
             result
         })
         .await
-        .map_err(|error| Status::internal(format!("conversion failed: {error}")))
     }
 
     /// 1 字の読みの辞書の予測を、要求を待たせないように 1 つずつ引いて覚えさせる。
@@ -230,7 +259,9 @@ impl KuzukeyService for MyKuzukeyService {
             crate::settings::client_settings(settings_file.as_deref(), &app)
         })
         .await
-        .map_err(|error| Status::internal(format!("reading settings failed: {error}")))?;
+        .map_err(|error| Status::internal(format!("reading settings failed: {error}")))?
+        // client は少し後に尋ね直す
+        .map_err(|error| Status::unavailable(format!("reading settings failed: {error}")))?;
         Ok(Response::new(GetClientConfigResponse {
             live_conversion: settings.live_conversion,
             keys_json: settings.keys_json,
@@ -303,7 +334,10 @@ impl KuzukeyService for MyKuzukeyService {
         let forgotten = self
             .run_and_save(move |engine| engine.forget_candidate(request.index, &request.text))
             .await?;
-        Ok(Response::new(ForgetCandidateResponse { forgotten }))
+        Ok(Response::new(ForgetCandidateResponse {
+            forgotten: matches!(forgotten, Ok(true)),
+            failed: forgotten.is_err(),
+        }))
     }
 
     async fn open_settings(
@@ -437,6 +471,40 @@ mod tests {
 
         drop(service);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    // 列で待つ間に捨てられた要求も行い、後の要求は追い越さない
+    #[tokio::test]
+    async fn runs_requests_in_the_order_they_arrived() {
+        let service = service(None);
+        let engine = Arc::clone(&service.engine);
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = lock(&engine);
+            locked.send(()).unwrap();
+            released.recv().unwrap();
+        });
+        is_locked.recv().unwrap();
+        let append = |text: &'static str| {
+            Box::pin(service.run(move |engine| engine.append_text(text).hiragana))
+        };
+        let mut first = append("a");
+        let mut second = append("i");
+        let mut third = append("u");
+        std::future::poll_fn(|context| {
+            assert!(first.as_mut().poll(context).is_pending());
+            assert!(second.as_mut().poll(context).is_pending());
+            assert!(third.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(second);
+        release.send(()).unwrap();
+        holder.join().unwrap();
+
+        assert_eq!(first.await.unwrap(), "あ");
+        assert_eq!(third.await.unwrap(), "あいう");
     }
 
     #[tokio::test]

@@ -62,7 +62,7 @@ impl Kana2Kanji {
                     if guard.prevs.is_empty() {
                         continue;
                     }
-                    if self.dicdata_store.should_be_removed(&guard.data) {
+                    if self.dicdata_store.should_be_removed_node(&guard) {
                         continue;
                     }
                     // 生起確率を取得する。

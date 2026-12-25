@@ -101,6 +101,8 @@ pub enum LearningMemoryError {
     PauseFileExist,
     /// ファイルの読み書き・コピー・削除の失敗
     Io(io::Error),
+    /// `.pause`を作った後の失敗。書く内容は`.2`にそろっていて、次の復旧で反映される
+    Interrupted(io::Error),
 }
 
 impl From<io::Error> for LearningMemoryError {
@@ -113,7 +115,7 @@ impl std::fmt::Display for LearningMemoryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PauseFileExist => write!(f, "pause file exists"),
-            Self::Io(error) => write!(f, "{error}"),
+            Self::Io(error) | Self::Interrupted(error) => write!(f, "{error}"),
         }
     }
 }
@@ -375,14 +377,22 @@ impl LongTermLearningMemory {
     /// 関連するファイルを全て削除する
     ///
     /// # Errors
-    /// フォルダーを読めないとき、またはファイルを消せないとき。フォルダーやファイルが無いのは失敗にしない。
+    /// フォルダーを読めないとき、またはファイルを消せないとき（残りは消してから返す。
+    /// ただし `.pause` を消せないときは、ほかも消さない）。
+    /// フォルダーやファイルが無いのは失敗にしない。
     pub fn reset(directory_url: &Path) -> io::Result<()> {
         let files = match Self::contents_of_directory(directory_url) {
             // まだ何も覚えていない
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             files => files?,
         };
-        // 全削除する
+        // `.pause` を残して `.2` を消すと、復旧も保存もできなくなるので、先に消す（ADR-054）
+        match Self::remove_item(&Self::pause_file_url(directory_url)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        // 全削除する。1 つ消せなくても、入力した語を含むほかのファイルは残さない
+        let mut result = Ok(());
         for file in files {
             let path = file.to_string_lossy();
             if path.ends_with(".loudstxt3")
@@ -393,16 +403,26 @@ impl LongTermLearningMemory {
                 || path.ends_with(".loudschars2.2")
                 || path.ends_with(".memorymetadata.2")
                 || path.ends_with(".louds.2")
-                || path.ends_with(".pause")
                 || path.ends_with("learningMemory.txt")
             {
                 match Self::remove_item(&file) {
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    removed => removed?,
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                        result = result.and(Err(error));
+                    }
+                    _ => {}
                 }
             }
         }
-        Ok(())
+        result
+    }
+
+    /// ファイルが無ければ `None`
+    fn read_if_exists(url: &Path) -> io::Result<Option<Vec<u8>>> {
+        match fs::read(url) {
+            Ok(data) => Ok(Some(data)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// 一時記憶と長期記憶の学習データをマージする
@@ -410,7 +430,7 @@ impl LongTermLearningMemory {
     /// `today` は元が `LearningManager.today` から読む「今日」。
     ///
     /// # Errors
-    /// 復旧・書き出しに失敗したとき。
+    /// 復旧・読み込み・書き出しに失敗したとき。
     pub fn merge(
         temp_trie: TemporalLearningMemoryTrie,
         forget_targets: &[DicdataElement],
@@ -426,6 +446,13 @@ impl LongTermLearningMemory {
             );
             Self::overwrite_temp_files(directory_url, None, None, None, None, true)?;
         }
+        // 文字表を読めていないと全項目を捨て、空の学習を書いてしまう（ADR-054）
+        if char2_u8.is_empty() {
+            return Err(LearningMemoryError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "character table is empty",
+            )));
+        }
 
         // MARK: ここで、前回のファイルの更新は問題なく成功していることが確認できる
         let today = today();
@@ -433,8 +460,9 @@ impl LongTermLearningMemory {
         // 構造:
         // dataCount(UInt32), count, data*count, count, data*count, ...
         // MARK: 読み出しは、`metadataFile`が存在しなかった場合（学習が一切ない場合）に失敗する。
-        let lt_metadata = fs::read(Self::metadata_file_url(false, directory_url))
-            .unwrap_or_else(|_| vec![0, 0, 0, 0]);
+        // 無い以外の失敗を空とみなすと、続く書き出しで長期の学習が消える（本家と違う。ADR-054）
+        let lt_metadata = Self::read_if_exists(&Self::metadata_file_url(false, directory_url))?
+            .unwrap_or_else(|| vec![0, 0, 0, 0]);
         let mut metadata_offset = 0_usize;
         // 最初の4byteはentry countに対応する
         let entry_count = match lt_metadata.first_chunk::<4>() {
@@ -453,7 +481,7 @@ impl LongTermLearningMemory {
         // それぞれのloudstxt3ファイルに対して処理を行う
         'shards: for loudstxt_index in 0..entry_count.div_ceil(split) {
             let url = Self::loudstxt3_file_url(loudstxt_index, false, directory_url);
-            let loudstxt_data = fs::read(url).unwrap_or_default();
+            let loudstxt_data = Self::read_if_exists(&url)?.unwrap_or_default();
             // Advance metadata even for a missing or malformed shard so subsequent
             // shards retain their correspondence with the metadata stream.
             let count = split.min(entry_count - loudstxt_index * split);
@@ -518,7 +546,8 @@ impl LongTermLearningMemory {
                         continue;
                     }
                     let mut dicdata_element = dicdata_element;
-                    // 32日ごとにカウントを半減させる
+                    // 最後に使った日から 32 日を超えるたびに半減する。保存する日付は最後に使った日なので、
+                    // 使うまでは次の保存でもまた半減する（本家と同じ）
                     while today - metadata_element.last_updated_day > 32 {
                         metadata_element.count >>= 1;
                         metadata_element.last_updated_day += 32;
@@ -553,7 +582,8 @@ impl LongTermLearningMemory {
     /// 電源断に備え、2 の前に`.2`の中身を、4 の前にコピー先の中身をディスクへ確定させる。
     ///
     /// # Errors
-    /// `.pause`があるとき（`PauseFileExist`）、またはファイルの書き出し・コピー・ディスクへの確定に失敗したとき。
+    /// `.pause`があるとき（`PauseFileExist`）、またはファイルの書き出し・コピー・ディスクへの確定に失敗したとき
+    /// （`.pause`が残れば`Interrupted`）。
     pub fn update(
         trie: &TemporalLearningMemoryTrie,
         directory_url: &Path,
@@ -649,19 +679,27 @@ impl LongTermLearningMemory {
         })?;
 
         // MARK: `.pause`ファイルを書き出す
-        crate::file_system::write_data(&Self::pause_file_url(directory_url), &[])?;
-
-        // MARK: 各`.2`のファイルで元のファイルを上書きする
-        Self::overwrite_temp_files(
-            directory_url,
-            Some(&louds_file_temp),
-            Some(&louds_chars_file_temp),
-            Some(&metadata_file_temp),
-            Some(loudstxt3_file_count),
-            // MARK: 成功の場合、`.pause`ファイルも削除する
-            true,
-        )?;
-        Ok(())
+        let pause = Self::pause_file_url(directory_url);
+        crate::file_system::write_data(&pause, &[])
+            // MARK: 各`.2`のファイルで元のファイルを上書きする
+            .and_then(|()| {
+                Self::overwrite_temp_files(
+                    directory_url,
+                    Some(&louds_file_temp),
+                    Some(&louds_chars_file_temp),
+                    Some(&metadata_file_temp),
+                    Some(loudstxt3_file_count),
+                    // MARK: 成功の場合、`.pause`ファイルも削除する
+                    true,
+                )
+            })
+            .map_err(|error| {
+                if Self::file_exist(&pause) {
+                    LearningMemoryError::Interrupted(error)
+                } else {
+                    LearningMemoryError::Io(error)
+                }
+            })
     }
 
     /// 上書きが全て成功するまで、一時ファイルは削除してはいけない。安全のため、`.pause`を除きそもそも一時ファイルを一切削除しないようにする。
@@ -1107,6 +1145,8 @@ pub struct LearningManager {
     pub(super) counts_once: bool,
     /// 記憶を残したまま、変換で参照しないか（`ConvertRequestOptions::ignore_learning_memory`）
     pub(crate) ignored: bool,
+    /// 読みごとの、覚えた語の点の上限を決める経路の点（ADR-053）。学習やユーザー辞書が変わったら捨てる
+    pub(super) reading_values: HashMap<String, Option<PValue>>,
 }
 
 impl LearningManager {
@@ -1141,6 +1181,7 @@ impl LearningManager {
             clock,
             counts_once: false,
             ignored: false,
+            reading_values: HashMap::new(),
         }
     }
 
@@ -1183,6 +1224,7 @@ impl LearningManager {
             return false;
         }
         // ここで更新
+        self.reading_values.clear();
         self.config = new_config.clone();
 
         // 学習の壊れ状態を確認
@@ -1267,6 +1309,7 @@ impl LearningManager {
         if !self.config.learning_type.need_update_memory() {
             return;
         }
+        self.reading_values.clear();
         // 「今日」は元と同じく memorize の中で初めて読む（2022-01-08 より前の時計で trap するため）
         let clock = self.clock.clone();
         let day = || today_from_seconds(clock());
@@ -1407,6 +1450,7 @@ impl LearningManager {
         if !self.config.learning_type.need_update_memory() {
             return Ok(());
         }
+        self.reading_values.clear();
         // 1. temporary memoryを削除する
         for element in data {
             let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) else {
@@ -1426,8 +1470,9 @@ impl LearningManager {
             &self.char2_u8,
             || self.today(),
         );
-        // マージが済んだので、temporaryMemoryを空にする。失敗した場合はそのまま諦める
-        if result.is_ok() {
+        // マージが済んだので、temporaryMemoryを空にする。`.2`にそろった後の失敗も、残すと
+        // 復旧の後に同じ分をもう一度足してしまうので空にする（ADR-054）
+        if matches!(result, Ok(()) | Err(LearningMemoryError::Interrupted(_))) {
             self.temporary_memory = TemporalLearningMemoryTrie::new();
         }
         // 状態を更新する
@@ -1448,9 +1493,11 @@ impl LearningManager {
         else {
             return Ok(false);
         };
-        if self.temporary_memory.is_empty() {
+        // 前の保存が途中で終わっていれば、新しい学習が無くても復旧する
+        if self.temporary_memory.is_empty() && !self.memory_collapsed {
             return Ok(false);
         }
+        self.reading_values.clear();
         let result = LongTermLearningMemory::merge(
             self.temporary_memory.clone(),
             &[],
@@ -1459,8 +1506,9 @@ impl LearningManager {
             &self.char2_u8,
             || self.today(),
         );
-        // マージが済んだので、temporaryMemoryを空にする。失敗した場合はそのまま諦める
-        if result.is_ok() {
+        // マージが済んだので、temporaryMemoryを空にする。`.2`にそろった後の失敗も、残すと
+        // 復旧の後に同じ分をもう一度足してしまうので空にする（ADR-054）
+        if matches!(result, Ok(()) | Err(LearningMemoryError::Interrupted(_))) {
             self.temporary_memory = TemporalLearningMemoryTrie::new();
         }
         // 状態を更新する
@@ -1488,9 +1536,13 @@ impl LearningManager {
     /// 長期記憶のファイルを消せないとき（本家と違う挙動。ADR-042）。
     pub fn reset_memory(&mut self) -> io::Result<()> {
         self.temporary_memory = TemporalLearningMemoryTrie::new();
+        self.reading_values.clear();
         let Some(memory_url) = self.config.memory_url.as_deref() else {
             return Ok(());
         };
-        LongTermLearningMemory::reset(memory_url)
+        let result = LongTermLearningMemory::reset(memory_url);
+        // 状態を更新する
+        self.memory_collapsed = LongTermLearningMemory::memory_collapsed(memory_url);
+        result
     }
 }

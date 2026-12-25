@@ -136,16 +136,6 @@ pub(crate) fn unwrap_or_trap<T>(value: Option<T>) -> T {
     value.expect("Unexpectedly found nil while unwrapping an Optional value")
 }
 
-/// `&slice[index]`（範囲外は停止）。
-#[expect(
-    clippy::indexing_slicing,
-    reason = "Swift も配列の範囲外の添字で停止する。同じ入力で同じく panic にする"
-)]
-pub(crate) fn at_ref<T>(slice: &[T], index: usize) -> &T {
-    // INFALLIBLE: 正しい状態では範囲内。範囲外なら Swift も停止する。
-    &slice[index]
-}
-
 /// `isize` を `usize` にする（負なら停止）。
 #[expect(clippy::expect_used, reason = "Swift の配列は負の添字で停止する")]
 pub(crate) fn to_index(value: isize) -> usize {

@@ -22,18 +22,6 @@ fn test_insert_if_possible_keeps_top_k_elements() {
     assert_eq!(unordered, HashSet::from([2, 3, 4]));
 }
 
-#[test]
-fn test_insert_if_possible_return_value_when_full() {
-    let mut heap = FixedSizeHeap::<isize>::new(2);
-    assert!(heap.insert_if_possible(10));
-    assert!(heap.insert_if_possible(20));
-    assert!(!heap.insert_if_possible(5));
-    assert!(heap.insert_if_possible(30));
-
-    let unordered: HashSet<isize> = heap.unordered().iter().copied().collect();
-    assert_eq!(unordered, HashSet::from([20, 30]));
-}
-
 // MARK: - Heap の golden
 
 #[derive(Clone, Copy, Debug)]

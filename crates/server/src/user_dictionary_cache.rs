@@ -127,6 +127,10 @@ fn write_into(
 ) -> io::Result<()> {
     fs::create_dir_all(directory)?;
     converter.export_user_dictionary(words, shortcuts, directory)?;
+    // `complete` だけが確定して中身が失われないように、先に書き出した全ファイルを確定させる
+    for entry in fs::read_dir(directory)? {
+        kana_kanji_converter::file_system::sync_file(&entry?.path())?;
+    }
     shared::write_atomically(&directory.join(COMPLETE_FILE), &FORMAT_VERSION.to_string())
 }
 

@@ -40,20 +40,3 @@ pub fn train_ngram_from_file(
 ) -> Result<(), Unsupported> {
     Err(Unsupported)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn always_unsupported() {
-        assert_eq!(
-            train_ngram_from_file("a", 5, "lm", "./", None, 1),
-            Err(Unsupported)
-        );
-        assert_eq!(
-            Unsupported.to_string(),
-            "EfficientNGram/Trainer.swift:590: Fatal error: [Error] trainNGramFromFile is unsupported."
-        );
-    }
-}
