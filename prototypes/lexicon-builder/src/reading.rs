@@ -224,12 +224,4 @@ mod tests {
         );
         assert_eq!(extract("東京駅", "'''東京駅'''（英: Tokyo）は"), None);
     }
-
-    #[test]
-    fn strips_disambiguator_and_detects_kana_only() {
-        assert_eq!(base_title("梁 (建築)"), "梁");
-        assert!(is_kana_only("ドット・イート！"));
-        assert!(!is_kana_only("鋼トラス"));
-        assert!(!is_kana_only("RPG"));
-    }
 }

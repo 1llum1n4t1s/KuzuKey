@@ -131,6 +131,10 @@ jobs:
     - name: Test
       run: cargo test --locked
 
+    # gloss-build は feature を付けないとコンパイルされない
+    - name: Test gloss-build
+      run: cargo test --locked -p gloss --features build --bin gloss-build
+
     # 辞書を使う golden テストは、最適化なしだと実行に6分かかる。overflow-checks は profile の指定のまま残る。
     - name: Test engine
       working-directory: engine/rust

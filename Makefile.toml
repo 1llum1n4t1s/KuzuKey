@@ -138,7 +138,7 @@ foreach ($f in $files) {
 # crates/gloss の gloss-build で target/gloss/gloss.bin に変換する。Wikimedia は古いダンプを消すので、
 # 取得に失敗したら $date と $downloads の SHA-256 を新しいダンプ（https://dumps.wikimedia.org/jawiktionary/）に更新する。
 # Wikipedia 日本語版のダンプ（jawiki-20261201-pages-articles.xml.bz2、約 4.8 GB、SHA-256 DB4BDCF6F84D3C5664A51C941640B7FBB61C6FB99D92AA1F392107D485EDADEA）は、
-# ここでは取得しない。crates/gloss/data/wikipedia.tsv.bz2 に抜き出し済みで、作り直し方は docs/agents/build-and-release.md にある。
+# ここでは取得しない。crates/gloss/data/wikipedia.tsv.bz2 に抜き出し済みで、作り直し方は docs/agents/gloss-wikipedia.md にある。
 [tasks.fetch_gloss]
 description = "Download the Wiktionary dump and the Japanese WordNet, and build the gloss file into target/gloss"
 script_runner = "pwsh"
