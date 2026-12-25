@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, Section } from "@/components/page";
+import { Card, LoadState, Section } from "@/components/page";
 import { describeError, enqueue, type AppConfig } from "@/lib/config";
 
 type SyncConfig = AppConfig["dictionary_sync"];
@@ -38,15 +38,18 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     const [sync, setSync] = useState<SyncConfig | null>(null);
     const [status, setStatus] = useState<SyncStatus | null>(null);
     const [busy, setBusy] = useState(false);
+    const [loadError, setLoadError] = useState<string | null>(null);
     // 同期の状態が更新されたとき（今すぐ同期、別の PC の変更を取り込んだ定期の同期）に、一覧を読み直してもらう
     const onSyncedRef = useRef(onSynced);
     onSyncedRef.current = onSynced;
     const checkedAt = useRef<number | null>(null);
 
+    // 読めないときは「未設定」にしない（同期中でも、始める操作を出してしまうため）。読めていた値は残す
     const loadConfig = useCallback(() => {
+        setLoadError(null);
         enqueue(() => invoke<AppConfig>("get_config"))
             .then((config) => setSync(config.dictionary_sync ?? { enable: false, folder: "" }))
-            .catch(() => setSync({ enable: false, folder: "" }));
+            .catch((error) => setLoadError(describeError(error)));
     }, []);
 
     const loadStatus = useCallback(() => {
@@ -117,8 +120,16 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
         }
     };
 
-    const started = sync !== null && sync.folder !== "";
     const error = status?.error ? (ERRORS[status.error] ?? OTHER_ERROR) : null;
+
+    if (sync === null) {
+        return (
+            <Section title="ほかの PC との同期">
+                <LoadState what="同期の設定" error={loadError} reload={loadConfig} />
+            </Section>
+        );
+    }
+    const started = sync.folder !== "";
 
     return (
         <Section title="ほかの PC との同期">
@@ -169,7 +180,7 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
                     </p>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
-                    {sync === null ? null : !started ? (
+                    {!started ? (
                         <Button type="button" variant="secondary" disabled={busy} onClick={choose}>
                             フォルダーを選んで同期を始める
                         </Button>

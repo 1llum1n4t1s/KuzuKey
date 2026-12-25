@@ -12,6 +12,8 @@
 ; NOTE: The value of AppId uniquely identifies this application. Do not use the same AppId value in installers for other applications.
 ; (To generate a new GUID, click Tools | Generate GUID inside the IDE.)
 AppId={{6C095DB7-0AB3-40A5-A019-F2AD31F8810D}
+; ファイルの入れ替えの途中でやめると、常駐を止めて DLL を外した状態で残る
+AllowCancelDuringInstall=no
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 ; セットアップ画面に出る版付きの名前。Inno Setup 7 は既定から「バージョン」を省くので、6 と同じ形を指定する
@@ -409,11 +411,11 @@ begin
   end;
 end;
 
-// 自動アップデートが途中で終わったときは、止めた（または終了した）常駐プロセスを起動し直す。
-// 成功したときは ssPostInstall で起動する
+// 自動アップデートか、常駐を止めた後の導入が途中で終わったときは、常駐プロセスを起動し直す
+// （SetupMutexHandle は常駐を止める前に持つ）。成功したときは ssPostInstall で起動する
 procedure DeinitializeSetup;
 begin
-  if IsUpdateMode and not InstallCompleted then
+  if not InstallCompleted and (IsUpdateMode or (SetupMutexHandle <> 0)) then
     RunTasks;
 end;
 

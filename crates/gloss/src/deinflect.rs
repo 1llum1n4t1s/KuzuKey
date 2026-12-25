@@ -658,13 +658,4 @@ mod tests {
             "もってくる"
         );
     }
-
-    #[test]
-    fn kind_checks_the_part_of_speech() {
-        assert!(Kind::Verb.accepts("いう\t動詞\t言葉にする。"));
-        assert!(!Kind::Verb.accepts("いう\t名詞\t言葉。"));
-        assert!(Kind::Adjective.accepts("うつくしい\t形容詞\t美しい。"));
-        assert!(!Kind::Adjective.accepts("うつくしい\t名詞\t美。"));
-        assert!(Kind::Noun.accepts(""));
-    }
 }

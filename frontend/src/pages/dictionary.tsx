@@ -39,6 +39,33 @@ const EMPTY: Word = { reading: "", word: "", pos: "noun", comment: "" };
 
 const same = (a: Word, b: Word) => a.reading === b.reading && a.word === b.word && a.pos === b.pos;
 
+const rowKey = (word: Word) => `${word.reading}\u0000${word.word}\u0000${word.pos}`;
+
+// Tab で止まる行は 1 つにする（全部の行で止まると、下の操作まで何百回も押すことになる）
+function tabStopKey(rows: { entry: Word }[], focused: string | null, selected: Word | null) {
+    const keys = rows.map(({ entry }) => rowKey(entry));
+    const wanted = [focused, selected && rowKey(selected)];
+    return wanted.find((key) => key !== null && keys.includes(key)) ?? keys[0];
+}
+
+const ROW_MOVES: Record<string, (row: Element) => Element | null> = {
+    ArrowUp: (row) => row.previousElementSibling,
+    ArrowDown: (row) => row.nextElementSibling,
+    Home: (row) => row.parentElement!.firstElementChild,
+    End: (row) => row.parentElement!.lastElementChild,
+};
+
+// ↑↓・Home・End で行を移る。それ以外のキーは false
+function moveRow(event: React.KeyboardEvent<HTMLTableRowElement>) {
+    const move = ROW_MOVES[event.key];
+    if (!move || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
+    event.preventDefault();
+    const next = move(event.currentTarget) as HTMLElement | null;
+    next?.focus();
+    next?.scrollIntoView({ block: "nearest" });
+    return true;
+}
+
 // 辞書の編集は、1 語ずつの操作として server 側の保存に渡す（一覧を丸ごと保存すると、同期で
 // 取り込んだ語を古い一覧で上書きして消してしまう）。
 
@@ -89,6 +116,11 @@ export const UserDictionary = () => {
     const [selected, setSelected] = useState<Word | null>(null);
     // 入力途中の内容を破棄してよいか確かめている行
     const [discardTo, setDiscardTo] = useState<Word | null>(null);
+    // 一覧で最後にフォーカスした行
+    const [focusedRow, setFocusedRow] = useState<string | null>(null);
+    // 保存の応答を待った後に、入力欄の今の内容を確かめる
+    const latestForm = useRef(form);
+    latestForm.current = form;
     const [filter, setFilter] = useState("");
     const [shownRows, setShownRows] = useState(PAGE_ROWS);
     // 入力欄の表示を先に更新し、一覧の絞り込みは後から追いかける（語が多いと 1 文字ごとに待たされる）
@@ -170,6 +202,7 @@ export const UserDictionary = () => {
         [sorted, term],
     );
     const visibleRows = rows.length > shownRows ? rows.slice(0, shownRows) : rows;
+    const tabStop = tabStopKey(visibleRows, focusedRow, selected);
 
     if (entries === null) {
         return (
@@ -227,12 +260,16 @@ export const UserDictionary = () => {
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
         const target = selected;
+        const sent = form;
         enqueue(async () => {
             const word = await checked();
             if (!word) return;
             if (await persist(target, word)) {
                 toast(target ? "更新しました" : "登録しました");
-                reset();
+                // 応答を待つ間に打った内容や選び直した行は消さない（行を選び直すと入力欄も入れ替わる）。
+                // 更新中の行に打ち足していたら、保存した語を選んだままにする
+                if (latestForm.current === sent) reset();
+                else if (target) setSelected((value) => (value === target ? word : value));
             }
         });
     };
@@ -333,7 +370,7 @@ export const UserDictionary = () => {
             <Section
                 title={`単語の一覧（総数: ${entries.length} 個）`}
                 actions={
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         <DocumentWords onAdded={show} />
                         <DictionaryTransfer count={entries.length} onImported={show} />
                     </div>
@@ -353,7 +390,8 @@ export const UserDictionary = () => {
                         />
                     </label>
                 </div>
-                <Card className="max-h-[420px] overflow-auto">
+                {/* scroll-pt は、キーで移った行が固定の見出しの下に隠れないようにする */}
+                <Card className="max-h-[420px] overflow-auto scroll-pt-9">
                     <table className="w-full table-fixed text-sm [overflow-wrap:anywhere]">
                         <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
                             <tr className="border-b">
@@ -366,8 +404,9 @@ export const UserDictionary = () => {
                         <tbody ref={tbody}>
                             {visibleRows.map(({ entry }, row) => (
                                 <tr
-                                    key={`${entry.reading}\u0000${entry.word}\u0000${entry.pos}`}
-                                    tabIndex={0}
+                                    key={rowKey(entry)}
+                                    tabIndex={rowKey(entry) === tabStop ? 0 : -1}
+                                    onFocus={() => setFocusedRow(rowKey(entry))}
                                     aria-current={selected && same(selected, entry) ? "true" : undefined}
                                     className={
                                         "cursor-pointer border-b align-top last:border-b-0 focus-visible:-outline-offset-2! " +
@@ -377,6 +416,7 @@ export const UserDictionary = () => {
                                     }
                                     onClick={() => select(entry)}
                                     onKeyDown={(e) => {
+                                        if (moveRow(e)) return;
                                         if (e.key === "Enter" || e.key === " ") {
                                             e.preventDefault();
                                             select(entry);

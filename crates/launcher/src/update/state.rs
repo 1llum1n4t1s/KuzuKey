@@ -92,10 +92,13 @@ impl State {
             .unwrap_or_default()
     }
 
-    pub fn load(path: &Path) -> State {
-        std::fs::read(path)
-            .map(|bytes| State::parse(&bytes))
-            .unwrap_or_default()
+    /// ファイルが無ければ既定値。読めないときはエラー（既定値を書き戻すと、失敗の記録と取得の記録が消える）。
+    pub fn load(path: &Path) -> io::Result<State> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(State::parse(&bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(State::default()),
+            Err(error) => Err(error),
+        }
     }
 
     /// 書き途中の状態を残さないように、一時ファイルに書いて同期してから置き換える。
@@ -188,7 +191,18 @@ mod tests {
         state.save(&path).unwrap();
         // 2 回目は、既にあるファイルを置き換える。
         state.save(&path).unwrap();
-        let loaded = State::load(&path);
+        let loaded = State::load(&path).unwrap();
+        // 読めないファイルは、既定値にしない
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap()
+        };
+        assert!(State::load(&path).is_err());
+        drop(held);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(loaded, state);
     }

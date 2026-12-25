@@ -38,7 +38,7 @@ export function Section({
 }) {
     return (
         <section className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">
                     <h2 className="text-sm font-bold text-foreground">{title}</h2>
                     {note && <p className="text-xs text-muted-foreground">{note}</p>}
@@ -86,9 +86,10 @@ export function SettingRow({
     const titleId = `${id}-title`;
     const descriptionId = `${id}-description`;
     return (
-        <div className={cn("flex items-center gap-4 p-4", className)}>
+        // 狭い窓では、見出しを 1 文字ずつに潰さないで操作を下の行へ送る
+        <div className={cn("flex flex-wrap items-center gap-4 p-4", className)}>
             {icon}
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="min-w-32 flex-1 space-y-1">
                 <p id={titleId} className="text-sm font-medium leading-none">
                     {title}
                 </p>

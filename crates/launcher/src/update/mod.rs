@@ -56,13 +56,17 @@ pub fn startup() -> Startup {
         return Startup::Continue;
     };
     let state_path = dir.join(STATE_FILE);
-    let mut state = State::load(&state_path);
+    // 読めないときは何も変えずに起動を続ける
+    let Ok(mut state) = State::load(&state_path) else {
+        return Startup::Continue;
+    };
     let display = installed::display_version();
 
     match at_startup(current, display.as_deref(), auto_update(), &state) {
         // 適用を待つものが無いので、残っているインストーラーは要らない（自動アップデートを切っていても消す）。
         // 取得はこのロックを持つ間にしか行われない。
         StartupAction::Nothing => remove_downloads(&dir),
+        StartupAction::Keep => {}
         StartupAction::Conclude { installed } => {
             conclude(&mut state, installed);
             remove_downloads(&dir);
@@ -217,7 +221,9 @@ pub fn update_now() -> Outcome {
         return Outcome::UpToDate;
     }
     let state_path = dir.join(STATE_FILE);
-    let mut state = State::load(&state_path);
+    let Ok(mut state) = State::load(&state_path) else {
+        return Outcome::Failed;
+    };
     // 前の適用の結果は、管理者の更新タスクが動くまで記録されないことがあるので、ここでも確かめる。
     // 起動した直後で結果が出ていないうちは、重ねて始めない。
     if let Some(pending) = state
@@ -264,11 +270,14 @@ pub fn update_now() -> Outcome {
     }
 }
 
-/// `at_startup` のときは、前の確認からの間隔を見ない。配信元の版を確かめられなかったときだけ `false`
-/// （自動アップデートが無効のときと、まだ確かめなくてよいときは、やり直さなくてよいので `true`）。
+/// `at_startup` のときは、前の確認からの間隔を見ない。配信元の版を確かめられなかったときと、設定か状態を
+/// 読めなかったときは `false`（自動アップデートが無効のときと、まだ確かめなくてよいときは、やり直さなくてよいので
+/// `true`）。
 fn check(dir: &Path, current: Version, at_startup: bool) -> bool {
-    if !auto_update() {
-        return true;
+    match auto_update() {
+        Some(true) => {}
+        Some(false) => return true,
+        None => return false,
     }
     if std::fs::create_dir_all(dir).is_err() {
         return false;
@@ -277,7 +286,9 @@ fn check(dir: &Path, current: Version, at_startup: bool) -> bool {
         return false;
     };
     let state_path = dir.join(STATE_FILE);
-    let mut state = State::load(&state_path);
+    let Ok(mut state) = State::load(&state_path) else {
+        return false;
+    };
     if !at_startup && !is_due(state.last_checked_at, now()) {
         return true;
     }
@@ -425,15 +436,26 @@ fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn auto_update() -> bool {
-    let text = shared::settings_path().and_then(|path| std::fs::read_to_string(path).ok());
-    auto_update_enabled(text.as_deref())
+/// 自動アップデートが有効か。設定ファイルがあるのに読めないときは `None`（切っているかもしれない）。
+fn auto_update() -> Option<bool> {
+    let Some(path) = shared::settings_path() else {
+        return Some(true);
+    };
+    read_auto_update(&path)
+}
+
+fn read_auto_update(path: &Path) -> Option<bool> {
+    match std::fs::read(path) {
+        Ok(bytes) => Some(auto_update_enabled(Some(&bytes))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(true),
+        Err(_) => None,
+    }
 }
 
 /// 設定ファイルの `/update/auto_update`。無い・壊れているときは有効。メモ帳で保存した BOM は読み飛ばす。
-fn auto_update_enabled(settings: Option<&str>) -> bool {
+fn auto_update_enabled(settings: Option<&[u8]>) -> bool {
     settings
-        .and_then(|text| shared::parse_settings_json(text.as_bytes()))
+        .and_then(shared::parse_settings_json)
         .and_then(|value| value.pointer("/update/auto_update")?.as_bool())
         .unwrap_or(true)
 }
@@ -476,13 +498,15 @@ enum StartupAction {
         installed: bool,
     },
     Discard,
+    /// 自動アップデートの有効・無効が分からないので、取得したものを適用も破棄もしない。
+    Keep,
     Apply(Version),
 }
 
 fn at_startup(
     current: Version,
     display_version: Option<&str>,
-    auto_update: bool,
+    auto_update: Option<bool>,
     state: &State,
 ) -> StartupAction {
     let Some(pending) = state.pending.as_ref() else {
@@ -494,9 +518,11 @@ fn at_startup(
             installed: is_installed(&pending.version, current, display_version),
         },
         Stage::Ready => match version {
-            Some(version) if auto_update && version > current && !state.has_failed(version) => {
-                StartupAction::Apply(version)
-            }
+            Some(version) if version > current && !state.has_failed(version) => match auto_update {
+                Some(true) => StartupAction::Apply(version),
+                Some(false) => StartupAction::Discard,
+                None => StartupAction::Keep,
+            },
             _ => StartupAction::Discard,
         },
     }
@@ -543,14 +569,27 @@ mod tests {
             Some(r#"{"update":{"auto_update":"false"}}"#),
             Some(r#"{"update":{"auto_update":true}}"#),
         ] {
-            assert!(auto_update_enabled(on), "{on:?}");
+            assert!(auto_update_enabled(on.map(str::as_bytes)), "{on:?}");
         }
         assert!(!auto_update_enabled(Some(
-            "\u{feff}{\"update\":{\"auto_update\":false}}"
+            "\u{feff}{\"update\":{\"auto_update\":false}}".as_bytes()
         )));
         assert!(!auto_update_enabled(Some(
-            r#"{"zenzai":1,"update":{"auto_update":false}}"#
+            br#"{"zenzai":1,"update":{"auto_update":false}}"#
         )));
+        // 共有を許さずに開かれている設定は読めないので、分からない
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let path = std::env::temp_dir().join(format!("kuzukey-auto-{}.json", std::process::id()));
+        std::fs::write(&path, "{}").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert_eq!(read_auto_update(&path), None);
+        drop(held);
+        assert_eq!(read_auto_update(&path), Some(true));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -590,8 +629,9 @@ mod tests {
 
     #[test]
     fn decides_what_to_do_at_startup() {
-        let decide =
-            |display, auto, state: &State| at_startup(CURRENT_VERSION, display, auto, state);
+        let decide = |display, auto: bool, state: &State| {
+            at_startup(CURRENT_VERSION, display, Some(auto), state)
+        };
         assert_eq!(
             decide(None, true, &State::default()),
             StartupAction::Nothing
@@ -600,6 +640,10 @@ mod tests {
         let ready = with_pending("0.1.1", Stage::Ready);
         assert_eq!(decide(None, true, &ready), StartupAction::Apply(NEXT));
         assert_eq!(decide(None, false, &ready), StartupAction::Discard);
+        assert_eq!(
+            at_startup(CURRENT_VERSION, None, None, &ready),
+            StartupAction::Keep
+        );
         for old in ["0.1.0", "0.0.9", "broken"] {
             let state = with_pending(old, Stage::Ready);
             assert_eq!(decide(None, true, &state), StartupAction::Discard, "{old}");

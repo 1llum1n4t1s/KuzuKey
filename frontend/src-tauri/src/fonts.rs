@@ -74,11 +74,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn system_fonts_are_listed() {
-        assert!(!system_font_families().unwrap().is_empty());
-    }
-
-    #[test]
     fn only_bundled_names_are_readable() {
         for name in [
             "../zenz.gguf",

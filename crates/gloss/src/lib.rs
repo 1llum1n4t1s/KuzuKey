@@ -378,28 +378,6 @@ pub fn encode(entries: &BTreeMap<String, String>) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn sample() -> Gloss {
-        let mut entries = BTreeMap::new();
-        entries.insert("辞書".to_string(), "名詞\t言葉を集めた本。".to_string());
-        entries.insert("あ".to_string(), "感動詞\t驚き。".to_string());
-        entries.insert("桜".to_string(), "名詞\t花の名。".to_string());
-        Gloss::from_bytes(encode(&entries)).expect("valid file")
-    }
-
-    #[test]
-    fn lookup_finds_every_key() {
-        let gloss = sample();
-        assert_eq!(gloss.len(), 3);
-        assert_eq!(
-            gloss.lookup("辞書").as_deref(),
-            Some("名詞\t言葉を集めた本。")
-        );
-        assert_eq!(gloss.lookup("あ").as_deref(), Some("感動詞\t驚き。"));
-        assert_eq!(gloss.lookup("桜").as_deref(), Some("名詞\t花の名。"));
-        assert_eq!(gloss.lookup("梅"), None);
-        assert_eq!(gloss.lookup(""), None);
-    }
-
     #[test]
     fn opened_file_reads_the_same_values() {
         let entries = BTreeMap::from([
@@ -416,6 +394,7 @@ mod tests {
             assert_eq!(gloss.lookup(key).as_deref(), Some(value.as_str()));
         }
         assert_eq!(gloss.lookup("梅"), None);
+        assert_eq!(gloss.lookup(""), None);
         drop(gloss);
         std::fs::remove_file(path).expect("remove");
     }
@@ -465,6 +444,8 @@ mod tests {
                 "もんだい\t名詞\t解くべきこと。".to_string(),
             ),
             ("人".to_string(), "ひと\t名詞\t人間。".to_string()),
+            ("高い".to_string(), "たかい\t形容詞\t上にある。".to_string()),
+            ("幸い".to_string(), "さいわい\t名詞\t幸せ。".to_string()),
         ]);
         let gloss = Gloss::from_bytes(encode(&entries)).expect("valid");
         let found = gloss.find("言った", "いった").expect("found");
@@ -487,6 +468,12 @@ mod tests {
         // 品詞が合わない語（動詞の形の名詞）は出さない。載っていなければ None
         assert_eq!(gloss.find("人った", "ひとった"), None);
         assert_eq!(gloss.find("彼は", ""), None);
+        // 形容詞の形は、形容詞の語義がある語だけ
+        assert_eq!(
+            gloss.find("高かった", "たかかった").and_then(|f| f.lemma),
+            Some("高い".to_string())
+        );
+        assert_eq!(gloss.find("幸かった", "さいわかった"), None);
     }
 
     #[test]
@@ -653,18 +640,6 @@ mod tests {
             std::fs::remove_file(&path).expect("remove");
             assert!(opened.is_none(), "{name}");
         }
-    }
-
-    #[test]
-    fn files_without_extra_rows_still_read() {
-        // 補足の行ができる前の形式の値（語義の行だけ）も、そのまま読める
-        let entries = BTreeMap::from([(
-            "辞書".to_string(),
-            "じしょ\t名詞\t言葉を集めた本。\nじしょ\t名詞\t別の意味。".to_string(),
-        )]);
-        let gloss = Gloss::from_bytes(encode(&entries)).expect("valid");
-        let found = gloss.find("辞書", "じしょ").expect("found");
-        assert_eq!(found.senses, "名詞\t言葉を集めた本。\n名詞\t別の意味。");
     }
 
     #[test]

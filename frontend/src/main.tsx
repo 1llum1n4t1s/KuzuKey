@@ -24,12 +24,13 @@ watchClose();
 function render() {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      <SidebarProvider style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
+      {/* 狭い窓（Windows の文字の拡大など）では、本文の幅を残すためにメニューをアイコンだけにする */}
+      <SidebarProvider className="[--sidebar-width:13rem] max-sm:[--sidebar-width:4rem]">
         <BrowserRouter>
           <OpenPage />
           <ScrollToTop />
           <AppSidebar />
-          <main className="min-w-0 flex-1 p-6">
+          <main className="min-w-0 flex-1 p-6 max-sm:p-3">
             <ThemeProvider>
               {/* 窓を広げても、見出しと右端の操作が離れすぎないようにする */}
               <div className="mx-auto max-w-4xl">

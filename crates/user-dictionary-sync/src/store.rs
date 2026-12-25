@@ -7,6 +7,7 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shared::user_dictionary::{UserDictionary, UserWord, MAX_ENTRIES};
@@ -168,28 +169,34 @@ pub fn try_acquire(path: &Path) -> Result<Option<FileLock>, StoreError> {
     }
 }
 
-/// 同じフォルダーの一時ファイルに書いてから置き換える。置き換えは、読んでいる側などで失敗することがあるので、
-/// 200 ミリ秒おきに 3 回まで試す。失敗したときは一時ファイルを消す。
+/// 同じフォルダーの一時ファイルに書いて確定させてから置き換える。置き換えは、読んでいる側などで失敗することが
+/// あるので、200 ミリ秒おきに 3 回まで試す。失敗したときは一時ファイルを消す。
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, true)
+}
+
+/// `write_replacing` と同じだが、ディスクへの確定に失敗しても置き換える。同期フォルダーへの公開と、
+/// 失っても作り直せる状態の表示に使う。
+pub fn write_replacing_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, false)
+}
+
+fn replace(path: &Path, bytes: &[u8], sync_required: bool) -> io::Result<()> {
     let mut name = std::ffi::OsString::from("~");
     name.push(path.file_name().unwrap_or_default());
     name.push(".tmp");
     let temporary = path.with_file_name(name);
-    let result = std::fs::write(&temporary, bytes).and_then(|()| {
-        let mut result = std::fs::rename(&temporary, path);
+    shared::write_via_temporary(path, &temporary, bytes, sync_required, |from, to| {
+        let mut result = std::fs::rename(from, to);
         for _ in 1..RENAME_ATTEMPTS {
             if result.is_ok() {
                 break;
             }
             std::thread::sleep(RENAME_INTERVAL);
-            result = std::fs::rename(&temporary, path);
+            result = std::fs::rename(from, to);
         }
         result
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
+    })
 }
 
 /// ファイルの更新時刻（UNIX 時刻のナノ秒）。
@@ -261,11 +268,18 @@ impl WriteLock<'_> {
             }
             Err(error) => return Err(StoreError::Io(error)),
         };
+        // 直せない間は繰り返し読むので、ログは壊れた状態の続きにつき 1 回
+        static REPORTED: AtomicBool = AtomicBool::new(false);
         match SyncRecord::parse(&bytes) {
-            Ok(record) => Ok(RecordState::Found(Box::new(record))),
+            Ok(record) => {
+                REPORTED.store(false, Ordering::Relaxed);
+                Ok(RecordState::Found(Box::new(record)))
+            }
             Err(ParseError::NewerVersion) => Err(StoreError::RecordNewer),
             Err(_) => {
-                shared::log_error!("The user dictionary sync record is unreadable");
+                if !REPORTED.swap(true, Ordering::Relaxed) {
+                    shared::log_error!("The user dictionary sync record is unreadable");
+                }
                 Ok(RecordState::Broken)
             }
         }
@@ -304,11 +318,16 @@ impl WriteLock<'_> {
 
     /// この PC の端末 ID。まだ無ければ、ここで 1 度だけ作る。
     pub fn device_id(&self) -> Result<String, StoreError> {
-        if let Ok(text) = std::fs::read_to_string(self.paths.device_id()) {
-            let text = text.trim();
-            if is_device_id(text) {
-                return Ok(text.to_string());
-            }
+        match std::fs::read_to_string(self.paths.device_id()) {
+            Ok(text) if is_device_id(text.trim()) => return Ok(text.trim().to_string()),
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) => {}
+            // 一時的に読めないだけなら、ID を変えない（別の PC が増えたことになる）
+            Err(error) => return Err(StoreError::Io(error)),
         }
         self.replace_device_id()
     }
@@ -733,6 +752,25 @@ mod tests {
         ));
         assert_eq!(std::fs::read_to_string(paths.sync_record()).unwrap(), newer);
         assert_eq!(read_dictionary(&paths).unwrap().entries.len(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_device_id_that_cannot_be_read_for_a_moment_is_kept() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let paths = paths(&directory);
+        let id = lock(&paths).unwrap().device_id().unwrap();
+        // 削除と改名だけを許して開く（読めないが、置き換えはできる）
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(4)
+            .open(paths.device_id())
+            .unwrap();
+        assert!(lock(&paths).unwrap().device_id().is_err());
+        drop(held);
+        assert_eq!(lock(&paths).unwrap().device_id().unwrap(), id);
     }
 
     #[test]

@@ -76,11 +76,7 @@ fn run_resident() {
     shared::log::start("launcher");
     wait_for_setup();
 
-    // 設定ファイルが無ければ既定の内容で作る（読み込みは使う各プロセスが行う）。
-    // 読めないファイルは書き換えずに起動を続ける（直すか消すかは利用者が決める。設定アプリが理由を出す）
-    if let Err(error) = AppConfig::try_read().and_then(|config| config.try_write()) {
-        shared::log_error!("{error}");
-    }
+    ensure_settings();
 
     let mut server = start_server();
     let ui = start_ui();
@@ -92,6 +88,22 @@ fn run_resident() {
     if let Some(ui) = ui {
         // SAFETY: ハンドルは ui が持っている間有効。
         unsafe { WaitForSingleObject(ui.as_raw_handle(), INFINITE) };
+    }
+}
+
+/// 設定ファイルが無ければ既定の内容で作る（読み込みは使う各プロセスが行う）。あるファイルは書き換えない
+/// （この版が知らない項目を落とし、設定アプリの保存とも競合するため）。読めなくても起動は続ける
+/// （直すか消すかは利用者が決める。設定アプリが理由を出す）。
+fn ensure_settings() {
+    let missing =
+        shared::settings_path().is_some_and(|path| matches!(path.try_exists(), Ok(false)));
+    let result = if missing {
+        AppConfig::default().try_write()
+    } else {
+        AppConfig::try_read().map(drop)
+    };
+    if let Err(error) = result {
+        shared::log_error!("{error}");
     }
 }
 

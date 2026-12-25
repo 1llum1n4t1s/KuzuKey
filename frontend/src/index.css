@@ -285,6 +285,12 @@
   border: 1px solid transparent;
   font-size: 12px;
 }
+/* 狭い窓では名前を隠すので、上のツールバーの 6 個が 1 列に入る幅にする */
+@media (width < 40rem) {
+  :root[data-theme="xp"] [data-slot="sidebar-menu-button"] {
+    width: 48px;
+  }
+}
 :root[data-theme="xp"] [data-slot="sidebar-menu-button"] svg {
   width: 28px;
   height: 28px;

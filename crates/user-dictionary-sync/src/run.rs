@@ -369,6 +369,14 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
         }
     }
 
+    // 読めないファイルがあっても、フォルダーと全部読んだ時刻は覚える。忘れると、毎回の全読みと公開し直しに
+    // なる（読めなかったファイルは `seen` と合わないので、差分の読みでも試される）
+    if outcome.error.is_none() && confirmed {
+        memory.folder = Some(base.to_path_buf());
+        if full {
+            memory.last_full_read = now;
+        }
+    }
     // 次の回で、同じ状態なら読まずに終えられるように覚える
     if outcome.error.is_none() && !retry && confirmed {
         let mut remembered = listing;
@@ -379,10 +387,6 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
         }
         memory.listing = Some(remembered);
         (memory.record_modified, memory.dictionary_modified) = times;
-        memory.folder = Some(base.to_path_buf());
-        if full {
-            memory.last_full_read = now;
-        }
         memory.devices = outcome.devices;
         memory.newer_version = newer_version;
         memory.future_stamp = future_stamp;
@@ -1553,6 +1557,31 @@ mod tests {
         let outcome = pc.sync(base.path(), 1200);
         assert!(outcome.dictionary_changed && !outcome.unchanged);
         assert_eq!(pc.words().len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_file_does_not_cause_a_publish_on_every_run() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        let directory = folder::sync_dir(base.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        let other = directory.join(format!("{OTHER}.json"));
+        std::fs::write(&other, "{}").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&other)
+            .unwrap();
+        assert!(pc.sync(base.path(), 1100).published);
+        assert!(!pc.sync(base.path(), 1200).published);
+        // 1 日たった回の公開し直しも、1 回だけ
+        assert!(pc.sync(base.path(), 1100 + DAY_MS).published);
+        assert!(!pc.sync(base.path(), 1200 + DAY_MS).published);
+        drop(held);
     }
 
     #[test]

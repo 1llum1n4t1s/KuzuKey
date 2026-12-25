@@ -16,7 +16,7 @@ use user_dictionary_sync::store::{self, Paths};
 
 #[derive(Debug)]
 pub struct AppState {
-    // 読めなかったときは理由を持ち、get_config のたびに読み直す
+    // 最後に読んだ結果（読めなかったときは理由）。get_config のたびに読み直す
     settings: Mutex<Result<AppConfig, String>>,
     ipc: ipc::IPCService,
 }
@@ -24,11 +24,21 @@ pub struct AppState {
 /// 設定を読み、無い項目を補って書き戻す。読めないファイルは上書きしない。
 fn load_settings() -> Result<AppConfig, String> {
     let config = AppConfig::try_read()?;
-    // 書けなくても（読み取り専用など）、表示はできる。保存のときに理由が出る
-    if let Err(error) = config.try_write() {
-        eprintln!("Failed to write the settings: {error}");
+    // 同じ内容を書き直すと、開いている設定アプリの保存とぶつかるので、変わるときだけ書く
+    if !shared::settings_path().is_some_and(|path| file_holds(&path, &config)) {
+        // 書けなくても（読み取り専用など）、表示はできる。保存のときに理由が出る
+        if let Err(error) = config.try_write() {
+            eprintln!("Failed to write the settings: {error}");
+        }
     }
     Ok(config)
+}
+
+/// `path` の中身が、`config` を書いた場合（`AppConfig::try_write` の形式）と同じか。
+fn file_holds(path: &std::path::Path, config: &AppConfig) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|current| {
+        serde_json::to_string_pretty(config).is_ok_and(|written| written == current)
+    })
 }
 
 impl AppState {
@@ -85,9 +95,9 @@ fn show_running_window(app: &tauri::AppHandle, arguments: Vec<String>) {
 #[tauri::command]
 fn get_config(state: tauri::State<AppState>) -> Result<AppConfig, String> {
     let mut settings = state.settings.lock().unwrap();
-    if settings.is_err() {
-        *settings = load_settings();
-    }
+    // 外で書き換えた設定を次の保存で戻さないように、ファイルから読む。
+    // 画面を開くだけで手で書いた内容を整え直さないように、書き戻し（load_settings）は起動時だけ
+    *settings = AppConfig::try_read();
     settings.clone()
 }
 
@@ -497,4 +507,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 起動時の書き戻しは、この判定が「同じ」なら省く。違う内容を「同じ」とすると、足した項目が書かれない
+    #[test]
+    fn only_the_written_form_is_current() {
+        let path =
+            std::env::temp_dir().join(format!("kuzukey-settings-{}.json", std::process::id()));
+        let config = AppConfig::default();
+        let written = serde_json::to_string_pretty(&config).unwrap();
+        assert!(!file_holds(&path, &config));
+        std::fs::write(&path, &written).unwrap();
+        assert!(file_holds(&path, &config));
+        std::fs::write(&path, r#"{"version":"0.1.0"}"#).unwrap();
+        assert!(!file_holds(&path, &config));
+        std::fs::remove_file(&path).unwrap();
+    }
 }

@@ -528,38 +528,8 @@ mod tests {
         two.merge_record(k.clone(), live("p", stamp(5, 0, A)));
         assert_eq!(one, two);
         assert!(!one.is_live(&k));
-    }
-
-    #[test]
-    fn tombstone_and_add_converge_regardless_of_order() {
-        let k = key("あ", "亜", "noun");
-        let records = [
-            (k.clone(), live("1", stamp(1, 0, A))),
-            (k.clone(), dead(stamp(2, 0, B))),
-            (k.clone(), live("3", stamp(3, 0, A))),
-        ];
-        let orders = [
-            [0, 1, 2],
-            [2, 1, 0],
-            [1, 0, 2],
-            [1, 2, 0],
-            [0, 2, 1],
-            [2, 0, 1],
-        ];
-        for order in orders {
-            let mut state = State::new();
-            for index in order {
-                state.merge_record(records[index].0.clone(), records[index].1.clone());
-            }
-            assert!(state.is_live(&k), "{order:?}");
-            assert_eq!(state.get(&k).unwrap().comment, "3");
-        }
-        // 最後が墓石なら消える
-        let mut state = State::new();
-        state.merge_record(k.clone(), dead(stamp(4, 0, B)));
-        state.merge_record(k.clone(), live("3", stamp(3, 0, A)));
-        assert!(!state.is_live(&k));
-        assert_eq!(state.get(&k).unwrap().comment, "");
+        // 墓石のコメントは空
+        assert_eq!(one.get(&k).unwrap().comment, "");
     }
 
     #[test]

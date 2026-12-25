@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::store::{write_replacing, Paths};
+use crate::store::{write_replacing_unsynced, Paths};
 
 /// 同期が失敗した理由の種別。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +52,7 @@ pub fn read(paths: &Paths) -> Option<Status> {
 pub fn write(paths: &Paths, status: &Status) -> std::io::Result<()> {
     std::fs::create_dir_all(&paths.local_dir)?;
     let json = serde_json::to_string(status).map_err(std::io::Error::other)?;
-    write_replacing(&paths.status(), json.as_bytes())
+    write_replacing_unsynced(&paths.status(), json.as_bytes())
 }
 
 #[cfg(test)]

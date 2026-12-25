@@ -34,6 +34,8 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
     const [max, setMax] = useState(0);
     const [choosing, setChoosing] = useState(false);
     const [reading, setReading] = useState(false);
+    // 読みか選択を直したか
+    const [edited, setEdited] = useState(false);
 
     const mounted = useRef(false);
 
@@ -49,6 +51,7 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
                 // 読みが不確かな言葉は、確かめてから選んでもらう
                 setRows(found.words.map((word) => ({ ...word, chosen: !word.uncertain })));
                 setMax(found.max);
+                setEdited(false);
                 setChoosing(true);
             }
         } catch (error) {
@@ -93,8 +96,12 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
             }
         });
 
+    const edit = (apply: (row: Row, index: number) => Row) => {
+        setEdited(true);
+        setRows((current) => current.map(apply));
+    };
     const change = (index: number, next: Partial<Row>) =>
-        setRows((current) => current.map((row, i) => (i === index ? { ...row, ...next } : row)));
+        edit((row, i) => (i === index ? { ...row, ...next } : row));
 
     return (
         <>
@@ -102,7 +109,13 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
                 {reading ? "調べています…" : "文書から追加"}
             </Button>
             <AlertDialog open={choosing} onOpenChange={setChoosing}>
-                <AlertDialogContent className="sm:max-w-2xl">
+                <AlertDialogContent
+                    className="sm:max-w-2xl"
+                    // 変換を取り消す Esc、読みや選択を直した後の Esc では閉じない
+                    onEscapeKeyDown={(event) => {
+                        if (edited || event.isComposing || event.keyCode === 229) event.preventDefault();
+                    }}
+                >
                     <AlertDialogHeader>
                         <AlertDialogTitle>
                             {rows.length > 0 ? "追加する単語を選んでください" : "追加できる単語はありません"}
@@ -132,7 +145,7 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
                                                 }}
                                                 onChange={(event) => {
                                                     const { checked } = event.target;
-                                                    setRows((current) => current.map((row) => ({ ...row, chosen: checked })));
+                                                    edit((row) => ({ ...row, chosen: checked }));
                                                 }}
                                             />
                                         </th>

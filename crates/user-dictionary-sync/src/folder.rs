@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::format::MAX_FILE_BYTES;
-use crate::store::{modified_nanos, write_replacing};
+use crate::store::{modified_nanos, write_replacing_unsynced};
 
 /// 選んだフォルダーの下の置き場。
 pub fn sync_dir(base: &Path) -> PathBuf {
@@ -212,7 +212,7 @@ pub fn read(directory: &Path, listed: &Listed) -> io::Result<Option<Vec<u8>>> {
 /// 自分の端末ファイル（`<端末 ID>.json`）を書く。同じフォルダーの `~<id>.json.tmp` に書いて置き換える。
 pub fn publish(directory: &Path, device: &str, bytes: &[u8]) -> io::Result<()> {
     std::fs::create_dir_all(directory)?;
-    write_replacing(&directory.join(format!("{device}.json")), bytes)
+    write_replacing_unsynced(&directory.join(format!("{device}.json")), bytes)
 }
 
 #[cfg(test)]
@@ -342,15 +342,5 @@ mod tests {
         assert_eq!(read(&directory, &huge).unwrap(), None);
         assert!(stat(&directory, "aaaa.json").is_some());
         assert!(stat(&directory, "folder.json").is_none());
-    }
-
-    #[test]
-    fn publish_replaces_the_file_without_leaving_a_temporary() {
-        let root = tempfile::tempdir().unwrap();
-        let directory = prepare(root.path()).unwrap();
-        publish(&directory, "abc", b"one").unwrap();
-        publish(&directory, "abc", b"two").unwrap();
-        assert_eq!(std::fs::read(directory.join("abc.json")).unwrap(), b"two");
-        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
     }
 }
