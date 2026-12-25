@@ -136,7 +136,7 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
 
     #[macros::anyhow]
     fn GetIcon(&self) -> Result<HICON> {
-        let dll_module = DllModule::get()?;
+        let hinst = DllModule::hinst()?;
         let state = &IMEState::get()?;
         let input_mode = &state.input_mode;
         let theme = get_theme()?;
@@ -160,7 +160,7 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
 
         unsafe {
             let handle = LoadImageW(
-                Some(dll_module.hinst.context("Dll instance not found")?.into()),
+                Some(hinst.into()),
                 PCWSTR(icon_id as *mut u16),
                 IMAGE_ICON,
                 0,

@@ -500,6 +500,14 @@ const PAGE: &str = r##"                <style>
                         return button;
                     }
 
+                    // 記憶を消せなかった候補に、×を戻す
+                    function restoreForget(index, text) {
+                        if (candidates[index] === text) {
+                            learned[index] = true;
+                            render();
+                        }
+                    }
+
                     // 中身の大きさ（body の余白込み）を返し、窓を合わせてもらう
                     function postSize() {
                         const rect = document.getElementById('frame').getBoundingClientRect();

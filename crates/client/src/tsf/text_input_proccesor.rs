@@ -1,7 +1,11 @@
 use std::collections::HashMap;
 
 use crate::{
-    engine::{composition::CompositionState, ipc_service::IPCService, state::IMEState},
+    engine::{
+        composition::{warn_on_error, CompositionState},
+        ipc_service::IPCService,
+        state::IMEState,
+    },
     globals::{
         GUID_DISPLAY_ATTRIBUTE, GUID_DISPLAY_ATTRIBUTE_CONVERTED, GUID_DISPLAY_ATTRIBUTE_TARGET,
     },
@@ -188,12 +192,6 @@ impl TextServiceFactory_Impl {
 
         text_service.tid = 0;
         text_service.thread_mgr = None;
-    }
-}
-
-fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::result::Result<(), E>) {
-    if let Err(error) = result {
-        tracing::warn!("Failed to {action}: {error:?}");
     }
 }
 

@@ -124,11 +124,15 @@ impl CategoryMgr {
             let catmgr: ITfCategoryMgr =
                 CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
 
+            // 途中で失敗しても残りは消し、最初のエラーを返す
+            let mut result = Ok(());
             for cat in Self::CATEGORIES.iter() {
-                catmgr.UnregisterCategory(&GUID_TEXT_SERVICE, cat, &GUID_TEXT_SERVICE)?;
+                let removed =
+                    catmgr.UnregisterCategory(&GUID_TEXT_SERVICE, cat, &GUID_TEXT_SERVICE);
+                result = result.and(removed);
             }
 
-            Ok(())
+            Ok(result?)
         }
     }
 }

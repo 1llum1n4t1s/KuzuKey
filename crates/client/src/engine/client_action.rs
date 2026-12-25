@@ -43,8 +43,6 @@ pub enum ClientAction {
     },
     /// 候補の番号選びをやめる（Microsoft IME の一覧を閉じる操作）
     CloseList,
-    /// 候補一覧を横に広げる
-    ExpandList,
     /// 選んでいる候補の、学習で覚えた語を忘れる（候補一覧で Delete）
     ForgetCandidate,
 
@@ -56,16 +54,28 @@ pub enum ClientAction {
 }
 
 impl ClientAction {
-    /// 広げた候補一覧のまま、続けて候補を選べる操作か。ほかの操作は一覧を元の 1 列に戻す。
+    /// 候補一覧の中で選ぶ操作か。2 ページ目以降の候補を選んでいれば、一覧を広げて出す。
+    /// ほかの操作は一覧を 1 列に戻す。
     pub fn keeps_expanded_list(&self) -> bool {
         matches!(
             self,
-            ClientAction::ExpandList
-                | ClientAction::SetSelection(_)
+            ClientAction::SetSelection(_)
                 | ClientAction::ForgetCandidate
                 | ClientAction::EditClauses(
                     ClauseEdit::Next | ClauseEdit::Previous | ClauseEdit::Page(_)
                 )
+        )
+    }
+
+    /// 打った文字を足す操作か。
+    pub fn types_text(&self) -> bool {
+        matches!(
+            self,
+            ClientAction::AppendText(text)
+                | ClientAction::CommitAndType(text)
+                | ClientAction::ShrinkText(text)
+                | ClientAction::EditClauses(ClauseEdit::Insert(text))
+                if !text.is_empty()
         )
     }
 
@@ -107,7 +117,6 @@ impl ClientAction {
             | ClientAction::CycleKana
             | ClientAction::CommitChar { .. }
             | ClientAction::CloseList
-            | ClientAction::ExpandList
             | ClientAction::ForgetCandidate
             | ClientAction::SetSelection(_)
             | ClientAction::SetIMEMode(_) => false,

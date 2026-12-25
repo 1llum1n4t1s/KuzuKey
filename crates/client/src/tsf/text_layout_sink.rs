@@ -8,6 +8,8 @@ use windows::{
 
 use anyhow::Result;
 
+use crate::engine::composition::warn_on_error;
+
 use super::{factory::TextServiceFactory_Impl, text_service::TextService};
 
 impl ITfTextLayoutSink_Impl for TextServiceFactory_Impl {
@@ -45,7 +47,11 @@ impl ITfTextLayoutSink_Impl for TextServiceFactory_Impl {
 
 impl TextService {
     pub fn advise_text_layout_sink(&mut self, doc_mgr: ITfDocumentMgr) -> Result<()> {
-        self.unadvise_text_layout_sink()?;
+        // 古い方を外せなくても、新しい方は登録する（古い方は手放し済み）
+        warn_on_error(
+            "unadvise the text layout sink",
+            self.unadvise_text_layout_sink(),
+        );
 
         unsafe {
             let context = doc_mgr.GetTop()?;

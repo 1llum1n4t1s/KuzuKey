@@ -70,52 +70,12 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    fn glossary() -> Glossary {
-        let entries = BTreeMap::from([
-            (
-                "辞書".to_string(),
-                "じしょ\t名詞\t言葉を集めた本。".to_string(),
-            ),
-            (
-                "生".to_string(),
-                "せい\t名詞\t生命。\nなま\t名詞\t加工していないこと。".to_string(),
-            ),
-        ]);
-        Glossary::with(Gloss::from_bytes(gloss::encode(&entries)).expect("valid"))
-    }
-
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
     }
 
     #[test]
-    fn looks_up_by_candidate_text() {
-        let found = glossary().lookup_all(
-            &strings(&["じしょ", "辞書"]),
-            &strings(&["じしょ", "じしょ"]),
-        );
-        assert_eq!(found, strings(&["", "名詞\t言葉を集めた本。"]));
-    }
-
-    #[test]
     fn picks_the_sense_with_the_same_reading() {
-        let mut glossary = glossary();
-        let found = glossary.lookup_all(
-            &strings(&["生", "生", "生"]),
-            &strings(&["せい", "なま", ""]),
-        );
-        assert_eq!(found[0], "名詞\t生命。");
-        assert_eq!(found[1], "名詞\t加工していないこと。");
-        // 読みが分からない候補には、どちらも出す
-        assert_eq!(found[2].lines().count(), 2);
-        // 読みが違う候補（辞書に無い読み）には出さない
-        assert!(glossary
-            .lookup_all(&strings(&["生"]), &strings(&["しょう"]))
-            .is_empty());
-    }
-
-    #[test]
-    fn extra_rows_come_with_their_reading_and_old_values_still_work() {
         let entries = BTreeMap::from([
             (
                 "生".to_string(),
@@ -123,36 +83,32 @@ mod tests {
             ),
             // 補足の行ができる前の形式
             ("辞書".to_string(), "じしょ\t名詞\t言葉を集めた本。".to_string()),
+            ("言う".to_string(), "いう\t動詞\t言葉にする。".to_string()),
         ]);
         let mut glossary =
             Glossary::with(Gloss::from_bytes(gloss::encode(&entries)).expect("valid"));
         let found = glossary.lookup_all(
-            &strings(&["生", "生", "辞書"]),
-            &strings(&["せい", "なま", "じしょ"]),
+            &strings(&["生", "生", "じしょ", "辞書", "言った"]),
+            &strings(&["せい", "なま", "じしょ", "じしょ", "いった"]),
         );
         assert_eq!(
             found,
             strings(&[
                 "名詞\t生命。\n~例\t生を受ける。\n~類\t命",
                 "名詞\t加工していないこと。\n~源\t「なまぬるい」と同じ。",
+                // 載っていない候補の位置は空のまま保つ
+                "",
                 "名詞\t言葉を集めた本。",
+                // 見出しの形へ戻して引いたときは、先頭に見出しの行を付ける
+                "@言う\n動詞\t言葉にする。",
             ])
         );
-    }
-
-    #[test]
-    fn inflected_candidates_show_the_dictionary_form() {
-        let entries =
-            BTreeMap::from([("言う".to_string(), "いう\t動詞\t言葉にする。".to_string())]);
-        let mut glossary =
-            Glossary::with(Gloss::from_bytes(gloss::encode(&entries)).expect("valid"));
-        let found = glossary.lookup_all(&strings(&["言った"]), &strings(&["いった"]));
-        assert_eq!(found, strings(&["@言う\n動詞\t言葉にする。"]));
-    }
-
-    #[test]
-    fn empty_when_nothing_is_found() {
-        assert!(glossary().lookup_all(&strings(&["じしょ"]), &[]).is_empty());
-        assert!(glossary().lookup_all(&[], &[]).is_empty());
+        // 読みが分からない候補には、どの読みの語義も出す
+        let unknown = glossary.lookup_all(&strings(&["生"]), &[]);
+        assert!(unknown[0].contains("生命。") && unknown[0].contains("加工していないこと。"));
+        // 読みが違う候補（辞書に無い読み）しか無ければ、一覧ごと空にする
+        assert!(glossary
+            .lookup_all(&strings(&["生"]), &strings(&["しょう"]))
+            .is_empty());
     }
 }

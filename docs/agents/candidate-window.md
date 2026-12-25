@@ -5,15 +5,18 @@
 - フォントは exe の隣の `fonts`（`cargo make fetch_fonts` が固定版・SHA-256 つきで取得）を独自スキーム `kuzukey://` で渡す。設定の `appearance` は候補を出すたびに読み直す。
 - 2 つのページ（候補ウィンドウ・入力モード表示）に共通の書体・外枠・テーマ反映は `crates/ui/src/base.css`・`appearance.js`、配色（`--kz-*`）は `palette.css` に置く。`palette.css` は設定アプリの「外観」の見本も読むので、変えたら両方の表示を確かめる。
 
+- WebView2 の描画・browser プロセスが落ちたら、ui は終了せずに WebView を作り直す（`crates/ui/src/recovery.rs`。作るのは 60 秒に 3 回までで、打ち切った後も次に表示するときに上限内なら作り直す）。入力モード表示のページも読み込み後に `ready` を送り、最後の文字と外観を受け取り直す。設定が一時的に読めないときは、今の外観を保つ。
+
 ## 位置
 
+- WebView2 はモニターの拡大率に Windows の「テキストのサイズ」も掛けて描くので、ui は窓の大きさ・位置・幅の上限にも同じ倍率を掛ける（入力モード表示の窓は変えない）。
 - ui は物理 px で窓を置く。拡大率に対応していないアプリは拡大前の座標を返すので、client が `text_rect`（`crates/client/src/tsf/edit_session.rs`）で物理 px に直してから `SetWindowPosition` で渡す。`GetTextExt` の値をそのまま送ると、候補ウィンドウが左上にずれて文字に重なる。
 
 ## 一覧を広げた表示
 
-- 広げているかは client（`Composition.expanded`）が決め、`SetSelectionRequest.expanded` で選択と一緒に渡す。ui は選択中のページを含む最大 4 列（`candidate.rs` の `COLUMNS`）を並べるだけにする。列は 1 ページ（`shared::CANDIDATE_PAGE_SIZE` 件）で、番号を出すのは選択中の列だけ。
-- 広げたままにする操作は `ClientAction::keeps_expanded_list`、文節の変換で一覧を開いたままにする操作は `ClauseEdit::keeps_list_open` が決める。候補を選ぶ操作を足すときは両方を見直す。漏れると、操作のたびに一覧が 1 列に戻るか、選択が外れる。
-- 修飾キーなしの左右キーは、候補を選んでいる間だけテンプレートより優先して一覧に使う。利用者向けのキーの説明は `docs/settings.md` の「入力中と変換中のキー」にあるので、動きを変えたら合わせる。
+- 一覧の中で 2 ページ目以降（6 件目から）の候補を選ぶと広げ、1 ページ目に戻ると 1 列に畳む。広げているかは client（`Composition.expanded`）が決め、`SetSelectionRequest.expanded` で選択と一緒に渡す。ui は選択中のページを含む最大 4 列（`candidate.rs` の `COLUMNS`）を並べるだけにする。列は 1 ページ（`shared::CANDIDATE_PAGE_SIZE` 件）で、番号を出すのは選択中の列だけ。
+- 一覧の中で選ぶ操作（広げてよい操作）は `ClientAction::keeps_expanded_list`、文節の変換で一覧を開いたままにする操作は `ClauseEdit::keeps_list_open` が決める。候補を選ぶ操作を足すときは両方を見直す。漏れると、6 件目以降でも一覧が 1 列に戻るか、選択が外れる。文節を移したときは、移った先で 6 件目以降を選んであっても 1 列で出す（続けて左右キーで文節を移れるように）。
+- 修飾キーなしの左右キーは、一覧を広げている間だけテンプレートより優先して列の移動に使う。1 列の間はテンプレートの文節の操作。利用者向けのキーの説明は `docs/settings.md` の「入力中と変換中のキー」にあるので、動きを変えたら合わせる。
 
 ## 予測候補
 

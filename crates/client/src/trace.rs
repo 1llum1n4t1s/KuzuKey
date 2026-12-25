@@ -24,7 +24,7 @@ impl<'a> Visit for StringVisitor<'a> {
 }
 
 pub fn setup_logger() -> anyhow::Result<()> {
-    let timestamp = chrono::Local::now().format("%Y-%m-%d-%H.%M.%S");
+    let timestamp = jiff::ZonedDateTime::now().strftime("%Y-%m-%d-%H.%M.%S");
     let path = format!("{}/{}.json", LOG_FOLDER, timestamp);
 
     let writer = {

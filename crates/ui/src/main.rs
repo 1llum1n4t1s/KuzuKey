@@ -12,7 +12,7 @@ use tao::platform::windows::{EventLoopBuilderExtWindows, WindowExtWindows};
 use tao::window::Window;
 use tao::{
     event::{Event, StartCause, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -26,6 +26,8 @@ use windows::Win32::{
     Foundation::{HWND, RECT},
     UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE},
 };
+use windows::UI::ViewManagement::UISettings;
+use wry::WebView;
 
 pub mod appearance;
 pub mod candidate;
@@ -33,12 +35,13 @@ mod forget;
 mod glossary;
 pub mod indicator;
 pub mod ipc;
+mod recovery;
 pub mod uiaccess;
 pub mod utils;
 
 #[derive(Debug)]
 pub enum UserEvent {
-    /// 候補ページが測った内容の大きさ（論理 px）と、そのとき描いていた内容の番号。
+    /// 候補ページが測った内容の大きさ（CSS px）と、そのとき描いていた内容の番号。
     Resize {
         width: f64,
         height: f64,
@@ -46,8 +49,17 @@ pub enum UserEvent {
     },
     /// 候補ページの読み込みが終わった。
     Ready,
+    /// 入力モード表示のページの読み込みが終わった。
+    IndicatorReady,
     UpdateInputMethod(String),
     WindowAction(WindowAction),
+    /// ×を押した候補の記憶を消せなかった。
+    ForgetFailed {
+        index: i32,
+        text: String,
+    },
+    /// WebView2 のプロセスが落ちた。
+    WebViewFailed(recovery::Page),
 }
 
 /// 候補ページ（JS）が `window.ipc.postMessage` で送るメッセージ。
@@ -87,10 +99,12 @@ struct CandidateState {
     applied_seq: u64,
     /// 最後の入力位置（物理 px）。
     caret: Option<RECT>,
-    /// 窓の大きさ（論理 px）。
+    /// 内容の大きさ（CSS px）。
     size: LogicalSize<f64>,
-    /// 入力位置のモニターの作業領域の幅（論理 px）。
+    /// 入力位置のモニターの作業領域の幅（CSS px）。
     max_width: f64,
+    /// Windows の「テキストのサイズ」の倍率。WebView2 はモニターの拡大率にこれを掛けて描く。
+    text_scale: f64,
 }
 
 impl CandidateState {
@@ -124,14 +138,86 @@ impl CandidateState {
 
     /// 入力位置と大きさから、位置と大きさを適用する。
     fn place(&self, window: &Window) {
+        let window_size = window_size(self.size, self.text_scale);
         if let Some(caret) = &self.caret {
-            let size = self.size.to_physical::<i32>(scale_factor_at(window, caret));
+            let size = window_size.to_physical::<i32>(scale_factor_at(window, caret));
             let (x, y) = get_candidate_window_position(caret, size);
             window.set_outer_position(PhysicalPosition::new(x, y));
         }
         // 別の拡大率のモニターへ移したあとで適用するため、位置の後に大きさを設定する
-        window.set_inner_size(self.size);
+        window.set_inner_size(window_size);
     }
+}
+
+/// 内容の大きさ（CSS px）を、窓の大きさ（論理 px）にする。
+fn window_size(content: LogicalSize<f64>, text_scale: f64) -> LogicalSize<f64> {
+    LogicalSize::new(content.width * text_scale, content.height * text_scale)
+}
+
+/// 物理 px の幅を、ページの CSS px にする。
+fn css_width(physical: f64, monitor_scale: f64, text_scale: f64) -> f64 {
+    physical / (monitor_scale * text_scale)
+}
+
+fn evaluate(webview: &Option<WebView>, script: &str) -> wry::Result<()> {
+    match webview {
+        Some(webview) => webview.evaluate_script(script),
+        None => Ok(()),
+    }
+}
+
+fn build_candidate_webview(
+    window: &Window,
+    appearance: &shared::AppearanceConfig,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> anyhow::Result<WebView> {
+    let page_proxy = proxy.clone();
+    let webview = candidate::create_candidate_webview(appearance)?
+        .with_ipc_handler(move |message| {
+            // 形の合わないメッセージは無視する
+            let Ok(message) = serde_json::from_str::<PageMessage>(message.body()) else {
+                return;
+            };
+            match message {
+                PageMessage::Ready => page_proxy.send_event(UserEvent::Ready).unwrap(),
+                // ×を押した候補の記憶を、server に消してもらう
+                PageMessage::Forget { index, text } => {
+                    let index = i32::try_from(index).unwrap_or(-1);
+                    let proxy = page_proxy.clone();
+                    tokio::spawn(async move {
+                        if !forget::forget(index, text.clone()).await {
+                            let _ = proxy.send_event(UserEvent::ForgetFailed { index, text });
+                        }
+                    });
+                }
+                PageMessage::Resize { width, height, seq } => page_proxy
+                    .send_event(UserEvent::Resize { width, height, seq })
+                    .unwrap(),
+            }
+        })
+        // 入力中にも作り直すので、入力先のアプリからフォーカスを取らない
+        .with_focused(false)
+        .build(window)?;
+    recovery::watch(&webview, recovery::Page::Candidate, proxy.clone());
+    Ok(webview)
+}
+
+fn build_indicator_webview(
+    window: &Window,
+    appearance: &shared::AppearanceConfig,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> anyhow::Result<WebView> {
+    let page_proxy = proxy.clone();
+    let webview = indicator::create_indicator_webview(appearance)?
+        .with_ipc_handler(move |_| {
+            // このページが送るのは読み込みの完了だけ
+            page_proxy.send_event(UserEvent::IndicatorReady).unwrap()
+        })
+        .with_focused(false)
+        .build(window)
+        .context("Failed to create webview")?;
+    recovery::watch(&webview, recovery::Page::Indicator, proxy.clone());
+    Ok(webview)
 }
 
 /// `caret` のあるモニターの拡大率。
@@ -204,33 +290,23 @@ async fn run() -> anyhow::Result<()> {
     // 入力モード表示を隠すタスク。イベントループのクロージャだけが持つ
     let mut indicator_task: Option<JoinHandle<()>> = None;
 
-    let proxy_clone = event_loop_proxy.clone();
     let candidate_window = candidate::create_candidate_window(&event_loop)?;
-    let mut applied_appearance = appearance::load();
-    let candidate_webview_builder = candidate::create_candidate_webview(&applied_appearance)?;
-    let candidate_webview = candidate_webview_builder
-        .with_ipc_handler(move |message| {
-            // 形の合わないメッセージは無視する
-            let Ok(message) = serde_json::from_str::<PageMessage>(message.body()) else {
-                return;
-            };
-            match message {
-                PageMessage::Ready => proxy_clone.send_event(UserEvent::Ready).unwrap(),
-                // ×を押した候補の記憶を、server に消してもらう
-                PageMessage::Forget { index, text } => {
-                    let index = i32::try_from(index).unwrap_or(-1);
-                    tokio::spawn(forget::forget(index, text));
-                }
-                PageMessage::Resize { width, height, seq } => proxy_clone
-                    .send_event(UserEvent::Resize { width, height, seq })
-                    .unwrap(),
-            }
-        })
-        .build(&candidate_window)?;
+    let mut applied_appearance = appearance::load().unwrap_or_default();
+    // プロセスが落ちたら作り直すので、古いものを先に捨てられるように Option で持つ
+    let mut candidate_webview = Some(build_candidate_webview(
+        &candidate_window,
+        &applied_appearance,
+        &event_loop_proxy,
+    )?);
 
     let indicator_window = indicator::create_indicator_window(&event_loop)?;
-    let indicator_webview =
-        indicator::create_indicator_webview(&indicator_window, &applied_appearance)?;
+    let mut indicator_webview = Some(build_indicator_webview(
+        &indicator_window,
+        &applied_appearance,
+        &event_loop_proxy,
+    )?);
+    let mut candidate_restarts = recovery::Restarts::default();
+    let mut indicator_restarts = recovery::Restarts::default();
 
     // handle window actions
     let proxy_clone = event_loop_proxy.clone();
@@ -260,9 +336,13 @@ async fn run() -> anyhow::Result<()> {
             .inner_size()
             .to_logical(candidate_window.scale_factor()),
         max_width: f64::MAX,
+        text_scale: 1.0,
     };
 
+    // 入力モード表示の最後の文字。ページの読み込み後に送り直す
+    let mut input_mode: Option<String> = None;
     let mut glossary = glossary::Glossary::new();
+    let ui_settings = UISettings::new().ok();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -285,31 +365,78 @@ async fn run() -> anyhow::Result<()> {
                     },
                 ..
             } if window_id == candidate_window.id() => {
-                *new_inner_size = state.size.to_physical(scale_factor);
+                *new_inner_size =
+                    window_size(state.size, state.text_scale).to_physical(scale_factor);
             }
             Event::UserEvent(script) => match script {
+                UserEvent::IndicatorReady => {
+                    // 読み込み前に送った文字と外観は届いていない
+                    let mut script = appearance::apply_script(&applied_appearance);
+                    if let Some(text) = &input_mode {
+                        script.push_str(&format!(";updateInputMethod({text})"));
+                    }
+                    let _ = evaluate(&indicator_webview, &script);
+                }
                 UserEvent::Ready => {
                     // 読み込み前に外観が変わっていることもある
-                    let _ = candidate_webview.evaluate_script(&format!(
-                        "{};{}",
-                        appearance::apply_script(&applied_appearance),
-                        state.content_script()
-                    ));
+                    let _ = evaluate(
+                        &candidate_webview,
+                        &format!(
+                            "{};{}",
+                            appearance::apply_script(&applied_appearance),
+                            state.content_script()
+                        ),
+                    );
                 }
+                UserEvent::ForgetFailed { index, text } => {
+                    let text = serde_json::Value::from(text);
+                    let _ = evaluate(
+                        &candidate_webview,
+                        &format!("restoreForget({index},{text})"),
+                    );
+                }
+                UserEvent::WebViewFailed(page) => match page {
+                    // 候補の内容は、新しいページの Ready で送り直す
+                    recovery::Page::Candidate => recovery::rebuild(
+                        &mut candidate_webview,
+                        &mut candidate_restarts,
+                        page,
+                        || {
+                            build_candidate_webview(
+                                &candidate_window,
+                                &applied_appearance,
+                                &event_loop_proxy,
+                            )
+                        },
+                    ),
+                    recovery::Page::Indicator => recovery::rebuild(
+                        &mut indicator_webview,
+                        &mut indicator_restarts,
+                        page,
+                        || {
+                            build_indicator_webview(
+                                &indicator_window,
+                                &applied_appearance,
+                                &event_loop_proxy,
+                            )
+                        },
+                    ),
+                },
                 UserEvent::UpdateInputMethod(input_method) => {
                     // パイプから届いた文字列なので、JS の文字列リテラルにして渡す
                     let text = serde_json::to_string(&input_method)
                         .context("Failed to serialize input method")
                         .unwrap();
                     if let Err(error) =
-                        indicator_webview.evaluate_script(&format!("updateInputMethod({text})"))
+                        evaluate(&indicator_webview, &format!("updateInputMethod({text})"))
                     {
                         shared::log_error!("Failed to update the input mode indicator: {error}");
                     }
+                    input_mode = Some(text);
                 }
                 UserEvent::Resize { width, height, seq } => {
                     state.applied_seq = seq;
-                    // 幅の下限は 225（論理 px）、上限はモニターの作業領域
+                    // 幅の下限は 225（CSS px）、上限はモニターの作業領域
                     let size = LogicalSize::new(width.min(state.max_width).max(225.0), height);
                     // 大きさが変わらなければ、窓を動かさない（選択を動かすたびに置き直さない）
                     if size != state.size {
@@ -321,15 +448,30 @@ async fn run() -> anyhow::Result<()> {
                 UserEvent::WindowAction(action) => {
                     match action {
                         WindowAction::Show => {
+                            recovery::revive(
+                                &mut candidate_webview,
+                                &mut candidate_restarts,
+                                recovery::Page::Candidate,
+                                || {
+                                    build_candidate_webview(
+                                        &candidate_window,
+                                        &applied_appearance,
+                                        &event_loop_proxy,
+                                    )
+                                },
+                            );
                             // 設定アプリでフォントや大きさを変えたら、次に出すときから反映する
-                            let latest = appearance::load();
-                            if latest != applied_appearance {
+                            let latest =
+                                appearance::load().filter(|latest| *latest != applied_appearance);
+                            if let Some(latest) = latest {
                                 let script = appearance::apply_script(&latest);
                                 // 大きさが変わり得るので、測り直しが届くまで表示を待つ
                                 let seq = state.next_seq();
-                                let _ = candidate_webview
-                                    .evaluate_script(&format!("setSeq({seq});{script}"));
-                                let _ = indicator_webview.evaluate_script(&script);
+                                let _ = evaluate(
+                                    &candidate_webview,
+                                    &format!("setSeq({seq});{script}"),
+                                );
+                                let _ = evaluate(&indicator_webview, &script);
                                 applied_appearance = latest;
                             }
                             state.show_requested = true;
@@ -368,11 +510,21 @@ async fn run() -> anyhow::Result<()> {
                             let scale = scale_factor_at(&candidate_window, &caret);
                             let work = work_area(&caret);
                             // 打鍵のたびに届くので、変わったときだけページに測り直させる
-                            let max_width = f64::from(work.right - work.left) / scale;
+                            state.text_scale = ui_settings
+                                .as_ref()
+                                .and_then(|settings| settings.TextScaleFactor().ok())
+                                .unwrap_or(1.0);
+                            let max_width = css_width(
+                                f64::from(work.right - work.left),
+                                scale,
+                                state.text_scale,
+                            );
                             if max_width != state.max_width {
                                 state.max_width = max_width;
-                                let _ = candidate_webview
-                                    .evaluate_script(&format!("setMaxWidth({max_width})"));
+                                let _ = evaluate(
+                                    &candidate_webview,
+                                    &format!("setMaxWidth({max_width})"),
+                                );
                             }
 
                             unsafe {
@@ -461,10 +613,13 @@ async fn run() -> anyhow::Result<()> {
                             state.selection = -1;
 
                             let seq = state.next_seq();
-                            if let Err(error) = candidate_webview.evaluate_script(&format!(
-                                "updateCandidates({},{},{},{},{seq})",
-                                state.candidates, state.learned, state.glosses, state.notes
-                            )) {
+                            if let Err(error) = evaluate(
+                                &candidate_webview,
+                                &format!(
+                                    "updateCandidates({},{},{},{},{seq})",
+                                    state.candidates, state.learned, state.glosses, state.notes
+                                ),
+                            ) {
                                 shared::log_error!("Failed to update the candidates: {error}");
                             }
                             state.sync_visibility(&candidate_window);
@@ -473,13 +628,26 @@ async fn run() -> anyhow::Result<()> {
                             state.selection = index;
                             state.expanded = expanded;
                             let seq = state.next_seq();
-                            if let Err(error) = candidate_webview.evaluate_script(&format!(
-                                "updateSelection({index},{expanded},{seq})"
-                            )) {
+                            if let Err(error) = evaluate(
+                                &candidate_webview,
+                                &format!("updateSelection({index},{expanded},{seq})"),
+                            ) {
                                 shared::log_error!("Failed to update the selection: {error}");
                             }
                         }
                         WindowAction::SetInputMode(input_method) => {
+                            recovery::revive(
+                                &mut indicator_webview,
+                                &mut indicator_restarts,
+                                recovery::Page::Indicator,
+                                || {
+                                    build_indicator_webview(
+                                        &indicator_window,
+                                        &applied_appearance,
+                                        &event_loop_proxy,
+                                    )
+                                },
+                            );
                             event_loop_proxy
                                 .send_event(UserEvent::UpdateInputMethod(input_method))
                                 .unwrap();
@@ -510,4 +678,24 @@ async fn run() -> anyhow::Result<()> {
             _ => (),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_scale_applies_to_the_window_and_the_width_limit() {
+        for (text_scale, width, height, limit) in [
+            (1.0, 300.0, 200.0, 1280.0),
+            (1.5, 450.0, 300.0, 1280.0 / 1.5),
+            (2.25, 675.0, 450.0, 1280.0 / 2.25),
+        ] {
+            assert_eq!(
+                window_size(LogicalSize::new(300.0, 200.0), text_scale),
+                LogicalSize::new(width, height)
+            );
+            assert_eq!(css_width(1920.0, 1.5, text_scale), limit);
+        }
+    }
 }

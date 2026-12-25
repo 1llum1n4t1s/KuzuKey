@@ -2,7 +2,7 @@
 
 AppContainer のアプリに読み込まれた client は `%APPDATA%\KuzuKey\settings.json` を読めないため、client が使う設定は server に尋ねる。
 
-- client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねる。結果は 2 秒使い回し、尋ねられなければファイル、読めなければ既定値を使う。
+- client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねる。結果は 2 秒使い回し、尋ねられなければファイル、読めなければ既定値を使う。server は、設定ファイルが無い・壊れているときは既定値を返し、あるのに読めないときはエラーを返す（既定値を返すと client がそれを使うので、尋ね直させる）。
 - 同じ応答の `context_at_start` が true のとき（Zenzai を使わないとき）は、server が前後の文章を入力の始まりでしか使わない（直前に確定した文の続きかを確かめる。ADR-038）ので、client は入力を始めるときだけ文書から読んで `SetContext` を送る。尋ねられないときや項目の無い応答では毎回送る。読めないアプリでは空の文章を送る。候補に無い文字列（F6〜F10 の表示など）を確定したときは、`ClearTextRequest.unknown_text` で知らせ、server は前に確定した単語を続きに使わない。server はこの条件が切り替わったら、持っている文脈を空にする。
 - 学習（`learning.enable`）とユーザー辞書（`shared::user_dictionary`）は server が読み、client は確定した候補を `ShrinkText`・`ClearText` で server に伝える。ユーザー辞書を書くのは設定アプリと server（他の PC との同期）で、どちらも `user-dictionary-sync` の `store` を通す（[docs/agents/dictionary-sync.md](dictionary-sync.md)）。同期の設定（`dictionary_sync`）は server だけが読み、client は使わない。
 - アプリごとの最初の入力モード（`input.initial_mode`・`input.app_modes`）は、client が `GetClientConfig` に exe 名を渡して server に判定させ、プロセスで最初に server から設定を受け取れたときだけ使う（以後は利用者が切り替えたモードを保つため）。
@@ -17,6 +17,9 @@ AppContainer のアプリに読み込まれた client は `%APPDATA%\KuzuKey\set
 
 - client の接続は `IPCService::connected()`（`crates/client/src/engine/ipc_service.rs`）から得る。server と ui の両方に 300 ミリ秒以内につながらなければ諦め、次は 2 秒後以降のキー入力で試す。その間のキーはアプリに通す。キーのたびに待つと、アプリごと反応しなくなるため。
 - つないだあとに server が終了しても、保存した接続は次のキーまで残る。キー処理（`handle_key`）が接続切れの失敗（`is_disconnected`。`Status` の `source` に tonic の通信のエラーがあるもの。server が返したエラーは含めない）を受けたら、`IPCService::discard()` で接続を捨てて 2 秒間隔の再接続に戻す（入力中は捨てない。失敗した呼び出しの中で始まった入力と、文書側の composition が残っている間も含む。確定・取り消し・フォーカス移動の後始末の IPC を、古い接続のまま失敗させて終えるため）。入力中でなく、文書をまだ書き換えていない失敗（`StartComposition` の最初の `ClearText` など）は、キーをアプリに通す。
+- 応答を待つのは server が 3 秒、ui が 1 秒まで（設定の問い合わせは 300 ミリ秒、設定アプリを開くのは 1 秒）。期限が切れた相手には接続に印を付け、以後はその相手への呼び出しを待たずに期限切れにする（1 打鍵の待ちが重ならないように。短い期限の 2 つは印を付けない）。印の付いた接続は、入力していないときに捨てて 2 秒後以降につなぎ直す。
+- 期限切れがエラーになった操作は、表示中の文字列を残して入力を終える。記録だけにする呼び出し（ui の窓、確定後の `ClearText` など）は入力を続けるか、そのまま終える。打った文字をまだ文書に書いておらず、後始末で入力を終えられたキーは、アプリに通す。server が後で処理した分は、次の入力の始まりの `ClearText` が消す。ほかのキーは使ったことにする。
 - `IMEState` は `try_lock` なので、接続や IPC の間は持たない。
+- server は、engine を使う要求を受け付けた順に 1 つずつ行う。期限切れで client が見限った要求も、並んだ後は行う（確定の学習を失わず、後の要求に追い越されないように）。
 - server の変換中の入力は全アプリで 1 つ。入力を始めるとき（`StartComposition`）に `ClearText` で前の入力を捨て、フォーカスが移っただけで入力中でなければ server には何も送らない。送ると、ほかのアプリの入力が消える。
 - 確定・取り消しの後始末の IPC は、失敗してもログに残して続ける。途中で戻ると、終えた入力の状態が client に残る。

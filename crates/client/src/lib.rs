@@ -27,11 +27,11 @@ mod tsf;
 
 // ログだけが使う依存。release で未使用の依存として警告させない
 #[cfg(not(debug_assertions))]
-use chrono as _;
+use jiff as _;
 
-use std::{ffi::c_void, sync::Mutex};
+use std::ffi::c_void;
 
-use globals::{DllModule, DLL_INSTANCE, GUID_TEXT_SERVICE};
+use globals::{DllModule, GUID_TEXT_SERVICE};
 use register::{CLSIDMgr, CategoryMgr, ProfileMgr};
 use tsf::factory::TextServiceFactory;
 use windows::{
@@ -41,11 +41,7 @@ use windows::{
             CLASS_E_CLASSNOTAVAILABLE, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HMODULE, S_FALSE,
             S_OK,
         },
-        System::{
-            Com::IClassFactory,
-            Ole::SELFREG_E_CLASS,
-            SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH},
-        },
+        System::{Com::IClassFactory, Ole::SELFREG_E_CLASS, SystemServices::DLL_PROCESS_ATTACH},
     },
 };
 // -- Dll Export Functions --
@@ -58,14 +54,7 @@ pub extern "system" fn DllMain(
     _lpv_reserved: *mut c_void,
 ) -> bool {
     if fdw_reason == DLL_PROCESS_ATTACH {
-        let result: anyhow::Result<()> = (|| {
-            let mut dll_instance = DllModule::new();
-            dll_instance.hinst = Some(hinst);
-            DLL_INSTANCE
-                .set(Mutex::new(dll_instance))
-                .map_err(|e| anyhow::anyhow!(format!("{:?}", e)))?;
-            Ok(())
-        })();
+        let result = DllModule::set(hinst);
 
         // use unwrap only in this function
         #[cfg(debug_assertions)]
@@ -75,15 +64,6 @@ pub extern "system" fn DllMain(
         });
 
         tracing::debug!("DllMain");
-
-        check_err!(result, true, false)
-    } else if fdw_reason == DLL_PROCESS_DETACH {
-        tracing::debug!("DLL_PROCESS_DETACH");
-
-        let result: anyhow::Result<()> = (|| {
-            DllModule::get()?.hinst = None;
-            Ok(())
-        })();
 
         check_err!(result, true, false)
     } else {

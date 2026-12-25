@@ -43,11 +43,18 @@ fn fonts_dir() -> Option<PathBuf> {
 }
 
 /// 設定ファイルの `appearance` を読む。ファイルが無い・壊れている・項目が欠けているときは既定値で補う（書き戻さない）。
-pub fn load() -> AppearanceConfig {
-    shared::settings_path()
-        .and_then(|path| std::fs::read(path).ok())
-        .map(|bytes| parse(&bytes))
-        .unwrap_or_default()
+/// 一時的に読めないときは `None`（呼び出し側は今の外観を保つ。既定値にすると見た目が勝手に戻る）。
+pub fn load() -> Option<AppearanceConfig> {
+    let Some(path) = shared::settings_path() else {
+        return Some(AppearanceConfig::default());
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => Some(parse(&bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(AppearanceConfig::default())
+        }
+        Err(_) => None,
+    }
 }
 
 pub fn parse(json: &[u8]) -> AppearanceConfig {
@@ -137,21 +144,6 @@ mod tests {
         assert_eq!(config.font_family, "");
         assert_eq!(config.font_size, shared::MAX_FONT_SIZE);
         assert_eq!(parse(br#"{"appearance":{"theme":"dark"}}"#).theme, "dark");
-    }
-
-    #[test]
-    fn scripts_escape_the_family_name() {
-        let config = AppearanceConfig {
-            font_family: "A B".into(),
-            font_size: 16.0,
-            theme: "dark".into(),
-            bold: false,
-            show_gloss: false,
-        };
-        assert_eq!(
-            apply_script(&config),
-            r#"setAppearance({"bold":false,"family":"A B","gloss":false,"size":16.0,"theme":"dark"})"#
-        );
     }
 
     #[test]

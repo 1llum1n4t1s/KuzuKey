@@ -1,6 +1,6 @@
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use tao::{dpi::LogicalSize, event_loop::EventLoop, window::Window};
-use wry::{WebView, WebViewBuilder};
+use wry::WebViewBuilder;
 
 use shared::AppearanceConfig;
 
@@ -17,19 +17,17 @@ pub fn create_indicator_window(event_loop: &EventLoop<UserEvent>) -> Result<Wind
     )
 }
 
-pub fn create_indicator_webview(window: &Window, appearance: &AppearanceConfig) -> Result<WebView> {
-    let webview = WebViewBuilder::new()
+pub fn create_indicator_webview<'a>(appearance: &AppearanceConfig) -> Result<WebViewBuilder<'a>> {
+    let webview_builder = WebViewBuilder::new()
         .with_transparent(true)
         .with_custom_protocol(
             appearance::FONT_SCHEME.to_string(),
             appearance::asset_protocol,
         )
         .with_initialization_script(appearance::initialization_script(appearance))
-        .with_html(html())
-        .build(window)
-        .context("Failed to create webview")?;
+        .with_html(html());
 
-    Ok(webview)
+    Ok(webview_builder)
 }
 
 fn html() -> String {
@@ -69,6 +67,8 @@ const PAGE: &str = r##"                <style>
                         if (window.__appearance) {
                             setAppearance(window.__appearance);
                         }
+                        // これより前に送られた内容は届いていないので、送り直してもらう
+                        window.ipc.postMessage('ready');
                     });
                 </script>
             </head>

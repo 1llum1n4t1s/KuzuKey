@@ -5,7 +5,11 @@ use windows::{
 
 use anyhow::Result;
 
-use crate::engine::{client_action::ClientAction, composition::CompositionState, state::IMEState};
+use crate::engine::{
+    client_action::ClientAction,
+    composition::{warn_on_error, CompositionState},
+    state::IMEState,
+};
 
 use super::factory::TextServiceFactory_Impl;
 
@@ -19,12 +23,8 @@ fn close_shared_candidate_window() {
     let Some(mut ipc_service) = ipc_service else {
         return;
     };
-    if let Err(error) = ipc_service.hide_window() {
-        tracing::warn!("Failed to hide the candidate window: {error:?}");
-    }
-    if let Err(error) = ipc_service.set_candidates(Vec::new(), Vec::new(), Vec::new(), Vec::new()) {
-        tracing::warn!("Failed to clear the candidate list: {error:?}");
-    }
+    warn_on_error("hide the candidate window", ipc_service.hide_window());
+    warn_on_error("clear the candidate list", ipc_service.clear_candidates());
 }
 
 impl ITfThreadMgrEventSink_Impl for TextServiceFactory_Impl {
@@ -44,11 +44,15 @@ impl ITfThreadMgrEventSink_Impl for TextServiceFactory_Impl {
         focus: Ref<ITfDocumentMgr>,
         _prevfocus: Ref<ITfDocumentMgr>,
     ) -> Result<()> {
-        self.update_lang_bar()?;
+        // ここの失敗で抜けると、前の入力と候補の窓が片付かないので、記録だけにする
+        warn_on_error("update the language bar", self.update_lang_bar());
 
         // if focus is changed, the text layout sink should be updated
         if let Some(focus) = focus.as_ref() {
-            self.borrow_mut()?.advise_text_layout_sink(focus.clone())?;
+            let advised = self
+                .borrow_mut()
+                .and_then(|mut text_service| text_service.advise_text_layout_sink(focus.clone()));
+            warn_on_error("watch the text layout", advised);
         }
 
         // 入力中でなければ server には何も送らない（入力を始めるときに server の状態を捨てる）
@@ -65,6 +69,7 @@ impl ITfThreadMgrEventSink_Impl for TextServiceFactory_Impl {
             self.end_candidate_ui_element();
             close_shared_candidate_window();
             self.end_composition()?;
+            self.discard_stuck_connection();
         }
 
         Ok(())

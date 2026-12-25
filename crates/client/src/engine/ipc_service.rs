@@ -5,7 +5,11 @@ use shared::proto::{
 };
 use std::{
     error::Error as _,
-    sync::Arc,
+    future::Future,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tonic::transport::Endpoint;
@@ -17,6 +21,59 @@ use super::{input_mode::InputMode, settings, state::IMEState};
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 /// つながらなかったときに、次に試すまでの時間
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
+/// server の応答を待つ時間。呼び出したアプリの画面を止め続けないために区切る
+const SERVER_TIMEOUT: Duration = Duration::from_secs(3);
+/// ui の応答を待つ時間。ui は受け取ってすぐ返すので、server より短くする
+const UI_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// 応答を待つ時間が切れたことの印。
+#[derive(Debug)]
+pub struct TimedOut;
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("timed out waiting for the response")
+    }
+}
+
+impl std::error::Error for TimedOut {}
+
+pub fn is_timeout(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<TimedOut>().is_some()
+}
+
+/// 待つ時間と、切れたときに相手を固まったとみなすか。
+#[derive(Clone, Copy)]
+enum Limit {
+    /// 切れたら印を付ける。この接続の同じ相手への呼び出しは、以後は待たない
+    Marking(Duration),
+    /// もともと短く区切る呼び出し。遅いだけのことがあるので、印を付けない
+    Passing(Duration),
+}
+
+/// RPC を `limit` まで待つ。相手に印（`stuck`）があれば、待たずに期限切れにする。
+/// 1 打鍵の呼び出しが重なっても、アプリの画面を止める時間が足し合わさらないように。
+fn within<T>(
+    runtime: &tokio::runtime::Runtime,
+    stuck: &AtomicBool,
+    limit: Limit,
+    rpc: impl Future<Output = std::result::Result<tonic::Response<T>, tonic::Status>>,
+) -> Result<T> {
+    if stuck.load(Ordering::Relaxed) {
+        return Err(TimedOut.into());
+    }
+    let (Limit::Marking(duration) | Limit::Passing(duration)) = limit;
+    // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
+    match runtime.block_on(async { tokio::time::timeout(duration, rpc).await }) {
+        Ok(response) => Ok(response?.into_inner()),
+        Err(_) => {
+            if matches!(limit, Limit::Marking(_)) {
+                stuck.store(true, Ordering::Relaxed);
+            }
+            Err(TimedOut.into())
+        }
+    }
+}
 
 // connect to kkc server
 #[derive(Debug, Clone)]
@@ -26,6 +83,9 @@ pub struct IPCService {
     // candidate window server client
     window_client: WindowServiceClient<tonic::transport::channel::Channel>,
     runtime: Arc<tokio::runtime::Runtime>,
+    // 期限切れの印。複製した接続でも共有する
+    server_stuck: Arc<AtomicBool>,
+    ui_stuck: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -144,6 +204,8 @@ impl IPCService {
             kuzukey_client,
             window_client,
             runtime: Arc::new(runtime),
+            server_stuck: Arc::default(),
+            ui_stuck: Arc::default(),
         })
     }
 
@@ -197,6 +259,19 @@ impl IPCService {
         drop(previous);
     }
 
+    fn is_stuck(&self) -> bool {
+        self.server_stuck.load(Ordering::Relaxed) || self.ui_stuck.load(Ordering::Relaxed)
+    }
+
+    /// 期限切れの印が付いた接続を捨てる。入力していないときにだけ呼ぶ。
+    pub fn discard_if_stuck() {
+        let stuck = IMEState::get()
+            .is_ok_and(|state| state.ipc_service.as_ref().is_some_and(Self::is_stuck));
+        if stuck {
+            Self::discard();
+        }
+    }
+
     /// つないだ直後の処理をして保存し、使う接続を返す。
     /// `replace` でなければ、別のスレッドが先につないだものを残す。
     fn keep(mut self, replace: bool) -> Option<Self> {
@@ -231,11 +306,13 @@ impl IPCService {
             text_to_append: text,
         });
 
-        let response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.append_text(request))?;
-        candidates_from(response.into_inner().composing_text)
+        let response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.append_text(request),
+        )?;
+        candidates_from(response.composing_text)
     }
 
     /// server から、client が使う設定（ライブ変換を使うか、`keys` の JSON）を受け取る。
@@ -244,15 +321,12 @@ impl IPCService {
             app: super::settings::app_name(),
         });
         // 全アプリのキー入力を止めないよう、待つのは短い時間だけにする（切れたら設定ファイルを読む）
-        // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
-        let response = self.runtime.clone().block_on(async {
-            tokio::time::timeout(
-                Duration::from_millis(300),
-                self.kuzukey_client.get_client_config(request),
-            )
-            .await
-        })??;
-        Ok(response.into_inner())
+        within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Passing(Duration::from_millis(300)),
+            self.kuzukey_client.get_client_config(request),
+        )
     }
 
     /// server に設定アプリを開かせる。古い server は知らないので失敗する。
@@ -261,35 +335,37 @@ impl IPCService {
         page: shared::proto::open_settings_request::Page,
     ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::OpenSettingsRequest { page: page.into() });
-        // 呼び出したアプリの画面を止め続けないよう、待つ時間を区切る
-        self.runtime.clone().block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(1),
-                self.kuzukey_client.open_settings(request),
-            )
-            .await
-        })??;
+        within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Passing(Duration::from_secs(1)),
+            self.kuzukey_client.open_settings(request),
+        )?;
         Ok(())
     }
 
     #[tracing::instrument]
     pub fn remove_text(&mut self) -> anyhow::Result<Candidates> {
         let request = tonic::Request::new(shared::proto::RemoveTextRequest {});
-        let response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.remove_text(request))?;
-        candidates_from(response.into_inner().composing_text)
+        let response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.remove_text(request),
+        )?;
+        candidates_from(response.composing_text)
     }
 
     #[tracing::instrument]
     pub fn move_cursor(&mut self, offset: i32) -> anyhow::Result<Candidates> {
         let request = tonic::Request::new(shared::proto::MoveCursorRequest { offset });
-        let response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.move_cursor(request))?;
-        candidates_from(response.into_inner().composing_text)
+        let response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.move_cursor(request),
+        )?;
+        candidates_from(response.composing_text)
     }
 
     #[tracing::instrument]
@@ -304,11 +380,13 @@ impl IPCService {
             value,
             text,
         });
-        let response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.edit_clauses(request))?;
-        Ok(response.into_inner())
+        let response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.edit_clauses(request),
+        )?;
+        Ok(response)
     }
 
     /// 確定済みの文字列を文節変換し直す。古い server は知らないので失敗する。
@@ -318,26 +396,26 @@ impl IPCService {
         text: String,
     ) -> anyhow::Result<shared::proto::EditClausesResponse> {
         let request = tonic::Request::new(shared::proto::ReconvertRequest { text });
-        // 呼び出したアプリの画面を止め続けないよう、待つ時間を区切る。server が推定を待つ時間より長くする
-        let response = self.runtime.clone().block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                self.kuzukey_client.reconvert(request),
-            )
-            .await
-        })??;
-        Ok(response.into_inner())
+        // 待つ時間（SERVER_TIMEOUT）は、server が推定を待つ時間より長くしておく
+        within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.reconvert(request),
+        )
     }
 
-    /// 候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。忘れたら true。
+    /// 候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。覚えたまま残ったら false。
     #[tracing::instrument]
     pub fn forget_candidate(&mut self, index: i32, text: String) -> anyhow::Result<bool> {
         let request = tonic::Request::new(shared::proto::ForgetCandidateRequest { index, text });
-        let response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.forget_candidate(request))?;
-        Ok(response.into_inner().forgotten)
+        let response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.forget_candidate(request),
+        )?;
+        Ok(!response.failed)
     }
 
     #[tracing::instrument]
@@ -353,10 +431,12 @@ impl IPCService {
             committed_index: index,
             unknown_text,
         });
-        let _response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.clear_text(request))?;
+        let _response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.clear_text(request),
+        )?;
 
         Ok(())
     }
@@ -373,11 +453,13 @@ impl IPCService {
             committed_text,
             committed_index: index,
         });
-        let response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.shrink_text(request))?;
-        candidates_from(response.into_inner().composing_text)
+        let response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.shrink_text(request),
+        )?;
+        candidates_from(response.composing_text)
     }
 
     pub fn set_context(
@@ -393,10 +475,12 @@ impl IPCService {
             predictions: true,
             private_input,
         });
-        let _response = self
-            .runtime
-            .clone()
-            .block_on(self.kuzukey_client.set_context(request))?;
+        let _response = within(
+            &self.runtime,
+            &self.server_stuck,
+            Limit::Marking(SERVER_TIMEOUT),
+            self.kuzukey_client.set_context(request),
+        )?;
 
         Ok(())
     }
@@ -407,9 +491,12 @@ impl IPCService {
     #[tracing::instrument]
     pub fn show_window(&mut self) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::EmptyResponse {});
-        self.runtime
-            .clone()
-            .block_on(self.window_client.show_window(request))?;
+        within(
+            &self.runtime,
+            &self.ui_stuck,
+            Limit::Marking(UI_TIMEOUT),
+            self.window_client.show_window(request),
+        )?;
 
         Ok(())
     }
@@ -417,9 +504,12 @@ impl IPCService {
     #[tracing::instrument]
     pub fn hide_window(&mut self) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::EmptyResponse {});
-        self.runtime
-            .clone()
-            .block_on(self.window_client.hide_window(request))?;
+        within(
+            &self.runtime,
+            &self.ui_stuck,
+            Limit::Marking(UI_TIMEOUT),
+            self.window_client.hide_window(request),
+        )?;
 
         Ok(())
     }
@@ -440,32 +530,36 @@ impl IPCService {
                 right,
             }),
         });
-        self.runtime
-            .clone()
-            .block_on(self.window_client.set_window_position(request))?;
+        within(
+            &self.runtime,
+            &self.ui_stuck,
+            Limit::Marking(UI_TIMEOUT),
+            self.window_client.set_window_position(request),
+        )?;
 
         Ok(())
     }
 
     #[tracing::instrument]
-    pub fn set_candidates(
-        &mut self,
-        candidates: Vec<String>,
-        learned: Vec<bool>,
-        readings: Vec<String>,
-        notes: Vec<String>,
-    ) -> anyhow::Result<()> {
+    pub fn set_candidates(&mut self, candidates: &Candidates) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetCandidateRequest {
-            candidates,
-            learned,
-            readings,
-            notes,
+            candidates: candidates.texts.clone(),
+            learned: candidates.learned.clone(),
+            readings: candidates.readings.clone(),
+            notes: candidates.notes.clone(),
         });
-        self.runtime
-            .clone()
-            .block_on(self.window_client.set_candidate(request))?;
+        within(
+            &self.runtime,
+            &self.ui_stuck,
+            Limit::Marking(UI_TIMEOUT),
+            self.window_client.set_candidate(request),
+        )?;
 
         Ok(())
+    }
+
+    pub fn clear_candidates(&mut self) -> anyhow::Result<()> {
+        self.set_candidates(&Candidates::default())
     }
 
     pub fn set_selection(&mut self, index: i32) -> anyhow::Result<()> {
@@ -476,9 +570,12 @@ impl IPCService {
     #[tracing::instrument]
     pub fn set_selection_view(&mut self, index: i32, expanded: bool) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetSelectionRequest { index, expanded });
-        self.runtime
-            .clone()
-            .block_on(self.window_client.set_selection(request))?;
+        within(
+            &self.runtime,
+            &self.ui_stuck,
+            Limit::Marking(UI_TIMEOUT),
+            self.window_client.set_selection(request),
+        )?;
 
         Ok(())
     }
@@ -488,9 +585,12 @@ impl IPCService {
         let request = tonic::Request::new(shared::proto::SetInputModeRequest {
             mode: mode.to_string(),
         });
-        self.runtime
-            .clone()
-            .block_on(self.window_client.set_input_mode(request))?;
+        within(
+            &self.runtime,
+            &self.ui_stuck,
+            Limit::Marking(UI_TIMEOUT),
+            self.window_client.set_input_mode(request),
+        )?;
 
         Ok(())
     }
@@ -501,6 +601,38 @@ impl IPCService {
 pub(crate) mod test_support {
     use super::*;
     use hyper_util::rt::TokioIo;
+
+    /// server も ui も応答しない接続。戻り値の 2 つ目は相手側で、閉じないように持ち続ける。
+    pub fn silent_service() -> (IPCService, [tokio::io::DuplexStream; 2]) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let channel = || {
+            let (client, peer) = tokio::io::duplex(1024);
+            let mut client = Some(client);
+            let channel = runtime.block_on(async {
+                let endpoint = Endpoint::try_from("http://[::]:50051").expect("endpoint");
+                endpoint.connect_with_connector_lazy(service_fn(move |_| {
+                    let io = client.take().map(TokioIo::new);
+                    async move {
+                        io.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+                    }
+                }))
+            });
+            (channel, peer)
+        };
+        let (server_channel, server) = channel();
+        let (ui_channel, ui) = channel();
+        let service = IPCService {
+            kuzukey_client: KuzukeyServiceClient::new(server_channel),
+            window_client: WindowServiceClient::new(ui_channel),
+            runtime: Arc::new(runtime),
+            server_stuck: Arc::default(),
+            ui_stuck: Arc::default(),
+        };
+        (service, [server, ui])
+    }
 
     /// `connector_fails` なら、つなぎ直しに失敗する（パイプが無い）。
     /// そうでなければ、つながった相手がすぐに閉じる（server が終了した）。
@@ -533,8 +665,41 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::lost_connection;
+    use super::test_support::{lost_connection, silent_service};
     use super::*;
+
+    #[test]
+    fn a_silent_peer_stops_a_key_only_once() {
+        let (mut service, _peers) = silent_service();
+        let started = Instant::now();
+        // もともと短く区切る呼び出しは、印を付けない
+        assert!(service.get_client_config().is_err());
+        assert!(!service.is_stuck());
+
+        // 1 打鍵で続く呼び出し。待つのは server と ui の 1 回ずつ
+        let errors = [
+            service.set_context(String::new(), String::new(), false),
+            service.clear_text(String::new(), 0, false),
+            service.append_text("a".to_string()).map(drop),
+            service.hide_window(),
+            service.clear_candidates(),
+        ];
+        let elapsed = started.elapsed();
+
+        for error in errors {
+            let error = error.expect_err("times out");
+            assert!(is_timeout(&error), "{error:?}");
+            // 固まった相手は、切れた接続とは別に扱う
+            assert!(!is_disconnected(&error));
+        }
+        assert!(service.is_stuck());
+        assert!(elapsed >= SERVER_TIMEOUT + UI_TIMEOUT, "{elapsed:?}");
+        // 印が無ければ 10 秒以上かかる
+        assert!(
+            elapsed < SERVER_TIMEOUT + UI_TIMEOUT + Duration::from_secs(2),
+            "{elapsed:?}"
+        );
+    }
 
     #[test]
     fn a_lost_connection_is_disconnected() {

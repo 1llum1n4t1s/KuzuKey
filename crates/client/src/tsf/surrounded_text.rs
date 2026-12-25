@@ -18,7 +18,7 @@ use windows::{
     },
 };
 
-use crate::engine::state::IMEState;
+use crate::engine::{ipc_service::is_timeout, state::IMEState};
 
 use super::{edit_session::edit_session, factory::TextServiceFactory};
 
@@ -233,16 +233,17 @@ impl TextServiceFactory {
 
                         let preceding_range = range.Clone()?;
                         preceding_range.Collapse(cookie, TF_ANCHOR_START)?;
-                        preceding_range.ShiftStart(
+                        // 先に終端を入力の先頭へ畳む（始端も一緒に動く）。後で畳むと、入力の分だけ短くなる
+                        preceding_range.ShiftEnd(
                             cookie,
-                            -30,
+                            -preview_count,
                             &mut preceding_range_shifted,
                             &halt_cond,
                         )?;
 
-                        preceding_range.ShiftEnd(
+                        preceding_range.ShiftStart(
                             cookie,
-                            -preview_count,
+                            -30,
                             &mut preceding_range_shifted,
                             &halt_cond,
                         )?;
@@ -283,6 +284,10 @@ impl TextServiceFactory {
         })();
 
         if let Err(error) = result {
+            // 期限切れは呼び出し元の後始末に回す。続けて server を呼ぶと、待ちが重なる
+            if is_timeout(&error) {
+                return Err(error);
+            }
             tracing::warn!("Failed to update surrounded text context: {error:?}");
         }
 

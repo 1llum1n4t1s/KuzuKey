@@ -1,4 +1,4 @@
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 
@@ -72,43 +72,32 @@ pub const DISPLAY_ATTRIBUTE_CONVERTED: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE
 // You can use any value for this cookie.
 pub const TEXTSERVICE_LANGBARITEMSINK_COOKIE: u32 = 0;
 
-pub static DLL_INSTANCE: OnceLock<Mutex<DllModule>> = OnceLock::new();
+/// この DLL の HMODULE。ポインターは `Sync` でないので、整数で持つ
+static DLL_INSTANCE: OnceLock<usize> = OnceLock::new();
 
-unsafe impl Sync for DllModule {}
-unsafe impl Send for DllModule {}
-
-#[derive(Debug)]
-pub struct DllModule {
-    pub hinst: Option<HMODULE>,
-}
+pub struct DllModule;
 
 impl DllModule {
-    pub fn new() -> Self {
-        Self { hinst: None }
+    /// `DllMain` の attach で 1 度だけ呼ぶ。
+    pub fn set(hinst: HMODULE) -> Result<()> {
+        DLL_INSTANCE
+            .set(hinst.0 as usize)
+            .map_err(|_| anyhow::anyhow!("DllModule is already initialized"))
     }
 
-    pub fn get() -> Result<MutexGuard<'static, DllModule>> {
-        let instance = DLL_INSTANCE
+    pub fn hinst() -> Result<HMODULE> {
+        DLL_INSTANCE
             .get()
-            .ok_or_else(|| anyhow::anyhow!("DllModule is not initialized"))?;
-        // panic で poison になっても、中身（HMODULE だけ）は使える
-        Ok(instance.lock().unwrap_or_else(|poisoned| {
-            instance.clear_poison();
-            poisoned.into_inner()
-        }))
+            .map(|&hinst| HMODULE(hinst as *mut std::ffi::c_void))
+            .context("DllModule is not initialized")
     }
 
     pub fn get_path() -> anyhow::Result<String> {
         let path = {
-            let dll_instance = DllModule::get()?.hinst;
+            let dll_instance = DllModule::hinst()?;
 
             let mut buffer: [u16; MAX_PATH as usize] = [0; MAX_PATH as usize];
-            let length = unsafe {
-                GetModuleFileNameW(
-                    Some(dll_instance.context("Dll instance not found")?),
-                    &mut buffer,
-                )
-            };
+            let length = unsafe { GetModuleFileNameW(Some(dll_instance), &mut buffer) };
 
             String::from_utf16_lossy(buffer.get(..length as usize).unwrap_or(&buffer))
         };

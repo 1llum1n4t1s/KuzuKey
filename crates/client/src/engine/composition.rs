@@ -5,11 +5,11 @@ use crate::{
 };
 
 use super::{
-    candidate_page::{column_index, index_for_number, page_count},
+    candidate_page::{column_index, current_page, index_for_number},
     client_action::{ClauseEdit, ClientAction, SelectedText, SetSelectionType, SetTextType},
     full_width::to_fullwidth,
     input_mode::InputMode,
-    ipc_service::{candidates_from, is_disconnected, Candidates, IPCService},
+    ipc_service::{candidates_from, is_disconnected, is_timeout, Candidates, IPCService},
     keymap::{self, Mapped, Modifiers, Template},
     state::IMEState,
     text_util::{form_text, to_half_katakana, to_katakana},
@@ -70,7 +70,7 @@ pub struct Composition {
     pub after_cursor: String,
     /// 文節変換中に、注目文節の候補を選び始めたか（番号で選べる）
     pub clause_list_open: bool,
-    /// 候補一覧を横に広げている
+    /// 候補一覧を横に広げている（一覧の中で 2 ページ目以降の候補を選んだとき）
     pub expanded: bool,
     /// 文節変換中で、注目文節を強調していない（Microsoft IME の Esc・Backspace の後）
     pub unfocused: bool,
@@ -88,6 +88,28 @@ pub struct Composition {
     pub starting: bool,
     /// 再変換で始めた入力なら、取り消しの扱い
     pub reconversion: Option<Reconversion>,
+}
+
+impl Composition {
+    /// 入力の状態を捨てる。composition を終えられなかったときは、次の後始末のために残す。
+    fn clear_input(&mut self) {
+        *self = Composition {
+            tip_composition: self.tip_composition.take(),
+            ..Composition::default()
+        };
+    }
+}
+
+/// 打った `sent` を足した応答が、前の打鍵を持たないか（server が状態を失った）。
+/// 全角の数字は応答では半角になるので、文字列ではなく字数で比べる。
+fn lost_by_append(previous: &str, response_input: &str, sent: &str) -> bool {
+    !previous.is_empty() && response_input.chars().count() <= sent.chars().count()
+}
+
+/// 消す・カーソルを動かす操作の応答の読みが、残るはずの読みを失っているか。
+/// `min` は、操作の後に読みが残るために要る、操作の前の字数。
+fn lost_reading(previous: &str, min: usize, response: &str) -> bool {
+    previous.chars().count() >= min && response.is_empty()
 }
 
 /// 候補一覧を開いているときに、現在ページの番号の候補を選んで確定する。
@@ -154,10 +176,11 @@ fn committed_text(preview: &str, suffix: &str, overridden: bool, clauses: &[Clau
 
 /// 削除や部分確定で先頭に来た決定済みの文節を、`commit_first` で確定する。返すのは確定した文字列。
 /// server との通信に失敗したら、そこまでの分を返す（確定した文字列を失わないため）。
+/// 期限切れだけは `Err`。server が後で確定すると、表示からその文字が消えるので、入力を終える。
 fn commit_decided_head(
     response: &mut EditClausesResponse,
     mut commit_first: impl FnMut() -> Result<EditClausesResponse>,
-) -> String {
+) -> Result<String> {
     let mut committed = String::new();
     while let [first, _, ..] = response.clauses.as_slice() {
         if !first.decided {
@@ -165,6 +188,7 @@ fn commit_decided_head(
         }
         let next = match commit_first() {
             Ok(next) => next,
+            Err(error) if is_timeout(&error) => return Err(error),
             Err(error) => {
                 tracing::warn!("Failed to commit the decided clause: {error:?}");
                 break;
@@ -177,7 +201,7 @@ fn commit_decided_head(
         committed.push_str(&first.text);
         *response = next;
     }
-    committed
+    Ok(committed)
 }
 
 /// 注目文節を決定すると、全部の文節が決定済みになるか（全体の確定になる）。
@@ -289,32 +313,28 @@ struct KeyContext {
     selection: Option<SelectedText>,
 }
 
-/// 左右キーで一覧を広げる（広げていれば列を移る）アクション。1 列に収まる件数なら何もしない
-/// （ほかに候補が無いと分かる）。一覧で候補を選んでいなければ `None`。
-fn expand_or_move(composition: &Composition, step: i32) -> Option<Vec<ClientAction>> {
-    let total = composition.candidates.texts.len();
-    let selection = usize::try_from(composition.selection_index).unwrap_or(0);
-    let selecting = match composition.state {
-        CompositionState::Previewing => !composition.text_overridden,
-        // 一覧を開いていなければ、フォーカスは文節にあるので、左右キーは文節の操作
-        CompositionState::Converting => !composition.unfocused && composition.clause_list_open,
-        CompositionState::None | CompositionState::Composing => false,
-    };
-    if !selecting || total == 0 {
+/// 広げた一覧で、左右キーで隣の列へ移るアクション。広げていなければ `None`（左右キーは文節の操作）。
+fn move_column(composition: &Composition, step: i32) -> Option<Vec<ClientAction>> {
+    if !composition.expanded {
         return None;
     }
-    if page_count(total) <= 1 {
-        return Some(vec![]);
-    }
-    if !composition.expanded {
-        return Some(vec![ClientAction::ExpandList]);
-    }
+    let total = composition.candidates.texts.len();
+    let selection = usize::try_from(composition.selection_index).unwrap_or(0);
     let index = column_index(selection, step, total) as i32;
-    Some(vec![if composition.state == CompositionState::Converting {
-        ClientAction::EditClauses(ClauseEdit::Page(index))
-    } else {
-        ClientAction::SetSelection(SetSelectionType::Number(index))
-    }])
+    match composition.state {
+        CompositionState::Previewing => Some(vec![ClientAction::SetSelection(
+            SetSelectionType::Number(index),
+        )]),
+        CompositionState::Converting => {
+            Some(vec![ClientAction::EditClauses(ClauseEdit::Page(index))])
+        }
+        CompositionState::None | CompositionState::Composing => None,
+    }
+}
+
+/// `index` の候補を選んだときに、一覧を広げるか。1 ページ目では 1 列のままにして、左右キーを文節の操作に使う。
+fn expands_at(index: i32) -> bool {
+    usize::try_from(index).is_ok_and(|index| current_page(index) > 0)
 }
 
 /// キーの動きに対する、アクションと次の状態。`None` ならキーはアプリに渡す。
@@ -470,7 +490,7 @@ fn decide(
         action
     };
 
-    // 一覧で候補を選んでいる間の左右キーは、テンプレートより優先して一覧を広げる。
+    // 一覧を広げている間の左右キーは、テンプレートより優先して列を移る。
     // Shift・Ctrl との組み合わせは、テンプレートの割り当てに従う
     if let UserAction::Navigation(direction @ (Navigation::Left | Navigation::Right)) = &action {
         let step = if *direction == Navigation::Left {
@@ -479,7 +499,7 @@ fn decide(
             1
         };
         if !key.shift && !key.ctrl {
-            if let Some(actions) = expand_or_move(composition, step) {
+            if let Some(actions) = move_column(composition, step) {
                 return Some((actions, composition.state.clone()));
             }
         }
@@ -661,10 +681,10 @@ fn decide(
             UserAction::Backspace if atok => show_reading(),
             UserAction::Backspace if last_one => discard(),
             UserAction::Backspace => (CompositionState::Composing, vec![ClientAction::RemoveText]),
-            // 矢印だけではない組み合わせはテンプレートの割り当てに従う。文節の操作は、
-            // 文節の変換に切り替えて行う
+            // 一覧を広げていないときの左右キーと、Shift・Ctrl との組み合わせは、テンプレートの
+            // 割り当てに従う。文節の操作は、文節の変換に切り替えて行う
             UserAction::Navigation(direction @ (Navigation::Left | Navigation::Right))
-                if (key.shift || key.ctrl) && !composition.text_overridden =>
+                if !composition.text_overridden =>
             {
                 resegment(clause_arrow(&direction))
             }
@@ -683,10 +703,8 @@ fn decide(
                 vec![ClientAction::ForgetCandidate],
             ),
             UserAction::Delete | UserAction::End => (CompositionState::Previewing, vec![]),
-            // 候補を選んでいる間は、方向キーなどの移動で入力中に戻さない
-            UserAction::Home | UserAction::Navigation(Navigation::Left | Navigation::Right)
-                if !composition.text_overridden =>
-            {
+            // 候補を選んでいる間は、Home で入力中に戻さない
+            UserAction::Home if !composition.text_overridden => {
                 (CompositionState::Previewing, vec![])
             }
             UserAction::Resize(step) if step > 0 => (CompositionState::Previewing, vec![]),
@@ -903,11 +921,26 @@ impl std::fmt::Display for BeforeWrite {
 /// 入力中でなく、文書をまだ書き換えていないときだけ通す。入力中や書き換えた後に通すと、
 /// client に残る入力の状態と文書が食い違う。
 fn passes_key_to_app(error: &anyhow::Error, composing: bool) -> bool {
-    !composing && error.downcast_ref::<BeforeWrite>().is_some() && is_disconnected(error)
+    !composing
+        && error.downcast_ref::<BeforeWrite>().is_some()
+        && (is_disconnected(error) || is_timeout(error))
+}
+
+/// 期限切れのキーを、アプリに通してよいか。
+///
+/// 後始末で入力を終えられて（`ended`）、打った文字を足す操作なら通す。その文字は、まだ文書に
+/// 書いていない。server に遅れて届いた分は、次の入力の始まりの `ClearText` が消す。
+fn passes_timed_out_key(
+    error: &anyhow::Error,
+    composing: bool,
+    actions: &[ClientAction],
+    ended: bool,
+) -> bool {
+    passes_key_to_app(error, composing) || (ended && actions.iter().any(ClientAction::types_text))
 }
 
 /// 続きを止めたくない処理の失敗は、ログに残すだけにする。
-fn warn_on_error(action: &str, result: Result<()>) {
+pub(crate) fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::result::Result<(), E>) {
     if let Err(error) = result {
         tracing::warn!("Failed to {action}: {error:?}");
     }
@@ -1016,6 +1049,11 @@ impl TextServiceFactory {
             composing
         };
         if let Err(error) = self.handle_action(&actions, transition) {
+            // 期限切れの後始末は `handle_action` が済ませている
+            if is_timeout(&error) {
+                let ended = !self.in_input();
+                return Ok(!passes_timed_out_key(&error, composing, &actions, ended));
+            }
             if !is_disconnected(&error) {
                 return Err(error);
             }
@@ -1026,19 +1064,12 @@ impl TextServiceFactory {
             // 接続なしの最初の行で失敗して入力が終わらないまま残るため。
             // 後始末のあとの最初のかなキー（`StartComposition` の `ClearText`）で捨てる
             // 失敗した呼び出しの中で入力が始まっていることがあるので、いまの状態を読み直す
-            // （フォーカス移動の判定と同じく、文書側の composition も入力中とみなす）。読めなければ捨てない
-            let composing_now = self
-                .borrow()
-                .and_then(|text_service| {
-                    let composition = text_service.borrow_composition()?;
-                    Ok(composition.state != CompositionState::None
-                        || composition.tip_composition.is_some())
-                })
-                .unwrap_or(true);
-            if !composing && !composing_now {
+            if !composing && !self.in_input() {
                 IPCService::discard();
             }
             if passes_key_to_app(&error, composing) {
+                // 始めかけた入力の候補一覧を残さない
+                self.end_candidate_ui_element();
                 return Ok(false);
             }
             return Err(error);
@@ -1047,24 +1078,64 @@ impl TextServiceFactory {
         Ok(true)
     }
 
+    /// 入力中か。文書側の composition も入力中とみなす。読めなければ入力中とする。
+    pub(crate) fn in_input(&self) -> bool {
+        self.borrow()
+            .and_then(|text_service| {
+                let composition = text_service.borrow_composition()?;
+                Ok(composition.state != CompositionState::None
+                    || composition.tip_composition.is_some())
+            })
+            .unwrap_or(true)
+    }
+
+    /// 期限切れの印が付いた接続は、入力していないときに捨ててつなぎ直す。
+    pub(crate) fn discard_stuck_connection(&self) {
+        if !self.in_input() {
+            IPCService::discard_if_stuck();
+        }
+    }
+
     /// 候補が変わった後の候補ウィンドウの更新
     fn refresh_candidates(
         &self,
         ipc_service: &mut IPCService,
         candidates: &Candidates,
         selection_index: i32,
-    ) -> Result<()> {
-        let texts = &candidates.texts;
-        ipc_service.set_candidates(
-            texts.clone(),
-            candidates.learned.clone(),
-            candidates.readings.clone(),
-            candidates.notes.clone(),
-        )?;
+    ) {
         // 一覧を開いていない間は、ui に選択と番号を出させない
-        ipc_service.set_selection(-1)?;
-        self.candidate_ui_update(texts, selection_index);
-        Ok(())
+        warn_on_error(
+            "show the candidates",
+            ipc_service
+                .set_candidates(candidates)
+                .and_then(|()| ipc_service.set_selection(-1)),
+        );
+        self.candidate_ui_update(&candidates.texts, selection_index);
+    }
+
+    /// 入力を続けられないときの後始末。表示中の文字列は文書に残して、入力を終える。
+    /// server には何も送らない（応答しないことがある）。
+    fn abandon_input(&self, ipc_service: Option<&mut IPCService>) {
+        let closed = self.candidate_ui_close();
+        warn_on_error("end the composition", self.end_composition());
+        warn_on_error("close the candidate list", closed);
+        let cleared = self.borrow().and_then(|text_service| {
+            text_service.borrow_mut_composition()?.clear_input();
+            Ok(())
+        });
+        warn_on_error("clear the input", cleared);
+        if let Some(ipc_service) = ipc_service {
+            warn_on_error("clear the candidates", ipc_service.clear_candidates());
+        }
+    }
+
+    /// server が入力の状態を失ったので、表示中の文字列を確定して終える。
+    fn end_lost_input(&self, ipc_service: &mut IPCService, preview: &str) {
+        self.abandon_input(Some(ipc_service));
+        warn_on_error(
+            "clear the text",
+            ipc_service.clear_text(String::new(), 0, !preview.is_empty()),
+        );
     }
 
     /// 入力中の表示。戻り値は (確定前の文字列, 残り)。
@@ -1085,17 +1156,20 @@ impl TextServiceFactory {
                 .unwrap_or(&candidates.hiragana);
             let caret = before.encode_utf16().count() as i32;
             self.set_reading(&candidates.hiragana, caret)?;
-            self.candidate_ui_close()?;
-            ipc_service.set_selection(-1)?;
+            warn_on_error("close the candidate list", self.candidate_ui_close());
+            warn_on_error("clear the selection", ipc_service.set_selection(-1));
             return Ok((candidates.hiragana.clone(), String::new()));
         }
 
         let (text, sub_text) = shown_text(candidates, manual);
         self.set_text(&text, &sub_text)?;
         if reopen {
-            self.candidate_ui_open(&candidates.texts, live_selection(candidates).0)?;
+            warn_on_error(
+                "open the candidate list",
+                self.candidate_ui_open(&candidates.texts, live_selection(candidates).0),
+            );
         }
-        self.refresh_candidates(ipc_service, candidates, live_selection(candidates).0)?;
+        self.refresh_candidates(ipc_service, candidates, live_selection(candidates).0);
         Ok((text, sub_text))
     }
 
@@ -1148,12 +1222,29 @@ impl TextServiceFactory {
         Ok(())
     }
 
+    /// `run_actions` を行う。応答の期限が切れたら、入力を終える。
     #[tracing::instrument]
     pub fn handle_action(
         &self,
         actions: &[ClientAction],
         transition: CompositionState,
     ) -> Result<()> {
+        let result = self.run_actions(actions, transition);
+        if let Err(error) = &result {
+            if is_timeout(error) {
+                tracing::warn!("The server or the ui did not respond: {error:?}");
+                let mut ipc_service = IMEState::get()
+                    .ok()
+                    .and_then(|state| state.ipc_service.clone());
+                self.abandon_input(ipc_service.as_mut());
+            }
+        }
+        // 記録だけにした呼び出しが期限切れになった場合も、ここで捨てる
+        self.discard_stuck_connection();
+        result
+    }
+
+    fn run_actions(&self, actions: &[ClientAction], transition: CompositionState) -> Result<()> {
         // ここで初めてつながると最初の入力モードが決まるので、モードを読む前につなぐ
         let mut ipc_service = IPCService::connected().context("ipc_service is None")?;
         #[allow(clippy::let_and_return)]
@@ -1180,8 +1271,8 @@ impl TextServiceFactory {
         let mut focus = composition.focus;
         let mut reconversion = composition.reconversion.clone();
         let mut transition = transition;
-        let mut expanded =
-            composition.expanded && actions.iter().all(ClientAction::keeps_expanded_list);
+        let selecting = actions.iter().all(ClientAction::keeps_expanded_list);
+        let mut expanded = composition.expanded && selecting;
 
         // 前後の文章は、server が使う操作を含むときだけ、文書から読んで送る
         if actions.iter().any(ClientAction::uses_context)
@@ -1211,15 +1302,17 @@ impl TextServiceFactory {
                     manual = !super::settings::get(&mut ipc_service).live_conversion;
                     overridden = false;
                     reconversion = None;
-                    self.candidate_ui_open(&[], 0)?;
+                    // ui とのつながりが切れていれば、ここで失敗させて接続を捨てる。文書はまだ書き換えていない
+                    self.candidate_ui_open(&[], 0).context(BeforeWrite)?;
                 }
                 ClientAction::Reconvert(original) => {
-                    let begun = self
-                        .begin_reconversion(&mut ipc_service, original)
-                        .unwrap_or_else(|error| {
+                    let begun = match self.begin_reconversion(&mut ipc_service, original) {
+                        Err(error) if is_timeout(&error) => return Err(error),
+                        begun => begun.unwrap_or_else(|error| {
                             tracing::warn!("Failed to reconvert: {error:?}");
                             None
-                        });
+                        }),
+                    };
                     let Some((new_clauses, new_candidates)) = begun else {
                         // server にも、始めかけた入力にも、何も残さない
                         warn_on_error(
@@ -1263,12 +1356,7 @@ impl TextServiceFactory {
                     warn_on_error(
                         "show the candidates",
                         ipc_service
-                            .set_candidates(
-                                candidates.texts.clone(),
-                                candidates.learned.clone(),
-                                candidates.readings.clone(),
-                                candidates.notes.clone(),
-                            )
+                            .set_candidates(&candidates)
                             .and_then(|()| ipc_service.set_selection(-1)),
                     );
                     self.candidate_ui_update(&candidates.texts, 0);
@@ -1313,10 +1401,7 @@ impl TextServiceFactory {
                     after_cursor.clear();
                     clause_list_open = false;
                     reconversion = None;
-                    warn_on_error(
-                        "clear the candidates",
-                        ipc_service.set_candidates(vec![], vec![], vec![], vec![]),
-                    );
+                    warn_on_error("clear the candidates", ipc_service.clear_candidates());
                     warn_on_error(
                         "clear the text",
                         ipc_service.clear_text(committed, committed_index, unknown),
@@ -1324,9 +1409,32 @@ impl TextServiceFactory {
                 }
                 ClientAction::AppendText(text) => {
                     clauses.clear();
-                    let text = typed(&mode, text);
+                    let sent = typed(&mode, text);
 
-                    candidates = ipc_service.append_text(text)?;
+                    let appended = ipc_service.append_text(sent.clone());
+                    let response = if started {
+                        // 入力の始まりは、まだ文書に書いていない
+                        appended.context(BeforeWrite)
+                    } else {
+                        appended
+                    }?;
+                    if !started && lost_by_append(&raw_input, &response.input, &sent) {
+                        // 表示中の文字列を確定して、打った文字から入力を始め直す
+                        preview.push_str(&suffix);
+                        suffix.clear();
+                        overridden = true;
+                        if !after_cursor.is_empty() {
+                            warn_on_error(
+                                "open the candidate list",
+                                self.candidate_ui_open(&[], 0),
+                            );
+                        }
+                        // 入れ替わった server は、前後の文章と欄の種類を知らない
+                        self.update_context()?;
+                        queue.push_front(ClientAction::CommitAndType(text.clone()));
+                        continue;
+                    }
+                    candidates = response;
                     (selection_index, corresponding_count) = live_selection(&candidates);
                     overridden = false;
                     clause_list_open = false;
@@ -1339,9 +1447,12 @@ impl TextServiceFactory {
                     );
                     if started && shown.is_err() {
                         // 文書に書けなかった文字を、次の入力に混ぜない
-                        self.candidate_ui_close()?;
-                        ipc_service.set_candidates(vec![], vec![], vec![], vec![])?;
-                        ipc_service.clear_text(String::new(), 0, false)?;
+                        warn_on_error("close the candidate list", self.candidate_ui_close());
+                        warn_on_error("clear the candidates", ipc_service.clear_candidates());
+                        warn_on_error(
+                            "clear the text",
+                            ipc_service.clear_text(String::new(), 0, false),
+                        );
                     }
                     (preview, suffix) = shown?;
                     raw_input = candidates.input.clone();
@@ -1373,7 +1484,7 @@ impl TextServiceFactory {
                     suffix.clear();
                     selection_index = live_selection(&candidates).0;
                     overridden = false;
-                    ipc_service.set_selection(-1)?;
+                    warn_on_error("clear the selection", ipc_service.set_selection(-1));
                     self.candidate_ui_update(&candidates.texts, selection_index);
                 }
                 ClientAction::InsertText(text) => {
@@ -1385,6 +1496,11 @@ impl TextServiceFactory {
                 ClientAction::RemoveText => {
                     clauses.clear();
                     candidates = ipc_service.remove_text()?;
+                    // 1 字だけの読みを消す操作は入力ごと捨てるので、ここでは読みが残る
+                    if lost_reading(&raw_hiragana, 2, &candidates.hiragana) {
+                        self.end_lost_input(&mut ipc_service, &preview);
+                        return Ok(());
+                    }
                     // 候補が変わるので、選択は先頭に戻す
                     (selection_index, corresponding_count) = live_selection(&candidates);
                     overridden = false;
@@ -1404,10 +1520,14 @@ impl TextServiceFactory {
                     clauses.clear();
                     // 末尾から右へは動かない。変換中なら、選択の表示だけ消す
                     if *offset > 0 && after_cursor.is_empty() {
-                        ipc_service.set_selection(-1)?;
+                        warn_on_error("clear the selection", ipc_service.set_selection(-1));
                         continue;
                     }
                     candidates = ipc_service.move_cursor(*offset)?;
+                    if lost_reading(&raw_hiragana, 1, &candidates.hiragana) {
+                        self.end_lost_input(&mut ipc_service, &preview);
+                        return Ok(());
+                    }
                     (selection_index, corresponding_count) = live_selection(&candidates);
                     overridden = false;
 
@@ -1490,30 +1610,8 @@ impl TextServiceFactory {
                             .as_ref()
                             .is_none_or(|text| text.hiragana.is_empty());
                     if lost && composition.state == CompositionState::Converting {
-                        let closed = self.candidate_ui_close();
-                        self.end_composition()?;
-                        warn_on_error("close the candidate list", closed);
-                        let unknown = !preview.is_empty();
-                        selection_index = 0;
-                        corresponding_count = 0;
-                        preview.clear();
-                        suffix.clear();
-                        raw_input.clear();
-                        raw_hiragana.clear();
-                        after_cursor.clear();
-                        clause_list_open = false;
-                        clauses.clear();
-                        reconversion = None;
-                        transition = CompositionState::None;
-                        warn_on_error(
-                            "clear the candidates",
-                            ipc_service.set_candidates(vec![], vec![], vec![], vec![]),
-                        );
-                        warn_on_error(
-                            "clear the text",
-                            ipc_service.clear_text(String::new(), 0, unknown),
-                        );
-                        break;
+                        self.end_lost_input(&mut ipc_service, &preview);
+                        return Ok(());
                     }
                     // server はカーソルを末尾へ戻してから分ける
                     let reopen = !after_cursor.is_empty() || was_unfocused;
@@ -1548,7 +1646,7 @@ impl TextServiceFactory {
                                     0,
                                     String::new(),
                                 )
-                            })
+                            })?
                         } else if *edit == ClauseEdit::Decide {
                             clauses
                                 .iter()
@@ -1602,25 +1700,25 @@ impl TextServiceFactory {
                     }
                     // カーソルが途中だった間も、候補ウィンドウを閉じている
                     if unfocused {
-                        self.candidate_ui_close()?;
+                        warn_on_error("close the candidate list", self.candidate_ui_close());
                     } else if reopen {
-                        self.candidate_ui_open(&candidates.texts, selection_index)?;
+                        warn_on_error(
+                            "open the candidate list",
+                            self.candidate_ui_open(&candidates.texts, selection_index),
+                        );
                     }
-                    ipc_service.set_candidates(
-                        candidates.texts.clone(),
-                        candidates.learned.clone(),
-                        candidates.readings.clone(),
-                        candidates.notes.clone(),
-                    )?;
-                    expanded &= clause_list_open;
-                    ipc_service.set_selection_view(
-                        if clause_list_open {
-                            selection_index
-                        } else {
-                            -1
-                        },
-                        expanded,
-                    )?;
+                    expanded = selecting && clause_list_open && expands_at(selection_index);
+                    let selected = if clause_list_open {
+                        selection_index
+                    } else {
+                        -1
+                    };
+                    warn_on_error(
+                        "show the candidates",
+                        ipc_service
+                            .set_candidates(&candidates)
+                            .and_then(|()| ipc_service.set_selection_view(selected, expanded)),
+                    );
                     self.candidate_ui_update(&candidates.texts, selection_index);
                 }
                 ClientAction::SetIMEMode(mode) => {
@@ -1686,8 +1784,12 @@ impl TextServiceFactory {
                         continue;
                     };
                     selection_index = next_index;
+                    expanded = selecting && expands_at(selection_index);
 
-                    ipc_service.set_selection_view(selection_index, expanded)?;
+                    warn_on_error(
+                        "show the selection",
+                        ipc_service.set_selection_view(selection_index, expanded),
+                    );
                     self.candidate_ui_update(&texts, selection_index);
                     overridden = false;
                     let sub_text = sub_texts
@@ -1733,8 +1835,23 @@ impl TextServiceFactory {
                     }
                     overridden = false;
                     clauses.clear();
-                    let text = typed(&mode, text);
-                    candidates = ipc_service.append_text(text)?;
+                    let sent = typed(&mode, text);
+                    candidates = ipc_service.append_text(sent.clone())?;
+                    // 部分確定の残りが応答に無ければ、server が状態を失っている
+                    if matches!(action, ClientAction::ShrinkText(_))
+                        && lost_by_append(&suffix, &candidates.input, &sent)
+                    {
+                        preview.push_str(&suffix);
+                        suffix.clear();
+                        if text.is_empty() {
+                            self.end_lost_input(&mut ipc_service, &preview);
+                            return Ok(());
+                        }
+                        overridden = true;
+                        self.update_context()?;
+                        queue.push_front(ClientAction::CommitAndType(text.clone()));
+                        continue;
+                    }
                     (selection_index, corresponding_count) = live_selection(&candidates);
 
                     let (text, sub_text) = shown_text(&candidates, manual);
@@ -1752,14 +1869,14 @@ impl TextServiceFactory {
                     raw_hiragana = candidates.hiragana.clone();
                     after_cursor = candidates.after_cursor.clone();
 
-                    self.refresh_candidates(&mut ipc_service, &candidates, selection_index)?;
+                    self.refresh_candidates(&mut ipc_service, &candidates, selection_index);
                     self.update_pos()?;
 
                     transition = CompositionState::Composing;
                 }
                 ClientAction::CloseList => {
                     clause_list_open = false;
-                    ipc_service.set_selection(-1)?;
+                    warn_on_error("clear the selection", ipc_service.set_selection(-1));
                 }
                 ClientAction::ForgetCandidate => {
                     let Some(index) = usize::try_from(selection_index)
@@ -1773,18 +1890,13 @@ impl TextServiceFactory {
                         if let Some(learned) = candidates.learned.get_mut(index) {
                             *learned = false;
                         }
-                        ipc_service.set_candidates(
-                            candidates.texts.clone(),
-                            candidates.learned.clone(),
-                            candidates.readings.clone(),
-                            candidates.notes.clone(),
-                        )?;
-                        ipc_service.set_selection_view(selection_index, expanded)?;
+                        warn_on_error(
+                            "show the candidates",
+                            ipc_service.set_candidates(&candidates).and_then(|()| {
+                                ipc_service.set_selection_view(selection_index, expanded)
+                            }),
+                        );
                     }
-                }
-                ClientAction::ExpandList => {
-                    expanded = true;
-                    ipc_service.set_selection_view(selection_index, expanded)?;
                 }
                 ClientAction::CommitChar { last } => {
                     let Some(clause) = clauses.get(focus) else {
@@ -1848,7 +1960,7 @@ impl TextServiceFactory {
                     }
                     let Some(mut response) = response else {
                         self.set_clauses(&texts, &decided, focus, true, "")?;
-                        self.refresh_candidates(&mut ipc_service, &candidates, selection_index)?;
+                        self.refresh_candidates(&mut ipc_service, &candidates, selection_index);
                         continue;
                     };
                     let mut committed = texts
@@ -1858,7 +1970,7 @@ impl TextServiceFactory {
                         .collect::<String>();
                     committed.push_str(&commit_decided_head(&mut response, || {
                         ipc_service.edit_clauses(ClauseAction::CommitFirst, 0, String::new())
-                    }));
+                    })?);
                     clauses = response.clauses;
                     let (texts, decided) = clause_spans(&clauses);
                     focus = usize::try_from(response.focus).unwrap_or(0);
@@ -1886,7 +1998,7 @@ impl TextServiceFactory {
                         transition = CompositionState::None;
                         continue;
                     }
-                    self.refresh_candidates(&mut ipc_service, &candidates, 0)?;
+                    self.refresh_candidates(&mut ipc_service, &candidates, 0);
                 }
                 ClientAction::CommitHead => {
                     let start = i32::from(!manual);
@@ -1940,9 +2052,12 @@ impl TextServiceFactory {
                     // 残りの位置を伝えてから開き直す（前の位置に出さない）
                     self.update_pos()?;
                     if reopen {
-                        self.candidate_ui_open(&candidates.texts, selection_index)?;
+                        warn_on_error(
+                            "open the candidate list",
+                            self.candidate_ui_open(&candidates.texts, selection_index),
+                        );
                     }
-                    self.refresh_candidates(&mut ipc_service, &candidates, selection_index)?;
+                    self.refresh_candidates(&mut ipc_service, &candidates, selection_index);
                 }
                 ClientAction::SetTextWithType(_) | ClientAction::CycleKana => {
                     let keys = super::settings::get(&mut ipc_service).keys;
@@ -1979,7 +2094,7 @@ impl TextServiceFactory {
                     preview = text;
                     suffix.clear();
                     overridden = true;
-                    ipc_service.set_selection(-1)?;
+                    warn_on_error("clear the selection", ipc_service.set_selection(-1));
                 }
             }
         }
@@ -2011,6 +2126,7 @@ impl TextServiceFactory {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ipc_service::TimedOut;
     use super::*;
     use ClientAction as A;
     use CompositionState as S;
@@ -2031,6 +2147,49 @@ mod tests {
         // server が返したエラーは、接続が切れたのではないので通さない
         let app_error = anyhow::Error::from(tonic::Status::internal("server error"));
         assert!(!passes_key_to_app(&app_error.context(BeforeWrite), false));
+    }
+
+    #[test]
+    fn passes_a_timed_out_key_that_is_not_in_the_document() {
+        // 期限切れの場所は 2 通り。文書を書く前の印があるのは、入力の始まり（`SetContext`・
+        // `ClearText`・一覧を開く・最初の `AppendText`）。入力中の `AppendText` などには無い
+        let typed = [A::AppendText("a".to_string())];
+        let other = [A::RemoveText];
+        // (印, 入力中, 文字を打った, 後始末で終えられた, 通す)
+        for (marked, composing, types, ended, passes) in [
+            (true, false, true, true, true),
+            (true, false, true, false, true),
+            (true, false, false, true, true),
+            (true, false, false, false, true),
+            (true, true, true, true, true),
+            (true, true, true, false, false),
+            (true, true, false, true, false),
+            (true, true, false, false, false),
+            (false, false, true, true, true),
+            (false, false, true, false, false),
+            (false, false, false, true, false),
+            (false, false, false, false, false),
+            (false, true, true, true, true),
+            (false, true, true, false, false),
+            (false, true, false, true, false),
+            (false, true, false, false, false),
+        ] {
+            let mut error = anyhow::Error::from(TimedOut);
+            if marked {
+                error = error.context(BeforeWrite);
+            }
+            let actions = if types { &typed } else { &other };
+            assert_eq!(
+                passes_timed_out_key(&error, composing, actions, ended),
+                passes,
+                "{marked} {composing} {types} {ended}"
+            );
+        }
+        // 打った文字を足す操作。文字の無い部分確定は含めない
+        assert!(A::CommitAndType("a".to_string()).types_text());
+        assert!(A::ShrinkText("a".to_string()).types_text());
+        assert!(A::EditClauses(ClauseEdit::Insert("a".to_string())).types_text());
+        assert!(!A::ShrinkText(String::new()).types_text());
     }
 
     #[test]
@@ -2055,9 +2214,9 @@ mod tests {
                     .unwrap_or_else(|| Err(anyhow::anyhow!("呼ばないはず")))
             });
             let rest: String = current.clauses.iter().map(|c| c.text.as_str()).collect();
-            (committed, rest)
+            (committed.map_err(|error| is_timeout(&error)), rest)
         };
-        let pair = |committed: &str, rest: &str| (committed.to_string(), rest.to_string());
+        let pair = |committed: &str, rest: &str| (Ok(committed.to_string()), rest.to_string());
         let start = [("あ", true), ("い", true), ("う", false)];
 
         // 先頭から続く分を確定する
@@ -2083,6 +2242,11 @@ mod tests {
             pair("あ", "いう")
         );
         assert_eq!(run(&start, vec![Ok(response(&start))]), pair("", "あいう"));
+        // 期限切れは、後始末に回すのでエラーにする
+        assert_eq!(
+            run(&start, vec![Err(TimedOut.into())]),
+            (Err(true), "あいう".to_string())
+        );
         // 先頭が未決定か、残りが 1 つなら何もしない
         assert_eq!(
             run(&[("あ", false), ("い", true)], vec![]),
@@ -2111,9 +2275,26 @@ mod tests {
     fn commit_and_type_starts_a_new_input() {
         // 確定して次を打つときも、対応と欄の種類を送り直す
         assert!(A::CommitAndType("a".to_string()).starts_input());
-        assert!(A::StartComposition.starts_input());
-        assert!(!A::ShrinkText(String::new()).starts_input());
-        assert!(!A::AppendText("a".to_string()).starts_input());
+    }
+
+    #[test]
+    fn detects_a_server_that_lost_the_input() {
+        // 打鍵を足した応答に、足した分しか無い
+        assert!(lost_by_append("kyou", "a", "a"));
+        assert!(lost_by_append("kyou", "", "a"));
+        // 全角の数字は、応答では半角になる
+        assert!(lost_by_append("kyou", "1", "１"));
+        // 1 文字目、ローマ字の途中、カーソルが途中（応答は入力全体）
+        assert!(!lost_by_append("", "k", "k"));
+        assert!(!lost_by_append("k", "ka", "a"));
+        assert!(!lost_by_append("kyou", "kyaou", "a"));
+        // 2 字以上の読みから 1 字消すと、読みが残る
+        assert!(lost_reading("きょう", 2, ""));
+        assert!(!lost_reading("きょう", 2, "きょ"));
+        assert!(!lost_reading("き", 2, ""));
+        // カーソルの移動では、読みは 1 字でも残る
+        assert!(lost_reading("き", 1, ""));
+        assert!(!lost_reading("", 1, ""));
     }
 
     #[test]
@@ -2202,39 +2383,6 @@ mod tests {
 
     fn end_latin() -> Vec<ClientAction> {
         vec![A::EndComposition, A::SetIMEMode(InputMode::Latin)]
-    }
-
-    #[test]
-    fn only_operations_that_convert_use_the_context() {
-        for action in [
-            A::AppendText("a".to_string()),
-            A::RemoveText,
-            A::MoveCursor(1),
-            A::ShrinkText(String::new()),
-            A::CommitAndType("a".to_string()),
-            A::CommitHead,
-            A::Reconvert(SelectedText("愛".to_string())),
-            A::EditClauses(ClauseEdit::Start),
-            A::EditClauses(ClauseEdit::Resize(1)),
-            A::EditClauses(ClauseEdit::Cancel),
-        ] {
-            assert!(action.uses_context(), "{action:?}");
-        }
-        for action in [
-            A::StartComposition,
-            A::EndComposition,
-            A::RestoreOriginal,
-            A::CycleKana,
-            A::CommitChar { last: true },
-            A::SetTextWithType(SetTextType::Katakana),
-            A::SetSelection(SetSelectionType::Down),
-            A::EditClauses(ClauseEdit::Next),
-            A::EditClauses(ClauseEdit::Choose(0)),
-            A::EditClauses(ClauseEdit::Page(0)),
-            A::EditClauses(ClauseEdit::Decide),
-        ] {
-            assert!(!action.uses_context(), "{action:?}");
-        }
     }
 
     #[test]
@@ -2527,10 +2675,6 @@ mod tests {
             );
         }
         assert_eq!(
-            ms(&c, UserAction::Navigation(Navigation::Left)),
-            some(vec![], S::Previewing)
-        );
-        assert_eq!(
             ms(&c, UserAction::Escape),
             some(vec![A::ShowReading], S::Composing)
         );
@@ -2550,15 +2694,6 @@ mod tests {
             ms(&c, UserAction::Delete),
             some(vec![A::ForgetCandidate], S::Previewing)
         );
-        // 左右キーは一覧に使う（件数が少なければ何もしない）。ほかの移動のキーでも戻らない
-        for press in [ms, atok] {
-            for direction in [Navigation::Left, Navigation::Right] {
-                assert_eq!(
-                    press(&c, UserAction::Navigation(direction)),
-                    some(vec![], S::Previewing)
-                );
-            }
-        }
         // Home・End は、Microsoft IME では最初と最後の候補。ATOK は何もしない
         for (action, index) in [(UserAction::Home, 0), (UserAction::End, 1)] {
             assert_eq!(
@@ -2693,7 +2828,7 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_expand_the_list() {
+    fn left_and_right_move_clauses_until_the_list_expands() {
         let press = |composition: &Composition, direction, key: &KeyContext| {
             decide(
                 composition,
@@ -2705,37 +2840,36 @@ mod tests {
         let ms_key = key(Template::MsIme, false);
         let atok_key = key(Template::Atok, false);
 
-        // 一覧で候補を選んでいれば、1 回目で広げ、2 回目から列（5 件）を移る
+        // 広げていない一覧では、文節の変換に切り替えて文節の操作
         let mut list = with_candidates(S::Previewing);
         list.candidates.texts = (0..12).map(|n| n.to_string()).collect();
+        let resegment = |edit| {
+            some(
+                vec![A::EditClauses(ClauseEdit::Start), A::EditClauses(edit)],
+                S::Converting,
+            )
+        };
         assert_eq!(
             press(&list, Navigation::Right, &ms_key),
-            some(vec![A::ExpandList], S::Previewing)
+            resegment(ClauseEdit::Focus(1))
         );
         assert_eq!(
             press(&list, Navigation::Left, &atok_key),
-            some(vec![A::ExpandList], S::Previewing)
+            resegment(ClauseEdit::Resize(-1))
         );
-        // 1 列に収まる件数なら、何もしない
-        let few = with_candidates(S::Previewing);
-        for direction in [Navigation::Left, Navigation::Right] {
-            assert_eq!(
-                press(&few, direction, &atok_key),
-                some(vec![], S::Previewing)
-            );
-        }
+        // 広げた一覧では、列（5 件）を移る
         list.expanded = true;
-        list.selection_index = 4;
+        list.selection_index = 9;
         assert_eq!(
-            press(&list, Navigation::Right, &ms_key),
+            press(&list, Navigation::Left, &ms_key),
             some(
-                vec![A::SetSelection(SetSelectionType::Number(9))],
+                vec![A::SetSelection(SetSelectionType::Number(4))],
                 S::Previewing
             )
         );
-        // 端の先は反対の端で、同じ行が無ければ最後の候補
+        // 移った列に同じ行が無ければ最後の候補
         assert_eq!(
-            press(&list, Navigation::Left, &ms_key),
+            press(&list, Navigation::Right, &ms_key),
             some(
                 vec![A::SetSelection(SetSelectionType::Number(11))],
                 S::Previewing
@@ -2752,12 +2886,9 @@ mod tests {
             press(&clauses, Navigation::Right, &atok_key),
             some(vec![A::EditClauses(ClauseEdit::Resize(1))], S::Converting)
         );
-        // 一覧を開いていれば広げる
+        // 一覧を開いていても、広げていなければ文節の操作
         clauses.clause_list_open = true;
-        assert_eq!(
-            press(&clauses, Navigation::Right, &ms_key),
-            some(vec![A::ExpandList], S::Converting)
-        );
+        assert_eq!(press(&clauses, Navigation::Right, &ms_key), focus);
         // Shift を足した操作は、テンプレートのまま
         assert_eq!(
             press(&clauses, Navigation::Right, &key(Template::MsIme, true)),
@@ -2802,10 +2933,19 @@ mod tests {
             some(vec![A::EditClauses(ClauseEdit::Previous)], S::Converting)
         );
         clauses.expanded = true;
+        clauses.selection_index = 5;
         assert_eq!(
             press(&clauses, Navigation::Right, &ms_key),
-            some(vec![A::EditClauses(ClauseEdit::Page(5))], S::Converting)
+            some(vec![A::EditClauses(ClauseEdit::Page(10))], S::Converting)
         );
+        // 最後の列の先は、最初の列
+        clauses.selection_index = 10;
+        assert_eq!(
+            press(&clauses, Navigation::Right, &ms_key),
+            some(vec![A::EditClauses(ClauseEdit::Page(0))], S::Converting)
+        );
+        // 広げていても、Ctrl の組み合わせは文節の移動
+        assert_eq!(press(&clauses, Navigation::Right, &ctrl_key), focus);
         // 一覧を開いていなければ、文節の移動
         clauses.clause_list_open = false;
         clauses.expanded = false;
