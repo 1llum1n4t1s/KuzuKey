@@ -5,6 +5,7 @@
 - 画面は `components/page.tsx`（`Page`・`Section`・`Card`・`SettingRow`・`SwitchRow`・`SubRow`・`LoadState`）と `components/option-select.tsx` の部品で組み、面や選択欄のクラスを直書きしない。行を並べる面は `SettingCard`（区切り線を引く）を使う。ページの見出しとアイコン（lucide。行のアイコンと重ねない）は `lib/menu.ts` から取る。
 - 項目の置き場所: 打ち方と出る文字は「入力」、候補・学習・Zenzai は「変換」、キーの割り当ては「キー設定」、見た目は「外観」、版・更新（自動と手動）・問い合わせ・ライセンスは「バージョン」。同じ情報を 2 つのページに出さない。`/`（指定なしの既定）・`/dictionary`・`/about?updated` は Rust 側が開くので、パスを変えない。
 - 配色は `src/index.css` が正本。配色の名前を足すときは、`crates/shared` の `THEMES`・`crates/ui/src/palette.css`・`components/theme-provider.tsx`・`window_colors`・`window_scheme`・`index.html` の明暗の判定も合わせる（明るい配色でも、`window_scheme` に無いと自動として扱われ、`index.html` に無いと Windows がダークのとき起動直後に暗く表示される。`pastel-` で始まる名前は `index.html` が明るい配色とみなす）。タイトルバーの色（`src-tauri/src/lib.rs` の `window_colors`）は `--background`・`--foreground` と同じ値にそろえる（タイトルバーを窓の色に溶け込ませるため。`xp` だけは XP の青いタイトルバーにする）。
+- server の応答待ちや時間のかかる処理をする Tauri コマンドは `async` にし、待ちは `spawn_blocking` に任せる（同期のコマンドは画面のスレッドで動き、画面が固まるため）。
 
 ## ファイルとダイアログ
 
