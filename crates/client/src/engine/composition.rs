@@ -12,7 +12,7 @@ use super::{
     ipc_service::{candidates_from, is_disconnected, is_timeout, Candidates, IPCService},
     keymap::{self, Mapped, Modifiers, Template},
     state::IMEState,
-    text_util::{form_text, to_half_katakana, to_katakana},
+    text_util::{form_text, to_katakana},
     user_action::{Function, Navigation},
 };
 use windows::Win32::{
@@ -256,21 +256,13 @@ fn set_text_type(key: Function) -> SetTextType {
     }
 }
 
-/// 無変換キーで次に表示するかな。`shown` は F6〜F10 などで表示している文字列。
-fn next_kana(shown: Option<&str>, reading: &str) -> SetTextType {
-    match shown {
-        Some(shown) if shown == to_katakana(reading) => SetTextType::HalfKatakana,
-        Some(shown) if shown == to_half_katakana(reading) => SetTextType::Hiragana,
-        _ => SetTextType::Katakana,
-    }
-}
-
-/// 変換中の文節で、無変換キーを押して次に表示するかな。漢字などはまずひらがなにする。
-fn next_clause_kana(clause: &Clause) -> SetTextType {
-    if clause.text == clause.reading {
-        SetTextType::Katakana
-    } else if clause.text == to_katakana(&clause.reading) {
+/// 無変換キーで次に表示するかな。変換結果はまずひらがなにし、ひらがなを表示していれば全角カタカナにする。
+/// `replaced` は、表示中の `text` が F6〜F10・無変換で置き換えたものか（変換結果のカタカナと区別する）。
+fn next_kana(text: &str, replaced: bool, reading: &str) -> SetTextType {
+    if replaced && text == to_katakana(reading) {
         SetTextType::HalfKatakana
+    } else if text == reading {
+        SetTextType::Katakana
     } else {
         SetTextType::Hiragana
     }
@@ -2078,8 +2070,11 @@ impl TextServiceFactory {
                         }
                         _ => {
                             let kind = match clause {
-                                Some(clause) => next_clause_kana(clause),
-                                None => next_kana(shown, reading),
+                                Some(clause) => next_kana(&clause.text, overridden, reading),
+                                // ライブ変換の表示には、変換していない残りも続く
+                                None => {
+                                    next_kana(&format!("{preview}{suffix}"), overridden, reading)
+                                }
                             };
                             form_text(kind, reading, input, None, false)
                         }

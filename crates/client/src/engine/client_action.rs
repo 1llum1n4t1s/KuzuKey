@@ -33,7 +33,7 @@ pub enum ClientAction {
     CommitAndType(String),
 
     SetTextWithType(SetTextType),
-    /// 無変換キー。全角カタカナ → 半角カタカナ → ひらがなの順に切り替える
+    /// 無変換キー。ひらがな → 全角カタカナ → 半角カタカナの順に切り替える
     CycleKana,
     /// 入力中に先頭の文節だけを確定して、残りは入力中のままにする（ATOK の部分確定）
     CommitHead,

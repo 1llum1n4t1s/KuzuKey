@@ -18,7 +18,7 @@ pub enum UserAction {
     Function(Function),
     Number(i8),
     ToggleInputMode,
-    /// 入力中の読みを、全角カタカナ → 半角カタカナ → ひらがなの順に切り替える（無変換キー）
+    /// 読みを、ひらがな → 全角カタカナ → 半角カタカナの順に切り替える（無変換キー）
     CycleKana,
     /// 変換中は文節を ±1 字伸び縮みさせ、入力中はカーソルを移す
     Resize(i32),
