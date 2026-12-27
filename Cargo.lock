@@ -199,9 +199,9 @@ checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
 
 [[package]]
 name = "async-trait"
-version = "0.1.92"
+version = "0.1.95"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2332,6 +2332,7 @@ dependencies = [
  "encoding_rs",
  "kana-kanji-converter",
  "kana-kanji-converter-default-dictionary",
+ "rewrite",
  "serde_json",
  "sha2",
  "shared",
@@ -3058,9 +3059,9 @@ dependencies = [
 
 [[package]]
 name = "pdf_oxide"
-version = "0.3.81"
+version = "0.3.82"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a0648796be9de4ed84b54edac9377b97320562607951778a5aeaff0de2d320a"
+checksum = "56c35fbe17357d452ccec28cc495c5d240919d3607255b788589e32e1a1b127f"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -3310,9 +3311,9 @@ dependencies = [
 
 [[package]]
 name = "prettyplease"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
+checksum = "8028fe432c062400a200c8de24e184a5ef286b7430d4405f5bbf99d03bb1d642"
 dependencies = [
  "proc-macro2",
  "syn 3.0.10",
@@ -3329,9 +3330,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.112"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
 ]
@@ -3357,7 +3358,7 @@ dependencies = [
  "log",
  "multimap",
  "petgraph",
- "prettyplease 0.3.0",
+ "prettyplease 0.3.1",
  "prost",
  "prost-types",
  "pulldown-cmark",
@@ -3640,6 +3641,18 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
+]
+
+[[package]]
+name = "rewrite"
+version = "1.1.0"
+dependencies = [
+ "llama-cpp-2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shared",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4206,10 +4219,11 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.15.1"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31f7bd2d97198df05186f93a3a3c306845f40e8b3c22bf9279cdd7e5cf5fea7d"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
+ "rustc-hash",
  "serde",
  "slotmap",
  "smallvec",

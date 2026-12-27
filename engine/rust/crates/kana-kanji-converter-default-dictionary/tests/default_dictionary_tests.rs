@@ -241,7 +241,7 @@ fn text_replacer_with_emoji_dictionary_file_finds_emoji() {
     let search_result = text_replacer.get_search_result("カニ", &[ReplacementTarget::Emoji], false);
     assert_eq!(search_result.len(), 1);
     assert_eq!(search_result[0].query, "かに");
-    assert_eq!(search_result[0].text, "🦀️");
+    assert_eq!(search_result[0].text, "🦀");
 }
 
 /// 絵文字辞書のファイルが無いときは、元と同じく空の `TextReplacer`（エラーにも停止にもならない）。

@@ -1,4 +1,4 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/DicdataStoreTests/TextReplacerTests.swift` の移植（1 件）。期待値は元のまま。
+//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/DicdataStoreTests/TextReplacerTests.swift` の移植（1 件）。期待値は、絵文字辞書 `eb15a8d` で余分な異体字セレクター（U+FE0F）が消えた分だけ元と違う。
 //!
 //! 元の `TextReplacer.withDefaultEmojiDictionary()`（Windows では `emoji_all_E16.0.txt`）と同じファイルを直接指す。
 
@@ -22,13 +22,13 @@ fn test_emoji_text_replacer() {
             text_replacer.get_search_result("カニ", &[ReplacementTarget::Emoji], false);
         assert_eq!(search_result.len(), 1);
         assert_eq!(search_result[0].query, "かに");
-        assert_eq!(search_result[0].text, "🦀️");
+        assert_eq!(search_result[0].text, "🦀");
     }
     {
         let search_result =
             text_replacer.get_search_result("テツヤ", &[ReplacementTarget::Emoji], false);
         assert_eq!(search_result.len(), 1);
         assert_eq!(search_result[0].query, "てつや");
-        assert_eq!(search_result[0].text, "🫩️");
+        assert_eq!(search_result[0].text, "🫩");
     }
 }

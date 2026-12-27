@@ -41,6 +41,15 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
+  # 変換エンジンの辞書（.gitmodules）。engine/ に触れる PR は自動マージせず、変換の品質を測ってから手で取り込む
+  - package-ecosystem: "gitsubmodule"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
