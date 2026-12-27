@@ -44,6 +44,9 @@ pub(crate) struct Record<'a> {
     pub position: Option<usize>,
     /// `committed` が、入力の先頭の一部だけか
     pub partial: bool,
+    /// 変換に使った、入力のすぐ左と右の文章（`Engine::set_context`）
+    pub before: &'a str,
+    pub after: &'a str,
 }
 
 impl Record<'_> {
@@ -95,6 +98,8 @@ impl Corrections {
             "committed": correction.committed,
             "position": correction.position,
             "partial": correction.partial,
+            "before": correction.before,
+            "after": correction.after,
         });
         self.pending.push(line.to_string());
         // 書けない状態が続いても、増え続けないようにする

@@ -9,7 +9,9 @@ use kana_kanji_converter::converter_api::{
     Candidate, ConversionSessionID, ConvertRequestOptions, KanaKanjiConverter, KeyboardLanguage,
     PredictionMode, TypoCorrectionMode, ZenzaiV3DependentMode, ZenzaiVersionDependentMode,
 };
-use kana_kanji_converter::dictionary_management::learning_memory::LearningConfig;
+use kana_kanji_converter::dictionary_management::learning_memory::{
+    LearningConfig, LearningMemoryError,
+};
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
 use kana_kanji_converter::input_management::composing_text::{ComposingCount, ComposingText};
 use kana_kanji_converter::input_management::input_piece::InputPiece;
@@ -26,19 +28,24 @@ use crate::candidate::{
     candidate_reading, construct_candidate_string, fitting_count, shrink_count, with_capitalized,
     with_english_after_katakana, Completions,
 };
+use crate::choices::Choices;
 use crate::clauses::{
     divide, joined, learned, reads_as, split_clauses, Choice, ClauseConversion, Unit,
 };
 use crate::corrections::{self, Corrections, Kind, Record};
+use crate::dates;
 use crate::digits::{self, Widths};
 use crate::history::{History, Pending};
 use crate::proofread;
 use crate::selections::Selections;
 use crate::settings::ZenzaiSettings;
 use crate::typo;
-use kana_kanji_converter::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
+use kana_kanji_converter::dictionary_management::entry::{
+    DicdataElement, DicdataElementMetadata, MIDData,
+};
 
 mod alternatives;
+mod chosen;
 mod clause_edit;
 mod correction;
 mod correction_records;
@@ -52,6 +59,7 @@ mod reconversion;
 mod volitional;
 
 use correction::Correction;
+use dictionary_words::is_kanji;
 use kinds::{has_kana, is_kana, romaji};
 
 /// server が起動時に読むファイルの場所。
@@ -130,6 +138,10 @@ pub struct Engine {
     save_requested: bool,
     /// 覚える回数に届くまでの、確定の回数
     selections: Selections,
+    /// 先頭の候補から選び直した 1 文節の表記（`chosen.rs`）
+    choices: Choices,
+    /// 選び直した表記を先頭に出す前の、先頭の候補
+    converted_first: Option<String>,
     /// エンジンに渡すユーザー辞書の LOUDS のフォルダー。LOUDS にできないときは `./test`（何も無い場所）
     user_dictionary_url: PathBuf,
     /// client が予測の付いた一覧に対応している
@@ -207,6 +219,8 @@ impl Engine {
             learning_unsaved: false,
             save_requested: false,
             selections: Selections::default(),
+            choices: Choices::default(),
+            converted_first: None,
             user_dictionary_url: PathBuf::from(NO_USER_DICTIONARY),
             client_predictions: false,
             private_input: false,
@@ -226,6 +240,7 @@ impl Engine {
                 .map(|file| file.with_file_name(corrections::FILENAME)),
         );
         engine.selections = Selections::new(engine.learning_directory().as_deref());
+        engine.choices = Choices::new(engine.learning_directory().as_deref());
         if let Some(directory) = engine.learning_directory() {
             if let Err(error) = std::fs::create_dir_all(&directory) {
                 shared::log_error!("Failed to create the learning directory: {error}");
@@ -363,7 +378,27 @@ impl Engine {
         let words = match self.clauses.take() {
             Some(clauses) => {
                 self.learn_clauses(&clauses);
-                self.record_clauses(&clauses, committed_text);
+                // 日付にしたのは、変換の訂正ではない
+                let dated = clauses.units.iter().any(|unit| {
+                    unit.chosen()
+                        .is_some_and(|choice| dates::is_date(&unit.reading, &choice.text))
+                }) || clauses.origin.as_ref().is_some_and(|origin| origin.dated);
+                if !dated {
+                    self.record_clauses(&clauses, committed_text);
+                }
+                if let Some(origin) = clauses.origin.as_ref().filter(|_| !dated) {
+                    // 文書の中の文字列の再変換は、前後の文章に合わせた選び直しなので数えない
+                    if clauses.units.len() == 1
+                        && origin.kind == Kind::Clauses
+                        && origin.reading == reading
+                    {
+                        self.note_choice(&reading, &origin.text, committed_text, &clauses.words());
+                    }
+                    if let Some(first) = &origin.candidate {
+                        let committed = format!("{}{committed_text}", origin.committed_text);
+                        self.forget_rejected(first, &committed);
+                    }
+                }
                 self.push_unit(&reading, committed_text);
                 if !clauses.units.iter().all(Unit::is_candidate) {
                     self.unit.invalidate();
@@ -371,13 +406,25 @@ impl Engine {
                 clauses.words()
             }
             None => match self.learn(committed_text, None, index) {
+                // 日付を選んだのは変換の訂正ではなく、後の日には古くなるので、履歴にも残さない
+                Some((None, _)) if dates::is_date(&reading, committed_text) => {
+                    self.unit.invalidate();
+                    Vec::new()
+                }
                 Some((predicted, words)) => {
+                    self.note_listed_choice(&reading, committed_text, index, &words);
                     self.record_listed(
                         &reading,
                         predicted.as_deref(),
                         committed_text,
                         index,
                         false,
+                    );
+                    self.forget_rejected_list(
+                        &reading,
+                        predicted.as_deref(),
+                        committed_text,
+                        index,
                     );
                     self.push_unit(predicted.as_deref().unwrap_or(&reading), committed_text);
                     words
@@ -433,7 +480,7 @@ impl Engine {
         if words.is_empty() {
             self.stop_composition();
         }
-        self.extend_left(committed_text, words);
+        self.extend_left(committed_text, words.clone());
         let count = shrink_count(
             self.last_candidates
                 .iter()
@@ -444,8 +491,13 @@ impl Engine {
         let before = self.composing_text.convert_target().to_string();
         self.composing_text.prefix_complete(&count);
         let consumed = before.strip_suffix(self.composing_text.convert_target());
-        if let Some(predicted) = &predicted {
+        // 予測は、打った読みの続きまで読む
+        let dated = !matches!(predicted, Some(Some(_))) && dates::is_date(&before, committed_text);
+        if let Some(predicted) = predicted.as_ref().filter(|_| !dated) {
             let partial = !self.composing_text.convert_target().is_empty();
+            if !partial {
+                self.note_listed_choice(&before, committed_text, index, &words);
+            }
             self.record_listed(
                 &before,
                 predicted.as_deref(),
@@ -453,10 +505,19 @@ impl Engine {
                 index,
                 partial,
             );
+            // 候補を選んだまま続きを打つと、全体の確定もここに来る。忘れる前の変換の計算は使い回さない
+            if !partial
+                && self.forget_rejected_list(&before, predicted.as_deref(), committed_text, index)
+            {
+                self.stop_composition();
+            }
         }
         match predicted.and_then(|predicted| predicted.or(consumed.map(str::to_string))) {
             Some(reading) => self.push_unit(&reading, committed_text),
             None => self.unit.invalidate(),
+        }
+        if dated {
+            self.unit.invalidate();
         }
         // 全体を使う確定（予測を選んで打ち続けたときなど）は、ここで 1 回の入力が終わる
         if self.composing_text.convert_target().is_empty() {
@@ -755,6 +816,8 @@ impl Engine {
         self.restore_widths(&widths, &hiragana, &mut suggestions);
         self.apply_kinds(&input, &hiragana, &shown, &mut suggestions);
         self.prefer_volitional(&hiragana, &mut suggestions);
+        self.lead_with_the_choice(&hiragana, &widths, &mut suggestions);
+        self.add_dates(&hiragana, &mut suggestions);
 
         proto::ComposingText {
             hiragana: shown,
@@ -932,6 +995,42 @@ mod tests {
         commit(&mut engine, "toukyou", "東京");
         assert!(memorized(&mut engine, "東京"));
         assert!(!memorized(&mut engine, "に東京"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// 始めたときの表示と違う変換は、見せていないので、直しても忘れる対象にしない。
+    #[test]
+    fn a_conversion_that_was_not_shown_is_not_rejected() {
+        let (mut engine, directory) = learning_engine("not-shown");
+        type_keys(&mut engine, "ryokouniiku");
+        let mut clauses = engine.start_clauses(true).unwrap();
+        let shown = clauses.origin.as_ref().unwrap().candidate.clone();
+        assert!(shown.is_some());
+        let mut other = shown.unwrap();
+        other.data.truncate(1);
+        engine.mark_origin(&mut clauses, Kind::Clauses, Some(other));
+        assert!(clauses.origin.unwrap().candidate.is_none());
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// 途中まで打って出る予測の表示が読み全体の変換と同じになっても、選べば読み全体の語を覚える。
+    #[test]
+    fn a_sentence_shown_by_a_prediction_keeps_all_of_its_words() {
+        let (mut engine, directory) = learning_engine("same-text");
+        let (keys, reading, text) = ("ryokouniiku", "りょこうにいく", "旅行に行く");
+        let mut suggestions = type_keys(&mut engine, keys);
+        // 一覧の先頭には予測が付くので、変換の候補だけにする
+        let mut suggestions = suggestions.split_off(engine.predictions.len());
+        let at = suggestions.iter().position(|s| s.text == text).unwrap();
+        // 「旅行に」の後ろを予測した候補は、打っていない語を外してある
+        engine.last_candidates[at].2.data.truncate(1);
+        assert!(!reads_as(&engine.last_candidates[at].2, reading));
+        engine.add_alternatives(reading, &mut suggestions);
+        let at = suggestions.iter().position(|s| s.text == text).unwrap();
+        assert!(reads_as(&engine.last_candidates[at].2, reading));
+        assert_eq!(suggestions.iter().filter(|s| s.text == text).count(), 1);
         drop(engine);
         std::fs::remove_dir_all(&directory).unwrap();
     }

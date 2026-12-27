@@ -31,6 +31,11 @@ fn run<T>(f: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
+/// 失敗を返せない入口（窓プロシージャ）用。panic したら `fallback`。
+pub fn value<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    run(f).unwrap_or(fallback)
+}
+
 /// `windows::core::Result` を返す入口用。panic したら `E_FAIL`。
 pub fn result<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
     run(f).unwrap_or_else(|| Err(E_FAIL.into()))

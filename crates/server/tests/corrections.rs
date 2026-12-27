@@ -95,6 +95,29 @@ fn a_candidate_other_than_the_first_is_recorded() {
 }
 
 #[test]
+fn the_surrounding_text_is_recorded() {
+    let (home, mut engine) = setup("context", ON);
+    engine.set_context("前の段落\n白い", "を買う\n次の段落");
+    correct(&mut engine, false);
+
+    // 文節の変換は、始めたときの文章を残す
+    start(&mut engine, "kyouhaamegafuru", false);
+    engine.edit_clauses(Action::Start, 0);
+    engine.edit_clauses(Action::Select, 1);
+    engine.set_context("別の文章", "");
+    let rest = engine.edit_clauses(Action::CommitFirst, 0);
+    let tail: String = rest.clauses.iter().map(|c| c.text.as_str()).collect();
+    engine.commit_text(&tail, 0);
+
+    let records = home.records(&mut engine);
+    assert_eq!(records.len(), 2);
+    for record in &records {
+        assert_eq!(record["before"], "白い");
+        assert_eq!(record["after"], "を買う");
+    }
+}
+
+#[test]
 fn nothing_is_recorded_when_off_or_private() {
     let (home, mut engine) = setup("off", "{}");
     correct(&mut engine, false);

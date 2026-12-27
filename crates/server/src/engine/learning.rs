@@ -184,6 +184,7 @@ impl Engine {
         let Some(mut candidate) = candidate else {
             return Ok(removed);
         };
+        removed |= self.choices.forget_word(&digits::half(text));
         let (word, ruby) = candidate
             .data
             .iter()
@@ -274,12 +275,79 @@ impl Engine {
         Ok(true)
     }
 
+    /// 一覧の先頭が読み全体の変換で、利用者が別の候補 `committed_text` を確定したとき、先頭を退けたとみなす。
+    /// `predicted` は予測を選んだときの読み。忘れた語があれば true。
+    pub(super) fn forget_rejected_list(
+        &mut self,
+        reading: &str,
+        predicted: Option<&str>,
+        committed_text: &str,
+        index: i32,
+    ) -> bool {
+        if self.commits_unconverted(committed_text, index)
+            || predicted.is_some_and(|predicted| correction_records::reads_on(reading, predicted))
+        {
+            return false;
+        }
+        let first = self
+            .last_candidates
+            .first()
+            .map(|(_, _, candidate)| candidate.clone())
+            .filter(|candidate| reads_as(candidate, reading));
+        first.is_some_and(|first| self.forget_rejected(&first, committed_text))
+    }
+
+    /// 先頭に出した変換 `first` を利用者が `committed` に直して確定したとき、`first` に使った、誤って
+    /// 覚えた句を忘れる。エンジンは確定した語をつないだもの（「で内容にしてください」）も覚えるので、一度
+    /// 誤変換のまま確定すると、正しい表記を覚えた後も同じ点で残り、直しても先頭に戻る。
+    /// 忘れるのは、標準の辞書にもユーザー辞書にも無く、漢字とひらがなが混ざるものだけ。漢字の部分だけが違うもの
+    /// （「伊藤さん」と「伊東さん」）は、文脈で使い分けるので残す。忘れた語があれば true。
+    pub(super) fn forget_rejected(&mut self, first: &Candidate, committed: &str) -> bool {
+        if !self.records_learning() {
+            return false;
+        }
+        let committed = without_kanji(&digits::half(committed));
+        let mut rejected = first.clone();
+        rejected.data.retain(|element| {
+            element
+                .metadata
+                .contains(DicdataElementMetadata::IS_LEARNED)
+                && element.word.chars().any(is_kanji)
+                && element.word.chars().any(|c| matches!(c, 'ぁ'..='ゖ'))
+                && !committed.contains(&without_kanji(&digits::half(&element.word)))
+                && self
+                    .converter
+                    .standard_words(&element.ruby)
+                    .iter()
+                    .chain(&self.converter.user_words(&element.ruby))
+                    .all(|word| word.word != element.word)
+        });
+        if rejected.data.is_empty() {
+            return false;
+        }
+        // 書き直せなければログに残る。確定はやめない
+        let result = self.converter.forget_memory_of_reading(&rejected);
+        let forgotten = self.memory_rewritten(result);
+        if forgotten {
+            for element in &rejected.data {
+                self.selections.forget(&element.ruby, &element.word);
+            }
+        }
+        forgotten
+    }
+
     /// エンジンの記憶から忘れる。長期記憶を書き直せなければ、ログに残して false を返す。
     pub(super) fn forget_memory(&mut self, candidate: &Candidate) -> bool {
+        let result = self.converter.forget_memory(candidate);
+        self.memory_rewritten(result)
+    }
+
+    /// 忘れた後の始末をする。`result` が失敗なら、ログに残して false を返す。
+    fn memory_rewritten(&mut self, result: Result<(), LearningMemoryError>) -> bool {
         // 打ち間違いの補正が覚えた変換と判断は、忘れる前の学習の点を持っている
         self.scored_readings.clear();
         self.typo_searched.clear();
-        match self.converter.forget_memory(candidate) {
+        match result {
             Ok(()) => {
                 self.remove_stale_learning_files();
                 true
@@ -325,6 +393,7 @@ impl Engine {
     pub fn request_save(&mut self) -> bool {
         let unsaved = self.learning_unsaved
             || self.selections.unsaved()
+            || self.choices.unsaved()
             || self.history.unsaved()
             || self.corrections.unsaved();
         let request = unsaved && !self.save_requested;
@@ -345,6 +414,7 @@ impl Engine {
             }
         }
         self.selections.save();
+        self.choices.save();
         self.history.save();
         self.corrections.save();
     }
@@ -374,7 +444,7 @@ impl Engine {
         });
         // 片方が失敗しても、もう片方は消す
         let memory = self.converter.reset_memory();
-        let selections = self.selections.clear();
+        let selections = self.selections.clear().and(self.choices.clear());
         self.learning_unsaved = false;
         self.stop_composition();
         let reset = memory.and(selections).and(history);
@@ -383,4 +453,17 @@ impl Engine {
         }
         reset
     }
+}
+
+/// 続く漢字を 1 つの印に置き換える。かなの並びだけを比べるため。
+fn without_kanji(text: &str) -> String {
+    let mut shape = String::with_capacity(text.len());
+    for c in text.chars() {
+        if !is_kanji(c) && c != '々' {
+            shape.push(c);
+        } else if !shape.ends_with('\0') {
+            shape.push('\0');
+        }
+    }
+    shape
 }

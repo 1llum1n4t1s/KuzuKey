@@ -34,6 +34,8 @@ pub enum WindowAction {
         left: i32,
         bottom: i32,
         right: i32,
+        /// 位置の上に出す（言い換えの一覧）。
+        above: bool,
     },
     SetSelection {
         index: i32,
@@ -44,8 +46,29 @@ pub enum WindowAction {
         learned: Vec<bool>,
         readings: Vec<String>,
         notes: Vec<String>,
+        /// クリックで選べる一覧のときの、選んだことを知らせる先。
+        choice: Option<Choice>,
+        /// 一覧の右に、語釈の代わりに出す箱（言い換えの結果）。
+        detail: Option<Detail>,
     },
     SetInputMode(String),
+}
+
+/// 一覧の右に出す箱（`window.proto` の `CandidateDetail`）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Detail {
+    pub title: String,
+    pub text: String,
+    /// 「置き換える」ボタンを出す。
+    pub acceptable: bool,
+}
+
+/// 候補をクリックで選んだことを知らせる先（`window.proto` の `CandidateChoice`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Choice {
+    /// client の窓の HWND の下位 32bit。
+    pub window: u32,
+    pub generation: u32,
 }
 
 #[derive(Debug)]
@@ -74,8 +97,9 @@ impl WindowServiceProto for WindowService {
         &self,
         request: Request<SetPositionRequest>,
     ) -> Result<Response<EmptyResponse>, Status> {
+        let request = request.into_inner();
+        let above = request.above;
         let position = request
-            .into_inner()
             .position
             .ok_or_else(|| Status::invalid_argument("position is required"))?;
         let top = position.top;
@@ -88,6 +112,7 @@ impl WindowServiceProto for WindowService {
                 left,
                 bottom,
                 right,
+                above,
             })
             .await?;
 
@@ -106,6 +131,15 @@ impl WindowServiceProto for WindowService {
                 learned: request.learned,
                 readings: request.readings,
                 notes: request.notes,
+                choice: request.choice.map(|choice| Choice {
+                    window: choice.window,
+                    generation: choice.generation,
+                }),
+                detail: request.detail.map(|detail| Detail {
+                    title: detail.title,
+                    text: detail.text,
+                    acceptable: detail.acceptable,
+                }),
             })
             .await?;
 

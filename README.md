@@ -30,6 +30,7 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 - 文書からの単語の追加（テキスト・CSV・Markdown・PDF・Word・PowerPoint・Excel）
 - 予測候補（前に確定した文と辞書の言葉を、入力中の候補の一覧の先頭に表示）
 - 確定した文字の再変換（範囲選択して「変換」キー）
+- 選択した文章の言い換えと、翻訳（日本語から英語・中国語・韓国語へ、外国語から日本語へ）（言い換えは、誤字を直して整える・丁寧・くだけた・短く。範囲選択して、上に出る「言い換え・翻訳」ボタンか Ctrl+変換で始め、一覧から選びます。CPU だけで PC の中で処理します。既定は無効で、有効にするとモデル約 1.35 GB をダウンロードします）
 - 校正支援（ら抜き言葉・れ足す言葉・さ入れ言葉・二重敬語・助詞の重なりを直した候補を表示）
 
 各機能の使い方は [docs/settings.md](docs/settings.md)、変更点は [CHANGELOG.md](CHANGELOG.md) を参照してください。
@@ -53,6 +54,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
 - Zenzai モデル [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
+- 言い換え・翻訳のモデル [Hy-MT3-1.8B](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)（Tencent）— Apache License 2.0。同梱せず、有効にしたときにダウンロードします
 - [Wiktionary 日本語版](https://ja.wiktionary.org/)・[日本語 WordNet](https://bond-lab.github.io/wnja/)・[Wikipedia 日本語版](https://ja.wikipedia.org/) から作った語釈データ — **CC BY-SA 4.0**（日本語 WordNet の部分は NICT のライセンス）。これらに無いよく使う語の一部は AI（Claude）が書いています。インストーラーに同梱します
 - [IBM Plex Sans JP](https://github.com/IBM/plex) — SIL OFL 1.1
 
@@ -60,10 +62,11 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 
 変換は PC の中で行います。KuzuKey は、キー入力・変換履歴・テレメトリを外部に送信しません。
 
-- 設定・ユーザー辞書・学習データは `%APPDATA%\KuzuKey\` に、予測候補に使う入力履歴は `%LOCALAPPDATA%\KuzuKey\history.json` に保存します。入力履歴の学習は設定アプリでオフにでき、内容も消去できます。設定アプリの「訂正の記録」をオンにしたときだけ（既定はオフ）、選び直した変換の読みと表記を `%LOCALAPPDATA%\KuzuKey\corrections.jsonl` に残します。
+- 設定・ユーザー辞書・学習データは `%APPDATA%\KuzuKey\` に、予測候補に使う入力履歴は `%LOCALAPPDATA%\KuzuKey\history.json` に保存します。入力履歴の学習は設定アプリでオフにでき、内容も消去できます。設定アプリの「訂正の記録」をオンにしたときだけ（既定はオフ）、選び直した変換の読みと表記、入力のすぐ前後の文章（それぞれ 30 文字まで）を `%LOCALAPPDATA%\KuzuKey\corrections.jsonl` に残します。
 - 不具合を調べるためのログを `%APPDATA%\KuzuKey\logs\` に残します（部品ごとに 1 ファイル 256 KB まで、古い分を 1 つ）。起動、変換サーバーの終了、警告、エラー、異常終了した場所だけで、入力した文字や変換候補は記録しません。管理者として動くアプリやサンドボックス内のアプリで起きたことは、残らないことがあります。
 - 設定アプリの「バージョン」の「お問い合わせフォームを開く」から送ったときだけ、入力したお名前・メールアドレス・種別・内容と、KuzuKey と Windows の版を [Kagayoi Support](https://support.kagayoi.com) へ送ります。「ログを添付する」をオンにした場合は、KuzuKey の動作ログも送ります（オフが初期値で、送る前に中身を確認できます）。入力履歴は付けません。
 - インストーラーは追加のファイルをダウンロードしません。
+- 文章の言い換え（既定はオフ）をオンにすると、モデルを Hugging Face からダウンロードします。選んだ文章は PC の中で処理し、外部へ送らず、ログにも書きません。モデル（約 1.35 GB）は `%LOCALAPPDATA%\KuzuKey\models\` に保存し、オフにしてもアンインストールしても残ります。
 - 画面表示に使う Microsoft Edge WebView2 の動作は、Microsoft の定めに従います。
 
 ## 謝辞

@@ -10,6 +10,7 @@ pub mod proto {
 pub mod log;
 pub mod pipe;
 pub mod priority;
+pub mod rewrite_text;
 pub mod user_dictionary;
 
 /// 利用者データのフォルダー（`%APPDATA%\KuzuKey`）。`APPDATA` が無ければ `None`。
@@ -116,6 +117,8 @@ pub struct KeyConfig {
     pub space_width: String,
     /// ひらがなで打つ数字の幅。`auto`（テンキーは半角、ほかは全角）・`full`・`half`。`custom` に関係なく使う。
     pub number_width: String,
+    /// 選択した文章を言い換えるキー。`ctrl-henkan`・`ctrl-shift-space`・`none`。`custom` に関係なく使う。
+    pub rewrite: String,
 }
 
 impl Default for KeyConfig {
@@ -129,6 +132,7 @@ impl Default for KeyConfig {
             shift_space: "other-width-space".to_string(),
             space_width: "auto".to_string(),
             number_width: "auto".to_string(),
+            rewrite: "ctrl-henkan".to_string(),
         }
     }
 }
@@ -163,7 +167,33 @@ impl KeyConfig {
         const WIDTHS: &[&str] = &["auto", "full", "half"];
         keep(&mut self.space_width, WIDTHS, &default.space_width);
         keep(&mut self.number_width, WIDTHS, &default.number_width);
+        keep(
+            &mut self.rewrite,
+            &["ctrl-henkan", "ctrl-shift-space", "none"],
+            &default.rewrite,
+        );
         self
+    }
+}
+
+/// 選択した文章の言い換え。オンにすると server がモデルを取得する。オフにしても取得済みのモデルは残す。
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct RewriteConfig {
+    pub enable: bool,
+    /// 文章を選択したとき、その上に「言い換え」ボタンを出す。
+    pub selection_button: bool,
+    /// 日本語の文章の翻訳先。"english"・"chinese"（簡体字）・"korean"。知らない値は英語とみなす。
+    pub translate_to: String,
+}
+
+impl Default for RewriteConfig {
+    fn default() -> Self {
+        RewriteConfig {
+            enable: false,
+            selection_button: true,
+            translate_to: "english".to_string(),
+        }
     }
 }
 
@@ -321,6 +351,8 @@ pub struct AppConfig {
     pub update: UpdateConfig,
     #[serde(default)]
     pub dictionary_sync: DictionarySyncConfig,
+    #[serde(default)]
+    pub rewrite: RewriteConfig,
 }
 
 impl Default for AppConfig {
@@ -339,6 +371,7 @@ impl Default for AppConfig {
             learning: LearningConfig::default(),
             update: UpdateConfig::default(),
             dictionary_sync: DictionarySyncConfig::default(),
+            rewrite: RewriteConfig::default(),
         }
     }
 }
@@ -498,6 +531,10 @@ mod tests {
         assert_eq!(config.dictionary_sync, DictionarySyncConfig::default());
         assert!(!config.dictionary_sync.enable);
         assert_eq!(config.dictionary_sync.folder, "");
+        assert!(!config.rewrite.enable);
+        assert!(config.rewrite.selection_button);
+        assert_eq!(config.rewrite.translate_to, "english");
+        assert_eq!(config.keys.rewrite, "ctrl-henkan");
 
         // 見た目の一部だけがある場合も、残りは既定値
         let json = r#"{"version":"0.1.0","zenzai":{"enable":false,"profile":"","backend":"cpu"},"appearance":{"font_size":20}}"#;

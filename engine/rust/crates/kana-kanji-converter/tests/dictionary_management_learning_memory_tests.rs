@@ -380,6 +380,42 @@ fn test_unsaved_word_ending_at_the_new_character_is_looked_up() {
     assert!(nodes.iter().any(|node| node.data.word == element.word));
 }
 
+/// 読みを指定した忘却は、読みの違う同じ表記を残す（`forget_memory` は両方忘れる）
+#[test]
+fn test_forget_memory_of_reading_keeps_other_readings() {
+    for exact in [true, false] {
+        let dir = TmpDir::new("LearningManagerReading");
+        let mut dicdata_store = DicdataStore::new(&resource_url(), false);
+        let mut state = dicdata_store.prepare_state();
+        let _ = state
+            .learning_memory_manager
+            .update_config(get_config_for_memory_test(dir.path()));
+        let kept = element("河野", "コウノ", CIDData::固有名詞, -10.0);
+        let forgotten = element("河野", "カワノ", CIDData::固有名詞, -10.0);
+        for word in [&kept, &forgotten] {
+            state
+                .learning_memory_manager
+                .update(std::slice::from_ref(word));
+        }
+        state.learning_memory_manager.save().expect("save");
+        let target = forget_candidate(&forgotten);
+        if exact {
+            state.forget_memory_of_reading(&target).expect("forget");
+        } else {
+            state.forget_memory(&target).expect("forget");
+        }
+        for (ruby, remains) in [("コウノ", exact), ("カワノ", false)] {
+            let ids = char_ids(&dicdata_store, ruby);
+            let found = learned(&mut dicdata_store, &mut state, &ids);
+            assert_eq!(
+                found.iter().any(|d| d.word == "河野"),
+                remains,
+                "{ruby} exact={exact}"
+            );
+        }
+    }
+}
+
 #[test]
 fn test_coarse_forget_memory() {
     // ForgetMemoryは「粗い」チェックを行うため、品詞が異なっていても同時に忘却される

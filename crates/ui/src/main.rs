@@ -4,7 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use anyhow::Context as _;
-use ipc::{WindowAction, WindowController, WindowService};
+use ipc::{Choice, WindowAction, WindowController, WindowService};
 use shared::pipe::TonicNamedPipeServer;
 use shared::proto::window_service_server::WindowServiceServer;
 use tao::dpi::{LogicalSize, PhysicalPosition};
@@ -18,12 +18,14 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tonic::transport::Server;
 use uiaccess::prepare_uiaccess_token;
-use utils::{get_candidate_window_position, indicator_position, work_area};
+use utils::{get_candidate_window_position, indicator_position, opens_above, work_area};
+use windows::core::w;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+    PostMessageW, RegisterWindowMessageW, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_HIDE,
 };
 use windows::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{HWND, LPARAM, RECT, WPARAM},
     UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE},
 };
 use windows::UI::ViewManagement::UISettings;
@@ -60,6 +62,11 @@ pub enum UserEvent {
     },
     /// WebView2 のプロセスが落ちた。
     WebViewFailed(recovery::Page),
+    /// 候補の行をクリックした。`choice` はページに渡した番号。
+    Choose {
+        choice: u64,
+        index: i32,
+    },
 }
 
 /// 候補ページ（JS）が `window.ipc.postMessage` で送るメッセージ。
@@ -69,6 +76,72 @@ enum PageMessage {
     Ready,
     Forget { index: i64, text: String },
     Resize { width: f64, height: f64, seq: u64 },
+    Choose { choice: u64, index: i32 },
+}
+
+/// 上に出す側を決めるときに見込む、一覧の高さ（CSS px。案の箱の高さの上限）。箱が出て伸びても、
+/// 決めた側を変えないため。
+const ABOVE_RESERVED_HEIGHT: f64 = 300.0;
+
+/// クリックで選べる一覧の状態。
+#[derive(Default)]
+struct ChoiceState {
+    /// 今の一覧の番号と、知らせる先。
+    current: Option<(u64, Choice)>,
+    /// 最後に振った番号。
+    last_id: u64,
+}
+
+impl ChoiceState {
+    /// 知らせる先が変わったら番号を振り直して、ページへ送るスクリプトを返す。client の世代は別の
+    /// アプリと重なり得るので、ページとのやり取りにはこの番号を使う。
+    fn set(&mut self, choice: Option<Choice>) -> Option<String> {
+        if self.current.map(|(_, current)| current) == choice {
+            return None;
+        }
+        self.current = choice.map(|choice| {
+            self.last_id += 1;
+            (self.last_id, choice)
+        });
+        Some(self.script())
+    }
+
+    fn script(&self) -> String {
+        match self.current {
+            Some((id, _)) => format!("setChoice({id})"),
+            None => "setChoice(null)".to_string(),
+        }
+    }
+
+    /// ページが送った番号が今の一覧なら、知らせる先を返す。
+    fn target(&self, id: u64) -> Option<Choice> {
+        self.current
+            .filter(|(current, _)| *current == id)
+            .map(|(_, choice)| choice)
+    }
+}
+
+/// 候補をクリックしたことを、client の窓へ知らせる。`message` が 0（登録の失敗）なら何もしない。
+fn post_choice(message: u32, choice: Choice, index: i32) {
+    if message == 0 {
+        return;
+    }
+    // 窓ハンドルは下位 32bit だけが有効で、符号を拡張して戻せる
+    let window = HWND(choice.window as i32 as isize as *mut std::ffi::c_void);
+    let result = unsafe {
+        PostMessageW(
+            Some(window),
+            message,
+            WPARAM(choice.generation as usize),
+            LPARAM(index as isize),
+        )
+    };
+    if let Err(error) = result {
+        shared::log_error!(
+            "Failed to post the chosen candidate: {:#010x}",
+            error.code().0
+        );
+    }
 }
 
 /// 候補ウィンドウの状態。
@@ -99,6 +172,14 @@ struct CandidateState {
     applied_seq: u64,
     /// 最後の入力位置（物理 px）。
     caret: Option<RECT>,
+    /// 一覧を入力位置の上に出す（言い換え）。
+    above: bool,
+    /// 上に出す一覧で決めた側（上なら true）。窓を隠すまで保つ。
+    side: Option<bool>,
+    /// クリックで選べる一覧の状態。
+    choice: ChoiceState,
+    /// 一覧の右に出す箱（JSON。無ければ null）。
+    detail: String,
     /// 内容の大きさ（CSS px）。
     size: LogicalSize<f64>,
     /// 入力位置のモニターの作業領域の幅（CSS px）。
@@ -123,6 +204,8 @@ impl CandidateState {
         if self.max_width < f64::MAX {
             script.push_str(&format!("setMaxWidth({});", self.max_width));
         }
+        script.push_str(&self.choice.script());
+        script.push_str(&format!(";setDetail({},{seq})", self.detail));
         script
     }
 
@@ -137,11 +220,17 @@ impl CandidateState {
     }
 
     /// 入力位置と大きさから、位置と大きさを適用する。
-    fn place(&self, window: &Window) {
+    fn place(&mut self, window: &Window) {
         let window_size = window_size(self.size, self.text_scale);
         if let Some(caret) = &self.caret {
-            let size = window_size.to_physical::<i32>(scale_factor_at(window, caret));
-            let (x, y) = get_candidate_window_position(caret, size);
+            let scale = scale_factor_at(window, caret);
+            let size = window_size.to_physical::<i32>(scale);
+            if self.above && self.side.is_none() {
+                let reserved = self.size.height.max(ABOVE_RESERVED_HEIGHT);
+                let height = (reserved * self.text_scale * scale).round() as i32;
+                self.side = Some(opens_above(&work_area(caret), caret, height));
+            }
+            let (x, y) = get_candidate_window_position(caret, size, self.side);
             window.set_outer_position(PhysicalPosition::new(x, y));
         }
         // 別の拡大率のモニターへ移したあとで適用するため、位置の後に大きさを設定する
@@ -192,6 +281,9 @@ fn build_candidate_webview(
                 }
                 PageMessage::Resize { width, height, seq } => page_proxy
                     .send_event(UserEvent::Resize { width, height, seq })
+                    .unwrap(),
+                PageMessage::Choose { choice, index } => page_proxy
+                    .send_event(UserEvent::Choose { choice, index })
                     .unwrap(),
             }
         })
@@ -332,6 +424,10 @@ async fn run() -> anyhow::Result<()> {
         sent_seq: 0,
         applied_seq: 0,
         caret: None,
+        above: false,
+        side: None,
+        choice: ChoiceState::default(),
+        detail: "null".to_string(),
         size: candidate_window
             .inner_size()
             .to_logical(candidate_window.scale_factor()),
@@ -343,6 +439,8 @@ async fn run() -> anyhow::Result<()> {
     let mut input_mode: Option<String> = None;
     let mut glossary = glossary::Glossary::new();
     let ui_settings = UISettings::new().ok();
+    // client と同じ名前で登録した番号のメッセージで知らせる（HWND が再利用されていても、別の窓に害が出ない）
+    let choose_message = unsafe { RegisterWindowMessageW(w!("KuzuKeyChooseCandidate")) };
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -394,6 +492,11 @@ async fn run() -> anyhow::Result<()> {
                         &candidate_webview,
                         &format!("restoreForget({index},{text})"),
                     );
+                }
+                UserEvent::Choose { choice, index } => {
+                    if let Some(target) = state.choice.target(choice) {
+                        post_choice(choose_message, target, index);
+                    }
                 }
                 UserEvent::WebViewFailed(page) => match page {
                     // 候補の内容は、新しいページの Ready で送り直す
@@ -491,6 +594,19 @@ async fn run() -> anyhow::Result<()> {
                         }
                         WindowAction::Hide => {
                             state.show_requested = false;
+                            state.side = None;
+                            if let Some(script) = state.choice.set(None) {
+                                let _ = evaluate(&candidate_webview, &script);
+                            }
+                            // 言い換えた文章を残さない（次に出したとき、一瞬見えるのも防ぐ）
+                            if state.detail != "null" {
+                                state.detail = "null".to_string();
+                                let seq = state.next_seq();
+                                let script = format!("setDetail(null,{seq})");
+                                if let Err(error) = evaluate(&candidate_webview, &script) {
+                                    shared::log_error!("Failed to clear the detail: {error}");
+                                }
+                            }
                             state.sync_visibility(&candidate_window);
                         }
                         WindowAction::SetPosition {
@@ -498,7 +614,13 @@ async fn run() -> anyhow::Result<()> {
                             left,
                             bottom,
                             right,
+                            above,
                         } => {
+                            state.above = above;
+                            // 隠れている間に大きさが変わると、前の位置で側が決まっていることがある
+                            if !above || !state.show_requested {
+                                state.side = None;
+                            }
                             let caret = RECT {
                                 left,
                                 top,
@@ -560,7 +682,29 @@ async fn run() -> anyhow::Result<()> {
                             learned,
                             readings,
                             notes,
+                            choice,
+                            detail,
                         } => {
+                            // 同じ一覧でも知らせる先は変わり得る（同じ文をもう一度言い換えたとき）ので、
+                            // 同じ一覧を飛ばす前に送る
+                            if let Some(script) = state.choice.set(choice) {
+                                if let Err(error) = evaluate(&candidate_webview, &script) {
+                                    shared::log_error!("Failed to update the candidates: {error}");
+                                }
+                            }
+                            // 語釈の代わりに箱を出す一覧では、語釈を引かない
+                            let choosable = state.choice.current.is_some();
+                            let detail = serde_json::to_string(&detail)
+                                .context("Failed to serialize the detail")
+                                .unwrap();
+                            if detail != state.detail {
+                                state.detail = detail;
+                                let seq = state.next_seq();
+                                let script = format!("setDetail({},{seq})", state.detail);
+                                if let Err(error) = evaluate(&candidate_webview, &script) {
+                                    shared::log_error!("Failed to update the detail: {error}");
+                                }
+                            }
                             let serialized = serde_json::to_string(&candidates)
                                 .context("Failed to serialize candidates")
                                 .unwrap();
@@ -581,7 +725,7 @@ async fn run() -> anyhow::Result<()> {
                             let same_list = serialized == state.candidates
                                 && learned == state.learned
                                 && notes == state.notes;
-                            let show_gloss = applied_appearance.show_gloss;
+                            let show_gloss = applied_appearance.show_gloss && !choosable;
                             // 語釈を引く材料も同じなら、引かない
                             if same_list
                                 && readings == state.readings

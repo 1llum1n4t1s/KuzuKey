@@ -382,6 +382,7 @@ impl Engine {
         if let Some(origin) = &mut clauses.origin {
             origin.committed_reading.push_str(&first.reading);
             origin.committed_text.push_str(text);
+            origin.dated |= dates::is_date(&first.reading, text);
         }
         if !first.is_candidate() {
             self.unit.invalidate();
@@ -456,7 +457,7 @@ impl Engine {
             focus: 0,
             origin: None,
         };
-        self.mark_origin(&mut clauses, Kind::Clauses);
+        self.mark_origin(&mut clauses, Kind::Clauses, found);
         Some(clauses)
     }
 
@@ -629,15 +630,7 @@ impl Engine {
         if unit.listed {
             return;
         }
-        let mut options = self.options();
-        // ここで Zenzai を有効にするなら、client の `ClientAction::uses_context`
-        // （文脈を送る操作の判定）も直すこと
-        options.zenzai_mode = ZenzaiMode::off();
-        options.require_japanese_prediction = PredictionMode::Disabled;
-        options.n_best = CLAUSE_CANDIDATE_COUNT;
-        let candidates = self.convert_apart(&unit.reading, &options);
-        let candidates = with_english_after_katakana(candidates, &unit.reading.to_katakana());
-        for candidate in with_capitalized(candidates) {
+        for candidate in self.clause_candidates(&unit.reading) {
             if reads_as(&candidate, &unit.reading) {
                 unit.push(Choice {
                     text: candidate.text.clone(),
@@ -645,6 +638,22 @@ impl Engine {
                     literal: false,
                     note: "",
                 });
+            }
+        }
+        let mut at = chosen::DATE_POSITION.min(unit.choices.len());
+        for text in dates::candidates(&unit.reading) {
+            // 再変換の元の表記が、同じ日付のことがある
+            if unit.choices.iter().all(|choice| choice.text != text) {
+                unit.choices.insert(
+                    at,
+                    Choice {
+                        text,
+                        candidate: None,
+                        literal: true,
+                        note: "",
+                    },
+                );
+                at += 1;
             }
         }
         for text in [unit.reading.clone(), unit.reading.to_katakana()] {
@@ -676,6 +685,21 @@ impl Engine {
             }
         }
         unit.listed = true;
+    }
+
+    /// 1 文節の読み `reading` を、辞書と学習で変換した候補。
+    pub(super) fn clause_candidates(&mut self, reading: &str) -> Vec<Candidate> {
+        let mut options = self.options();
+        // ここで Zenzai を有効にするなら、client の `ClientAction::uses_context`
+        // （文脈を送る操作の判定）も直すこと
+        options.zenzai_mode = ZenzaiMode::off();
+        options.require_japanese_prediction = PredictionMode::Disabled;
+        options.n_best = CLAUSE_CANDIDATE_COUNT;
+        let candidates = self.convert_apart(reading, &options);
+        with_capitalized(with_english_after_katakana(
+            candidates,
+            &reading.to_katakana(),
+        ))
     }
 
     /// 読み `reading` を、入力中の変換とは別のセッションで変換する。

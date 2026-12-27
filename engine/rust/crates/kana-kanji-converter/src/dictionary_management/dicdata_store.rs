@@ -210,6 +210,8 @@ const WORD_PREDICTION_CACHE_READINGS: usize = 1024;
 // 覚えた語の点の上限と、読み全体が覚えた語 1 つのときの加点（ADR-053）
 const LEARNED_MARGIN: PValue = 0.5;
 const LEARNED_MARGIN_PER_CHARACTER: PValue = 0.5;
+/// 学習なしでも同じ表記になる語の上限に足す分の割合（ADR-058）
+const UNCHANGED_MARGIN_RATE: PValue = 0.5;
 const LEARNED_INPUT_PER_CHARACTER: PValue = 1.0;
 
 /// 辞書のキー（`String` の `==` は正規等価なので NFC にそろえる）
@@ -555,6 +557,16 @@ impl DicdataStore {
         let indices = self.perfect_matching_search(first.as_str(), &ids, state);
         let mut words = self.get_dicdata_from_loudstxt3(first.as_str(), &indices, state);
         words.retain(|word| word.ruby == ruby);
+        words
+    }
+
+    /// ユーザー辞書の、読み（カタカナ）が `ruby` と同じ語（本家に無い）
+    pub fn user_words(&mut self, ruby: &str, state: &mut DicdataStoreState) -> Vec<DicdataElement> {
+        let ids = self.char_ids_of(ruby);
+        let indices = self.perfect_matching_search("user", &ids, state);
+        let mut words = self.get_dicdata_from_loudstxt3("user", &indices, state);
+        words.extend(state.dynamic_user_dictionary().iter().cloned());
+        words.retain(|word| nfc(&word.ruby) == nfc(ruby));
         words
     }
 
@@ -1114,11 +1126,20 @@ impl DicdataStore {
             .collect();
         let memory: Vec<&DicdataElement> = nodes.iter().map(|node| &node.data).collect();
         let one_off = self.one_off_katakana(&memory, state);
+        // 同じ読みで、ほかの表記も覚えているか
+        let contested: Vec<bool> = memory
+            .iter()
+            .map(|data| {
+                memory
+                    .iter()
+                    .any(|other| other.ruby == data.ruby && other.word != data.word)
+            })
+            .collect();
         // 本家の辞書（`learned` が 0）では点を変えない
         if self.learned != 0.0 {
-            for (node, one_off) in nodes.iter_mut().zip(one_off) {
+            for ((node, one_off), contested) in nodes.iter_mut().zip(one_off).zip(contested) {
                 node.one_off_katakana = one_off;
-                let value = self.learned_value(&node.data, one_off, state);
+                let value = self.learned_value(&node.data, one_off, contested, state);
                 node.data.adjust += value - node.data.value();
                 node.values = vec![node.data.value()];
             }
@@ -1132,25 +1153,30 @@ impl DicdataStore {
     }
 
     /// 文の変換で使う、覚えた語の点（ADR-053）。`learned` を足した点を上限で抑え、同じ読みを
-    /// 覚えた語なしで変換した経路より、読みの長さと確定の回数・新しさの分だけ高い点を超えないようにする
+    /// 覚えた語なしで変換した経路より、読みの長さと確定の回数・新しさの分だけ高い点を超えないようにする。
+    /// その経路がもともと同じ表記なら、選び直した語とは限らないので、足す分を減らす（「内容に」を覚えても、
+    /// 「増えないように」の区切りを変えない）。`contested`（同じ読みのほかの表記も覚えている）なら区別しない
     fn learned_value(
         &mut self,
         data: &DicdataElement,
         one_off: bool,
+        contested: bool,
         state: &mut DicdataStoreState,
     ) -> PValue {
         let raw = data.value();
         let mut value = raw + self.learned;
-        if let Some(best) = self.reading_value(&data.ruby, state) {
+        if let Some((best, text)) = self.reading_value(&data.ruby, state) {
             let length = character_count(&data.ruby) as PValue;
             // 覚えた語の点から長さの分を除いた、回数と新しさの点（0〜3）
             let strength = raw + 4.0 + 4.0 / length;
+            let mut margin = LEARNED_MARGIN + LEARNED_MARGIN_PER_CHARACTER * length + strength;
+            if text == data.word && !contested {
+                margin *= UNCHANGED_MARGIN_RATE;
+            }
             let limit = best
                 - self.get_cc_value(CIDData::Bos.cid(), data.lcid)
                 - self.get_eos_value(data.rcid)
-                + LEARNED_MARGIN
-                + LEARNED_MARGIN_PER_CHARACTER * length
-                + strength;
+                + margin;
             value = value.min(limit);
         }
         if one_off {

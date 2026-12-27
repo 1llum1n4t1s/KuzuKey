@@ -1,14 +1,17 @@
 pub mod candidate;
 pub mod charset;
+mod choices;
 pub mod clauses;
 mod corrections;
 mod counts;
+mod dates;
 pub mod dictionary_sync;
 mod digits;
 pub mod engine;
 mod history;
 pub mod proofread;
 pub mod reading;
+pub mod rewrite;
 mod selections;
 pub mod service;
 pub mod settings;

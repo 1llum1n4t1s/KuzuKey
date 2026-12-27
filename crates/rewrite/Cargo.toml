@@ -1,0 +1,18 @@
+[package]
+name = "rewrite"
+version = "1.1.0"
+edition = "2021"
+
+[features]
+default = []
+# 言い換えの推論（llama.cpp）。無いビルドでは、server は「使えない」と答える。
+llama = ["dep:llama-cpp-2"]
+
+[dependencies]
+# engine と同じ版。llama-cpp-sys-2 はルートの [patch.crates-io] の写しになる。
+llama-cpp-2 = { version = "=0.1.161", default-features = false, optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+shared = { path = "../shared" }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Storage_FileSystem"] }

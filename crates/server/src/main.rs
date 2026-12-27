@@ -5,8 +5,17 @@ use shared::pipe::TonicNamedPipeServer;
 use shared::proto::kuzukey_service_server::KuzukeyServiceServer;
 use tonic::transport::Server;
 
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 言い換えの推論の子プロセスは、ログも優先度の変更もせずに分かれる
+    if std::env::args().nth(1).as_deref() == Some(rewrite::WORKER_ARGUMENT) {
+        rewrite::worker::main();
+        return Ok(());
+    }
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     shared::log::start("server");
     let result = run().await;
     if let Err(error) = &result {
@@ -36,6 +45,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let service = MyKuzukeyService::new(engine);
     service.warm_predictions_later();
     service.start_dictionary_sync();
+    service.start_rewrite();
 
     println!("KuzuKeyServer listening");
 

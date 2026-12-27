@@ -11,6 +11,7 @@ use super::{
     input_mode::InputMode,
     ipc_service::{candidates_from, is_disconnected, is_timeout, Candidates, IPCService},
     keymap::{self, Mapped, Modifiers, Template},
+    rewrite,
     state::IMEState,
     text_util::{form_text, to_katakana},
     user_action::{Function, Navigation},
@@ -18,7 +19,7 @@ use super::{
 use windows::Win32::{
     Foundation::WPARAM,
     UI::{
-        Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_SHIFT},
+        Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_PACKET, VK_RETURN, VK_SHIFT},
         TextServices::{ITfComposition, ITfCompositionSink_Impl, ITfContext},
     },
 };
@@ -39,6 +40,8 @@ pub enum CompositionState {
     Previewing,
     /// 文節変換中
     Converting,
+    /// 選択した文章の言い換えを選んでいる
+    Rewriting,
 }
 
 /// 再変換で始めた入力の、取り消しの扱い。
@@ -88,11 +91,17 @@ pub struct Composition {
     pub starting: bool,
     /// 再変換で始めた入力なら、取り消しの扱い
     pub reconversion: Option<Reconversion>,
+    /// 候補一覧を文章の上に出す（言い換え）。状態は処理の終わりまで保存しないので、別に持つ
+    pub list_above: bool,
+    /// 言い換えの対象の範囲
+    pub rewrite_target: Option<rewrite::Target>,
+    /// 言い換え方ごとの案
+    pub rewrite: rewrite::Session,
 }
 
 impl Composition {
     /// 入力の状態を捨てる。composition を終えられなかったときは、次の後始末のために残す。
-    fn clear_input(&mut self) {
+    pub(crate) fn clear_input(&mut self) {
         *self = Composition {
             tip_composition: self.tip_composition.take(),
             ..Composition::default()
@@ -320,8 +329,77 @@ fn move_column(composition: &Composition, step: i32) -> Option<Vec<ClientAction>
         CompositionState::Converting => {
             Some(vec![ClientAction::EditClauses(ClauseEdit::Page(index))])
         }
-        CompositionState::None | CompositionState::Composing => None,
+        CompositionState::None | CompositionState::Composing | CompositionState::Rewriting => None,
     }
+}
+
+/// 言い換え方を選んでいる間の動き。`None` ならキーはアプリに渡す。
+fn decide_rewriting(
+    composition: &Composition,
+    action: UserAction,
+    key: &KeyContext,
+) -> Option<(Vec<ClientAction>, CompositionState)> {
+    let stay = |actions| Some((actions, CompositionState::Rewriting));
+    let select = |selection| stay(vec![ClientAction::SelectRewrite(selection)]);
+    let type_after = |text: String| {
+        Some((
+            vec![ClientAction::TypeAfterSelection(text)],
+            CompositionState::Composing,
+        ))
+    };
+    match action {
+        UserAction::Tab if key.shift => select(SetSelectionType::Up),
+        UserAction::Space | UserAction::Tab | UserAction::Navigation(Navigation::Down) => {
+            select(SetSelectionType::Down)
+        }
+        UserAction::Navigation(Navigation::Up) | UserAction::HeadOrPrevious => {
+            select(SetSelectionType::Up)
+        }
+        UserAction::Number(number) => {
+            // 候補の 1 ページより多くても、全部の行を番号で選べる
+            let index = (1..=composition.candidates.texts.len())
+                .position(|row| usize::try_from(number) == Ok(row));
+            match index {
+                Some(index) => stay(vec![
+                    ClientAction::SelectRewrite(SetSelectionType::Number(index as i32)),
+                    ClientAction::RequestRewrite,
+                ]),
+                None => type_after(digit_text(number, key.wide_digit)),
+            }
+        }
+        UserAction::Input(char) => type_after(char.to_string()),
+        UserAction::Enter | UserAction::CommitClause => {
+            let session = &composition.rewrite;
+            if session.text(composition.selection_index).is_none() {
+                stay(vec![ClientAction::RequestRewrite])
+            } else if session.is_settling() {
+                stay(vec![])
+            } else {
+                Some((
+                    vec![ClientAction::AcceptRewrite, ClientAction::EndComposition],
+                    CompositionState::None,
+                ))
+            }
+        }
+        UserAction::Escape | UserAction::Revert | UserAction::Backspace => Some((
+            vec![ClientAction::RestoreOriginal, ClientAction::EndComposition],
+            CompositionState::None,
+        )),
+        UserAction::ToggleInputMode => {
+            Some((switch_mode(InputMode::Latin, true), CompositionState::None))
+        }
+        // Shift などの修飾キーも来る
+        UserAction::Unknown => None,
+        // アプリに渡すと、入力中の文字列が壊れる
+        _ => stay(vec![]),
+    }
+}
+
+/// 打鍵の割り当てに当たらないが、アプリに渡すと選んだ文章を置き換えるキーか。
+fn replaces_selection(key: usize, ctrl: bool) -> bool {
+    let key = key & 0xFFFF;
+    // タッチキーボードなどが送る文字は、キーからは何の文字か分からない
+    key == usize::from(VK_PACKET.0) || (ctrl && key == usize::from(VK_RETURN.0))
 }
 
 /// `index` の候補を選んだときに、一覧を広げるか。1 ページ目では 1 列のままにして、左右キーを文節の操作に使う。
@@ -336,6 +414,9 @@ fn decide(
     action: UserAction,
     key: &KeyContext,
 ) -> Option<(Vec<ClientAction>, CompositionState)> {
+    if composition.state == CompositionState::Rewriting {
+        return decide_rewriting(composition, action, key);
+    }
     let atok = key.template == Template::Atok;
     let ms = key.template == Template::MsIme;
     let composing = composition.state != CompositionState::None;
@@ -580,10 +661,17 @@ fn decide(
                 CompositionState::Converting,
                 vec![ClientAction::Reconvert(key.selection.clone()?)],
             ),
+            // 再変換と同じく、選択が無ければキーはアプリに渡す
+            UserAction::Rewrite => (
+                CompositionState::Rewriting,
+                vec![ClientAction::Rewrite(key.selection.clone()?)],
+            ),
             _ => {
                 return None;
             }
         },
+        // 先頭で `decide_rewriting` に分けている
+        CompositionState::Rewriting => return None,
         CompositionState::Composing => match action {
             UserAction::Input(char) => (
                 CompositionState::Composing,
@@ -939,7 +1027,7 @@ pub(crate) fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::resul
 }
 
 impl TextServiceFactory {
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn process_key(
         &self,
         context: Option<&ITfContext>,
@@ -953,7 +1041,11 @@ impl TextServiceFactory {
         let previous_mode = IMEState::get()?.input_mode.clone();
         // つながらない間は、キーをアプリに通す
         let Some(mut ipc_service) = IPCService::connected() else {
-            return Ok(None);
+            // 言い換え中は文章を選んだままなので、通すと消える。言い換えをやめて飲む
+            let actions = vec![ClientAction::RestoreOriginal, ClientAction::EndComposition];
+            return Ok(self
+                .is_rewriting()
+                .then_some((actions, CompositionState::None)));
         };
 
         #[allow(clippy::let_and_return)]
@@ -979,8 +1071,11 @@ impl TextServiceFactory {
         let mut template = Template::MsIme;
         let mut mapped = None;
         let mut wide_digit = false;
+        let mut can_rewrite = false;
         if composing || configurable {
-            let keys = super::settings::get(&mut ipc_service).keys;
+            let config = super::settings::get(&mut ipc_service);
+            can_rewrite = config.rewrite;
+            let keys = config.keys;
             template = Template::of(&keys);
             wide_digit = kana && keymap::wide_digit(&keys, wparam.0);
             if configurable {
@@ -1005,15 +1100,31 @@ impl TextServiceFactory {
             None if composing && keymap::keeps_from_app(wparam.0, modifiers) => {
                 return Ok(Some((vec![], composition.state.clone())));
             }
+            // 文章を選んだままなので、文字や改行をアプリに渡すと置き換わる
+            None if composition.state == CompositionState::Rewriting
+                && replaces_selection(wparam.0, modifiers.ctrl) =>
+            {
+                return Ok(Some((vec![], CompositionState::Rewriting)));
+            }
             // check shortcut keys
             None if modifiers.ctrl => return Ok(None),
             None => UserAction::try_from(wparam.0)?,
         };
 
+        if action == UserAction::Rewrite && !can_rewrite {
+            return Ok(None);
+        }
+
         // OnTestKeyDown と OnKeyDown の両方で読み、同じ判定にする。読むだけで、変換は `handle_action` で始める
-        let selection = (!composing && action == UserAction::Reconvert)
-            .then(|| context.and_then(|context| self.selected_text(context)))
-            .flatten();
+        let selection = match action {
+            UserAction::Reconvert if !composing => {
+                context.and_then(|context| self.selected_text(context))
+            }
+            UserAction::Rewrite if !composing => {
+                context.and_then(|context| self.selected_text_to_rewrite(context))
+            }
+            _ => None,
+        };
         let key = KeyContext {
             template,
             shift: modifiers.shift,
@@ -1024,7 +1135,7 @@ impl TextServiceFactory {
         Ok(decide(&composition, &mode, action, &key))
     }
 
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn handle_key(&self, context: Option<&ITfContext>, wparam: WPARAM) -> Result<bool> {
         if let Some(context) = context {
             self.borrow_mut()?.context = Some(context.clone());
@@ -1032,19 +1143,38 @@ impl TextServiceFactory {
             return Ok(false);
         };
 
+        // 通知が遅れるアプリでも、届いた案を選べるようにする
+        self.apply_rewrite_updates();
+
         let Some((actions, transition)) = self.process_key(context, wparam)? else {
             return Ok(false);
         };
+        if self.is_rewriting() && IPCService::connected().is_none() {
+            self.leave_rewrite();
+            return Ok(true);
+        }
         let composing = {
             let text_service = self.borrow()?;
             let composing = text_service.borrow_composition()?.state != CompositionState::None;
             composing
         };
-        if let Err(error) = self.handle_action(&actions, transition) {
+        let result = self.handle_action(&actions, transition);
+        self.settle_action(result, composing, &actions)
+    }
+
+    /// `handle_action` の失敗の後始末。戻り値は、キーを処理したことにするか。
+    /// `composing` は、始める前に入力中だったか。
+    pub(crate) fn settle_action(
+        &self,
+        result: Result<()>,
+        composing: bool,
+        actions: &[ClientAction],
+    ) -> Result<bool> {
+        if let Err(error) = result {
             // 期限切れの後始末は `handle_action` が済ませている
             if is_timeout(&error) {
                 let ended = !self.in_input();
-                return Ok(!passes_timed_out_key(&error, composing, &actions, ended));
+                return Ok(!passes_timed_out_key(&error, composing, actions, ended));
             }
             if !is_disconnected(&error) {
                 return Err(error);
@@ -1107,7 +1237,7 @@ impl TextServiceFactory {
 
     /// 入力を続けられないときの後始末。表示中の文字列は文書に残して、入力を終える。
     /// server には何も送らない（応答しないことがある）。
-    fn abandon_input(&self, ipc_service: Option<&mut IPCService>) {
+    pub(crate) fn abandon_input(&self, ipc_service: Option<&mut IPCService>) {
         let closed = self.candidate_ui_close();
         warn_on_error("end the composition", self.end_composition());
         warn_on_error("close the candidate list", closed);
@@ -1203,6 +1333,18 @@ impl TextServiceFactory {
         Ok(Some((response.clauses, candidates)))
     }
 
+    /// 選択した文章を扱い始めるときは、英数ならひらがなに切り替える。
+    fn switch_to_kana(&self, mode: &InputMode) {
+        if *mode != InputMode::Latin {
+            return;
+        }
+        if let Ok(mut ime_state) = IMEState::get() {
+            ime_state.input_mode = InputMode::Kana;
+            ime_state.initial_mode_applied = true;
+        }
+        warn_on_error("update the language bar", self.update_lang_bar());
+    }
+
     /// 一部を確定したことを残す。後の処理が失敗しても、確定した分を含む元の文字列を書き戻さないように、
     /// 文書を書き換える前に保存もする。
     fn mark_partially_committed(&self, reconversion: &mut Option<Reconversion>) -> Result<()> {
@@ -1215,12 +1357,13 @@ impl TextServiceFactory {
     }
 
     /// `run_actions` を行う。応答の期限が切れたら、入力を終える。
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn handle_action(
         &self,
         actions: &[ClientAction],
         transition: CompositionState,
     ) -> Result<()> {
+        let busy = self.busy();
         let result = self.run_actions(actions, transition);
         if let Err(error) = &result {
             if is_timeout(error) {
@@ -1233,6 +1376,8 @@ impl TextServiceFactory {
         }
         // 記録だけにした呼び出しが期限切れになった場合も、ここで捨てる
         self.discard_stuck_connection();
+        self.drop_finished_rewrite();
+        drop(busy);
         result
     }
 
@@ -1297,6 +1442,117 @@ impl TextServiceFactory {
                     // ui とのつながりが切れていれば、ここで失敗させて接続を捨てる。文書はまだ書き換えていない
                     self.candidate_ui_open(&[], 0).context(BeforeWrite)?;
                 }
+                ClientAction::Rewrite(original) => {
+                    let translate_to = super::settings::get(&mut ipc_service).translate_to;
+                    if let Err(error) = self.begin_rewriting(&original.0, translate_to) {
+                        tracing::warn!("Failed to start rewriting: {error:?}");
+                        transition = CompositionState::None;
+                        break;
+                    }
+                    candidates = rewrite::menu(&original.0, translate_to);
+                    preview = original.0.clone();
+                    suffix.clear();
+                    raw_input.clear();
+                    raw_hiragana.clear();
+                    after_cursor.clear();
+                    clauses.clear();
+                    selection_index = 0;
+                    corresponding_count = 0;
+                    focus = 0;
+                    unfocused = false;
+                    // 学習に渡さない
+                    overridden = true;
+                    clause_list_open = false;
+                    reconversion = Some(Reconversion::Whole(original.clone()));
+
+                    self.switch_to_kana(&mode);
+                    warn_on_error("locate the composition", self.update_pos());
+                    warn_on_error(
+                        "open the candidate list",
+                        self.candidate_ui_open(&candidates.texts, 0),
+                    );
+                    self.show_rewrite(&mut ipc_service, &candidates, 0);
+                    // 選ぶものが無ければ、すぐに頼む
+                    if candidates.texts.len() == 1 {
+                        queue.push_front(ClientAction::RequestRewrite);
+                    }
+                }
+                ClientAction::SelectRewrite(selection) => {
+                    let next_index = match selection {
+                        SetSelectionType::Up => {
+                            step_selection(selection_index, -1, candidates.texts.len())
+                        }
+                        SetSelectionType::Down => {
+                            step_selection(selection_index, 1, candidates.texts.len())
+                        }
+                        SetSelectionType::Number(number) => *number,
+                    };
+                    selection_index = next_index;
+                    self.show_rewrite(&mut ipc_service, &candidates, selection_index);
+                }
+                ClientAction::RequestRewrite => {
+                    if let Some(Reconversion::Whole(original)) = &reconversion {
+                        let started =
+                            self.start_rewrite(&ipc_service, &original.0, selection_index);
+                        if started.is_err() {
+                            // 待っている表示のまま残さない
+                            let text_service = self.borrow()?;
+                            let mut stored = text_service.borrow_mut_composition()?;
+                            rewrite::apply(&mut stored, vec![rewrite::Update::Finished]);
+                        }
+                        warn_on_error("request the rewrite", started);
+                        self.show_rewrite(&mut ipc_service, &candidates, selection_index);
+                    }
+                }
+                ClientAction::AcceptRewrite => {
+                    let text = {
+                        let text_service = self.borrow()?;
+                        let stored = text_service.borrow_composition()?;
+                        stored.rewrite.text(selection_index).map(str::to_string)
+                    };
+                    if let (Some(text), Some(Reconversion::Whole(original))) = (text, &reconversion)
+                    {
+                        if let Err(error) = self.replace_selection(&original.0, &text) {
+                            // キーをアプリに渡すと選んだ文章が消えるので、記録だけにして飲む
+                            tracing::warn!("Failed to replace the selection: {error:?}");
+                            self.abandon_input(Some(&mut ipc_service));
+                            return Ok(());
+                        }
+                        preview = text;
+                        suffix.clear();
+                    }
+                }
+                ClientAction::TypeAfterSelection(text) => {
+                    // 選んだまま入力を始めると文章が消えるので、先に選択を末尾に畳む
+                    let collapsed = self.collapse_selection().unwrap_or_else(|error| {
+                        tracing::warn!("Failed to collapse the selection: {error:?}");
+                        false
+                    });
+                    // 畳めないまま言い換えをやめると、次の文字が選んだ文章を置き換える
+                    if !collapsed {
+                        return Ok(());
+                    }
+                    self.abandon_input(Some(&mut ipc_service));
+                    preview.clear();
+                    suffix.clear();
+                    raw_input.clear();
+                    raw_hiragana.clear();
+                    after_cursor.clear();
+                    clauses.clear();
+                    candidates = Candidates::default();
+                    selection_index = 0;
+                    corresponding_count = 0;
+                    focus = 0;
+                    unfocused = false;
+                    clause_list_open = false;
+                    expanded = false;
+                    reconversion = None;
+                    // 畳んだ後に読まないと、前の文章に原文が入らない
+                    self.update_context()?;
+                    queue.push_front(ClientAction::AppendText(text.clone()));
+                    queue.push_front(ClientAction::StartComposition);
+                    continue;
+                }
                 ClientAction::Reconvert(original) => {
                     let begun = match self.begin_reconversion(&mut ipc_service, original) {
                         Err(error) if is_timeout(&error) => return Err(error),
@@ -1333,13 +1589,7 @@ impl TextServiceFactory {
                     clause_list_open = false;
                     reconversion = Some(Reconversion::Whole(original.clone()));
 
-                    if mode == InputMode::Latin {
-                        if let Ok(mut ime_state) = IMEState::get() {
-                            ime_state.input_mode = InputMode::Kana;
-                            ime_state.initial_mode_applied = true;
-                        }
-                        warn_on_error("update the language bar", self.update_lang_bar());
-                    }
+                    self.switch_to_kana(&mode);
                     self.update_pos()?;
                     warn_on_error(
                         "open the candidate list",
@@ -1354,7 +1604,11 @@ impl TextServiceFactory {
                     self.candidate_ui_update(&candidates.texts, 0);
                 }
                 ClientAction::RestoreOriginal => {
-                    if let Some(Reconversion::Whole(original)) = &reconversion {
+                    // 言い換えは確定するまで文書に触れないので、書き直さない
+                    let untouched = composition.state == CompositionState::Rewriting;
+                    if let Some(Reconversion::Whole(original)) =
+                        reconversion.as_ref().filter(|_| !untouched)
+                    {
                         // CancelText と同じく、書き換えでアプリが composition を終わらせても、
                         // 変換した表示を確定扱いしないように、先に状態を空にする
                         {
@@ -1851,7 +2105,8 @@ impl TextServiceFactory {
                     // 失敗しても、確定した文字列に元の文字列を書き足さないようにする
                     {
                         let text_service = self.borrow()?;
-                        text_service.borrow_mut_composition()?.reconversion = reconversion.clone();
+                        let mut stored = text_service.borrow_mut_composition()?;
+                        stored.reconversion = reconversion.clone();
                     }
                     self.shift_start(&preview, &text, &sub_text)?;
 
@@ -2098,7 +2353,14 @@ impl TextServiceFactory {
         let mut composition = text_service.borrow_mut_composition()?;
 
         composition.preview = preview.clone();
-        composition.state = transition;
+        // 処理の間に言い換えをやめていれば（対象が無い）、言い換え中に戻さない
+        let left =
+            transition == CompositionState::Rewriting && composition.rewrite_target.is_none();
+        composition.state = if left {
+            CompositionState::None
+        } else {
+            transition
+        };
         composition.selection_index = selection_index;
         composition.manual_conversion = manual;
         composition.text_overridden = overridden;
@@ -2183,6 +2445,10 @@ mod tests {
         // 打った文字を足す操作。文字の無い部分確定は含めない
         assert!(A::CommitAndType("a".to_string()).types_text());
         assert!(A::ShrinkText("a".to_string()).types_text());
+        assert!(A::TypeAfterSelection("a".to_string()).types_text());
+        // 入力の開始と前後の文章は、選択を畳んだ後に自分で行う
+        assert!(!A::TypeAfterSelection("a".to_string()).starts_input());
+        assert!(!A::TypeAfterSelection("a".to_string()).uses_context());
         assert!(A::EditClauses(ClauseEdit::Insert("a".to_string())).types_text());
         assert!(!A::ShrinkText(String::new()).types_text());
     }
@@ -2401,6 +2667,101 @@ mod tests {
         }
         // ログに本文を出さない
         assert!(!format!("{:?}", A::Reconvert(text)).contains("今日"));
+    }
+
+    #[test]
+    fn rewriting_needs_a_selection() {
+        let none = Composition::default();
+        let text = SelectedText("今日".to_string());
+        for mode in [InputMode::Kana, InputMode::Latin] {
+            let without = key(Template::MsIme, false);
+            assert_eq!(decide(&none, &mode, UserAction::Rewrite, &without), None);
+            let with = KeyContext {
+                selection: Some(text.clone()),
+                ..key(Template::MsIme, false)
+            };
+            assert_eq!(
+                decide(&none, &mode, UserAction::Rewrite, &with),
+                some(vec![A::Rewrite(text.clone())], S::Rewriting)
+            );
+        }
+        assert!(!format!("{:?}", A::Rewrite(text)).contains("今日"));
+    }
+
+    #[test]
+    fn rewriting_keys() {
+        use SetSelectionType::{Down, Number, Up};
+        use UserAction as U;
+        let mut list = with_candidates(S::Rewriting);
+        list.text_overridden = true;
+        let english = shared::proto::RewriteStyle::English;
+        list.candidates = rewrite::menu("本文", english);
+        list.rewrite = rewrite::Session::new(0, "本文", english);
+        let select = |selection| some(vec![A::SelectRewrite(selection)], S::Rewriting);
+        let request = some(vec![A::RequestRewrite], S::Rewriting);
+        let typed = |text: &str| some(vec![A::TypeAfterSelection(text.to_string())], S::Composing);
+        let cancel = some(vec![A::RestoreOriginal, A::EndComposition], S::None);
+        for template in [Template::MsIme, Template::Atok, Template::MacOs] {
+            for (action, expected) in [
+                (U::Space, select(Down)),
+                (U::Tab, select(Down)),
+                (U::Navigation(Navigation::Down), select(Down)),
+                (U::Navigation(Navigation::Up), select(Up)),
+                (U::HeadOrPrevious, select(Up)),
+                (
+                    U::Number(2),
+                    some(
+                        vec![A::SelectRewrite(Number(1)), A::RequestRewrite],
+                        S::Rewriting,
+                    ),
+                ),
+                (U::Number(9), typed("9")),
+                (U::Input('a'), typed("a")),
+                (U::Enter, request.clone()),
+                (U::CommitClause, request.clone()),
+                (U::Escape, cancel.clone()),
+                (U::Revert, cancel.clone()),
+                (U::Backspace, cancel.clone()),
+                (U::ToggleInputMode, some(end_latin(), S::None)),
+                (U::Unknown, None),
+            ] {
+                let got = decide(&list, &InputMode::Kana, action, &key(template, false));
+                assert_eq!(got, expected);
+            }
+            // 飲むキー
+            for action in [
+                U::Delete,
+                U::Home,
+                U::End,
+                U::Paging(true),
+                U::Resize(1),
+                U::CycleKana,
+                U::Function(Function::Seven),
+                U::Navigation(Navigation::Left),
+                U::CtrlArrow(Navigation::Right),
+            ] {
+                let got = decide(&list, &InputMode::Kana, action, &key(template, false));
+                assert_eq!(got, some(vec![], S::Rewriting));
+            }
+            let shift = key(template, true);
+            assert_eq!(decide(&list, &InputMode::Kana, U::Tab, &shift), select(Up));
+        }
+        // 案ができたら Enter で置き換える。届いた直後は、見る前に押したものとして飲む
+        list.rewrite.request(0);
+        rewrite::apply(
+            &mut list,
+            vec![rewrite::Update::Candidate(shared::proto::RewriteUpdate {
+                text: "案".to_string(),
+            })],
+        );
+        assert_eq!(ms(&list, U::Enter), some(vec![], S::Rewriting));
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        let accept = some(vec![A::AcceptRewrite, A::EndComposition], S::None);
+        assert_eq!(ms(&list, U::Enter), accept);
+        list.selection_index = 1;
+        assert_eq!(ms(&list, U::Enter), request);
+        // 確定も取り消しも、学習に渡さない
+        assert_eq!(committed_text("愛", "", true, &[]), "");
     }
 
     #[test]

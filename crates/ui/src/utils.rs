@@ -70,8 +70,21 @@ pub fn work_area(rect: &RECT) -> RECT {
 
 /// 入力位置 `caret` に出す、大きさ `size` の候補ウィンドウの左上（物理 px）。
 /// 大きさは、これから適用する値を渡す（窓の今の大きさは、反映前のことがある）。
-pub fn get_candidate_window_position(caret: &RECT, size: PhysicalSize<i32>) -> (f64, f64) {
-    position_in(&work_area(caret), caret, size)
+/// `above` は、上に出すと決めた側（`opens_above`）。`None` なら下に出し、入りきらないときだけ上にする。
+pub fn get_candidate_window_position(
+    caret: &RECT,
+    size: PhysicalSize<i32>,
+    above: Option<bool>,
+) -> (f64, f64) {
+    position_in(&work_area(caret), caret, size, above)
+}
+
+/// 上に出したい一覧を、`caret` の上に出すか。`height` は、増える分も見込んだ高さ（物理 px）。
+/// 上に入れば上、入らなければ下、どちらにも入らなければ広いほう。
+pub fn opens_above(work: &RECT, caret: &RECT, height: i32) -> bool {
+    let above = caret.top - work.top;
+    let below = work.bottom - caret.bottom;
+    height <= above || (height > below && above >= below)
 }
 
 /// 入力位置の中央の下に出す、一辺 `size` の入力モード表示の左上（物理 px）。
@@ -94,18 +107,24 @@ fn indicator_position_in(work: &RECT, caret: &RECT, size: i32) -> (f64, f64) {
     (x as f64, y as f64)
 }
 
-fn position_in(work: &RECT, caret: &RECT, size: PhysicalSize<i32>) -> (f64, f64) {
+fn position_in(
+    work: &RECT,
+    caret: &RECT,
+    size: PhysicalSize<i32>,
+    above: Option<bool>,
+) -> (f64, f64) {
     let mut x = caret.left - 15;
-    let mut y = caret.bottom;
 
-    // If the bottom of the candidate window is hidden, show it above
-    y = if y + size.height > work.bottom {
-        caret.top - size.height
-    } else {
-        y
+    // 側が決まっていなければ下に出し、下がはみ出すときは上に出す。決まっていればその側に出し、
+    // はみ出す分は作業領域の内側へ寄せる
+    let y = match above {
+        Some(true) => caret.top - size.height,
+        Some(false) => caret.bottom.min(work.bottom - size.height),
+        None if caret.bottom + size.height > work.bottom => caret.top - size.height,
+        None => caret.bottom,
     };
     // 上にも入りきらないときは、上端に寄せる
-    y = y.max(work.top);
+    let y = y.max(work.top);
 
     // If the right of the candidate window is hidden, show it to the left
     x = if x + size.width > work.right {
@@ -134,7 +153,7 @@ mod tests {
         };
         let work = rect(0, 0, 1000, 800);
         let size = PhysicalSize::new(300, 200);
-        let at = |caret| position_in(&work, &caret, size);
+        let at = |caret| position_in(&work, &caret, size, None);
 
         // 入力位置の下に、少し左へずらして出す
         assert_eq!(at(rect(100, 80, 101, 100)), (85.0, 100.0));
@@ -145,7 +164,7 @@ mod tests {
         // 上にも下にも入りきらないときは上端に寄せる
         let tall = PhysicalSize::new(300, 700);
         assert_eq!(
-            position_in(&work, &rect(100, 400, 101, 420), tall),
+            position_in(&work, &rect(100, 400, 101, 420), tall, None),
             (85.0, 0.0)
         );
     }

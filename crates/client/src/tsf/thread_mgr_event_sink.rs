@@ -44,6 +44,7 @@ impl ITfThreadMgrEventSink_Impl for TextServiceFactory_Impl {
         focus: Ref<ITfDocumentMgr>,
         _prevfocus: Ref<ITfDocumentMgr>,
     ) -> Result<()> {
+        self.hide_rewrite_bar();
         // ここの失敗で抜けると、前の入力と候補の窓が片付かないので、記録だけにする
         warn_on_error("update the language bar", self.update_lang_bar());
 
@@ -53,7 +54,14 @@ impl ITfThreadMgrEventSink_Impl for TextServiceFactory_Impl {
                 .borrow_mut()
                 .and_then(|mut text_service| text_service.advise_text_layout_sink(focus.clone()));
             warn_on_error("watch the text layout", advised);
+            let advised = self
+                .borrow_mut()
+                .and_then(|mut text_service| text_service.advise_text_edit_sink(focus.clone()));
+            warn_on_error("watch the selection", advised);
         }
+
+        // 言い換えは文書に何も書いていないので、server を待たずにやめる
+        self.leave_rewrite();
 
         // 入力中でなければ server には何も送らない（入力を始めるときに server の状態を捨てる）
         let composing = {
@@ -77,11 +85,15 @@ impl ITfThreadMgrEventSink_Impl for TextServiceFactory_Impl {
 
     #[macros::anyhow]
     fn OnPushContext(&self, _pic: Ref<ITfContext>) -> Result<()> {
+        self.hide_rewrite_bar();
+        self.post_rewrite_leave();
         Ok(())
     }
 
     #[macros::anyhow]
     fn OnPopContext(&self, _pic: Ref<ITfContext>) -> Result<()> {
+        self.hide_rewrite_bar();
+        self.post_rewrite_leave();
         Ok(())
     }
 }

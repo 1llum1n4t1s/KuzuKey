@@ -15,7 +15,7 @@ use std::{
 use tonic::transport::Endpoint;
 use tower::service_fn;
 
-use super::{input_mode::InputMode, settings, state::IMEState};
+use super::{input_mode::InputMode, rewrite, settings, state::IMEState};
 
 /// server と ui の両方につなぐのを待つ時間
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
@@ -315,6 +315,39 @@ impl IPCService {
         candidates_from(response.composing_text)
     }
 
+    /// 言い換えを頼む。受信は runtime の上で行い、`inbox` に積んで `notify` を呼ぶ。
+    /// タスクに `IPCService` は持たせない（中の runtime を、その runtime の中で捨てると panic する）。
+    pub fn rewrite(
+        &self,
+        text: String,
+        style: shared::proto::RewriteStyle,
+        inbox: rewrite::Inbox,
+        generation: u64,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) -> tokio::task::AbortHandle {
+        let mut client = self.kuzukey_client.clone();
+        let open = async move {
+            let request = tonic::Request::new(shared::proto::RewriteRequest {
+                text,
+                style: style.into(),
+            });
+            client
+                .rewrite(request)
+                .await
+                .map(tonic::Response::into_inner)
+                .map_err(drop)
+        };
+        self.runtime
+            .spawn(rewrite::receive(
+                open,
+                inbox,
+                generation,
+                rewrite::DEADLINE,
+                notify,
+            ))
+            .abort_handle()
+    }
+
     /// server から、client が使う設定（ライブ変換を使うか、`keys` の JSON）を受け取る。
     pub fn get_client_config(&mut self) -> anyhow::Result<shared::proto::GetClientConfigResponse> {
         let request = tonic::Request::new(shared::proto::GetClientConfigRequest {
@@ -521,6 +554,7 @@ impl IPCService {
         left: i32,
         bottom: i32,
         right: i32,
+        above: bool,
     ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetPositionRequest {
             position: Some(shared::proto::WindowPosition {
@@ -529,6 +563,7 @@ impl IPCService {
                 bottom,
                 right,
             }),
+            above,
         });
         within(
             &self.runtime,
@@ -540,13 +575,26 @@ impl IPCService {
         Ok(())
     }
 
-    #[tracing::instrument]
     pub fn set_candidates(&mut self, candidates: &Candidates) -> anyhow::Result<()> {
+        self.set_choosable_candidates(candidates, None, None)
+    }
+
+    /// `choice` があれば、候補をクリックで選べる一覧にする（言い換え）。`detail` は一覧の横の箱。
+    // `detail` は本文なので、記録しない
+    #[tracing::instrument(skip_all)]
+    pub fn set_choosable_candidates(
+        &mut self,
+        candidates: &Candidates,
+        choice: Option<shared::proto::CandidateChoice>,
+        detail: Option<shared::proto::CandidateDetail>,
+    ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetCandidateRequest {
             candidates: candidates.texts.clone(),
             learned: candidates.learned.clone(),
             readings: candidates.readings.clone(),
             notes: candidates.notes.clone(),
+            choice,
+            detail,
         });
         within(
             &self.runtime,

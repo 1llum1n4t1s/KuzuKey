@@ -5,8 +5,6 @@
 use super::learning::NotForgotten;
 use std::collections::HashSet;
 
-use kana_kanji_converter::dictionary_management::entry::MIDData;
-
 use super::*;
 use crate::clauses::learned;
 

@@ -15,8 +15,8 @@ pub(crate) struct Counts {
     pub unsaved: bool,
     /// 読めない状態が続いている（ログは続きにつき 1 回）
     unreadable: bool,
-    /// 読めない間に忘れた (読み, 語)。読みが None なら、その語の全部。読めたときに戻さない
-    forgotten: Vec<(Option<String>, String)>,
+    /// 読めない間に忘れた (読み, 語)。None は、どの読み・どの語でも。読めたときに戻さない
+    forgotten: Vec<(Option<String>, Option<String>)>,
 }
 
 impl Counts {
@@ -62,7 +62,8 @@ impl Counts {
         let before = entries.len();
         entries.retain(|(r, w, _)| {
             !self.forgotten.iter().any(|(reading, word)| {
-                w == word && reading.as_ref().is_none_or(|reading| r == reading)
+                word.as_ref().is_none_or(|word| w == word)
+                    && reading.as_ref().is_none_or(|reading| r == reading)
             })
         });
         self.unsaved |= entries.len() != before;
@@ -87,14 +88,24 @@ impl Counts {
 
     /// 語を消す。`reading` が None なら、読みによらず消す。無ければ false。
     pub fn forget(&mut self, reading: Option<&str>, word: &str) -> bool {
+        self.forget_matching(reading, Some(word))
+    }
+
+    /// 読み `reading` の語を全部消す。無ければ false。
+    pub fn forget_reading(&mut self, reading: &str) -> bool {
+        self.forget_matching(Some(reading), None)
+    }
+
+    fn forget_matching(&mut self, reading: Option<&str>, word: Option<&str>) -> bool {
         self.load();
         if !self.loaded {
             self.forgotten
-                .push((reading.map(str::to_string), word.to_string()));
+                .push((reading.map(str::to_string), word.map(str::to_string)));
         }
         let before = self.entries.len();
-        self.entries
-            .retain(|(r, w, _)| reading.is_some_and(|reading| r != reading) || w != word);
+        self.entries.retain(|(r, w, _)| {
+            reading.is_some_and(|reading| r != reading) || word.is_some_and(|word| w != word)
+        });
         let removed = self.entries.len() != before;
         self.unsaved |= removed;
         removed

@@ -39,7 +39,7 @@ impl Waker {
     }
 
     /// 起こされるか `timeout` が過ぎるまで待つ。
-    fn wait(&self, timeout: Duration) {
+    pub(crate) fn wait(&self, timeout: Duration) {
         let Ok(mut pending) = self.pending.lock() else {
             std::thread::sleep(timeout);
             return;

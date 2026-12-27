@@ -358,6 +358,21 @@ impl DicdataStoreState {
         forgotten
     }
 
+    /// 読みも同じものだけを忘れる（本家に無い）
+    ///
+    /// # Errors
+    /// 長期記憶を書き直せないとき。
+    pub fn forget_memory_of_reading(
+        &mut self,
+        candidate: &Candidate,
+    ) -> Result<(), LearningMemoryError> {
+        let forgotten = self
+            .learning_memory_manager
+            .forget_memory_of_reading(&candidate.data);
+        self.reset_memory_louds_cache();
+        forgotten
+    }
+
     /// 学習を反映する（`updateLearningData(_:with: DicdataElement?)`）
     pub fn update_learning_data(
         &mut self,
@@ -430,7 +445,7 @@ mod tests {
             state
                 .learning_memory_manager
                 .reading_values
-                .insert("ヨミ".to_owned(), Some(-1.0));
+                .insert("ヨミ".to_owned(), Some((-1.0, "読み".to_owned())));
             change(&mut state);
             state.learning_memory_manager.reading_values.is_empty()
         };

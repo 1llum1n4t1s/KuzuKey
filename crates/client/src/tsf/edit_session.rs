@@ -11,8 +11,9 @@ use windows::{
                 ITfComposition, ITfCompositionSink, ITfContext, ITfContextComposition,
                 ITfContextView, ITfEditSession, ITfEditSession_Impl, ITfInsertAtSelection,
                 ITfRange, GUID_PROP_ATTRIBUTE, TF_AE_NONE, TF_ANCHOR_END, TF_ANCHOR_START,
-                TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_READWRITE,
-                TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION, TF_SELECTIONSTYLE, TF_S_ASYNC,
+                TF_CONTEXT_EDIT_CONTEXT_FLAGS, TF_DEFAULT_SELECTION, TF_ES_ASYNCDONTCARE,
+                TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_IAS_QUERYONLY, TF_SELECTION,
+                TF_SELECTIONSTYLE, TF_S_ASYNC,
             },
             WindowsAndMessaging::GetWindowRect,
         },
@@ -22,6 +23,7 @@ use windows::{
 use std::{cell::Cell, mem::ManuallyDrop, rc::Rc, time::Instant};
 
 use anyhow::{Context as _, Result};
+use shared::rewrite_text::is_break;
 
 use crate::{
     engine::state::IMEState,
@@ -31,7 +33,11 @@ use crate::{
     },
 };
 
-use super::{factory::TextServiceFactory, selection::range_units, thread_bound::ThreadBound};
+use super::{
+    factory::TextServiceFactory,
+    selection::{current_selection, range_units, same_range},
+    thread_bound::ThreadBound,
+};
 
 #[implement(ITfEditSession, Agile = false)]
 struct EditSession<T: 'static> {
@@ -90,6 +96,46 @@ unsafe fn set_selection(
     result
 }
 
+/// 書き換える前に選択されているはずのもの。
+struct Replacing<'a> {
+    original: &'a str,
+    /// `original` の末尾から、置き換えずに残す長さ（UTF-16）
+    keep: usize,
+    /// 選択がこの範囲のままであること
+    target: Option<ITfRange>,
+}
+
+/// 末尾に続く改行。段落記号を守り、全選択で空の段落が増えないように、置き換えの範囲から外す。
+fn trailing_breaks(text: &str) -> &str {
+    let body = text.trim_end_matches(is_break);
+    text.get(body.len()..).unwrap_or_default()
+}
+
+/// `original` を `text` に置き換えるときに書く文字列と、残す長さ（UTF-16）。末尾の改行が違えば `None`。
+fn body_to_write<'a>(original: &str, text: &'a str) -> Option<(&'a str, usize)> {
+    let tail = trailing_breaks(original);
+    (trailing_breaks(text) == tail)
+        .then(|| text.strip_suffix(tail))
+        .flatten()
+        .map(|body| (body, tail.encode_utf16().count()))
+}
+
+/// `range` の画面上の位置。取れなければ、始点に畳んだ範囲で取り直す。
+///
+/// # Safety
+/// `text_rect` と同じ。
+pub(super) unsafe fn target_rect(
+    view: &ITfContextView,
+    cookie: u32,
+    range: &ITfRange,
+) -> windows::core::Result<RECT> {
+    text_rect(view, cookie, range).or_else(|_| {
+        let start = range.Clone()?;
+        start.Collapse(cookie, TF_ANCHOR_START)?;
+        text_rect(view, cookie, &start)
+    })
+}
+
 /// `range` の画面上の位置を物理 px で返す。
 ///
 /// DPI に非対応のアプリ（Unreal Engine のゲームなど）は拡大前の座標を返すが、ui は物理 px で窓を置くので、
@@ -97,7 +143,7 @@ unsafe fn set_selection(
 ///
 /// # Safety
 /// `cookie` は、`view` の context への読み取りロックを持つ edit session のものであること。
-unsafe fn text_rect(
+pub(super) unsafe fn text_rect(
     view: &ITfContextView,
     cookie: u32,
     range: &ITfRange,
@@ -169,8 +215,10 @@ impl TextServiceFactory {
     /// ここでは文書に触れない。文字列を選んだまま composition だけを先に始めると、Chromium は選んだ
     /// 文字列を入力中の文字列として扱い、選択を自分で消すエディターでは、後ろの文字を置き換えてしまう。
     /// 開始と最初の文字列を 1 回の書き換えで行えば、選択の置き換えとして扱われる。
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn start_composition(&self) -> Result<()> {
+        // 入力で文章が変わるので、前に見た範囲も忘れる
+        self.close_rewrite_bar();
         let tip_exists = self
             .borrow()?
             .borrow_composition()?
@@ -183,7 +231,7 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn end_composition(&self) -> Result<()> {
         tracing::debug!("end_composition");
         let text_service = self.borrow()?;
@@ -223,6 +271,9 @@ impl TextServiceFactory {
         let mut current = text_service.borrow_mut_composition()?;
         current.tip_composition = None;
         current.starting = false;
+        current.list_above = false;
+        current.rewrite = Default::default();
+        current.rewrite_target = None;
         // 次の入力で読めなかったときに、この入力の後ろの文章を使わない
         current.following.clear();
         // 再変換の元の文字列は、次の入力に持ち越さない
@@ -231,7 +282,7 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn set_text(&self, text: &str, subtext: &str) -> Result<()> {
         self.write_composition(
             &[(text, Some(GUID_DISPLAY_ATTRIBUTE)), (subtext, None)],
@@ -241,14 +292,15 @@ impl TextServiceFactory {
         )
     }
 
-    /// 再変換を取り消して、元の文字列に書き戻す。文書の本文なので、記録（`instrument`）しない
+    /// 再変換を取り消して元の文字列に書き戻す。
+    /// 文書の本文なので、記録（`instrument`）しない
     pub fn restore_text(&self, original: &str) -> Result<()> {
         self.write_composition(&[(original, Some(GUID_DISPLAY_ATTRIBUTE))], None, "", None)
     }
 
     /// `committed` の分を確定して、残りを `text` と `subtext` にする。`set_clauses_after` と同じく
     /// 1 回の書き換えで行う。
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn set_text_after(&self, committed: &str, text: &str, subtext: &str) -> Result<()> {
         self.write_composition(
             &[(text, Some(GUID_DISPLAY_ATTRIBUTE)), (subtext, None)],
@@ -259,7 +311,7 @@ impl TextServiceFactory {
     }
 
     /// 読みを表示し、カーソルを先頭から `caret`（UTF-16 の単位）の位置に置く。
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn set_reading(&self, text: &str, caret: i32) -> Result<()> {
         self.write_composition(
             &[(text, Some(GUID_DISPLAY_ATTRIBUTE))],
@@ -274,7 +326,7 @@ impl TextServiceFactory {
     /// `committed` は、今の文字列の先頭から確定して外す分（無ければ空）。同じキーの中で開始位置を
     /// ずらした後にもう一度書き換えると、確定した文字列が消えるアプリがある（RichEdit）ので、
     /// 1 回の書き換えで行う。
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn set_clauses(
         &self,
         clauses: &[String],
@@ -295,7 +347,71 @@ impl TextServiceFactory {
         focus: usize,
     ) -> Result<()> {
         self.start_composition()?;
-        self.write_clauses(clauses, &[], focus, true, "", Some(original))
+        let replacing = Replacing {
+            original,
+            keep: 0,
+            target: None,
+        };
+        self.write_clauses(clauses, &[], focus, true, "", Some(replacing))
+    }
+
+    /// 言い換えの対象を `text` に置き換えて確定する。開始と書き込みは 1 回の edit session で行う。
+    /// 選択か文章が変わっていれば、文書に触れずに失敗する。文書の本文なので、記録（`instrument`）しない
+    pub fn replace_selection(&self, original: &str, text: &str) -> Result<()> {
+        if original == text {
+            return Ok(());
+        }
+        let target = self
+            .borrow()?
+            .borrow_composition()?
+            .rewrite_target
+            .as_ref()
+            .map(|target| target.range.clone())
+            .context("no target")?;
+        let (body, keep) =
+            body_to_write(original, text).context("The trailing line breaks differ")?;
+        self.start_composition()?;
+        let replacing = Replacing {
+            original,
+            keep,
+            target: Some(target),
+        };
+        self.write_composition(&[(body, None)], None, "", Some(replacing))?;
+        self.end_composition()
+    }
+
+    /// 選択を末尾に畳む。畳めたことを確かめられれば `true`。
+    pub fn collapse_selection(&self) -> Result<bool> {
+        let (tid, context) = {
+            let text_service = self.borrow()?;
+            (text_service.tid, text_service.context::<ITfContext>()?)
+        };
+        edit_session(
+            tid,
+            context.clone(),
+            TF_ES_SYNC | TF_ES_READWRITE,
+            Rc::new({
+                let context = context.clone();
+                move |cookie| unsafe {
+                    let selected = current_selection(&context, cookie)?.context("no selection")?;
+                    let range = selected.Clone()?;
+                    range.Collapse(cookie, TF_ANCHOR_END)?;
+                    set_selection(&context, cookie, range)?;
+                    Ok(())
+                }
+            }),
+        )?;
+        // アプリが選択を変えないことがあるので、別の session で読み直す
+        let collapsed = edit_session::<bool>(
+            tid,
+            context.clone(),
+            TF_ES_SYNC | TF_ES_READ,
+            Rc::new(move |cookie| unsafe {
+                let selected = current_selection(&context, cookie)?.context("no selection")?;
+                Ok(selected.IsEmpty(cookie)?.as_bool())
+            }),
+        )?;
+        Ok(collapsed == Some(true))
     }
 
     fn write_clauses(
@@ -305,7 +421,7 @@ impl TextServiceFactory {
         focus: usize,
         highlight: bool,
         committed: &str,
-        replacing: Option<&str>,
+        replacing: Option<Replacing>,
     ) -> Result<()> {
         let spans: Vec<(&str, Option<GUID>)> = clauses
             .iter()
@@ -330,13 +446,13 @@ impl TextServiceFactory {
     }
 
     /// 入力中の文字列を書き換える。`spans` は (文字列, 表示属性)。`caret` が無ければ末尾に置く。
-    /// `replacing` は、composition を始めるときに選択されているはずの文字列。
+    /// `replacing` は、composition を始めるときに選択されているはずのもの。
     fn write_composition(
         &self,
         spans: &[(&str, Option<GUID>)],
         caret: Option<i32>,
         committed: &str,
-        replacing: Option<&str>,
+        replacing: Option<Replacing>,
     ) -> Result<()> {
         let text_service = self.borrow()?;
 
@@ -383,8 +499,11 @@ impl TextServiceFactory {
                     // unpadded is all you need!
                     let text = text.as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
-                    let replacing: Option<Vec<u16>> =
-                        replacing.map(|original| original.encode_utf16().collect());
+                    let selection_context = context.clone();
+                    let replacing = replacing.map(|replacing| {
+                        let original: Vec<u16> = replacing.original.encode_utf16().collect();
+                        (original, replacing.keep, replacing.target)
+                    });
 
                     let write = move |cookie: u32,
                                       composition: &ITfComposition|
@@ -443,11 +562,36 @@ impl TextServiceFactory {
                         // 文字列を選んでいれば、選んだ範囲が返る
                         let range = insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])?;
                         // 変換している間に選択や文章が変わっていたら、書き換えない
-                        if let Some(replacing) = &replacing {
+                        if let Some((original, keep, target)) = &replacing {
                             anyhow::ensure!(
-                                range_units(cookie, &range)?.as_ref() == Some(replacing),
+                                // 上限は元の長さ。長くなっていれば読み切れず `None` になる
+                                range_units(cookie, &range, original.len())?.as_ref()
+                                    == Some(original),
                                 "The selection changed"
                             );
+                            if let Some(target) = target {
+                                let selected = current_selection(&selection_context, cookie)?;
+                                anyhow::ensure!(
+                                    selected.is_some_and(|selected| same_range(
+                                        cookie, &selected, target
+                                    )),
+                                    "The selection moved"
+                                );
+                            }
+                            if *keep > 0 {
+                                let mut shifted: i32 = 0;
+                                range.ShiftEnd(
+                                    cookie,
+                                    -(*keep as i32),
+                                    &mut shifted,
+                                    std::ptr::null(),
+                                )?;
+                                let rest = original.get(..original.len().saturating_sub(*keep));
+                                anyhow::ensure!(
+                                    range_units(cookie, &range, original.len())?.as_deref() == rest,
+                                    "Cannot keep the trailing line breaks"
+                                );
+                            }
                         }
                         let composition = context.StartComposition(cookie, &range, sink)?;
                         if let Err(error) = write(cookie, &composition) {
@@ -484,7 +628,8 @@ impl TextServiceFactory {
     }
 
     /// `committed` の分を入力中の文字列から外して確定し、残りを `text` と `subtext` に書き換える。
-    #[tracing::instrument]
+    // 確定する文字列が、言い換えで置き換えた本文のことがある
+    #[tracing::instrument(skip_all)]
     pub fn shift_start(&self, committed: &str, text: &str, subtext: &str) -> Result<()> {
         let text_service = self.borrow()?;
 
@@ -589,6 +734,9 @@ impl TextServiceFactory {
             let mut composition = text_service.borrow_mut_composition()?;
             composition.tip_composition = None;
             composition.reconversion = None;
+            composition.list_above = false;
+            composition.rewrite = Default::default();
+            composition.rewrite_target = None;
         }
 
         Ok(true)
@@ -624,7 +772,13 @@ impl TextServiceFactory {
                 };
 
                 let rect = text_rect(&context.GetActiveView()?, cookie, &range)?;
-                ipc_service.set_window_position(rect.top, rect.left, rect.bottom, rect.right)?;
+                ipc_service.set_window_position(
+                    rect.top,
+                    rect.left,
+                    rect.bottom,
+                    rect.right,
+                    false,
+                )?;
 
                 Ok(())
             }),
@@ -633,7 +787,7 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    #[tracing::instrument]
+    #[tracing::instrument(skip(self))]
     pub fn update_pos(&self) -> Result<()> {
         {
             let mut text_service = match self.borrow_mut() {
@@ -654,39 +808,55 @@ impl TextServiceFactory {
         }
 
         let result: Result<()> = (|| {
-            let (tid, context, tip_composition) = {
+            let (tid, context, tip_composition, target, above) = {
                 let text_service = self.borrow()?;
                 let composition = text_service.borrow_composition()?;
                 (
                     text_service.tid,
                     text_service.context::<ITfContext>()?,
                     composition.tip_composition.clone(),
+                    composition
+                        .rewrite_target
+                        .as_ref()
+                        .map(|target| target.range.clone()),
+                    composition.list_above,
                 )
             };
 
-            if let Some(tip_composition) = tip_composition {
+            // 言い換えは composition が無いので、対象の範囲の位置にする。読むだけ
+            let flags = if tip_composition.is_some() {
+                TF_ES_READWRITE
+            } else {
+                TF_ES_ASYNCDONTCARE | TF_ES_READ
+            };
+            if tip_composition.is_some() || target.is_some() {
                 edit_session(
                     tid,
                     context.clone(),
-                    TF_ES_READWRITE,
+                    flags,
                     Rc::new({
                         let context = context.clone();
 
                         move |cookie| unsafe {
                             let view = context.GetActiveView()?;
-                            let range = tip_composition.GetRange()?;
+                            let range = match (&tip_composition, &target) {
+                                (Some(tip_composition), _) => tip_composition.GetRange()?,
+                                (None, Some(target)) => target.clone(),
+                                (None, None) => return Ok(()),
+                            };
 
                             let Some(mut ipc_service) = IMEState::get()?.ipc_service.clone() else {
                                 return Ok(());
                             };
 
-                            let rect = text_rect(&view, cookie, &range)?;
+                            let rect = target_rect(&view, cookie, &range)?;
 
                             ipc_service.set_window_position(
                                 rect.top,
                                 rect.left,
                                 rect.bottom,
                                 rect.right,
+                                above,
                             )?;
 
                             Ok(())
@@ -712,5 +882,26 @@ impl TextServiceFactory {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_trailing_breaks_out_of_the_write() {
+        for (original, text, body, keep) in [
+            ("一", "二", "二", 0),
+            ("一\r", "二\r", "二", 1),
+            ("一\r\n", "二\r\n", "二", 2),
+            ("一\n\n", "二\n\n", "二", 2),
+            ("一\r二", "三\r四", "三\r四", 0),
+        ] {
+            assert_eq!(body_to_write(original, text), Some((body, keep)));
+        }
+        for (original, text) in [("一\r", "二"), ("一", "二\r"), ("一\r", "二\r\r")] {
+            assert_eq!(body_to_write(original, text), None);
+        }
     }
 }

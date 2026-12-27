@@ -79,10 +79,19 @@ fn join(characters: &[Character]) -> String {
 
 /// 点数の高い順に並べて入れる。次の単語から見て同じ並びは、良いほうだけを残す
 fn push_path(paths: &mut Vec<Path>, path: Path) {
-    if let Some(index) = paths.iter().position(|other| other.continues_as(&path)) {
+    push_path_of(paths, path, |path| path);
+}
+
+/// [`push_path`] と同じ。並びに、ほかの情報を添えたもの
+fn push_path_of<T>(paths: &mut Vec<T>, new: T, path_of: impl Fn(&T) -> &Path) {
+    let path = *path_of(&new);
+    if let Some(index) = paths
+        .iter()
+        .position(|other| path_of(other).continues_as(&path))
+    {
         if paths
             .get(index)
-            .is_some_and(|other| other.value >= path.value)
+            .is_some_and(|other| path_of(other).value >= path.value)
         {
             return;
         }
@@ -90,9 +99,9 @@ fn push_path(paths: &mut Vec<Path>, path: Path) {
     }
     let at = paths
         .iter()
-        .position(|other| other.value < path.value)
+        .position(|other| path_of(other).value < path.value)
         .unwrap_or(paths.len());
-    paths.insert(at, path);
+    paths.insert(at, new);
     paths.truncate(PATH_LIMIT);
 }
 
@@ -185,21 +194,21 @@ impl DicdataStore {
             .collect()
     }
 
-    /// `ruby` だけを文頭から文末まで変換したときの、最良の経路の点（ADR-053）。辞書・ユーザー辞書と、
+    /// `ruby` だけを文頭から文末まで変換したときの、最良の経路の点と表記（ADR-053）。辞書・ユーザー辞書と、
     /// `ruby` より短い読みの学習語で作る。読みが同じ学習語は数えない。作れないときは `None`。
     /// 結果は、学習やユーザー辞書が変わるまで覚える
     pub(super) fn reading_value(
         &mut self,
         ruby: &str,
         state: &mut DicdataStoreState,
-    ) -> Option<PValue> {
-        if let Some(&value) = state.learning_memory_manager.reading_values.get(ruby) {
-            return value;
+    ) -> Option<(PValue, String)> {
+        if let Some(value) = state.learning_memory_manager.reading_values.get(ruby) {
+            return value.clone();
         }
         let text = ruby.to_hiragana();
         let count = character_count(&text);
-        let mut positions: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
-        positions.insert(0, vec![Path::START]);
+        let mut positions: BTreeMap<usize, Vec<(Path, String)>> = BTreeMap::new();
+        positions.insert(0, vec![(Path::START, String::new())]);
         for index in 0..count {
             let Some(paths) = positions.get(&index).cloned() else {
                 continue;
@@ -224,31 +233,31 @@ impl DicdataStore {
                     continue;
                 }
                 let next = role(&data.word, data.lcid);
-                for path in &paths {
-                    let value = self.link(path, &data) + data.value();
-                    push_path(
-                        positions.entry(end).or_default(),
-                        Path {
-                            rcid: data.rcid,
-                            role: next,
-                            left: carry(path.left, &data),
-                            value,
-                        },
-                    );
+                for (path, text) in &paths {
+                    let path = Path {
+                        rcid: data.rcid,
+                        role: next,
+                        left: carry(path.left, &data),
+                        value: self.link(path, &data) + data.value(),
+                    };
+                    let text = format!("{text}{}", data.word);
+                    push_path_of(positions.entry(end).or_default(), (path, text), |way| {
+                        &way.0
+                    });
                 }
             }
         }
         let value = positions
             .remove(&count)
             .unwrap_or_default()
-            .iter()
-            .map(|path| path.value + self.get_eos_value(path.rcid))
-            .reduce(PValue::max);
+            .into_iter()
+            .map(|(path, text)| (path.value + self.get_eos_value(path.rcid), text))
+            .reduce(|a, b| if b.0 > a.0 { b } else { a });
         let values = &mut state.learning_memory_manager.reading_values;
         if values.len() >= READING_VALUE_LIMIT {
             values.clear();
         }
-        values.insert(ruby.to_owned(), value);
+        values.insert(ruby.to_owned(), value.clone());
         value
     }
 

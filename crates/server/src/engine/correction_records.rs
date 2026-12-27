@@ -16,17 +16,32 @@ impl Engine {
     }
 
     /// 文節変換を始めたときの表示を覚える。
-    pub(super) fn mark_origin(&self, clauses: &mut ClauseConversion, kind: Kind) {
-        if !self.records_corrections() {
+    pub(super) fn mark_origin(
+        &self,
+        clauses: &mut ClauseConversion,
+        kind: Kind,
+        candidate: Option<Candidate>,
+    ) {
+        if !self.records_corrections() && !self.records_learning() {
             return;
         }
         let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
+        let text = clauses.text(&widths);
+        // 区切り直した表示は `candidate` と違うことがある。見せていない変換を、退けたとみなさない
+        let candidate = candidate.filter(|candidate| {
+            let words: String = candidate.data.iter().map(|e| e.word.as_str()).collect();
+            digits::half(&words) == digits::half(&text)
+        });
         clauses.origin = Some(Origin {
             kind,
+            candidate,
             reading: readings(clauses),
-            text: clauses.text(&widths),
+            text,
             committed_reading: String::new(),
             committed_text: String::new(),
+            dated: false,
+            before: self.context.clone(),
+            after: self.right_context.clone(),
         });
     }
 
@@ -42,6 +57,10 @@ impl Engine {
         let Some(origin) = clauses.origin.take() else {
             return;
         };
+        // 日付にしたのは、変換の訂正ではない
+        if origin.dated {
+            return;
+        }
         // 読みのまま確定した文節は、変換を選んでいない（読みの数字は半角で、確定した文字列は打った幅）
         if digits::half(&origin.committed_text) == digits::half(&origin.committed_reading) {
             return;
@@ -53,6 +72,8 @@ impl Engine {
             committed: &origin.committed_text,
             position: None,
             partial: true,
+            before: &origin.before,
+            after: &origin.after,
         });
     }
 
@@ -68,6 +89,8 @@ impl Engine {
             committed: &format!("{}{committed_text}", origin.committed_text),
             position: None,
             partial: false,
+            before: &origin.before,
+            after: &origin.after,
         });
     }
 
@@ -84,6 +107,11 @@ impl Engine {
         shown.is_some_and(|shown| digits::half(shown) == digits::half(text))
     }
 
+    /// 変換せずに確定したか。ライブ変換がオフのときは、変換せずに確定したかなも、先頭の候補の位置で届く
+    pub(super) fn commits_unconverted(&self, text: &str, index: i32) -> bool {
+        !self.settings.live_conversion && !self.is_listed(text, index)
+    }
+
     /// 一覧の候補 `committed_text` を確定した。`reading` は入力全体の読み、`predicted` は予測を選んだときの読み。
     pub(super) fn record_listed(
         &mut self,
@@ -93,15 +121,10 @@ impl Engine {
         index: i32,
         partial: bool,
     ) {
-        // ライブ変換がオフのときは、変換せずに確定したかなも、先頭の候補の位置で届く
-        if !self.settings.live_conversion && !self.is_listed(committed_text, index) {
+        if self.commits_unconverted(committed_text, index) {
             return;
         }
-        // 続きまで読む予測は、訂正ではない。打ちかけの「n」は「ん」として比べる
-        let whole = reading
-            .strip_suffix('n')
-            .map_or_else(|| reading.to_string(), |head| format!("{head}ん"));
-        if predicted.is_some_and(|predicted| predicted != whole) {
+        if predicted.is_some_and(|predicted| reads_on(reading, predicted)) {
             return;
         }
         let Some(first) = self
@@ -116,6 +139,7 @@ impl Engine {
             .iter()
             .position(|(text, _, _)| text == committed_text)
             .map(|index| index + 1);
+        let (before, after) = (self.context.clone(), self.right_context.clone());
         self.record_correction(&Record {
             kind: Kind::List,
             reading,
@@ -123,6 +147,17 @@ impl Engine {
             committed: committed_text,
             position,
             partial,
+            before: &before,
+            after: &after,
         });
     }
+}
+
+/// 読み `predicted` の予測が、打った `reading` の続きまで読むか（訂正ではない）。
+/// 打ちかけの「n」は「ん」として比べる
+pub(super) fn reads_on(reading: &str, predicted: &str) -> bool {
+    reading.strip_suffix('n').map_or_else(
+        || predicted != reading,
+        |head| predicted != format!("{head}ん"),
+    )
 }

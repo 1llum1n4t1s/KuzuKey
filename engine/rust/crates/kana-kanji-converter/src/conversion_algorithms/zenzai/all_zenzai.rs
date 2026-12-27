@@ -1156,16 +1156,8 @@ impl Kana2Kanji {
                     format!("{new_constraint:?}")
                 );
                 constraint.ignore_memory_and_user_dictionary = true;
-                for (i, candidate) in candidates.iter().enumerate() {
-                    if i != candidate_index
-                        && Self::candidate_satisfies(candidate, &new_constraint)
-                        && Self::heuristic_retry_validation(&candidate.text)
-                    {
-                        swift_utils::debug!("found", candidate.text.clone(), "as another retry");
-                        return NextAction::Retry(i);
-                    }
-                }
-                return NextAction::Continue;
+                return Self::retry_candidate(candidate_index, candidates, &new_constraint)
+                    .map_or(NextAction::Continue, NextAction::Retry);
             }
             // それ以外の場合で同じ制約が2回連続で出てきたら諦める
             swift_utils::debug!(
@@ -1190,17 +1182,33 @@ impl Kana2Kanji {
             // もし制約を満たす候補があるならそれを使って再レビューチャレンジを戦うことで、推論を減らせる
             // この処理の正当性は、prefix constraintが漸進的に更新され、candidatesの構築時に可能な候補がすべて確認されたことに由来する
             // このため、学習候補などが最終ドラフトとして採択され、prefix constraintが漸進的更新になっていない場合（!isIncrementalUpdate）この処理は行わない
-            for (i, candidate) in candidates.iter().enumerate() {
-                if i != candidate_index
-                    && Self::candidate_satisfies(candidate, &new_constraint)
-                    && Self::heuristic_retry_validation(&candidate.text)
-                {
-                    swift_utils::debug!("found", candidate.text.clone(), "as another retry");
-                    return NextAction::Retry(i);
-                }
+            if let Some(i) = Self::retry_candidate(candidate_index, candidates, &new_constraint) {
+                return NextAction::Retry(i);
             }
         }
         NextAction::Continue
+    }
+
+    /// 断られた候補の代わりに見せる、制約を満たす候補。`candidates` は点の順に並んでいないので、
+    /// 点の最も高いものを選ぶ（本家は並びの最初のもの。ADR-057）。同点は先のもの
+    fn retry_candidate(
+        candidate_index: usize,
+        candidates: &[Candidate],
+        constraint: &PrefixConstraint,
+    ) -> Option<usize> {
+        let mut best: Option<(usize, &Candidate)> = None;
+        for (i, candidate) in candidates.iter().enumerate() {
+            if i != candidate_index
+                && Self::candidate_satisfies(candidate, constraint)
+                && Self::heuristic_retry_validation(&candidate.text)
+                && best.is_none_or(|(_, best)| best.value < candidate.value)
+            {
+                best = Some((i, candidate));
+            }
+        }
+        let (i, candidate) = best?;
+        swift_utils::debug!("found", candidate.text.clone(), "as another retry");
+        Some(i)
     }
 
     /// `normalizedZenzConstraint(_:defaultHasEOS:ignoreMemoryAndUserDictionary:fixedPrefix:)`
@@ -1259,5 +1267,41 @@ impl Kana2Kanji {
     fn heuristic_retry_validation(text: &str) -> bool {
         // 合成濁点・半濁点
         !text.chars().any(|c| c == '\u{3099}' || c == '\u{309A}')
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input_management::composing_text::ComposingCount;
+
+    fn candidate(text: &str, value: f32) -> Candidate {
+        Candidate::simple(text, value, ComposingCount::InputCount(1), 0, Vec::new())
+    }
+
+    /// 断られた候補の代わりは、並びの順によらず、制約を満たす中で点の最も高いもの（ADR-057）
+    #[test]
+    fn a_rejected_candidate_is_replaced_by_the_best_one() {
+        let constraint = PrefixConstraint::new("塞".as_bytes().to_vec(), false, false, None);
+        let mut candidates = vec![
+            candidate("塞井で", -30.0),
+            candidate("負債で", -5.0),
+            candidate("塞いで", -12.0),
+            candidate("塞いデ", -12.0),
+            candidate("塞か\u{3099}で", -1.0),
+        ];
+        assert_eq!(
+            Kana2Kanji::retry_candidate(1, &candidates, &constraint),
+            Some(2)
+        );
+        assert_eq!(
+            Kana2Kanji::retry_candidate(2, &candidates, &constraint),
+            Some(3)
+        );
+        candidates.truncate(2);
+        assert_eq!(
+            Kana2Kanji::retry_candidate(0, &candidates, &constraint),
+            None
+        );
     }
 }

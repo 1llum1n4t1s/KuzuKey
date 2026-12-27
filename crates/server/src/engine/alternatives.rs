@@ -65,6 +65,20 @@ impl Engine {
         {
             let text = construct_candidate_string(&candidate, &reading_characters);
             if let Some(existing) = suggestions.iter().position(|s| s.text == text) {
+                // 読みより先まで続く予測は、足りない分をかなで表示するので同じ文になることがある。そのまま
+                // 確定すると前半の語しか覚えず、選び直しても次の先頭が変わらないので、読み全体の変換に替える
+                if let Some(last) = self
+                    .last_candidates
+                    .get_mut(existing)
+                    .filter(|(_, _, last)| !reads_as(last, reading))
+                {
+                    let shown = &mut suggestions[existing];
+                    shown.subtext.clear();
+                    shown.corresponding_count = wire;
+                    shown.learned = learned(&candidate);
+                    shown.reading = reading.to_string();
+                    *last = (text.clone(), wire, candidate);
+                }
                 // 後ろのほうにある同じ文（かなだけの候補を除く）は、ここへ動かす
                 if existing > at && !is_kana(&text, reading) {
                     let suggestion = suggestions.remove(existing);

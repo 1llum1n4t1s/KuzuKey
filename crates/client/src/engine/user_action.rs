@@ -34,6 +34,8 @@ pub enum UserAction {
     Paging(bool),
     /// 入力していないときの変換キー。選択した文字列を変換し直す
     Reconvert,
+    /// 入力していないときの言い換えキー。選択した文章の言い換えを候補に出す
+    Rewrite,
 }
 
 #[derive(Debug, PartialEq)]

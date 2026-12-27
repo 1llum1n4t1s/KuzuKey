@@ -145,6 +145,13 @@ impl KanaKanjiConverter {
             .standard_words(ruby, &mut self.dicdata_store_state)
     }
 
+    /// ユーザー辞書の、読み（カタカナ）が `ruby` と同じ語（本家に無い）
+    pub fn user_words(&mut self, ruby: &str) -> Vec<DicdataElement> {
+        self.converter
+            .dicdata_store
+            .user_words(ruby, &mut self.dicdata_store_state)
+    }
+
     /// すぐ隣り合う 2 語の点数（ADR-037。本家に無い）。文章で見込みより多く続く組は正、少ない組は負、表に無い組は 0
     #[must_use]
     pub fn neighbor_value(&self, left: &DicdataElement, right: &DicdataElement) -> crate::PValue {
@@ -746,6 +753,17 @@ impl KanaKanjiConverter {
     /// 長期記憶を書き直せないとき。
     pub fn forget_memory(&mut self, candidate: &Candidate) -> Result<(), LearningMemoryError> {
         self.dicdata_store_state.forget_memory(candidate)
+    }
+
+    /// 読みも同じものだけを忘れる（本家に無い。`forget_memory` は読みの違う同じ表記も忘れる）
+    ///
+    /// # Errors
+    /// 長期記憶を書き直せないとき。
+    pub fn forget_memory_of_reading(
+        &mut self,
+        candidate: &Candidate,
+    ) -> Result<(), LearningMemoryError> {
+        self.dicdata_store_state.forget_memory_of_reading(candidate)
     }
 
     /// `resetMemory()`

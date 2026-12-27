@@ -1,6 +1,7 @@
 use std::{
-    cell::{Ref, RefCell, RefMut},
+    cell::{Cell, Ref, RefCell, RefMut},
     collections::HashMap,
+    sync::atomic::AtomicU64,
     time::{Duration, Instant},
 };
 
@@ -11,9 +12,12 @@ use windows::{
 
 use anyhow::{Context, Result};
 
-use crate::engine::composition::Composition;
+use crate::engine::{
+    composition::Composition,
+    rewrite::{Inbox, Job},
+};
 
-use super::candidate_list_ui::ActiveCandidateUi;
+use super::{candidate_list_ui::ActiveCandidateUi, rewrite_window::RewriteWindow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UpdatePosState {
@@ -81,8 +85,18 @@ pub struct TextService {
     pub thread_mgr_sink_cookie: Option<u32>,
     /// text layout sink を登録した context と cookie
     pub layout_sink: Option<(ITfContext, u32)>,
+    /// text edit sink を登録した context と cookie
+    pub edit_sink: Option<(ITfContext, u32)>,
     ///`BeginUIElement` から `EndUIElement` までの間だけ `Some`
     pub candidate_ui: Option<ActiveCandidateUi>,
+    /// 実行中の言い換え。言い換え中でなくなったら捨てる
+    pub rewrite_job: Option<Job>,
+    pub rewrite_inbox: Inbox,
+    pub rewrite_generation: AtomicU64,
+    /// 最初の言い換えで作り、`release` で捨てる
+    pub rewrite_window: Option<RewriteWindow>,
+    /// 言い換えを終わらせたキー。離すまでの繰り返しをアプリに渡さない
+    pub rewrite_end_key: Cell<Option<usize>>,
 }
 
 impl TextService {

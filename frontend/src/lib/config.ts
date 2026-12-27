@@ -12,6 +12,7 @@ export type KeyConfig = {
     shift_space: string;
     space_width: string;
     number_width: string;
+    rewrite: string;
 };
 
 export type AppConfig = {
@@ -39,6 +40,7 @@ export type AppConfig = {
     learning: { enable: boolean; threshold: number; record_corrections: boolean };
     update: { auto_update: boolean };
     dictionary_sync: { enable: boolean; folder: string };
+    rewrite: { enable: boolean; selection_button: boolean; translate_to: string };
 };
 
 /** 項目をまとめた節（`version` 以外）。 */

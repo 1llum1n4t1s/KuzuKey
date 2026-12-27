@@ -67,8 +67,11 @@ impl TextServiceFactory_Impl {
         let doc_mgr = unsafe { thread_mgr.GetFocus() };
         if let Ok(doc_mgr) = doc_mgr {
             // フォーカスが移れば登録し直すので、context が無いなどで失敗しても続ける
-            if let Err(error) = text_service.advise_text_layout_sink(doc_mgr) {
+            if let Err(error) = text_service.advise_text_layout_sink(doc_mgr.clone()) {
                 tracing::warn!("Failed to advise the text layout sink: {error:?}");
+            }
+            if let Err(error) = text_service.advise_text_edit_sink(doc_mgr) {
+                tracing::warn!("Failed to advise the text edit sink: {error:?}");
             }
         }
 
@@ -108,6 +111,16 @@ impl TextServiceFactory_Impl {
     /// `Activate` で登録したものを外す。途中で失敗した `Activate` からも呼ぶので、
     /// 登録が無いものがあってもよく、1 つが失敗しても残りを続ける。
     fn release(&self) {
+        // 以下の後片付けの書き換えでボタンや通知の窓を作り直さないように、先に選択の見張りを外す
+        let unadvised = self
+            .borrow_mut()
+            .and_then(|mut text_service| text_service.unadvise_text_edit_sink());
+        warn_on_error("unadvise the text edit sink", unadvised);
+        // ボタンと選択の範囲を捨ててから、そのタイマーを持つ通知の窓を捨てる
+        self.close_rewrite_bar();
+        // 言い換えの受信と通知の窓を捨てる（窓は自分への参照を持つ）
+        self.close_rewrite();
+
         // 自分への参照を手放して循環を切る。以下の後片付けは `this` を使わない
         match self.borrow_mut() {
             Ok(mut text_service) => text_service.this = None,
@@ -130,10 +143,17 @@ impl TextServiceFactory_Impl {
                 .and_then(|state| state.ipc_service.clone());
             if let Some(mut ipc_service) = ipc_service {
                 warn_on_error("hide the candidate window", ipc_service.hide_window());
+                warn_on_error("clear the candidates", ipc_service.clear_candidates());
             }
         }
 
         warn_on_error("end the composition", self.end_composition());
+        // 言い換えは composition が無いので、状態と対象の範囲はここで捨てる
+        let cleared = self.borrow().and_then(|text_service| {
+            text_service.borrow_mut_composition()?.clear_input();
+            Ok(())
+        });
+        warn_on_error("clear the input", cleared);
 
         let registered = self.borrow().ok().and_then(|text_service| {
             let thread_mgr = text_service.thread_mgr.clone()?;

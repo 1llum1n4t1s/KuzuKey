@@ -88,6 +88,14 @@ pub fn local_time() -> String {
     )
 }
 
+/// 今日の (年, 月, 日)（この PC の時間帯）。
+pub fn local_date() -> (i64, i64, i64) {
+    let mut time = SYSTEMTIME::default();
+    // SAFETY: time は呼び出しの間生きている。
+    unsafe { GetLocalTime(&mut time) };
+    (time.wYear.into(), time.wMonth.into(), time.wDay.into())
+}
+
 fn record(path: &Path, level: &str, message: &dyn Display) {
     let line = format!(
         "{} v{} pid={} {level} {}\n",

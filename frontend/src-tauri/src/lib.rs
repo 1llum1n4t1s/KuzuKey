@@ -335,6 +335,18 @@ async fn reset_learning(state: tauri::State<'_, AppState>) -> Result<(), String>
         })
 }
 
+/// 言い換えのモデルの状態。`retry` は、失敗した取得をもう一度始めさせる。
+#[tauri::command]
+async fn rewrite_status(
+    state: tauri::State<'_, AppState>,
+    retry: bool,
+) -> Result<ipc::RewriteStatus, String> {
+    let mut ipc = state.ipc.clone();
+    tauri::async_runtime::spawn_blocking(move || ipc.rewrite_status(retry))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 // Zenzai が使えるか。モデル（zenz.gguf）が Inno の導入先（server が読む場所）にあり、
 // CPU が llama.cpp の前提の命令を持つこと。開発中は別の場所から動くので、自分の隣は見ない。
 /// 使えないときは、画面にそのまま出す理由を返す。
@@ -496,6 +508,7 @@ pub fn run() {
             export_user_dictionary,
             reset_learning,
             zenzai_available,
+            rewrite_status,
             list_fonts,
             bundled_font,
             update::check_update,

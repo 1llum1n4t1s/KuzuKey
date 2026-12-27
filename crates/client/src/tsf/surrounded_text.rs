@@ -33,7 +33,7 @@ const PRIVATE_SCOPES: [InputScope; 6] = [
 ];
 
 /// `range` の欄がパスワードなどか。欄の種類を読めなければ、普通の欄とみなす。
-unsafe fn is_private_field(context: &ITfContext, cookie: u32, range: &ITfRange) -> bool {
+pub(super) unsafe fn is_private_field(context: &ITfContext, cookie: u32, range: &ITfRange) -> bool {
     let read = || -> windows::core::Result<bool> {
         let property = context.GetAppProperty(&GUID_PROP_INPUTSCOPE)?;
         let value = property.GetValue(cookie, range)?;

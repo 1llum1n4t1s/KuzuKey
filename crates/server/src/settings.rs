@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use shared::{proto::RewriteStyle, AppearanceConfig};
 
 use crate::charset::Charset;
 
@@ -139,14 +140,28 @@ pub struct ClientSettings {
     pub keys_json: String,
     /// このアプリの最初の入力モードが「ひらがな」
     pub start_in_kana: bool,
+    /// 文章を選択したとき「言い換え」ボタンを出す（言い換えが使えるかは含まない）
+    pub rewrite_button: bool,
+    /// 日本語の文章の翻訳先（`rewrite.translate_to`）。無い・知らない値は英語
+    pub translate_to: RewriteStyle,
+    /// 「外観」のテーマ・フォントの名前と太字。候補ウィンドウと同じ読み方をする
+    pub theme: String,
+    pub font_family: String,
+    pub bold: bool,
 }
 
 impl Default for ClientSettings {
     fn default() -> Self {
+        let appearance = AppearanceConfig::default();
         Self {
             live_conversion: true,
             keys_json: String::new(),
             start_in_kana: false,
+            rewrite_button: true,
+            translate_to: RewriteStyle::English,
+            theme: appearance.theme,
+            font_family: appearance.font_family,
+            bold: appearance.bold,
         }
     }
 }
@@ -181,10 +196,24 @@ pub fn client_settings(path: Option<&Path>, app: &str) -> std::io::Result<Client
                 .is_some_and(|name| !app.is_empty() && name.to_lowercase() == app)
         })
         .map_or(&input["initial_mode"], |rule| &rule["mode"]);
+    let appearance = serde_json::from_value::<AppearanceConfig>(value["appearance"].clone())
+        .unwrap_or_default()
+        .sanitized();
     Ok(ClientSettings {
         live_conversion: input["live_conversion"].as_bool().unwrap_or(true),
         keys_json: value.get("keys").map(Value::to_string).unwrap_or_default(),
         start_in_kana: mode.as_str() == Some("kana"),
+        rewrite_button: value["rewrite"]["selection_button"]
+            .as_bool()
+            .unwrap_or(true),
+        translate_to: match value["rewrite"]["translate_to"].as_str() {
+            Some("chinese") => RewriteStyle::Chinese,
+            Some("korean") => RewriteStyle::Korean,
+            _ => RewriteStyle::English,
+        },
+        theme: appearance.theme,
+        font_family: appearance.font_family,
+        bold: appearance.bold,
     })
 }
 
@@ -211,6 +240,23 @@ fn dictionary_sync_settings_from(bytes: &[u8]) -> DictionarySyncSettings {
     DictionarySyncSettings {
         enable: section["enable"].as_bool().unwrap_or(false),
         folder: section["folder"].as_str().unwrap_or_default().to_string(),
+    }
+}
+
+/// 言い換えがオンか（`rewrite.enable`）。ファイルや項目が無い・型が違う・壊れているときはオフ。
+/// ファイルがあるのに読めないときは `None`（今の状態を変えない）。
+pub fn rewrite_enabled(path: Option<&Path>) -> Option<bool> {
+    let Some(path) = path else {
+        return Some(false);
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => Some(
+            shared::parse_settings_json(&bytes)
+                .and_then(|value| value["rewrite"]["enable"].as_bool())
+                .unwrap_or(false),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
     }
 }
 
@@ -385,6 +431,18 @@ mod tests {
         assert_eq!(client_settings(Some(&path), "").unwrap(), defaults);
         std::fs::write(&path, "{").unwrap();
         assert_eq!(client_settings(Some(&path), "").unwrap(), defaults);
+        std::fs::write(
+            &path,
+            r#"{"appearance":{"theme":"xp","font_family":"Meiryo","bold":true},"rewrite":{"translate_to":"korean"}}"#,
+        )
+        .unwrap();
+        let settings = client_settings(Some(&path), "").unwrap();
+        assert_eq!(settings.theme, "xp");
+        assert_eq!(settings.translate_to, RewriteStyle::Korean);
+        assert_eq!(
+            (settings.font_family.as_str(), settings.bold),
+            ("Meiryo", true)
+        );
         // 共有を許さずに開かれている設定は、ある が読めない
         use std::os::windows::fs::OpenOptionsExt as _;
         let held = std::fs::OpenOptions::new()

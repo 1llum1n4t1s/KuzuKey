@@ -210,6 +210,10 @@ export const About = () => {
                                 <Link href="https://huggingface.co/ku-nlp/gpt2-small-japanese-char">gpt2-small-japanese-char</Link>（CC BY-SA 4.0）のトークナイザーデータも使っています。
                             </p>
                             <p>
+                                言い換え・翻訳のモデル: <Link href="https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF">tencent/Hy-MT3-1.8B-GGUF</Link>（
+                                <Link href="https://huggingface.co/tencent/Hy-MT3-1.8B/blob/3e6f986e50bc409f31168973183bf653b236174d/LICENSE.txt">Apache License 2.0</Link>）。同梱せず、言い換えをオンにするとダウンロードします。
+                            </p>
+                            <p>
                                 変換エンジンは <Link href="https://github.com/azooKey/AzooKeyKanaKanjiConverter">AzooKeyKanaKanjiConverter</Link>（MIT）、推論は{" "}
                                 <Link href="https://github.com/ggml-org/llama.cpp">llama.cpp</Link>（MIT）を使っています。MIT License の全文はインストール先の NOTICE.md にあります。
                             </p>

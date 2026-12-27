@@ -434,6 +434,7 @@ impl LongTermLearningMemory {
     pub fn merge(
         temp_trie: TemporalLearningMemoryTrie,
         forget_targets: &[DicdataElement],
+        same_reading: bool,
         directory_url: &Path,
         max_memory_count: i64,
         char2_u8: &HashMap<Character, u8>,
@@ -528,7 +529,13 @@ impl LongTermLearningMemory {
                 let mut new_metadata: Vec<MetadataElement> = Vec::new();
                 for (dicdata_element, metadata_element) in elements.into_iter().zip(metadata) {
                     // 忘却対象である場合は弾く（粗いチェック）
-                    if forget_target_words.contains(nfc(&dicdata_element.word).as_ref()) {
+                    if forget_target_words.contains(nfc(&dicdata_element.word).as_ref())
+                        && (!same_reading
+                            || forget_targets.iter().any(|target| {
+                                same_string(&target.word, &dicdata_element.word)
+                                    && same_string(&target.ruby, &ruby)
+                            }))
+                    {
                         continue;
                     }
                     if !same_string(&ruby, &dicdata_element.ruby) {
@@ -1146,7 +1153,7 @@ pub struct LearningManager {
     /// 記憶を残したまま、変換で参照しないか（`ConvertRequestOptions::ignore_learning_memory`）
     pub(crate) ignored: bool,
     /// 読みごとの、覚えた語の点の上限を決める経路の点（ADR-053）。学習やユーザー辞書が変わったら捨てる
-    pub(super) reading_values: HashMap<String, Option<PValue>>,
+    pub(super) reading_values: HashMap<String, Option<(PValue, String)>>,
 }
 
 impl LearningManager {
@@ -1236,6 +1243,7 @@ impl LearningManager {
             let result = LongTermLearningMemory::merge(
                 TemporalLearningMemoryTrie::new(),
                 &[],
+                false,
                 memory_url,
                 new_config.max_memory_count,
                 &self.char2_u8,
@@ -1447,6 +1455,25 @@ impl LearningManager {
     /// # Errors
     /// 長期記憶を書き直せないとき（本家と違う挙動。ADR-042）。
     pub fn forget_memory(&mut self, data: &[DicdataElement]) -> Result<(), LearningMemoryError> {
+        self.forget(data, false)
+    }
+
+    /// 読みも同じものだけを忘れる（本家に無い）。[`Self::forget_memory`] は、長期記憶では読みの違う同じ表記も忘れる。
+    ///
+    /// # Errors
+    /// 長期記憶を書き直せないとき。
+    pub fn forget_memory_of_reading(
+        &mut self,
+        data: &[DicdataElement],
+    ) -> Result<(), LearningMemoryError> {
+        self.forget(data, true)
+    }
+
+    fn forget(
+        &mut self,
+        data: &[DicdataElement],
+        same_reading: bool,
+    ) -> Result<(), LearningMemoryError> {
         if !self.config.learning_type.need_update_memory() {
             return Ok(());
         }
@@ -1465,6 +1492,7 @@ impl LearningManager {
         let result = LongTermLearningMemory::merge(
             self.temporary_memory.clone(),
             data,
+            same_reading,
             &memory_url,
             self.config.max_memory_count,
             &self.char2_u8,
@@ -1501,6 +1529,7 @@ impl LearningManager {
         let result = LongTermLearningMemory::merge(
             self.temporary_memory.clone(),
             &[],
+            false,
             &memory_url,
             self.config.max_memory_count,
             &self.char2_u8,

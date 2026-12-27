@@ -12,8 +12,18 @@
 - WebView2 はモニターの拡大率に Windows の「テキストのサイズ」も掛けて描くので、ui は窓の大きさ・位置・幅の上限にも同じ倍率を掛ける（入力モード表示の窓は変えない）。
 - ui は物理 px で窓を置く。拡大率に対応していないアプリは拡大前の座標を返すので、client が `text_rect`（`crates/client/src/tsf/edit_session.rs`）で物理 px に直してから `SetWindowPosition` で渡す。`GetTextExt` の値をそのまま送ると、候補ウィンドウが左上にずれて文字に重なる。
 
+- 言い換えの一覧（`SetPositionRequest.above`）は、選択した文章の上に出し、入らなければ下に出す。箱が出て伸びても側が入れ替わらないよう、最初に「今の高さと 案の箱の高さの上限（`ABOVE_RESERVED_HEIGHT`）の大きいほう」で側を決め（`utils.rs` の `opens_above`）、窓を隠すまで保つ。入力モード表示の位置は変えない。
+
+## 行のクリック
+
+- 行をクリックで選べるのは、`SetCandidateRequest.choice` がある一覧（言い換え）だけ。そのときだけ手のカーソルとホバーを出し、通常の変換の見た目と操作は変えない。
+- 行は描き直すたびに作り直すので、`click` イベントでなく、押した行と離した行の添字を比べる。押し始めを無視する時間、番号の振り方、client への知らせ方は [docs/design/rewrite.md](../design/rewrite.md) の「一覧と箱」。
+- `SetCandidateRequest.detail` がある間は、一覧の右の面（`#gloss`）に語釈の代わりに言い換えの案を出す。語釈と違い、文章の長さに合わせて窓を伸ばし（上限は `max-height`）、`choice` がある一覧では語釈を引かない。案の改行はそのまま見せる（`white-space: pre-wrap`）。
+- 同じ一覧を飛ばす早い戻り（`main.rs` の `SetCandidate`）より前で `choice` を更新する（同じ文をもう一度言い換えたときに、古い世代が残らないように）。
+
 ## 一覧を広げた表示
 
+- クリックで選べる一覧（`choice` がある言い換えの一覧）は、件数が 5 を超えても全行を 1 ページに出す。以下は通常の候補の動き。
 - 一覧の中で 2 ページ目以降（6 件目から）の候補を選ぶと広げ、1 ページ目に戻ると 1 列に畳む。広げているかは client（`Composition.expanded`）が決め、`SetSelectionRequest.expanded` で選択と一緒に渡す。ui は選択中のページを含む最大 4 列（`candidate.rs` の `COLUMNS`）を並べるだけにする。列は 1 ページ（`shared::CANDIDATE_PAGE_SIZE` 件）で、番号を出すのは選択中の列だけ。
 - 一覧の中で選ぶ操作（広げてよい操作）は `ClientAction::keeps_expanded_list`、文節の変換で一覧を開いたままにする操作は `ClauseEdit::keeps_list_open` が決める。候補を選ぶ操作を足すときは両方を見直す。漏れると、6 件目以降でも一覧が 1 列に戻るか、選択が外れる。文節を移したときは、移った先で 6 件目以降を選んであっても 1 列で出す（続けて左右キーで文節を移れるように）。
 - 修飾キーなしの左右キーは、一覧を広げている間だけテンプレートより優先して列の移動に使う。1 列の間はテンプレートの文節の操作。利用者向けのキーの説明は `docs/settings.md` の「入力中と変換中のキー」にあるので、動きを変えたら合わせる。
@@ -42,3 +52,10 @@
 - データは CC BY-SA 4.0（日本語 WordNet の部分は NICT のライセンス）なので、`NOTICE.md` の表示と、同梱する `Gloss\LICENSE.txt`（`gloss-build.rs` の `license`）を残す。拾う範囲や上限を変えたら、この 2 つの「変更」の記述も合わせる。
 - ファイルの形式は `crates/gloss/src/lib.rs` の冒頭が正本。形式を変えるときは `gloss-build`（feature `build`）と読み込みを同時に合わせる。
 - データの取得・変換（`cargo make fetch_gloss`）とダンプの更新は [build-and-release.md](build-and-release.md) を読む。
+
+## 選択の上のボタンのフォント
+
+`crates/client/fonts/KuzuKeyButton-{Regular,Bold}.ttf` は、同梱の IBM Plex Sans JP（`target/fonts` の woff2）から、ボタンに出す字だけを抜き出したものです。ボタンの文言かキーの表記を変えたら、作り直します（字が足りなければ `the_bundled_fonts_have_every_letter` が失敗します）。
+
+- fontTools（`uv run --with "fonttools[woff]"`）の `subset` で、使う字だけを残し、ヒント・縦書きの表・レイアウト機能を外して、TrueType の ttf で保存します。
+- OFL の予約名「Plex」を使えないので、`name` の表のファミリー名・フル名・PostScript 名を「KuzuKey Button」に変えます。著作権とライセンスの項目（0・13・14）は残します。

@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shared::KeyConfig;
+use shared::{proto::RewriteStyle, KeyConfig};
 
 use super::{ipc_service::IPCService, keymap};
 
@@ -22,6 +22,17 @@ pub struct ClientConfig {
     pub keys: KeyConfig,
     /// 前後の文章は、入力を始めるときだけ送ればよい
     pub context_at_start: bool,
+    /// 文章の言い換えが使える。false ならキーをアプリに通す
+    pub rewrite: bool,
+    /// 選択した文章の上に「言い換え」ボタンを出す
+    pub rewrite_button: bool,
+    /// 日本語の文章の翻訳先
+    pub translate_to: RewriteStyle,
+    /// 「外観」のテーマの名前（ボタンの配色に使う）
+    pub theme: String,
+    /// 「外観」のフォントの名前（空なら同梱のフォント）と太字（ボタンの文字に使う）
+    pub font_family: String,
+    pub bold: bool,
     /// このアプリの最初の入力モードが「ひらがな」
     pub start_in_kana: bool,
     /// server から受け取った（false は、尋ねられなかったときの代わりの値）
@@ -54,6 +65,12 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
             live_conversion: response.live_conversion,
             keys: keymap::parse_keys_json(&response.keys_json),
             context_at_start: response.context_at_start,
+            rewrite: response.rewrite,
+            rewrite_button: response.rewrite_button,
+            translate_to: response.translate_to(),
+            theme: response.theme,
+            font_family: response.font_family,
+            bold: response.bold,
             start_in_kana: response.start_in_kana,
             from_server: true,
         },
@@ -65,6 +82,13 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
                 keys,
                 // server の使い方が分からないときは、変換のたびに送る
                 context_at_start: false,
+                // server に尋ねられなければ、言い換えも頼めない
+                rewrite: false,
+                rewrite_button: false,
+                translate_to: RewriteStyle::English,
+                theme: String::new(),
+                font_family: String::new(),
+                bold: false,
                 start_in_kana: false,
                 from_server: false,
             }
@@ -75,6 +99,17 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
         *cache = Some((Instant::now(), config.clone()));
     }
     config
+}
+
+/// 「言い換え」ボタンを出さないと分かった（尋ねられなかった場合を含む）後、選択のたびに尋ね直さない時間
+const BUTTON_RECHECK: Duration = Duration::from_secs(30);
+
+/// 最後に得た設定から、まだ「言い換え」ボタンを出さないと言えるか。キー処理などで設定を尋ね直せば、
+/// その結果に従う。
+pub fn button_ruled_out() -> bool {
+    lock_cache().as_ref().is_some_and(|(at, config)| {
+        !(config.rewrite && config.rewrite_button) && at.elapsed() < BUTTON_RECHECK
+    })
 }
 
 /// この DLL を読み込んだアプリの exe 名。分からなければ空。

@@ -10,15 +10,15 @@ use windows::{
         System::Com::{IClassFactory, IClassFactory_Impl},
         UI::TextServices::{
             ITfCompositionSink, ITfDisplayAttributeProvider, ITfKeyEventSink, ITfLangBarItem,
-            ITfLangBarItemButton, ITfSource, ITfTextInputProcessor, ITfTextInputProcessorEx,
-            ITfTextLayoutSink, ITfThreadMgrEventSink,
+            ITfLangBarItemButton, ITfSource, ITfTextEditSink, ITfTextInputProcessor,
+            ITfTextInputProcessorEx, ITfTextLayoutSink, ITfThreadMgrEventSink,
         },
     },
 };
 
 use anyhow::Result;
 
-use super::{text_service::TextService, thread_bound::ThreadBound};
+use super::{rewrite_bar::Bar, text_service::TextService, thread_bound::ThreadBound};
 
 #[derive(Default)]
 #[implement(
@@ -28,6 +28,7 @@ use super::{text_service::TextService, thread_bound::ThreadBound};
     ITfKeyEventSink,
     ITfThreadMgrEventSink,
     ITfTextLayoutSink,
+    ITfTextEditSink,
     ITfCompositionSink,
     ITfDisplayAttributeProvider,
     ITfLangBarItem,
@@ -39,6 +40,10 @@ use super::{text_service::TextService, thread_bound::ThreadBound};
 #[derive(Debug)]
 pub struct TextServiceFactory {
     text_service: ThreadBound<RefCell<TextService>>,
+    /// 言い換えの案の取り込みを待たせる区間の深さ。`text_service` を借りずに読めるように分ける
+    pub rewrite_busy: ThreadBound<std::cell::Cell<u32>>,
+    /// 選択の上のボタン。`text_service` を借りている最中の `OnEndEdit` でも触れるように分ける
+    pub rewrite_bar: ThreadBound<RefCell<Bar>>,
 }
 
 impl IClassFactory_Impl for TextServiceFactory_Impl {

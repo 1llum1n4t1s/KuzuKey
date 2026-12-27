@@ -163,6 +163,13 @@ const PAGE: &str = r##"                <style>
                     li[data-selected]::before {
                         color: var(--kz-on-accent);
                     }
+                    /* クリックで選べる一覧（言い換え）のときだけ、行を押せる見た目にする */
+                    #candidate-list[data-choosable] li[data-index] {
+                        cursor: pointer;
+                    }
+                    #candidate-list[data-choosable] li[data-index]:not([data-selected]):hover {
+                        background-color: var(--kz-separator);
+                    }
                     /* 選んでいる候補の語釈。一覧の右に別の面として出す。載っている候補がある一覧では、選んでいる間は
                        出し続ける（候補を動かしても窓の大きさが変わらない）。高さは一覧に合わせ、語釈の長さで窓を伸ばさない */
                     #gloss {
@@ -192,6 +199,48 @@ const PAGE: &str = r##"                <style>
                     }
                     #frame[data-gloss] #gloss {
                         display: block;
+                    }
+                    /* 言い換えの案の箱。語釈と同じ面に、全文と「置き換える」ボタンを出す。文章の長さに合わせて窓を伸ばす */
+                    #frame[data-detail] #gloss {
+                        display: flex;
+                        flex-direction: column;
+                        contain: none;
+                        width: calc(var(--kz-size) * 30);
+                        max-height: 284px;
+                        overflow: hidden;
+                    }
+                    #frame[data-detail] #candidate-list {
+                        flex: 1 0 auto;
+                    }
+                    #gloss .result {
+                        flex: 1 1 auto;
+                        min-height: 0;
+                        overflow-y: auto;
+                        /* 改行のある案を、そのまま見せる */
+                        white-space: pre-wrap;
+                        overflow-wrap: anywhere;
+                        scrollbar-width: thin;
+                        scrollbar-color: var(--kz-separator) transparent;
+                    }
+                    #gloss .result[data-pending] {
+                        color: var(--kz-secondary);
+                    }
+                    #gloss button.accept {
+                        flex: none;
+                        align-self: flex-end;
+                        margin-top: 8px;
+                        padding: 0.35em 1.1em;
+                        border: none;
+                        border-radius: var(--kz-item-radius);
+                        background-color: var(--kz-accent);
+                        background-image: var(--kz-accent-image);
+                        color: var(--kz-on-accent);
+                        font: inherit;
+                        font-weight: 700;
+                        cursor: pointer;
+                    }
+                    #gloss button.accept:hover {
+                        filter: brightness(0.95);
                     }
                     #gloss[data-clipped] {
                         mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent);
@@ -274,7 +323,10 @@ const PAGE: &str = r##"                <style>
                     }
                 </style>
                 <script>
-                    const PAGE_SIZE = window.__pageSize;
+                    // 1 ページの行数。クリックで選べる一覧（言い換え方）は、全部を 1 ページに出す
+                    const pageSize = () => choice === null
+                        ? window.__pageSize
+                        : Math.max(window.__pageSize, candidates.length);
                     // 広げた一覧で、一度に並べる列（ページ）の数
                     const COLUMNS = 4;
                     let candidates = [];
@@ -292,6 +344,19 @@ const PAGE: &str = r##"                <style>
                     let expanded = false;
                     // server 側の内容の番号。大きさと一緒に返し、窓がどの内容に合っているかを伝える
                     let seq = 0;
+                    // クリックで選べる一覧の番号。null なら選べない
+                    let choice = null;
+                    // 語釈の代わりに出す箱（言い換えの案）。null なら語釈
+                    let detail = null;
+                    // この時刻まで、押し始めを無視する。一覧が出た直後（選択の上のボタンのダブルクリックが
+                    // 届く）と、案が出た直後（上に出した一覧は行がずれる）の誤りを防ぐ
+                    let ignoreUntil = 0;
+                    const IGNORE_AFTER_OPEN = 600;
+                    const IGNORE_AFTER_RESULT = 300;
+                    // 箱の「置き換える」を知らせる添字。見ている行の分だけ引く
+                    const ACCEPT = -1;
+                    // 左ボタンで押した行と、そのときの一覧の番号
+                    let pressed = null;
 
                     // 記号と数字だけの候補は、全角と半角が見分けにくいので、幅を添える
                     const HALF_WIDTH = /^[\x21-\x40\x5B-\x60\x7B-\x7E\u00A5\uFF61-\uFF65]+$/;
@@ -307,6 +372,7 @@ const PAGE: &str = r##"                <style>
                         const li = document.createElement('li');
                         const text = document.createElement('span');
                         if (index < total) {
+                            li.dataset.index = String(index);
                             text.textContent = candidates[index];
                             if (index === selection) {
                                 li.setAttribute('data-selected', '');
@@ -340,19 +406,19 @@ const PAGE: &str = r##"                <style>
                     function render() {
                         const total = candidates.length;
                         const selecting = selection >= 0;
-                        const page = selecting ? Math.floor(selection / PAGE_SIZE) : 0;
+                        const page = selecting ? Math.floor(selection / pageSize()) : 0;
                         const wide = selecting && expanded;
-                        const pages = Math.ceil(total / PAGE_SIZE);
+                        const pages = Math.ceil(total / pageSize());
                         const first = wide ? Math.floor(page / COLUMNS) * COLUMNS : page;
                         // 2 組目より後は、列が足りなくても数をそろえて、窓の幅を保つ
                         const count = wide ? Math.min(pages, COLUMNS) : 1;
-                        const rows = Math.min(total, PAGE_SIZE);
+                        const rows = Math.min(total, pageSize());
                         const columns = [];
                         for (let column = first; total && column < first + count; column++) {
                             const ol = document.createElement('ol');
                             // 番号で選べるのは、選択中の列だけ
                             ol.toggleAttribute('data-selecting', selecting && column === page);
-                            for (let index = column * PAGE_SIZE; index < column * PAGE_SIZE + rows; index++) {
+                            for (let index = column * pageSize(); index < column * pageSize() + rows; index++) {
                                 ol.appendChild(row(index));
                             }
                             columns.push(ol);
@@ -368,8 +434,15 @@ const PAGE: &str = r##"                <style>
 
                     // 選んでいる候補の語釈を、一覧の右に出す。textContent だけで組み立てる（辞書の文字を HTML として読まない）
                     function renderGloss(selecting) {
-                        const visible = glossEnabled && selecting && glosses.some(Boolean);
                         const box = document.getElementById('gloss');
+                        document.getElementById('frame').toggleAttribute('data-detail', detail !== null);
+                        if (detail) {
+                            document.getElementById('frame').removeAttribute('data-gloss');
+                            box.removeAttribute('data-clipped');
+                            box.replaceChildren(...detailParts());
+                            return;
+                        }
+                        const visible = glossEnabled && selecting && glosses.some(Boolean);
                         document.getElementById('frame').toggleAttribute('data-gloss', visible);
                         box.removeAttribute('data-clipped');
                         if (!visible) {
@@ -467,6 +540,33 @@ const PAGE: &str = r##"                <style>
                         updateGlossClip();
                     }
 
+                    // 言い換えの案の箱の中身。textContent だけで組み立てる
+                    function detailParts() {
+                        const head = document.createElement('div');
+                        head.className = 'head';
+                        head.textContent = detail.title;
+                        const result = document.createElement('div');
+                        result.className = 'result';
+                        result.textContent = detail.text;
+                        result.toggleAttribute('data-pending', !detail.acceptable);
+                        if (!detail.acceptable) return [head, result];
+                        const button = document.createElement('button');
+                        button.className = 'accept';
+                        button.type = 'button';
+                        button.tabIndex = -1;
+                        button.textContent = '置き換える';
+                        return [head, result, button];
+                    }
+
+                    function setDetail(next, id) {
+                        if (next && next.acceptable) {
+                            ignoreUntil = Math.max(ignoreUntil, performance.now() + IGNORE_AFTER_RESULT);
+                        }
+                        detail = next;
+                        seq = id;
+                        render();
+                    }
+
                     // 下にまだ続きがあるときだけ、下端をぼかす
                     function updateGlossClip() {
                         const box = document.getElementById('gloss');
@@ -475,6 +575,50 @@ const PAGE: &str = r##"                <style>
 
                     window.addEventListener('DOMContentLoaded', () => {
                         document.getElementById('gloss').addEventListener('scroll', updateGlossClip, { passive: true });
+                    });
+
+                    function setChoice(id) {
+                        if (id === choice) return;
+                        choice = id;
+                        pressed = null;
+                        if (id !== null) {
+                            ignoreUntil = performance.now() + IGNORE_AFTER_OPEN;
+                        }
+                        document.getElementById('candidate-list').toggleAttribute('data-choosable', id !== null);
+                    }
+
+                    // 左ボタンの操作がある行の添字。「置き換える」は負の値、×・空き行・行の外は null
+                    function rowIndexAt(event) {
+                        const target = event.button === 0 ? document.elementFromPoint(event.clientX, event.clientY) : null;
+                        if (target && target.closest('button.accept')) return selection < 0 ? null : ACCEPT - selection;
+                        if (!target || target.closest('button')) return null;
+                        const li = target.closest('#candidate-list li[data-index]');
+                        return li ? Number(li.dataset.index) : null;
+                    }
+
+                    // 行は描き直すたびに作り直すので、click でなく、押した行と離した行の添字を比べる
+                    // （押している間に案が届いても選べる）
+                    window.addEventListener('pointerdown', (event) => {
+                        const index = rowIndexAt(event);
+                        pressed = choice !== null && index !== null && performance.now() >= ignoreUntil
+                            ? { choice, index }
+                            : null;
+                    });
+                    window.addEventListener('pointerup', (event) => {
+                        const start = pressed;
+                        pressed = null;
+                        if (start && start.choice === choice && rowIndexAt(event) === start.index) {
+                            window.ipc.postMessage(JSON.stringify({ type: 'choose', choice, index: start.index }));
+                        }
+                    });
+                    window.addEventListener('pointercancel', () => {
+                        pressed = null;
+                    });
+                    window.addEventListener('DOMContentLoaded', () => {
+                        // 行やボタンを押しても、入力中のアプリから入力先を移さない
+                        document.getElementById('frame').addEventListener('mousedown', (event) => {
+                            if (choice !== null) event.preventDefault();
+                        });
                     });
 
                     // 覚えた候補の記憶を消すボタン。押しても入力中のアプリから入力先を移さない

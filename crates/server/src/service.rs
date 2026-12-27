@@ -17,9 +17,11 @@ use shared::proto::{
     SetContextRequest, SetContextResponse, ShrinkTextRequest, ShrinkTextResponse,
     UpdateConfigRequest, UpdateConfigResponse,
 };
+use shared::proto::{GetRewriteStatusRequest, GetRewriteStatusResponse, RewriteRequest};
 use tonic::{Request, Response, Status};
 
 use crate::engine::Engine;
+use crate::rewrite::{RewriteStream, Rewriter};
 
 /// 確定してから、学習をファイルに書くまでの時間。続けて確定する間は、まとめて 1 回で書く
 const SAVE_DELAY: Duration = Duration::from_secs(5);
@@ -39,6 +41,8 @@ pub struct MyKuzukeyService {
     context_at_start: Arc<AtomicBool>,
     // ユーザー辞書の同期のスレッドを起こす合図。スレッドを始めるのは main だけなので、始めるまでは無い
     dictionary_sync: OnceLock<Arc<crate::dictionary_sync::Waker>>,
+    // 言い換え。これもスレッドを始めるのは main だけ
+    rewriter: OnceLock<Arc<Rewriter>>,
 }
 
 /// エンジンが panic して poison になっていたら、入力中の状態を捨てて使い続ける。
@@ -59,7 +63,14 @@ impl MyKuzukeyService {
             engine: Arc::new(Mutex::new(engine)),
             order: Arc::default(),
             dictionary_sync: OnceLock::new(),
+            rewriter: OnceLock::new(),
         }
+    }
+
+    /// 言い換えのモデルの取得を受け持つ（2 回目以降は何もしない）。
+    pub fn start_rewrite(&self) {
+        self.rewriter
+            .get_or_init(|| Arc::new(Rewriter::start(self.settings_file.clone())));
     }
 
     /// ユーザー辞書の同期のスレッドを始める（2 回目以降は何もしない）。同期は変換用のロックの外で動き、
@@ -262,11 +273,18 @@ impl KuzukeyService for MyKuzukeyService {
         .map_err(|error| Status::internal(format!("reading settings failed: {error}")))?
         // client は少し後に尋ね直す
         .map_err(|error| Status::unavailable(format!("reading settings failed: {error}")))?;
+        let rewrite = self.rewriter.get().is_some_and(|rewriter| rewriter.ready());
         Ok(Response::new(GetClientConfigResponse {
             live_conversion: settings.live_conversion,
             keys_json: settings.keys_json,
             context_at_start: self.context_at_start.load(Ordering::Relaxed),
             start_in_kana: settings.start_in_kana,
+            rewrite,
+            rewrite_button: rewrite && settings.rewrite_button,
+            translate_to: settings.translate_to.into(),
+            theme: settings.theme,
+            font_family: settings.font_family,
+            bold: settings.bold,
         }))
     }
 
@@ -275,6 +293,10 @@ impl KuzukeyService for MyKuzukeyService {
         request: Request<UpdateConfigRequest>,
     ) -> Result<Response<UpdateConfigResponse>, Status> {
         let reset_learning = request.into_inner().reset_learning;
+        // 変換の列を待たずに、言い換えの取得と子プロセスを設定に合わせる
+        if let Some(rewriter) = self.rewriter.get() {
+            rewriter.config_changed();
+        }
         let context_at_start = Arc::clone(&self.context_at_start);
         self.run(move |engine| {
             engine.load_config();
@@ -324,6 +346,30 @@ impl KuzukeyService for MyKuzukeyService {
             .unwrap_or_default();
         let response = self.run(move |engine| engine.reconvert(&segments)).await?;
         Ok(Response::new(response))
+    }
+
+    type RewriteStream = RewriteStream;
+
+    async fn rewrite(
+        &self,
+        request: Request<RewriteRequest>,
+    ) -> Result<Response<Self::RewriteStream>, Status> {
+        let rewriter = self
+            .rewriter
+            .get()
+            .ok_or_else(|| Status::failed_precondition("rewriting is not available"))?;
+        Ok(Response::new(rewriter.rewrite(&request.into_inner())?))
+    }
+
+    async fn get_rewrite_status(
+        &self,
+        request: Request<GetRewriteStatusRequest>,
+    ) -> Result<Response<GetRewriteStatusResponse>, Status> {
+        let rewriter = self
+            .rewriter
+            .get()
+            .ok_or_else(|| Status::unavailable("rewriting has not started"))?;
+        Ok(Response::new(rewriter.status(request.into_inner().retry)))
     }
 
     async fn forget_candidate(

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { OptionSelect } from "@/components/option-select";
 import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
+import { RewriteSettings } from "@/components/rewrite-settings";
 import { ZenzaiSettings } from "@/components/zenzai-settings";
 import { describeError, useConfig } from "@/lib/config";
 
@@ -68,6 +69,7 @@ export const Conversion = () => {
     return (
         <Page>
             <ZenzaiSettings config={config} save={save} />
+            <RewriteSettings config={config} save={save} />
             <Section title="変換候補">
                 <SettingCard>
                     <SettingRow
@@ -171,7 +173,7 @@ export const Conversion = () => {
                     <SwitchRow
                         icon={<NotebookPen />}
                         title="訂正の記録"
-                        description="最初に出た変換と違うものを確定したとき、読みと両方の表記をこの PC に残します。誤変換を調べるためのもので、変換には使いません"
+                        description="最初に出た変換と違うものを確定したとき、読みと両方の表記、すぐ前後の文章（それぞれ 30 文字まで）をこの PC に残します。誤変換を調べるためのもので、変換には使いません"
                         checked={config.learning.record_corrections}
                         onCheckedChange={(value) => change("learning", { record_corrections: value })}
                     />

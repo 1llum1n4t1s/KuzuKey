@@ -19,6 +19,16 @@ pub enum ClientAction {
     /// 再変換を取り消す。全体が再変換のままなら元の文字列を書き戻し、一部を確定した後なら
     /// 表示中の文字列を残す。続けて `EndComposition` で終える（学習しない）
     RestoreOriginal,
+    /// 選択している文章の言い換え方の一覧を出す。文書は書き換えない
+    Rewrite(SelectedText),
+    /// 言い換え方の一覧の中で動く。文書は書き換えない
+    SelectRewrite(SetSelectionType),
+    /// 選んでいる言い換え方の案を頼む。できているか、待っていれば何もしない
+    RequestRewrite,
+    /// 選んでいる言い換え方の案に置き換える。続けて `EndComposition` で終える（学習しない）
+    AcceptRewrite,
+    /// 言い換えをやめ、選択した文章を残して、その後ろから打った文字で入力を始める
+    TypeAfterSelection(String),
 
     AppendText(String),
     /// 入力中にせず、そのまま挿入する。
@@ -73,6 +83,7 @@ impl ClientAction {
             self,
             ClientAction::AppendText(text)
                 | ClientAction::CommitAndType(text)
+                | ClientAction::TypeAfterSelection(text)
                 | ClientAction::ShrinkText(text)
                 | ClientAction::EditClauses(ClauseEdit::Insert(text))
                 if !text.is_empty()
@@ -110,6 +121,12 @@ impl ClientAction {
             ClientAction::StartComposition
             | ClientAction::EndComposition
             | ClientAction::RestoreOriginal
+            | ClientAction::Rewrite(_)
+            | ClientAction::SelectRewrite(_)
+            | ClientAction::RequestRewrite
+            | ClientAction::AcceptRewrite
+            // 前後の文章は、選択を畳んだ後に自分で送る
+            | ClientAction::TypeAfterSelection(_)
             | ClientAction::InsertText(_)
             | ClientAction::CancelText
             | ClientAction::ShowReading

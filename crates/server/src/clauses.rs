@@ -164,17 +164,24 @@ impl Unit {
 pub(crate) struct ClauseConversion {
     pub units: Vec<Unit>,
     pub focus: usize,
-    /// 訂正の記録に使う、始めたときの表示。記録しないときは None
+    /// 確定したものと比べる、始めたときの表示。訂正を記録も学習もしないときは None
     pub origin: Option<Origin>,
 }
 
 /// 文節変換を始めたときの表示と、そこから先に確定した文節。
 pub(crate) struct Origin {
     pub kind: Kind,
+    /// 始めたときの変換。再変換の元の文字列なら None
+    pub candidate: Option<Candidate>,
     pub reading: String,
     pub text: String,
     pub committed_reading: String,
     pub committed_text: String,
+    /// 先に確定した文節に、日付の候補がある（変換の訂正とみなさない）
+    pub dated: bool,
+    /// 始めたときの、入力の左と右の文章
+    pub before: String,
+    pub after: String,
 }
 
 impl ClauseConversion {

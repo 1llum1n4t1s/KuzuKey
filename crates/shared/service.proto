@@ -116,6 +116,18 @@ message GetClientConfigResponse {
   // server は前後の文章を入力の始まりでしか使わないので、SetContext は入力を始めるときだけでよい。
   // false は変換のたびに送る（この項目を知らない server の応答も false になる）
   bool context_at_start = 5;
+  // 文章の言い換えが使える（設定がオンで、検証済みのモデルがあり、CPU が対応している）。
+  // false なら client は言い換えのキーをアプリに通す（この項目を知らない server の応答も false になる）
+  bool rewrite = 6;
+  // rewrite が true で、文章を選択したときに「言い換え」ボタンを出す設定もオン
+  bool rewrite_button = 7;
+  // 「外観」のテーマの名前（ボタンの配色に使う。空や知らない名前は、Windows の明暗に合わせる）
+  string theme = 8;
+  // 「外観」のフォント（ボタンの文字に使う。空なら同梱のフォント）と太字
+  string font_family = 9;
+  bool bold = 10;
+  // 日本語の文章の翻訳先（ENGLISH・CHINESE・KOREAN。ほかの値は英語とみなす）
+  RewriteStyle translate_to = 11;
 }
 
 
@@ -192,6 +204,54 @@ message ReconvertRequest {
   string text = 1;
 }
 
+// 言い換え方。client が一覧に並べて、利用者が選ぶ。
+enum RewriteStyle {
+  POLISH = 0; // 口調を変えずに、誤字と回りくどさを直す
+  POLITE = 1;
+  CASUAL = 2;
+  CONCISE = 3;
+  ENGLISH = 4; // 英語に翻訳する
+  JAPANESE = 5; // 日本語に翻訳する
+  CHINESE = 6; // 中国語（簡体字）に翻訳する
+  KOREAN = 7; // 韓国語に翻訳する
+}
+
+// 選択した文章の言い換えと翻訳。選んだ言い換え方の案を 1 件返して終わる（検査に通らなければ 0 件で終わる）。
+// engine の入力中の状態には触れない。client が受信をやめると、server は生成を取り消す。
+message RewriteRequest {
+  string text = 1; // 選択していた文章そのもの（改行を含んでよい）
+  RewriteStyle style = 2;
+}
+message RewriteUpdate {
+  string text = 1;
+}
+
+// 言い換えのモデルの状態。設定アプリが表示に使う。
+message GetRewriteStatusRequest {
+  bool retry = 1; // 失敗した取得を、もう一度始める
+}
+message GetRewriteStatusResponse {
+  enum State {
+    OFF = 0;
+    UNSUPPORTED = 1; // この CPU では使えない、または推論を含まないビルド
+    DOWNLOADING = 2;
+    VERIFYING = 3;
+    READY = 4;
+    FAILED = 5;
+  }
+  enum Error {
+    NONE = 0;
+    NETWORK = 1;
+    DISK_FULL = 2;
+    CORRUPT = 3; // 取得したファイルのハッシュが合わない
+    STORAGE = 4; // 保存先に書けない
+  }
+  State state = 1;
+  uint64 received = 2; // バイト
+  uint64 total = 3;
+  Error error = 4; // FAILED のときだけ
+}
+
 // Service definition for text editing operations.
 service KuzukeyService {
   rpc AppendText (AppendTextRequest) returns (AppendTextResponse);
@@ -206,4 +266,6 @@ service KuzukeyService {
   rpc EditClauses (EditClausesRequest) returns (EditClausesResponse);
   rpc ForgetCandidate (ForgetCandidateRequest) returns (ForgetCandidateResponse);
   rpc Reconvert (ReconvertRequest) returns (EditClausesResponse);
+  rpc Rewrite (RewriteRequest) returns (stream RewriteUpdate);
+  rpc GetRewriteStatus (GetRewriteStatusRequest) returns (GetRewriteStatusResponse);
 }

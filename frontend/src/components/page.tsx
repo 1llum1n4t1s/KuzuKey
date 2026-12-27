@@ -111,6 +111,7 @@ export function SettingRow({
 export function SwitchRow({
     checked,
     onCheckedChange,
+    disabled,
     ...row
 }: {
     icon?: React.ReactNode;
@@ -118,10 +119,11 @@ export function SwitchRow({
     description?: React.ReactNode;
     checked: boolean;
     onCheckedChange: (value: boolean) => void;
+    disabled?: boolean;
 }) {
     return (
         <SettingRow {...row}>
-            {(label) => <Switch {...label} checked={checked} onCheckedChange={onCheckedChange} />}
+            {(label) => <Switch {...label} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />}
         </SettingRow>
     );
 }

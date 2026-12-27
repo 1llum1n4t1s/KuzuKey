@@ -40,10 +40,19 @@ features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
+    # 言い換えの通知の窓のクラス（WNDCLASSEXW）
+    "Win32_Graphics_Gdi",
+    # 言い換えのボタンの角丸・IME の窓の通知・マウスが出たことの通知
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
     # VARIANT の型。解放（VariantClear）は Variant・Com・Ole の 3 つがそろったときだけ有効になる
     "Win32_System_Variant",
     "Win32_System_Ole"
 ]
+
+[dev-dependencies]
+# テストの偽の stream
+tokio = { version = "1.54.2", features = ["sync"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"

@@ -1,0 +1,312 @@
+//! 選び直した 1 文節の表記を先頭に出すことと、日付の候補。同梱する辞書を使う。
+//! `KUZUKEY_ZENZ_GGUF` にモデルを指定し、`zenzai-cpu` の機能を付けると、Zenzai ありで確かめる。
+
+use kuzukey_server::engine::Engine;
+use shared::proto::edit_clauses_request::Action;
+use shared::proto::Suggestion;
+
+mod common;
+
+use common::{Home, TempEngine};
+
+fn engine(name: &str) -> TempEngine {
+    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").unwrap_or_default();
+    let settings = format!(
+        r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":true,"threshold":1,"record_corrections":true}}}}"#,
+        !zenz.is_empty()
+    );
+    let mut engine = Home::new(name, &settings).into_engine(zenz);
+    engine.load_config();
+    engine
+}
+
+fn typed(engine: &mut Engine, reading: &str) -> Vec<Suggestion> {
+    engine.clear_text();
+    engine.forget_left();
+    engine.set_context("", "");
+    // `forget_left` の「履歴に残さない」を、前の入力で終わらせる
+    engine.commit_text("", 0);
+    let mut suggestions = Vec::new();
+    for c in reading.chars() {
+        suggestions = engine.append_text(&c.to_string()).suggestions;
+    }
+    suggestions
+}
+
+fn position(suggestions: &[Suggestion], text: &str) -> i32 {
+    let at = suggestions
+        .iter()
+        .position(|s| s.text == text && s.subtext.is_empty());
+    let at = at.unwrap_or_else(|| {
+        let texts: Vec<_> = suggestions.iter().map(|s| &s.text).collect();
+        panic!("{text} が無い: {texts:?}")
+    });
+    i32::try_from(at).unwrap()
+}
+
+/// 一覧から `word` を選んで確定する。
+fn choose(engine: &mut Engine, reading: &str, word: &str) {
+    let suggestions = typed(engine, reading);
+    engine.commit_text(word, position(&suggestions, word));
+}
+
+fn clause_text(engine: &mut Engine, keep_shown: bool) -> String {
+    let response = engine.edit_clauses(Action::Start, i32::from(keep_shown));
+    response.clauses.iter().map(|c| c.text.as_str()).collect()
+}
+
+/// Space で変換して、文節の一覧から `word` を選んで確定する。
+fn choose_in_clause(engine: &mut Engine, reading: &str, word: &str) {
+    typed(engine, reading);
+    let response = engine.edit_clauses(Action::Start, 1);
+    let at = response.candidates.iter().position(|text| text == word);
+    let at = at.unwrap_or_else(|| panic!("{word} が無い: {:?}", response.candidates));
+    engine.edit_clauses(Action::Select, i32::try_from(at).unwrap());
+    engine.commit_text(word, 0);
+}
+
+#[test]
+fn a_corrected_word_leads_after_it_is_saved() {
+    let mut engine = engine("chosen-leads");
+    for (reading, word) in [
+        ("はし", "箸"),
+        ("ぶん", "文"),
+        ("いじょう", "異常"),
+        ("からだ", "身体"),
+    ] {
+        for in_clause in [false, true] {
+            engine.reset_learning().unwrap();
+            let first = typed(&mut engine, reading)[0].text.clone();
+            let word = if first == word { "橋" } else { word };
+            // 先頭のまま何度も確定した表記があっても、選び直した表記を使う
+            for _ in 0..3 {
+                choose(&mut engine, reading, &first);
+            }
+            if in_clause {
+                choose_in_clause(&mut engine, reading, word);
+            } else {
+                choose(&mut engine, reading, word);
+            }
+            engine.save_learning();
+            let suggestions = typed(&mut engine, reading);
+            assert_eq!(suggestions[0].text, word, "in_clause={in_clause}");
+            assert!(suggestions[0].learned);
+            assert_eq!(
+                suggestions.iter().filter(|s| s.text == word).count(),
+                1,
+                "{word}"
+            );
+            for keep_shown in [false, true] {
+                typed(&mut engine, reading);
+                assert_eq!(clause_text(&mut engine, keep_shown), word);
+            }
+            // 元の表記に戻せる
+            choose(&mut engine, reading, &first);
+            engine.save_learning();
+            assert!(!saved_choices(&engine).contains(word));
+        }
+    }
+}
+
+fn saved_choices(engine: &TempEngine) -> String {
+    std::fs::read_to_string(engine.home.path().join("learning/choices.json")).unwrap_or_default()
+}
+
+#[test]
+fn only_a_correction_of_the_whole_reading_is_kept() {
+    let mut engine = engine("chosen-only");
+    // 先頭のままの確定
+    let first = typed(&mut engine, "きかい")[0].text.clone();
+    choose(&mut engine, "きかい", &first);
+    // 2 文節
+    let suggestions = typed(&mut engine, "きかいをつかう");
+    let other = suggestions[1].text.clone();
+    engine.commit_text(&other, 1);
+    // 覚えない欄
+    engine.set_client(true, true);
+    let suggestions = typed(&mut engine, "はし");
+    let other = suggestions
+        .iter()
+        .find(|s| ["橋", "箸", "端"].contains(&s.text.as_str()) && s.text != suggestions[0].text)
+        .unwrap()
+        .text
+        .clone();
+    engine.commit_text(&other, position(&suggestions, &other));
+    engine.save_learning();
+    assert_eq!(saved_choices(&engine), "");
+}
+
+#[test]
+fn a_forgotten_choice_no_longer_leads() {
+    let mut engine = engine("chosen-forgotten");
+    let first = typed(&mut engine, "はし")[0].text.clone();
+    let word = if first == "箸" { "橋" } else { "箸" };
+    choose(&mut engine, "はし", word);
+    engine.save_learning();
+    assert_eq!(typed(&mut engine, "はし")[0].text, word);
+    assert!(engine.forget_candidate(0, word).unwrap());
+    engine.save_learning();
+    assert_eq!(typed(&mut engine, "はし")[0].text, first);
+}
+
+fn today() -> (i64, i64, i64) {
+    shared::log::local_date()
+}
+
+#[test]
+fn dates_are_listed_for_the_words_of_days_and_years() {
+    let mut engine = engine("dates");
+    let (year, month, day) = today();
+    let dates = [
+        format!("{year}/{month}/{day}"),
+        format!("{year}年{month}月{day}日"),
+        format!("令和{}年{month}月{day}日", year - 2018),
+    ];
+    let years = [format!("{year}年"), format!("令和{}年", year - 2018)];
+    for (reading, expected) in [("きょう", &dates[..]), ("ことし", &years[..])] {
+        let suggestions = typed(&mut engine, reading);
+        assert!(!expected.contains(&suggestions[0].text));
+        let listed: Vec<_> = suggestions[2..2 + expected.len()]
+            .iter()
+            .map(|s| s.text.clone())
+            .collect();
+        assert_eq!(listed, expected);
+        let response = engine.edit_clauses(Action::Start, 1);
+        assert!(!expected.contains(&response.clauses[0].text));
+        assert_eq!(response.candidates[2..2 + expected.len()], *expected);
+    }
+}
+
+#[test]
+fn a_date_is_not_learned() {
+    let mut engine = engine("dates-learned");
+    let (year, month, day) = today();
+    let date = format!("{year}年{month}月{day}日");
+    let first = typed(&mut engine, "きょう")[0].text.clone();
+    choose(&mut engine, "きょう", &date);
+    choose_in_clause(&mut engine, "きょう", &date);
+    let suggestions = typed(&mut engine, "きょう");
+    let at = usize::try_from(position(&suggestions, &date)).unwrap();
+    engine.shrink_text(suggestions[at].corresponding_count, &date, at as i32);
+    engine.commit_text("", 0);
+    engine.save_learning();
+    assert_eq!(typed(&mut engine, "きょう")[0].text, first);
+    for file in ["history.json", "corrections.jsonl", "learning/choices.json"] {
+        let saved = std::fs::read_to_string(engine.home.path().join(file)).unwrap_or_default();
+        assert!(!saved.contains(&date), "{file}: {saved}");
+    }
+}
+
+/// 選び直した表記は、前後の文章のある文と、読みの違う入力の変換を変えない。
+#[test]
+fn a_choice_does_not_change_longer_readings() {
+    let mut engine = engine("chosen-longer");
+    let sentence = "はしをわたってがっこうにいく";
+    let before = typed(&mut engine, sentence)[0].text.clone();
+    let first = typed(&mut engine, "はし")[0].text.clone();
+    let word = if first == "端" { "橋" } else { "端" };
+    choose(&mut engine, "はし", word);
+    engine.save_learning();
+    assert_eq!(typed(&mut engine, "はし")[0].text, word);
+    assert_eq!(typed(&mut engine, sentence)[0].text, before);
+}
+
+#[test]
+fn a_reading_ending_in_a_pending_n_is_the_same_reading() {
+    let mut engine = engine("chosen-pending");
+    let first = typed(&mut engine, "kikan")[0].text.clone();
+    let word = if first == "帰還" {
+        "機関"
+    } else {
+        "帰還"
+    };
+    choose(&mut engine, "kikan", word);
+    engine.save_learning();
+    for keys in ["kikan", "kikann", "きかん"] {
+        assert_eq!(typed(&mut engine, keys)[0].text, word, "{keys}");
+        for keep_shown in [false, true] {
+            typed(&mut engine, keys);
+            assert_eq!(clause_text(&mut engine, keep_shown), word, "{keys}");
+        }
+    }
+}
+
+#[test]
+fn a_choice_with_digits_follows_the_typed_width() {
+    let mut engine = engine("chosen-digits");
+    let first = typed(&mut engine, "3かい")[0].text.clone();
+    let word = if first == "3階" { "3回" } else { "3階" };
+    let wide = word.replace('3', "３");
+    choose(&mut engine, "3かい", word);
+    engine.save_learning();
+    assert_eq!(typed(&mut engine, "3かい")[0].text, word);
+    assert_eq!(typed(&mut engine, "３かい")[0].text, wide);
+    assert_eq!(clause_text(&mut engine, true), wide);
+    assert!(engine.forget_candidate(0, &wide).unwrap());
+    engine.save_learning();
+    assert!(!saved_choices(&engine).contains(word));
+}
+
+#[test]
+fn a_date_committed_before_the_rest_is_not_a_correction() {
+    let mut engine = engine("dates-clause");
+    typed(&mut engine, "きょうとうきょうにいく");
+    let mut response = engine.edit_clauses(Action::Start, 1);
+    while response.clauses[0].reading.chars().count() > 3 {
+        response = engine.edit_clauses(Action::Resize, -1);
+    }
+    while response.clauses[0].reading.chars().count() < 3 {
+        response = engine.edit_clauses(Action::Resize, 1);
+    }
+    let (year, month, day) = today();
+    let date = format!("{year}/{month}/{day}");
+    let at = response.candidates.iter().position(|text| *text == date);
+    engine.edit_clauses(Action::Select, i32::try_from(at.unwrap()).unwrap());
+    let rest = engine.edit_clauses(Action::CommitFirst, 0);
+    let text: String = rest.clauses.iter().map(|c| c.text.as_str()).collect();
+    assert!(!text.contains(&date));
+    engine.commit_text(&text, 0);
+    let records = std::fs::read_to_string(engine.home.path().join("corrections.jsonl"));
+    assert!(!records.unwrap_or_default().contains(&date));
+}
+
+#[test]
+fn dates_are_listed_while_the_last_n_is_pending() {
+    let mut engine = engine("dates-pending");
+    let year = format!("{}年", today().0 + 1);
+    let suggestions = typed(&mut engine, "rainen");
+    let at = position(&suggestions, &year);
+    let response = engine.edit_clauses(Action::Start, 1);
+    assert!(response.candidates.contains(&year));
+    choose_in_clause(&mut engine, "rainen", &year);
+    typed(&mut engine, "rainen");
+    engine.commit_text(&year, at);
+    engine.save_learning();
+    for file in ["history.json", "corrections.jsonl"] {
+        let saved = std::fs::read_to_string(engine.home.path().join(file)).unwrap_or_default();
+        assert!(!saved.contains(&year), "{file}: {saved}");
+    }
+}
+
+#[test]
+fn a_prediction_with_digits_is_not_a_date() {
+    let mut engine = engine("dates-prediction");
+    let reading = "きょうは10じにあつまる";
+    let text = typed(&mut engine, reading)[0].text.clone();
+    assert!(text.contains("10"), "{text}");
+    engine.commit_text(&text, 0);
+    engine.set_client(true, false);
+    let index = position(&typed(&mut engine, "きょう"), &text);
+    engine.commit_text(&text, index);
+    engine.save_learning();
+    let count = || {
+        let saved = std::fs::read(engine.home.path().join("history.json")).unwrap();
+        let entries: Vec<(String, String, u32)> = serde_json::from_slice(&saved).unwrap();
+        entries
+            .into_iter()
+            .find(|(_, word, _)| *word == text)
+            .unwrap()
+            .2
+    };
+    assert_eq!(count(), 2);
+}

@@ -41,7 +41,7 @@ impl Engine {
             focus: 0,
             origin: None,
         };
-        self.mark_origin(&mut clauses, Kind::Reconversion);
+        self.mark_origin(&mut clauses, Kind::Reconversion, None);
         let mut response = self.clause_response(clauses);
         response.composing_text = Some(composing_text);
         response

@@ -172,6 +172,15 @@ pub fn wide_digit(config: &KeyConfig, key: usize) -> bool {
     }
 }
 
+/// ボタンに出す、言い換えのキーの表記。「なし」なら `None`。
+pub fn rewrite_key_label(config: &KeyConfig) -> Option<&'static str> {
+    match config.rewrite.as_str() {
+        "ctrl-henkan" => Some("Ctrl+変換"),
+        "ctrl-shift-space" => Some("Ctrl+Shift+Space"),
+        _ => None,
+    }
+}
+
 /// `composing` は入力中・変換中、`kana` は IME がオン。None なら通常の解釈に任せる。
 pub fn map(
     config: &KeyConfig,
@@ -183,6 +192,16 @@ pub fn map(
     let Modifiers { ctrl, shift, alt } = modifiers;
     if alt {
         return None;
+    }
+
+    // 言い換えのキーは、`custom` に関係なく、入力していないときだけ
+    let rewrite = match config.rewrite.as_str() {
+        "ctrl-henkan" => key == VK_CONVERT && ctrl && !shift,
+        "ctrl-shift-space" => key == VK_SPACE && ctrl && shift,
+        _ => false,
+    };
+    if rewrite && !composing {
+        return Some(Mapped::Action(UserAction::Rewrite));
     }
 
     if config.custom {
@@ -357,6 +376,46 @@ mod tests {
     }
 
     #[test]
+    fn the_rewrite_key_follows_the_setting() {
+        let rewrite = Some(Mapped::Action(UserAction::Rewrite));
+        let ctrl_shift = Modifiers {
+            ctrl: true,
+            shift: true,
+            alt: false,
+        };
+        for template in ["ms-ime", "atok", "macos"] {
+            // `custom` に関係なく使う
+            for custom in [false, true] {
+                for (setting, henkan, space, label) in [
+                    ("ctrl-henkan", true, false, Some("Ctrl+変換")),
+                    ("ctrl-shift-space", false, true, Some("Ctrl+Shift+Space")),
+                    ("none", false, false, None),
+                ] {
+                    let config = KeyConfig {
+                        template: template.to_string(),
+                        custom,
+                        rewrite: setting.to_string(),
+                        ..KeyConfig::default()
+                    };
+                    assert_eq!(rewrite_key_label(&config), label);
+                    for kana in [true, false] {
+                        let mapped = |key, modifiers, composing| {
+                            map(&config, key, modifiers, composing, kana) == rewrite
+                        };
+                        assert_eq!(mapped(VK_CONVERT, CTRL, false), henkan);
+                        assert_eq!(mapped(VK_SPACE, ctrl_shift, false), space);
+                        // 入力中は使わない
+                        assert!(!mapped(VK_CONVERT, CTRL, true));
+                        assert!(!mapped(VK_SPACE, ctrl_shift, true));
+                        assert!(is_configurable(VK_CONVERT, CTRL, false, kana));
+                        assert!(is_configurable(VK_SPACE, ctrl_shift, false, kana));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn henkan_reconverts_when_not_composing() {
         let reconvert = Some(Mapped::Action(UserAction::Reconvert));
         for template in ["ms-ime", "atok", "macos"] {
@@ -368,7 +427,11 @@ mod tests {
             for kana in [true, false] {
                 assert_eq!(map(&config, VK_CONVERT, PLAIN, false, kana), reconvert);
                 assert_eq!(map(&config, VK_CONVERT, SHIFT, false, kana), shifted);
-                assert_eq!(map(&config, VK_CONVERT, CTRL, false, kana), None);
+                // Ctrl+変換は再変換ではなく、言い換え
+                assert_eq!(
+                    map(&config, VK_CONVERT, CTRL, false, kana),
+                    Some(Mapped::Action(UserAction::Rewrite))
+                );
             }
         }
 

@@ -11,9 +11,14 @@ const SETTINGS: &str =
     r#"{"learning":{"enable":true,"threshold":1},"candidates":{"prediction":false}}"#;
 
 /// (覚える読み, 覚える表記, その読みで始まるか含む別の文)
-const CASES: [(&str, &str, &[&str]); 5] = [
+const CASES: [(&str, &str, &[&str]); 6] = [
     ("み", "身", &["せつびのみ"]),
     ("ないよう", "内容", &["でないようにしてください"]),
+    (
+        "ないように",
+        "内容に",
+        &["ふえないようにしてください", "おちないようにして"],
+    ),
     ("だして", "出し手", &["だしてたものは"]),
     ("かく", "書く", &["かくpc"]),
     (
@@ -288,4 +293,171 @@ fn a_typo_correction_does_not_replace_a_learned_word() {
         typed(&mut engine, "watasinobenkyuo")[0].text,
         "私のべんきゅお"
     );
+}
+
+/// `reading` の候補から `word` を選んで確定する。
+fn choose(engine: &mut Engine, reading: &str, word: &str) {
+    let (index, _) = candidates(engine, reading, false)
+        .into_iter()
+        .find(|(_, text)| text == word)
+        .unwrap_or_else(|| panic!("{reading} の候補に {word} が無い"));
+    engine.commit_text(word, index);
+}
+
+/// 保存した学習に、`word` を語として覚えているか。
+fn stored(engine: &mut Engine, home: &Home, word: &str) -> bool {
+    engine.save_learning();
+    std::fs::read_dir(home.path().join("learning"))
+        .unwrap()
+        .any(|entry| {
+            let entry = entry.unwrap();
+            entry.file_name().to_string_lossy().ends_with(".loudstxt3")
+                && std::fs::read(entry.path())
+                    .unwrap()
+                    .windows(word.len())
+                    .any(|window| window == word.as_bytes())
+        })
+}
+
+/// 誤変換のまま何度確定した句も、一度直せば先頭に戻らない。
+#[test]
+fn a_corrected_phrase_does_not_come_back() {
+    let home = Home::new("learning-rejected", SETTINGS);
+    let mut engine = home.engine();
+    let (reading, wrong, right) = (
+        "でないようにしてください",
+        "で内容にしてください",
+        "出ないようにしてください",
+    );
+    for way in ["list", "clause", "typing on"] {
+        engine.reset_learning().unwrap();
+        for _ in 0..4 {
+            choose(&mut engine, reading, wrong);
+        }
+        engine.save_learning();
+        assert_eq!(top(&mut engine, reading, true), wrong);
+        if way == "clause" {
+            candidates(&mut engine, reading, true);
+            let response = engine.edit_clauses(Action::Start, 1);
+            let text: String = response.clauses.iter().map(|c| c.text.as_str()).collect();
+            assert_eq!(text, wrong);
+            let response = engine.set_clause_text("出ないように");
+            let text: String = response.clauses.iter().map(|c| c.text.as_str()).collect();
+            engine.commit_text(&text, 0);
+        } else if way == "typing on" {
+            // 候補を選んだまま次の文字を打つと、client は全体の確定を ShrinkText で送る
+            candidates(&mut engine, reading, false);
+            let suggestions = engine.append_text("").suggestions;
+            let index = suggestions.iter().position(|s| s.text == right).unwrap();
+            let offset = suggestions[index].corresponding_count;
+            engine.shrink_text(offset, right, i32::try_from(index).unwrap());
+            engine.append_text("あ");
+        } else {
+            choose(&mut engine, reading, right);
+        }
+        assert!(!stored(&mut engine, &home, wrong), "{way}");
+        for typed in [false, true] {
+            assert_ne!(
+                top(&mut engine, reading, typed),
+                wrong,
+                "{way} typed={typed}"
+            );
+        }
+        if way != "clause" {
+            assert_eq!(top(&mut engine, reading, true), right);
+        }
+    }
+}
+
+/// 別の候補を選んでも、名前や 1 語の同音語、そのまま確定した句は忘れない。覚えない入力では何も忘れない。
+#[test]
+fn only_a_rejected_phrase_is_forgotten() {
+    let home = Home::new("learning-kept", SETTINGS);
+    let mut engine = home.engine();
+    let learned = |engine: &mut Engine, reading: &str, word: &str| {
+        engine.clear_text();
+        engine.forget_left();
+        engine
+            .append_text(reading)
+            .suggestions
+            .iter()
+            .any(|s| s.text == word && s.learned)
+    };
+    for (reading, first, second) in [("はし", "橋", "箸"), ("ゆきな", "幸奈", "雪菜")] {
+        engine.reset_learning().unwrap();
+        choose(&mut engine, reading, first);
+        engine.save_learning();
+        assert_eq!(top(&mut engine, reading, false), first);
+        choose(&mut engine, reading, second);
+        assert!(learned(&mut engine, reading, first), "{first}");
+    }
+
+    // 漢字の部分だけが違う句は、使い分けているので残す
+    for (reading, first, second) in [
+        ("いとうさん", "伊藤さん", "伊東さん"),
+        ("ささきさん", "佐々木さん", "笹木さん"),
+        ("うつした", "写した", "移した"),
+    ] {
+        engine.reset_learning().unwrap();
+        choose(&mut engine, reading, first);
+        choose(&mut engine, reading, second);
+        assert!(stored(&mut engine, &home, first), "{first}");
+    }
+
+    let (reading, phrase) = ("でないようにしてください", "で内容にしてください");
+    engine.reset_learning().unwrap();
+    choose(&mut engine, reading, phrase);
+    choose(&mut engine, reading, phrase);
+    assert!(learned(&mut engine, reading, phrase));
+    engine.set_client(true, true);
+    let (index, other) = candidates(&mut engine, reading, false)
+        .into_iter()
+        .find(|(_, text)| text != phrase)
+        .unwrap();
+    engine.commit_text(&other, index);
+    engine.set_client(true, false);
+    assert!(learned(&mut engine, reading, phrase));
+}
+
+/// 続きまで読む予測を選んでも、先頭の変換を退けたとはみなさない。
+#[test]
+fn choosing_a_longer_prediction_forgets_nothing() {
+    let home = Home::new(
+        "learning-longer",
+        r#"{"learning":{"enable":true,"threshold":1}}"#,
+    );
+    let mut engine = home.engine();
+    engine.set_client(true, false);
+    let (reading, phrase) = ("でないように", "で内容に");
+    let (long_reading, long) = ("でないようにする", "出ないようにする");
+    choose(&mut engine, long_reading, long);
+    choose(&mut engine, reading, phrase);
+    assert_eq!(top(&mut engine, reading, false), phrase);
+    engine.set_client(true, false);
+    engine.clear_text();
+    let suggestions = engine.append_text(reading).suggestions;
+    let index = suggestions
+        .iter()
+        .position(|s| s.text == long && s.reading == long_reading)
+        .expect("続きまで読む予測がある");
+    engine.commit_text(long, i32::try_from(index).unwrap());
+    assert!(stored(&mut engine, &home, phrase));
+}
+
+/// ユーザー辞書に登録した語の学習は、別の候補を選んでも忘れない。
+#[test]
+fn a_registered_word_keeps_its_learning() {
+    let home = Home::new("learning-registered", SETTINGS);
+    let (reading, word) = ("でないように", "で内容に");
+    std::fs::write(
+        home.path().join("user_dictionary.json"),
+        format!(r#"{{"entries":[{{"reading":"{reading}","word":"{word}","pos":"noun"}}]}}"#),
+    )
+    .unwrap();
+    let mut engine = home.engine();
+    engine.load_config();
+    choose(&mut engine, reading, word);
+    assert_eq!(top(&mut engine, reading, false), word);
+    choose(&mut engine, reading, "出ないように");
+    assert!(stored(&mut engine, &home, word));
 }
