@@ -6,22 +6,7 @@ KuzuKey は Windows の TSF（Text Services Framework）上で動く日本語 IM
 
 ## 構成要素
 
-| 要素 | 成果物 | 責務 |
-| --- | --- | --- |
-| `crates/client` | `kuzukey_windows.dll`（x64・x86） | TSF テキストサービス。キー入力の処理、未確定文字列の編集、言語バーと入力モード |
-| `crates/server` | `kuzukey-server.exe` | 変換サーバー。`engine/rust` の変換エンジンを直接呼び、候補を返す |
-| `engine` | 絵文字辞書のコピー元、変換辞書の元 | AzooKeyKanaKanjiConverter（`6da8174`）の subtree。Swift ソースは移植の比較元。辞書と絵文字辞書はサブモジュール |
-| `engine/rust` | ライブラリ crate と `anco` CLI | 変換エンジンの Rust 移植。ルートとは別の Cargo workspace（ルートの `exclude`）。server が path 依存で使う |
-| `crates/ui` | `ui.exe` | 候補ウィンドウ（語釈を含む）と入力モード表示 |
-| `crates/rewrite` | ライブラリ | 選択した文章の言い換えと翻訳。固定プロンプト、入出力の検査、モデルの取得と検証、推論（server が子プロセス `--rewrite-worker` で動かす） |
-| `crates/gloss` | ライブラリと `gloss-build` | 語釈の辞書 `Gloss\gloss.bin` の形式・検索と、Wiktionary 日本語版・日本語 WordNet・Wikipedia 日本語版・AI が書いた補いからの生成。ui が使う |
-| `crates/document-words` | ライブラリ | 文書（テキスト・PDF・docx・pptx・xlsx）から、ユーザー辞書に足す言葉と読みを拾う。設定アプリが使う |
-| `crates/dictionary` | `dictionary-build`・`affinity-build` | 配布する変換辞書の生成。Mozc の辞書と azooKey の辞書を混ぜ、文章から数えた単語と相性の点数と、片仮名の読みで引く英単語・ゲームタイトルと、人名を足す（`scripts/Build-Dictionary.ps1` から使う） |
-| `crates/launcher` | `launcher.exe` | server と ui を起動し、server の終了をログに残す（起動し直しはしない）。昇格した `--update` は自動アップデート、`--update-now` は設定アプリの「今すぐ更新」 |
-| `crates/update-feed` | ライブラリ | 配信元の最新版の取得と解析、適用してよい版の判定。launcher と設定アプリで使う |
-| `crates/shared` | ライブラリ | gRPC 定義、設定 `AppConfig`、パイプの名前と接続、優先度、ログ |
-| `frontend` | `kuzukey-settings.exe`（Tauri 2） | 設定画面、ユーザー辞書の編集、お問い合わせの送信 |
-| `installer` | `kuzukey-setup.exe` | Inno Setup による配布 |
+実行時は、全アプリに読み込まれる TSF の DLL（`crates/client`）、変換サーバー（`crates/server`。`engine/rust` の変換エンジンを直接呼ぶ）、候補ウィンドウ（`crates/ui`）の 3 プロセスが中心で、設定アプリ（`frontend`）と起動・更新の `crates/launcher` が周りを支えます。要素ごとの成果物と責務は [docs/design/components.md](docs/design/components.md) にあります。
 
 server と ui は、ほかのアプリが CPU を使い切っていても入力に応えられるよう、起動時に自分の優先度を「高」にする（`shared::priority`）。ログオンタスクの `Priority` を 7（既定）にすると、起動するプロセスが「通常以下」になるので 4 にしている。
 
@@ -34,15 +19,6 @@ server と ui は、ほかのアプリが CPU を使い切っていても入力�
 
 入力中の応答には、前に確定した文と辞書の言葉から作る予測候補も付けます。確定済みの文字列を選んで変換し直す再変換では、client が選択した文字列を送り（`Reconvert`）、server が読みを推定して文節変換を始めます。どちらも [docs/design/prediction-and-reconversion.md](docs/design/prediction-and-reconversion.md) にあります。選択した文章の言い換え（`Rewrite`）は、engine の入力中の状態に触れず、選んだ言い換え方の案を 1 つ返します（[docs/design/rewrite.md](docs/design/rewrite.md)）。選択の上の「言い換え・翻訳」ボタンだけは、ui ではなく client の DLL が自分の窓で描きます。言い換え方の一覧と「置き換える」のクリックは、ui から client へウィンドウメッセージで戻します。
 
-言い換えの詳細は次に分けています。
-
-- [docs/design/rewrite-list-and-commit.md](docs/design/rewrite-list-and-commit.md): 一覧と箱、確定のしかた
-- [docs/design/rewrite-selection-button.md](docs/design/rewrite-selection-button.md): 選択の上のボタン
-- [docs/design/rewrite-model.md](docs/design/rewrite-model.md): モデルと指示
-- [docs/design/rewrite-model-download.md](docs/design/rewrite-model-download.md): モデルの取得
-- [docs/design/rewrite-text-checks.md](docs/design/rewrite-text-checks.md): 文章の受け付けと案の検査
-- [docs/design/rewrite-performance.md](docs/design/rewrite-performance.md): 実測と設定値
-
 3 プロセスは名前付きパイプ上の gRPC（tonic）で通信します。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため）。パイプの分け方、設定とユーザー辞書の読み書きの分担は [docs/design/ipc-and-settings.md](docs/design/ipc-and-settings.md) にあります。
 
 ## 設計判断
@@ -53,7 +29,7 @@ server と ui は、ほかのアプリが CPU を使い切っていても入力�
 - **校正支援と候補の絞り込みは server だけが持つ**: 判定と設定の読み込みを 1 か所にまとめるためです。client は説明の文字列を渡し、ui は表示するだけです。
 - **ログは手元に残し、利用者が選んだときだけ送る**: 不具合を調べるため、警告やエラーを `%APPDATA%\KuzuKey\logs` に書きます。利用者が書き換えられる場所なので、昇格したプロセスは書きません。代わりに、管理者として動くアプリで起きたことは残りません。
 - **Zenzai は CPU だけの静的リンクにする**: llama.cpp を server に静的に組み込み、モデルをインストーラーに同梱します。GPU は SDK とバイナリの分割が要るので対象外で、AVX2 などの無い CPU では使えません。モデルとスレッド数の選び方は [docs/design/zenzai-inference.md](docs/design/zenzai-inference.md) にあります。
-- **言い換えのモデルは同梱せず、推論は子プロセスにする**: 使う人だけが取得し、使わないときはメモリを返せるようにするためです。llama.cpp の異常終了が server（IME）を巻き込まないようにする目的もあります。理由は [docs/design/rewrite.md](docs/design/rewrite.md) にあります。
+- **言い換えのモデルは同梱せず、推論は子プロセスにする**: 使う人だけが取得し、使わないときはメモリを返せるようにするためです。llama.cpp の異常終了が server（IME）を巻き込まないようにする目的もあります。理由は [docs/design/rewrite.md](docs/design/rewrite.md) にあります。詳細: [一覧と確定](docs/design/rewrite-list-and-commit.md)、[モデルの取得](docs/design/rewrite-model-download.md)、[モデルと指示](docs/design/rewrite-model.md)、[実測と設定値](docs/design/rewrite-performance.md)、[選択の上のボタン](docs/design/rewrite-selection-button.md)、[受け付けと案の検査](docs/design/rewrite-text-checks.md)。
 - **変換候補の点数と並びは、Mozc の点数・単語の相性・辞書だけの変換で補う**: 同音語や区切りの誤りを減らすためです。特定の語や文を名指しした点数は置きません。代わりに辞書が約 175 MB になります。理由と仕組みは [docs/design/conversion-scoring.md](docs/design/conversion-scoring.md) にあります。
 - **変換エンジンは Rust 移植版を server から直接呼ぶ**: Swift for Windows への依存をなくすため、`engine/rust` に移植した（ADR-027 で Swift への fallback を外した）。同一性は Swift 版 `anco` の入出力を記録して Rust 版で再生して確かめ、同点候補の順序だけは辞書の出現順に固定する（決定記録は `engine/rust/DECISIONS.md`）。
 
