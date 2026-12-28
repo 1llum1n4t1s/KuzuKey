@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -46,6 +46,21 @@ function SupportForm({ onClose }: { onClose: () => void }) {
     const done = step === "done";
     const locked = busy || done;
 
+    const emailInput = useRef<HTMLInputElement>(null);
+    const closeButton = useRef<HTMLButtonElement>(null);
+    const codeInput = useRef<HTMLInputElement>(null);
+    // 確認コードを頼んだときのフォーカスの位置
+    const requestedFrom = useRef<Element | null>(null);
+    // 応答の後に移すのは、利用者が別の場所へ移っていないときだけ。消えた要素のフォーカスは FocusScope が
+    // ダイアログ本体へ移すので、その前（layout effect）で確かめる
+    useLayoutEffect(() => {
+        const focused = document.activeElement;
+        // 受け付けると送信ボタンと確認コードの欄は消え、種別とログのスイッチは使えなくなる
+        const lost = focused === document.body || !!focused?.matches(":disabled");
+        if (step === "done" && lost) closeButton.current?.focus();
+        else if (step === "code" && (lost || focused === requestedFrom.current)) codeInput.current?.focus();
+    }, [step]);
+
     // ボタンは disabled にしない（キーボードの操作位置が外れるため）。処理中の押し直しはここで無視する
     const run = async (progress: string, action: () => Promise<string>) => {
         if (busy) return;
@@ -78,6 +93,7 @@ function SupportForm({ onClose }: { onClose: () => void }) {
 
     const requestCode = () =>
         run("送信しています…", async () => {
+            requestedFrom.current = document.activeElement;
             await invoke("request_support_code", { email });
             setCode("");
             setStep("code");
@@ -136,6 +152,7 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                         </Field>
                         <Field id="support-email" label="メールアドレス（必須）">
                             <Input
+                                ref={emailInput}
                                 id="support-email"
                                 name="email"
                                 type="email"
@@ -202,13 +219,13 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                             <Field id="support-code" label="確認コード（6 桁）">
                                 <div className="flex flex-wrap gap-2">
                                     <Input
+                                        ref={codeInput}
                                         id="support-code"
                                         name="code"
                                         className="w-32"
                                         inputMode="numeric"
                                         autoComplete="one-time-code"
                                         required
-                                        autoFocus
                                         value={code}
                                         readOnly={busy}
                                         onChange={(event) => setCode(event.target.value)}
@@ -223,6 +240,8 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                                         aria-disabled={busy}
                                         onClick={() => {
                                             if (busy) return;
+                                            // このボタンは確認コードの欄ごと消える
+                                            emailInput.current?.focus();
                                             setStep("input");
                                             setResult(null);
                                         }}
@@ -249,6 +268,7 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                         </Button>
                         <div className="flex gap-2">
                             <Button
+                                ref={closeButton}
                                 type="button"
                                 variant="secondary"
                                 className="aria-disabled:opacity-50"

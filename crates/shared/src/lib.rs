@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[allow(clippy::result_large_err)]
 pub mod proto {
@@ -7,6 +7,7 @@ pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/window.rs"));
 }
 
+pub mod instance;
 pub mod log;
 pub mod pipe;
 pub mod priority;
@@ -332,6 +333,18 @@ pub fn install_dir() -> Option<PathBuf> {
     Some(PathBuf::from(program_files).join("KuzuKey"))
 }
 
+/// 導入先 `base` の辞書などのフォルダー（`Dictionary`・`EmojiDictionary`・`Gloss`）。
+/// 導入先では版ごとの `<name>-<版>` に入る（installer/Installer.iss）。無ければ版の付かない `<name>`
+/// （開発のビルドと配置）。
+pub fn bundled_dir(base: &Path, name: &str) -> PathBuf {
+    let versioned = base.join(format!("{name}-{}", env!("CARGO_PKG_VERSION")));
+    if versioned.is_dir() {
+        versioned
+    } else {
+        base.join(name)
+    }
+}
+
 /// 設定ファイルのパス。`APPDATA` が無ければ `None`。
 pub fn settings_path() -> Option<PathBuf> {
     data_dir().map(|directory| directory.join(SETTINGS_FILENAME))
@@ -500,6 +513,21 @@ mod tests {
         assert!(write_atomically(&blocked, "x").is_err());
         assert!(!directory.join("blocked.tmp").exists());
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn bundled_folders_of_this_version_are_preferred() {
+        let base = std::env::temp_dir().join(format!("kuzukey-bundled-{}", std::process::id()));
+        // 版のフォルダーが無い（開発のビルド）
+        assert_eq!(bundled_dir(&base, "Dictionary"), base.join("Dictionary"));
+        // 別の版のフォルダーは読まない
+        std::fs::create_dir_all(base.join("Dictionary-0.0.1")).unwrap();
+        assert_eq!(bundled_dir(&base, "Dictionary"), base.join("Dictionary"));
+        let own = base.join(format!("Dictionary-{}", env!("CARGO_PKG_VERSION")));
+        std::fs::create_dir_all(&own).unwrap();
+        assert_eq!(bundled_dir(&base, "Dictionary"), own);
+        assert_eq!(bundled_dir(&base, "Gloss"), base.join("Gloss"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

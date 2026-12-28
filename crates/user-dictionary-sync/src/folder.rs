@@ -57,7 +57,8 @@ fn is_inside(inner: &Path, outer: &Path) -> bool {
 }
 
 /// 選ばれたフォルダーを、同期フォルダーの元（`KuzuKey\UserDictionary` を付ける前）に直して確かめる。
-/// 末尾が `KuzuKey\UserDictionary` なら上に直す。絶対パスで UTF-8 であり、`forbidden`
+/// 末尾が `KuzuKey\UserDictionary` なら上に直す。末尾が `KuzuKey` で中に `UserDictionary`
+/// フォルダーがあるとき（別の PC が作った置き場）も、上に直す。絶対パスで UTF-8 であり、`forbidden`
 /// （KuzuKey の置き場）の中や、それを含む場所でないこと。
 ///
 /// # Errors
@@ -81,6 +82,10 @@ pub fn normalize_choice(picked: &Path, forbidden: &[PathBuf]) -> Result<PathBuf,
     {
         base.pop();
         base.pop();
+    } else if names.last().is_some_and(|name| name == "kuzukey")
+        && base.join("UserDictionary").is_dir()
+    {
+        base.pop();
     }
     check_location(&base, forbidden)?;
     Ok(base)
@@ -100,18 +105,22 @@ pub fn check_location(base: &Path, forbidden: &[PathBuf]) -> Result<(), FolderEr
     }
     let target = sync_dir(base);
     let real_target = std::fs::canonicalize(base).ok().map(|real| sync_dir(&real));
+    // base より下（`KuzuKey\UserDictionary`）がリンクのこともあるので、実在するいちばん深い所もたどる
+    let real_deepest = target.ancestors().find_map(|ancestor| {
+        let rest = target.strip_prefix(ancestor).ok()?;
+        Some(std::fs::canonicalize(ancestor).ok()?.join(rest))
+    });
     for place in forbidden {
         let real_place = std::fs::canonicalize(place).ok();
         let clash =
             |target: &Path, place: &Path| is_inside(target, place) || is_inside(place, target);
-        if clash(&target, place)
-            || real_target
-                .as_deref()
-                .is_some_and(|real| clash(real, place))
-            || real_place.as_deref().is_some_and(|real| {
-                clash(&target, real) || real_target.as_deref().is_some_and(|t| clash(t, real))
-            })
-        {
+        let targets = [Some(&target), real_target.as_ref(), real_deepest.as_ref()];
+        if targets.into_iter().flatten().any(|target| {
+            clash(target, place)
+                || real_place
+                    .as_deref()
+                    .is_some_and(|real| clash(target, real))
+        }) {
             return Err(FolderError::Forbidden);
         }
     }
@@ -210,7 +219,11 @@ pub fn read(directory: &Path, listed: &Listed) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// 自分の端末ファイル（`<端末 ID>.json`）を書く。同じフォルダーの `~<id>.json.tmp` に書いて置き換える。
+/// ほかの端末が読める上限（64 MiB）を超える内容は書かず、`FileTooLarge` を返す。
 pub fn publish(directory: &Path, device: &str, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
     std::fs::create_dir_all(directory)?;
     write_replacing_unsynced(&directory.join(format!("{device}.json")), bytes)
 }
@@ -271,6 +284,55 @@ mod tests {
             normalize_choice(&dir(r"C:\Users\x\AppData\Roaming\KuzuKeyOther"), &forbidden).is_ok()
         );
         assert!(normalize_choice(&dir(r"C:\Users\x\Documents"), &forbidden).is_ok());
+    }
+
+    #[test]
+    fn picking_an_existing_kuzukey_folder_uses_its_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("shared");
+        let kuzukey = shared.join("kuzuKey");
+        std::fs::create_dir_all(&kuzukey).unwrap();
+        // 中に UserDictionary が無ければ、選んだとおり
+        assert_eq!(normalize_choice(&kuzukey, &[]), Ok(kuzukey.clone()));
+        std::fs::write(kuzukey.join("UserDictionary"), "x").unwrap();
+        assert_eq!(normalize_choice(&kuzukey, &[]), Ok(kuzukey.clone()));
+        std::fs::remove_file(kuzukey.join("UserDictionary")).unwrap();
+        // 別の PC が作った置き場があれば、その上を元にする
+        std::fs::create_dir(kuzukey.join("UserDictionary")).unwrap();
+        assert_eq!(normalize_choice(&kuzukey, &[]), Ok(shared.clone()));
+        // 上に直した場所も確かめる
+        assert_eq!(
+            normalize_choice(&kuzukey, std::slice::from_ref(&shared)),
+            Err(FolderError::Forbidden)
+        );
+    }
+
+    #[test]
+    fn a_junction_below_the_choice_into_a_forbidden_folder_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let base = root.path().join("base");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&base).unwrap();
+        let link = base.join("KuzuKey");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&data)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        // UserDictionary がまだ無くても、あっても、リンクの先で確かめる
+        let forbidden = std::slice::from_ref(&data);
+        let missing = check_location(&base, forbidden);
+        std::fs::create_dir(data.join("UserDictionary")).unwrap();
+        let existing = check_location(&base, forbidden);
+        // 先にリンク自体だけを外す
+        std::fs::remove_dir(&link).unwrap();
+        assert_eq!(
+            (missing, existing),
+            (Err(FolderError::Forbidden), Err(FolderError::Forbidden))
+        );
     }
 
     #[test]

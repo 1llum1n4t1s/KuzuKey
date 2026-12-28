@@ -8,6 +8,8 @@ use windows::{
 
 use anyhow::Result;
 
+use crate::engine::composition::swallows_failed_key;
+
 use super::factory::TextServiceFactory_Impl;
 
 impl TextServiceFactory_Impl {
@@ -21,7 +23,8 @@ impl TextServiceFactory_Impl {
     /// 押されたキーを `handle` で扱う。戻り値は、キーを処理したことにするか。
     ///
     /// 言い換え中は文章を選んだままなので、アプリに渡したキーが文章を消すことがある。失敗しても渡さず、
-    /// 言い換えを終わらせたキーの押し続け（自動の繰り返し）も飲む。
+    /// 言い換えを終わらせたキーの押し続け（自動の繰り返し）も飲む。入力中の失敗も渡さない
+    /// （`swallows_failed_key`）。
     fn on_key(
         &self,
         context: Option<&ITfContext>,
@@ -38,7 +41,14 @@ impl TextServiceFactory_Impl {
         self.borrow()?.rewrite_end_key.set(None);
         self.leave_rewrite_elsewhere(context);
         if !self.is_rewriting() {
-            return handle();
+            let was_in_input = self.in_input();
+            return handle().or_else(|error| {
+                if !swallows_failed_key(was_in_input, self.in_input()) {
+                    return Err(error);
+                }
+                tracing::warn!("Failed to handle a key during input: {error:?}");
+                Ok(true)
+            });
         }
         let handled = handle().unwrap_or_else(|error| {
             tracing::warn!("Failed to handle a key while rewriting: {error:?}");

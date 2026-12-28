@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_falls_back_to_defaults() {
+    fn parse_reads_settings_or_falls_back_to_defaults() {
         let default = AppearanceConfig::default();
         assert_eq!(parse(b"not json"), default);
         assert_eq!(parse(b"{}"), default);
@@ -132,18 +132,12 @@ mod tests {
         assert_eq!(parse(b"\xEF\xBB\xBF{}"), default);
         // 知らないテーマは自動に戻す
         assert_eq!(parse(br#"{"appearance":{"theme":"neon"}}"#), default);
-    }
-
-    #[test]
-    fn parse_reads_and_sanitizes() {
-        let config =
-            parse(r#"{"appearance":{"font_family":"BIZ UDPGothic","font_size":22}}"#.as_bytes());
+        let config = parse(
+            br#"{"appearance":{"font_family":"BIZ UDPGothic","font_size":22,"theme":"dark"}}"#,
+        );
         assert_eq!(config.font_family, "BIZ UDPGothic");
         assert_eq!(config.font_size, 22.0);
-        let config = parse(r#"{"appearance":{"font_family":"a\"b","font_size":500}}"#.as_bytes());
-        assert_eq!(config.font_family, "");
-        assert_eq!(config.font_size, shared::MAX_FONT_SIZE);
-        assert_eq!(parse(br#"{"appearance":{"theme":"dark"}}"#).theme, "dark");
+        assert_eq!(config.theme, "dark");
     }
 
     #[test]

@@ -237,9 +237,7 @@ fn test_semi_gradual_conversion() {
     let chars = characters(LONG_KANA);
     let mut left_index = 0_usize;
     // Swift の `Int.random(in: 1 ... 5)` の代わりの擬似乱数（結果は乱数に依存しない）
-    let mut state: u64 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0x9E37_79B9_7F4A_7C15, |d| u64::from(d.subsec_nanos()) | 1);
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
 
     // ランダムに1~5文字ずつ追加していく
     while left_index != chars.len() {
@@ -339,19 +337,15 @@ fn test_gradual_conversion_with_delete() {
             assert_eq!(results, s(LONG_EXPECT));
         }
     }
-}
 
-#[test]
-fn test_delete_conversion_performance() {
-    let mut converter = with_default_dictionary();
+    // 全文を入れてから、空になるまで 1 文字ずつ削除する
+    converter.stop_composition();
     let mut c = ComposingText::default();
-    {
-        c.insert_str_at_cursor_position(LONG_KANA, &InputStyle::Direct);
-        assert_eq!(
-            first_text(&mut converter, &c, &request_options(false)),
-            s(LONG_EXPECT)
-        );
-    }
+    c.insert_str_at_cursor_position(LONG_KANA, &InputStyle::Direct);
+    assert_eq!(
+        first_text(&mut converter, &c, &request_options(false)),
+        s(LONG_EXPECT)
+    );
     while !c.is_empty() {
         c.delete_backward_from_cursor_position(1);
         let _ = converter.request_candidates(&c, &request_options(false));

@@ -101,7 +101,7 @@ impl std::fmt::Display for StoreError {
                 "同期の記録が新しい版の KuzuKey のものです。KuzuKey を更新してください",
             ),
             StoreError::RecordBroken => formatter.write_str(
-                "同期の記録のファイルが壊れているため、編集できません。同期が有効なら、しばらくして自動で直ってから、もう一度操作してください",
+                "同期の記録のファイルが壊れているため、編集できません。同期が有効なら、しばらくして自動で直ってから、もう一度操作してください。同期を止めているときは、「ほかの PC との同期」で同期を再開するか始めると直ります。直った後は、また止められます",
             ),
             StoreError::Edit(error) => error.fmt(formatter),
             StoreError::Invalid(reason) => formatter.write_str(reason),
@@ -804,6 +804,10 @@ mod tests {
             edit(&paths, 2, None, Some(&word("い", "伊", ""))),
             Err(StoreError::RecordBroken)
         ));
+        // 同期を止めているときの直し方も案内する
+        assert!(StoreError::RecordBroken
+            .to_string()
+            .contains("同期を再開するか始めると直ります"));
         assert!(matches!(
             add_words(&paths, 2, &[word("い", "伊", "")]),
             Err(StoreError::RecordBroken)

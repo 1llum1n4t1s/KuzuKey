@@ -25,6 +25,18 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // 重ねて起動した server は、同じ学習・辞書のファイルを同時に書くので終える。印は終了まで持つ
+    let _instance = match shared::instance::single_instance("Local\\KuzuKeyServer") {
+        Ok(None) => {
+            shared::log::write("INFO", &"Another kuzukey-server.exe is running; exiting");
+            return Ok(());
+        }
+        Ok(instance) => instance,
+        Err(error) => {
+            shared::log_error!("Failed to create the server mutex: {error}");
+            None
+        }
+    };
     println!("KuzuKeyServer started");
     shared::priority::raise_for_input();
     // 辞書は実行ファイルと同じフォルダーにある

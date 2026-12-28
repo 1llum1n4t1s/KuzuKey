@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use kana_kanji_converter::converter_api::convert_request_options::{Metadata, ZenzaiMode};
 use kana_kanji_converter::converter_api::replacer::TextReplacer;
@@ -40,6 +41,7 @@ use crate::proofread;
 use crate::selections::Selections;
 use crate::settings::ZenzaiSettings;
 use crate::typo;
+use crate::user_dictionary_cache::PrepareError;
 use kana_kanji_converter::dictionary_management::entry::{
     DicdataElement, DicdataElementMetadata, MIDData,
 };
@@ -77,9 +79,8 @@ impl EnginePaths {
     /// 配布物の配置（実行ファイルと同じフォルダーに辞書がある）。
     pub fn in_directory(directory: &Path, settings_file: Option<PathBuf>) -> Self {
         Self {
-            dictionary_directory: directory.join("Dictionary"),
-            emoji_dictionary_file: directory
-                .join("EmojiDictionary")
+            dictionary_directory: shared::bundled_dir(directory, "Dictionary"),
+            emoji_dictionary_file: shared::bundled_dir(directory, "EmojiDictionary")
                 .join("emoji_all_E15.1.txt"),
             zenzai_weight_file: directory.join("zenz.gguf"),
             settings_file,
@@ -104,6 +105,12 @@ pub struct Engine {
     /// 入力中の読みのすぐ左に確定した単語（新しいものほど後ろ）。左の文章と合わなくなったら捨てる
     left: Vec<DicdataElement>,
     settings: ZenzaiSettings,
+    /// 最後に設定ファイルを読もうとして、読めなかった（無い場合は含めない）
+    settings_unread: bool,
+    /// 起動してから設定を一度でも読めた。読めていない間は、学習をオフにした利用者かもしれないので覚えない
+    settings_loaded: bool,
+    /// ユーザー辞書の読み直しに失敗して、やり直しを待っているもの
+    waiting: Option<Waiting>,
     text_replacer: TextReplacer,
     paths: EnginePaths,
     /// 直前に返した候補の (表示した文字列, `corresponding_count`, 候補)。確定した候補の学習と `ShrinkText` に使う
@@ -164,6 +171,19 @@ const NO_USER_DICTIONARY: &str = "./test";
 /// LOUDS にしたユーザー辞書を置くフォルダーの名前（設定のフォルダーの下）
 const USER_DICTIONARY_CACHE: &str = "user_dictionary_cache";
 
+/// ユーザー辞書の読み直しの失敗（読めないファイルがある・書き出せない）の後に、やり直しを待っているもの。
+struct Waiting {
+    /// 全部が読めるようになるまで試さないファイル
+    paths: Vec<PathBuf>,
+    next: Instant,
+    /// 続けて失敗した回数
+    failures: u32,
+}
+
+/// 自動のやり直しが失敗した後の、最初の間隔と上限
+const FIRST_RETRY_DELAY: Duration = Duration::from_secs(60);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30 * 60);
+
 /// 学習に使う最大の記憶数
 const MAX_MEMORY_COUNT: i64 = 65536;
 
@@ -199,6 +219,9 @@ impl Engine {
             right_context: String::new(),
             left: Vec::new(),
             settings: ZenzaiSettings::default(),
+            settings_unread: false,
+            settings_loaded: false,
+            waiting: None,
             text_replacer: text_replacer_with_emoji_dictionary_file(
                 paths.emoji_dictionary_file.clone(),
             ),
@@ -543,9 +566,15 @@ impl Engine {
     }
 
     pub fn load_config(&mut self) {
+        self.load_settings();
+        self.reload_user_dictionary();
+    }
+
+    fn load_settings(&mut self) {
         let used_zenzai = self.uses_zenzai();
         if let Some(path) = &self.paths.settings_file {
-            self.settings.load(path);
+            self.settings_unread = !self.settings.load(path);
+            self.settings_loaded |= !self.settings_unread;
         }
         self.correction = None;
         self.scored_readings.clear();
@@ -554,14 +583,68 @@ impl Engine {
             self.context.clear();
             self.right_context.clear();
         }
-        self.reload_user_dictionary();
+    }
+
+    /// 読めなかった設定を読み直す。辞書は、`dictionary_changed` か、待っているもの（`waiting`）が
+    /// 読めるようになって次に試す時刻が来たときに読み直す。
+    pub fn refresh_unread(&mut self, dictionary_changed: bool) {
+        self.refresh_unread_at(dictionary_changed, Instant::now());
+    }
+
+    fn refresh_unread_at(&mut self, dictionary_changed: bool, now: Instant) {
+        // 読めない間は試さず、同じエラーをログに重ねない
+        let settings_readable = || {
+            let path = self.paths.settings_file.as_deref();
+            path.is_none_or(crate::user_dictionary_cache::is_readable)
+        };
+        if self.settings_unread && settings_readable() {
+            self.load_settings();
+            if !self.settings_unread {
+                self.forget_alternatives();
+            }
+        }
+        let due = self
+            .waiting
+            .as_ref()
+            .filter(|waiting| {
+                now >= waiting.next
+                    && waiting
+                        .paths
+                        .iter()
+                        .all(|path| crate::user_dictionary_cache::is_readable(path))
+            })
+            .map(|waiting| waiting.failures);
+        if dictionary_changed {
+            self.reload_user_dictionary_at(0, now);
+        } else if let Some(failures) = due {
+            self.reload_user_dictionary_at(failures, now);
+        }
     }
 
     /// ユーザー辞書のファイルが変わったときに、辞書を読み直す（設定の更新と、他の PC との同期の後）。
     pub fn reload_user_dictionary(&mut self) {
+        self.reload_user_dictionary_at(0, Instant::now());
+    }
+
+    /// `failures` は、この読み直しの前に続けて失敗した回数。
+    fn reload_user_dictionary_at(&mut self, failures: u32, now: Instant) {
         self.scored_readings.clear();
-        self.load_user_dictionary();
+        self.load_user_dictionary(failures, now);
         self.forget_alternatives();
+    }
+
+    /// `paths` が読めるようになったら読み直す。失敗が続くほど、次に試すまでの間隔を倍にする。
+    fn wait_for(&mut self, paths: Vec<PathBuf>, failures: u32, now: Instant) {
+        // 最初の失敗は、次の回ですぐに試す
+        let delay = match failures {
+            0 => Duration::ZERO,
+            _ => (FIRST_RETRY_DELAY * (1 << (failures - 1).min(5))).min(MAX_RETRY_DELAY),
+        };
+        self.waiting = Some(Waiting {
+            paths,
+            next: now + delay,
+            failures: failures.saturating_add(1),
+        });
     }
 
     /// Zenzai で変換するか。
@@ -574,14 +657,21 @@ impl Engine {
         &self.context
     }
 
+    #[cfg(test)]
+    pub(crate) fn private_input(&self) -> bool {
+        self.private_input
+    }
+
     /// ユーザー辞書を読み直す。ファイルが無ければ空、壊れていれば今の辞書のまま。
-    fn load_user_dictionary(&mut self) {
+    fn load_user_dictionary(&mut self, failures: u32, now: Instant) {
         let Some(path) = self
             .data_directory()
             .map(|directory| directory.join(shared::user_dictionary::FILENAME))
         else {
             return;
         };
+        // 読み直しの途中で panic しても、残って繰り返さないように、先に下ろす
+        self.waiting = None;
         let dictionary = match std::fs::read(&path) {
             Ok(bytes) => match shared::user_dictionary::UserDictionary::parse(&bytes) {
                 Some(dictionary) => dictionary,
@@ -593,27 +683,40 @@ impl Engine {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(error) => {
                 shared::log_error!("Failed to read the user dictionary: {error}");
+                self.wait_for(vec![path], failures, now);
                 return;
             }
         };
         let (words, shortcuts) = crate::user_words::elements(&dictionary);
-        let (louds_words, dynamic_words) =
-            self.converter.split_user_dictionary_entries(words.clone());
-        let (louds_shortcuts, dynamic_shortcuts) = self
-            .converter
-            .split_user_dictionary_entries(shortcuts.clone());
-        match self.write_user_dictionary_cache(&louds_words, &louds_shortcuts) {
+        // 文字表を読めていない間に分けると全部の語が「書けない語」になり、キャッシュを消してしまう
+        let cached = if self.converter.retry_unread_files() {
+            let (louds_words, dynamic_words) =
+                self.converter.split_user_dictionary_entries(words.clone());
+            let (louds_shortcuts, dynamic_shortcuts) = self
+                .converter
+                .split_user_dictionary_entries(shortcuts.clone());
+            self.write_user_dictionary_cache(&louds_words, &louds_shortcuts)
+                .map(|directory| {
+                    directory.map(|directory| (directory, dynamic_words, dynamic_shortcuts))
+                })
+        } else {
+            Err(vec![self.char_id_file()])
+        };
+        match cached {
             // LOUDS に書ける語はファイルから引き、書けない語だけを動的に入れる
-            Some(directory) => {
+            Ok(Some((directory, dynamic_words, dynamic_shortcuts))) => {
                 self.converter
                     .import_dynamic_user_dictionary(dynamic_words, dynamic_shortcuts);
                 self.use_user_dictionary_url(directory);
             }
             // LOUDS にできないときは、全語を動的に入れる
-            None => {
+            result => {
                 self.converter
                     .import_dynamic_user_dictionary(words, shortcuts);
                 self.use_user_dictionary_url(PathBuf::from(NO_USER_DICTIONARY));
+                if let Err(paths) = result {
+                    self.wait_for(paths, failures, now);
+                }
             }
         }
     }
@@ -624,43 +727,58 @@ impl Engine {
         self.user_dictionary_url = url;
     }
 
+    fn char_id_file(&self) -> PathBuf {
+        self.paths.dictionary_directory.join("louds/charID.chid")
+    }
+
     /// LOUDS に書ける語を `user_dictionary_cache` に書き出し、そのフォルダーを返す。
-    /// 古いフォルダーは消す。作れなかったとき（と、書ける語が無いとき）は `None`。
+    /// 古いフォルダーは消す。書ける語が無ければ `Ok(None)`。作れなかったときは何も消さず、
+    /// 読めるようになるのを待つファイル（分からなければ空）を `Err` で返す。
     fn write_user_dictionary_cache(
         &self,
         words: &[DicdataElement],
         shortcuts: &[DicdataElement],
-    ) -> Option<PathBuf> {
-        let root = self.data_directory()?.join(USER_DICTIONARY_CACHE);
+    ) -> Result<Option<PathBuf>, Vec<PathBuf>> {
+        let Some(data_directory) = self.data_directory() else {
+            return Ok(None);
+        };
+        let root = data_directory.join(USER_DICTIONARY_CACHE);
         if words.is_empty() && shortcuts.is_empty() {
             crate::user_dictionary_cache::remove_stale(&root, None);
-            return None;
+            return Ok(None);
         }
-        let char_id_file = self.paths.dictionary_directory.join("louds/charID.chid");
-        let prepared = std::fs::read(&char_id_file).and_then(|char_id| {
-            crate::user_dictionary_cache::prepare(
-                &self.converter,
-                &root,
-                &char_id,
-                words,
-                shortcuts,
-            )
-        });
+        let char_id_file = self.char_id_file();
+        let prepared = std::fs::read(&char_id_file)
+            .map_err(|_| PrepareError::Unreadable(char_id_file.clone()))
+            .and_then(|char_id| {
+                crate::user_dictionary_cache::prepare(
+                    &self.converter,
+                    &root,
+                    &char_id,
+                    words,
+                    shortcuts,
+                )
+            });
         match prepared {
             Ok(directory) => {
                 let keep = directory.file_name().map(|name| name.to_string_lossy());
                 crate::user_dictionary_cache::remove_stale(&root, keep.as_deref());
-                Some(directory)
+                Ok(Some(directory))
             }
             Err(error) => {
                 shared::log_error!("Failed to cache the user dictionary: {error}");
-                None
+                Err(match error {
+                    PrepareError::Unreadable(file) => vec![file],
+                    PrepareError::Failed(_) => Vec::new(),
+                })
             }
         }
     }
 
     /// 途中で panic して中身が半端になったかもしれない状態を捨てる。
     pub fn reset_after_panic(&mut self) {
+        // 利用者が求めた変換の途中なら増やしたままなので、打鍵の回数に戻してから変換し直す
+        self.zenzai_inference_limit = KEYSTROKE_INFERENCE_LIMIT;
         self.clear_text();
         self.unit = Pending::default();
         self.left.clear();
@@ -905,23 +1023,319 @@ mod tests {
     }
 
     fn learning_engine_with(name: &str, settings_json: &str) -> (Engine, PathBuf) {
+        let directory = settings_directory(name, settings_json);
+        (engine_in(&directory), directory)
+    }
+
+    /// `settings_json` を settings.json に書いた一時フォルダー。
+    fn settings_directory(name: &str, settings_json: &str) -> PathBuf {
         let directory =
             std::env::temp_dir().join(format!("kuzukey-{name}-test-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        let settings = directory.join("settings.json");
-        std::fs::write(&settings, settings_json).unwrap();
+        std::fs::write(directory.join("settings.json"), settings_json).unwrap();
+        directory
+    }
+
+    fn engine_in(directory: &Path) -> Engine {
         let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
-        let engine = Engine::new(EnginePaths {
+        Engine::new(EnginePaths {
             dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
             emoji_dictionary_file: storage
                 .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
             zenzai_weight_file: PathBuf::new(),
-            settings_file: Some(settings),
+            settings_file: Some(directory.join("settings.json")),
             history_file: None,
         })
+        .unwrap()
+    }
+
+    /// 共有を許さずに開き、持っている間はほかから読めなくする。
+    fn hold(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_installed_dictionaries_of_this_version_are_read() {
+        let base = std::env::temp_dir().join(format!("kuzukey-versioned-{}", std::process::id()));
+        // server の版は shared と同じ（installer/Installer.iss が照合する版）
+        let dictionary = base.join(format!("Dictionary-{}", env!("CARGO_PKG_VERSION")));
+        let emoji = base.join(format!("EmojiDictionary-{}", env!("CARGO_PKG_VERSION")));
+        for directory in [&dictionary, &emoji] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let paths = EnginePaths::in_directory(&base, None);
+        assert_eq!(paths.dictionary_directory, dictionary);
+        assert_eq!(paths.emoji_dictionary_file.parent(), Some(emoji.as_path()));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_panic_restores_the_inference_limit() {
+        let (mut engine, directory) = learning_engine("panic-limit");
+        engine.zenzai_inference_limit = WHOLE_INFERENCE_LIMIT;
+        engine.reset_after_panic();
+        assert_eq!(engine.zenzai_inference_limit, KEYSTROKE_INFERENCE_LIMIT);
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn does_not_learn_while_the_settings_have_not_been_read() {
+        // 読めるようになったら、ファイルどおり（項目が無ければ有効）にする
+        for (name, json, after) in [
+            ("unread-off", r#"{"learning":{"enable":false}}"#, false),
+            ("unread-default", "{}", true),
+        ] {
+            let directory = settings_directory(name, json);
+            let held = hold(&directory.join("settings.json"));
+            let mut engine = engine_in(&directory);
+            assert!(!engine.learning_enabled(), "{name}");
+            drop(held);
+            engine.refresh_unread(false);
+            assert_eq!(engine.learning_enabled(), after, "{name}");
+            drop(engine);
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn reads_the_user_dictionary_again_after_it_could_not_be_read() {
+        let (mut engine, directory) = learning_engine("dictionary-retry");
+        let path = directory.join(shared::user_dictionary::FILENAME);
+        std::fs::write(
+            &path,
+            r#"{"entries":[{"reading":"ほげふが","word":"再読込の試験語","pos":"noun"}]}"#,
+        )
         .unwrap();
-        (engine, directory)
+        let held = hold(&path);
+        engine.reload_user_dictionary();
+        drop(held);
+        let listed = |engine: &mut Engine| {
+            engine.clear_text();
+            type_keys(engine, "hogefuga")
+                .iter()
+                .any(|s| s.text == "再読込の試験語")
+        };
+        assert!(!listed(&mut engine));
+        engine.refresh_unread(false);
+        assert!(listed(&mut engine));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_words_while_the_cache_cannot_be_used() {
+        let (mut engine, directory) = learning_engine("cache-unusable");
+        let path = directory.join(shared::user_dictionary::FILENAME);
+        let save = |word: &str| {
+            let json =
+                format!(r#"{{"entries":[{{"reading":"ほげふが","word":"{word}","pos":"noun"}}]}}"#);
+            std::fs::write(&path, json).unwrap();
+        };
+        let listed = |engine: &mut Engine, word: &str| {
+            engine.clear_text();
+            type_keys(engine, "hogefuga").iter().any(|s| s.text == word)
+        };
+        save("写しの試験語");
+        engine.reload_user_dictionary();
+        let cache = std::fs::read_dir(directory.join(USER_DICTIONARY_CACHE))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(engine.user_dictionary_url, cache);
+
+        // 読めない間は、全語を動的に入れ、読み直しは繰り返さない
+        let held = hold(&cache.join("user.louds"));
+        engine.reload_user_dictionary();
+        assert!(listed(&mut engine, "写しの試験語"));
+        save("後から足した語");
+        engine.refresh_unread(false);
+        assert!(!listed(&mut engine, "後から足した語"));
+        save("写しの試験語");
+        drop(held);
+        engine.refresh_unread(false);
+        assert_eq!(engine.user_dictionary_url, cache);
+        assert!(listed(&mut engine, "写しの試験語"));
+
+        // 壊れていて置き換えられない間も、語は効く
+        std::fs::write(cache.join("user.louds"), "x").unwrap();
+        std::fs::write(cache.join("other"), "x").unwrap();
+        let held = hold(&cache.join("other"));
+        engine.reload_user_dictionary();
+        assert!(listed(&mut engine, "写しの試験語"));
+        drop(held);
+        engine.reload_user_dictionary();
+        assert_eq!(engine.user_dictionary_url, cache);
+        assert!(listed(&mut engine, "写しの試験語"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    fn save_word(directory: &Path, word: &str) {
+        let json =
+            format!(r#"{{"entries":[{{"reading":"ほげふが","word":"{word}","pos":"noun"}}]}}"#);
+        std::fs::write(directory.join(shared::user_dictionary::FILENAME), json).unwrap();
+    }
+
+    fn listed(engine: &mut Engine, word: &str) -> bool {
+        engine.clear_text();
+        type_keys(engine, "hogefuga").iter().any(|s| s.text == word)
+    }
+
+    fn cache_folder(directory: &Path) -> PathBuf {
+        std::fs::read_dir(directory.join(USER_DICTIONARY_CACHE))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| !path.file_name().unwrap().to_string_lossy().starts_with('.'))
+            .unwrap()
+    }
+
+    #[test]
+    fn keeps_the_words_while_a_word_file_cannot_be_read() {
+        let (mut engine, directory) = learning_engine("word-file-held");
+        save_word(&directory, "本体の試験語");
+        engine.reload_user_dictionary();
+        let cache = cache_folder(&directory);
+        let file = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|x| x == "loudstxt3"))
+            .unwrap();
+        let held = hold(&file);
+        engine.reload_user_dictionary();
+        assert!(listed(&mut engine, "本体の試験語"));
+        drop(held);
+        engine.refresh_unread(false);
+        assert_eq!(engine.user_dictionary_url, cache);
+        assert!(listed(&mut engine, "本体の試験語"));
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// `charID.chid` を掴めるように、辞書を写したフォルダーを使うエンジンの場所。
+    fn copied_paths(directory: &Path) -> EnginePaths {
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let target = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy(&entry.path(), &target);
+                } else {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        let storage = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary");
+        let dictionary_directory = directory.join("Dictionary");
+        copy(
+            &storage.join("azooKey_dictionary_storage/Dictionary"),
+            &dictionary_directory,
+        );
+        EnginePaths {
+            dictionary_directory,
+            emoji_dictionary_file: storage
+                .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
+            zenzai_weight_file: PathBuf::new(),
+            settings_file: Some(directory.join("settings.json")),
+            history_file: None,
+        }
+    }
+
+    #[test]
+    fn keeps_the_cache_while_the_character_table_cannot_be_read() {
+        let directory = settings_directory("chid-held", "{}");
+        let paths = copied_paths(&directory);
+        let char_id = paths.dictionary_directory.join("louds/charID.chid");
+        save_word(&directory, "文字表の試験語");
+        let mut engine = Engine::new(paths.clone()).unwrap();
+        engine.load_config();
+        let cache = cache_folder(&directory);
+        drop(engine);
+
+        // 起動時
+        let held = hold(&char_id);
+        let mut engine = Engine::new(paths).unwrap();
+        engine.load_config();
+        assert!(cache.join("complete").is_file());
+        drop(held);
+        engine.refresh_unread(false);
+        assert_eq!(engine.user_dictionary_url, cache);
+        assert!(listed(&mut engine, "文字表の試験語"));
+
+        // 読み直し時
+        let held = hold(&char_id);
+        engine.reload_user_dictionary();
+        assert!(cache.join("complete").is_file());
+        assert!(listed(&mut engine, "文字表の試験語"));
+        drop(held);
+        engine.refresh_unread(false);
+        assert_eq!(engine.user_dictionary_url, cache);
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn does_not_rewrite_every_time_while_new_files_cannot_be_read() {
+        let (mut engine, directory) = learning_engine("tmp-held");
+        save_word(&directory, "一時の試験語");
+        let writes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let held = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (count, holding) = (writes.clone(), held.clone());
+        crate::user_dictionary_cache::AFTER_WRITE.set(Some(Box::new(move |temporary: &Path| {
+            count.set(count.get() + 1);
+            holding
+                .borrow_mut()
+                .push(hold(&temporary.join("user.louds")));
+        })));
+        engine.reload_user_dictionary();
+        // 掴まれている間は、試さない
+        engine.refresh_unread(false);
+        assert_eq!(writes.get(), 1);
+        assert!(listed(&mut engine, "一時の試験語"));
+        // 掴みが外れて次に書いたファイルがまた掴まれても、間隔が倍になり、30 分で頭打ちになる
+        let mut now = Instant::now();
+        let cases = [0, 1, 61, 61, 60, 241, 481, 961, 1801, 1801];
+        let expected = [2, 2, 3, 3, 4, 5, 6, 7, 8, 9];
+        for (seconds, expected) in cases.into_iter().zip(expected) {
+            held.borrow_mut().clear();
+            now += Duration::from_secs(seconds);
+            engine.refresh_unread_at(false, now);
+            assert_eq!(writes.get(), expected, "{seconds}");
+        }
+        // 辞書の変更は、間隔を待たない
+        engine.refresh_unread_at(true, now);
+        assert_eq!(writes.get(), 10);
+        crate::user_dictionary_cache::AFTER_WRITE.set(None);
+        held.borrow_mut().clear();
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn does_not_reload_the_dictionary_only_because_the_settings_cannot_be_read() {
+        let directory = settings_directory("settings-held", "{}");
+        save_word(&directory, "設定の試験語");
+        let held = hold(&directory.join("settings.json"));
+        let mut engine = engine_in(&directory);
+        engine.load_config();
+        save_word(&directory, "後の語");
+        engine.refresh_unread(false);
+        assert!(!listed(&mut engine, "後の語"));
+        engine.refresh_unread(true);
+        assert!(listed(&mut engine, "後の語"));
+        drop(held);
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     fn type_keys(engine: &mut Engine, keys: &str) -> Vec<proto::Suggestion> {

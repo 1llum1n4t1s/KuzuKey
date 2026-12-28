@@ -87,11 +87,6 @@ fn predicts_dictionary_words_only_for_a_client_that_supports_them() {
         assert!(suggestion.reading.starts_with('げ'), "{suggestion:?}");
         assert_ne!(suggestion.text, response.suggestions[shown.len()].text);
     }
-    for keys in ["ge", "genz", "kyou", "a", "o", "ohayou"] {
-        let response = start(&mut engine, keys, false);
-        println!("{keys}: {:?}", texts(predictions(&response)));
-    }
-
     // 対応していない client には、今までと同じ一覧を返す
     let mut old = || {
         engine.set_client(false, false);

@@ -51,13 +51,15 @@ fn test_template_conversion() {
         )],
         Vec::new(),
     );
-    let today_string = today_string();
+    // 変換の前後で日付が変わることがあるので、どちらの日付も許す
+    let before = today_string();
+    let is_today = |text: &str| text == before || text == today_string();
 
     {
         let mut c = ComposingText::default();
         c.insert_str_at_cursor_position("きょう", &InputStyle::Direct);
         let results = converter.request_candidates(&c, &request_options());
-        assert!(results.main_results.iter().any(|x| x.text == today_string));
+        assert!(results.main_results.iter().any(|x| is_today(&x.text)));
         assert!(!results.main_results.iter().any(|x| x.text == template));
         assert!(
             !results
@@ -72,7 +74,7 @@ fn test_template_conversion() {
         let mut c = ComposingText::default();
         c.insert_str_at_cursor_position("kyou", &InputStyle::Roman2Kana);
         let results = converter.request_candidates(&c, &request_options());
-        assert!(results.main_results.iter().any(|x| x.text == today_string));
+        assert!(results.main_results.iter().any(|x| is_today(&x.text)));
         assert!(!results.main_results.iter().any(|x| x.text == template));
         assert!(
             !results

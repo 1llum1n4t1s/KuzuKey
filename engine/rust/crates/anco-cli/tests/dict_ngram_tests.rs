@@ -81,10 +81,16 @@ fn every_way_to_ask_for_help_gives_the_same_text() {
     assert_eq!(run(&["help", "dict", "read"]).stdout, read);
     assert_eq!(run(&["help", "dict", "read", "build"]).stdout, read);
     assert_ne!(run(&["help", "dict", "build"]).stdout, read);
-    assert_eq!(
-        run(&["help", "run", "foo"]).stdout,
-        run(&["run", "-h"]).stdout
-    );
+    let flag = run(&["run", "--help"]).stdout;
+    for args in [
+        &["help", "run"][..],
+        &["run", "-h"],
+        &["run", "--help-hidden"],
+        &["help", "run", "foo"],
+    ] {
+        assert_eq!(run(args).stdout, flag, "{args:?}");
+    }
+    assert_eq!(run(&["help"]).stdout, run(&["-h"]).stdout);
     // `help` は、自分のヘルプを持つ。ヘルプのフラグ（`--help`）は無視される。
     assert_eq!(run(&["help", "--help"]).stdout, run(&["-h"]).stdout);
     assert!(

@@ -4,17 +4,19 @@
 //! 読みの前方一致で引ける（ADR-033）。フォルダーの名前は内容のハッシュで、同じ内容なら作り直さない。
 
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use kana_kanji_converter::converter_api::KanaKanjiConverter;
+use kana_kanji_converter::dictionary_management::data_structure::{Louds, LoudsFiles};
 use kana_kanji_converter::dictionary_management::entry::DicdataElement;
 use sha2::{Digest, Sha256};
 
 /// フォルダーの作り方（ファイルの形）を変えたときに上げる。上げると古いフォルダーは使われない。
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 /// 書き出しが済んだ印のファイル。これがあるフォルダーだけを使う。
 const COMPLETE_FILE: &str = "complete";
@@ -128,45 +130,206 @@ fn write_into(
     fs::create_dir_all(directory)?;
     converter.export_user_dictionary(words, shortcuts, directory)?;
     // `complete` だけが確定して中身が失われないように、先に書き出した全ファイルを確定させる
+    let mut record = FORMAT_VERSION.to_string();
     for entry in fs::read_dir(directory)? {
-        kana_kanji_converter::file_system::sync_file(&entry?.path())?;
+        let entry = entry?;
+        kana_kanji_converter::file_system::sync_file(&entry.path())?;
+        record.push_str(&format!(
+            "\n{}\t{}",
+            entry.file_name().to_string_lossy(),
+            entry.metadata()?.len()
+        ));
     }
-    shared::write_atomically(&directory.join(COMPLETE_FILE), &FORMAT_VERSION.to_string())
+    shared::write_atomically(&directory.join(COMPLETE_FILE), &record)
+}
+
+/// 変換結果を調べた結果。
+#[derive(Debug, PartialEq)]
+enum Check {
+    Usable,
+    /// 壊れているか、あるはずなのに無い
+    Broken,
+    /// 読めないファイルがある（ほかのプロセスが掴んでいるなど）。壊れているかは分からない
+    Unreadable(PathBuf),
+}
+
+/// `file` が開いて読めるか。無い場合も、掴まれてはいないので読めるとする。
+pub fn is_readable(file: &Path) -> bool {
+    match read_start(file) {
+        Ok(()) => true,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// 中身の全部は読まずに、開いて読めることを確かめる。
+fn read_start(file: &Path) -> io::Result<()> {
+    fs::File::open(file)?.read(&mut [0]).map(drop)
+}
+
+/// 完成の記録（`complete`）にある全ファイルの大きさと読めること、LOUDS の形を調べる。
+fn check(directory: &Path, words: &[DicdataElement], shortcuts: &[DicdataElement]) -> Check {
+    let complete = directory.join(COMPLETE_FILE);
+    let record = match fs::read_to_string(&complete) {
+        Ok(record) => record,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Broken,
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => return Check::Broken,
+        Err(_) => return Check::Unreadable(complete),
+    };
+    let mut lines = record.lines();
+    if lines.next() != Some(FORMAT_VERSION.to_string().as_str()) {
+        return Check::Broken;
+    }
+    let mut result = Check::Usable;
+    for line in lines {
+        let Some((name, size)) = line.split_once('\t') else {
+            return Check::Broken;
+        };
+        let file = directory.join(name);
+        let size_matches = fs::metadata(&file).and_then(|metadata| {
+            read_start(&file)?;
+            Ok(Ok(metadata.len()) == size.parse())
+        });
+        match size_matches {
+            Ok(true) => {}
+            Ok(false) => result = Check::Broken,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => result = Check::Broken,
+            Err(_) => return Check::Unreadable(file),
+        }
+    }
+    // 語が無い方のファイルは、書き出さない
+    for (entries, base_name) in [(words, "user"), (shortcuts, "user_shortcuts")] {
+        if entries.is_empty() {
+            continue;
+        }
+        match Louds::check_user_files(directory, base_name) {
+            Ok(LoudsFiles::Valid) => {}
+            Ok(LoudsFiles::Missing | LoudsFiles::Invalid) => result = Check::Broken,
+            Err(_) => return Check::Unreadable(directory.join(format!("{base_name}.louds"))),
+        }
+    }
+    result
+}
+
+/// `prepare` が使える変換結果を返せなかった理由。
+#[derive(Debug)]
+pub enum PrepareError {
+    /// このファイルが読めなくて、調べられなかった。消さず、作り直していない
+    Unreadable(PathBuf),
+    Failed(io::Error),
+}
+
+impl From<io::Error> for PrepareError {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl std::fmt::Display for PrepareError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(_) => formatter.write_str("the cache cannot be read"),
+            Self::Failed(error) => error.fmt(formatter),
+        }
+    }
+}
+
+#[cfg(test)]
+type Hook = Box<dyn FnMut(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    /// テストで、書き出した直後の一時フォルダーに割り込む。
+    pub(crate) static AFTER_WRITE: std::cell::RefCell<Option<Hook>> = std::cell::RefCell::new(None);
 }
 
 /// 語と短縮よみ（`split_user_dictionary_entries` で LOUDS に書けると分かったもの）を、`root` の下の
-/// 内容ごとのフォルダーに LOUDS で書き出し、そのフォルダーを返す。書き出し済みなら作り直さない。
+/// 内容ごとのフォルダーに LOUDS で書き出し、そのフォルダーを返す。書き出し済みで壊れていなければ作り直さない。
 ///
 /// # Errors
-/// フォルダーを作れない・書き出せない・名前を付け替えられないとき。
+/// 使えると確かめられる変換結果を返せないとき（[`PrepareError`]）。
 pub fn prepare(
     converter: &KanaKanjiConverter,
     root: &Path,
     char_id: &[u8],
     words: &[DicdataElement],
     shortcuts: &[DicdataElement],
-) -> io::Result<PathBuf> {
-    check_root(root)?;
+) -> Result<PathBuf, PrepareError> {
     let key = cache_key(char_id, words, shortcuts);
-    let directory = root.join(&key);
-    if is_complete(&directory) {
-        return Ok(directory);
+    prepare_with(root, &key, words, shortcuts, &|directory| {
+        write_into(converter, directory, words, shortcuts)
+    })
+}
+
+fn prepare_with(
+    root: &Path,
+    key: &str,
+    words: &[DicdataElement],
+    shortcuts: &[DicdataElement],
+    write: &dyn Fn(&Path) -> io::Result<()>,
+) -> Result<PathBuf, PrepareError> {
+    // 書き出した直後でも壊れていたフォルダー。読み直しのたびに作り直さない
+    static UNFIXABLE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let unfixable = || UNFIXABLE.lock().unwrap_or_else(PoisonError::into_inner);
+    let still_broken = || io::Error::other("the rewritten user dictionary cache is broken");
+    check_root(root)?;
+    let directory = root.join(key);
+    // 完成したフォルダーがあり、壊れていなければ、その結果（使えるか、調べられないか）
+    let existing = || {
+        if !is_complete(&directory) {
+            return None;
+        }
+        match check(&directory, words, shortcuts) {
+            Check::Usable => Some(Ok(directory.clone())),
+            Check::Unreadable(file) => Some(Err(PrepareError::Unreadable(file))),
+            Check::Broken => None,
+        }
+    };
+    if let Some(result) = existing() {
+        return result;
+    }
+    if unfixable().contains(&directory) {
+        return Err(still_broken().into());
     }
     fs::create_dir_all(root)?;
-    let temporary = root.join(format!("{TEMPORARY_PREFIX}{key}-{}", std::process::id()));
+    // 掴まれて消し残した前の回のフォルダーに、次の回を妨げさせない（後で remove_stale が消す）
+    static SEQUENCE: AtomicU32 = AtomicU32::new(0);
+    let temporary = root.join(format!(
+        "{TEMPORARY_PREFIX}{key}-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
     if fs::symlink_metadata(&temporary).is_ok() {
         remove_entry(&temporary)?;
     }
-    if let Err(error) = write_into(converter, &temporary, words, shortcuts) {
+    if let Err(error) = write(&temporary) {
         let _ = remove_entry(&temporary);
-        return Err(error);
+        return Err(error.into());
+    }
+    #[cfg(test)]
+    AFTER_WRITE.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(&temporary);
+        }
+    });
+    match check(&temporary, words, shortcuts) {
+        Check::Usable => {}
+        Check::Broken => {
+            unfixable().push(directory.clone());
+            let _ = remove_entry(&temporary);
+            return Err(still_broken().into());
+        }
+        // 書いた直後のファイルが掴まれている。次の読み直しで書き直す
+        Check::Unreadable(file) => {
+            let _ = remove_entry(&temporary);
+            return Err(PrepareError::Unreadable(file));
+        }
     }
     // 別のプロセスが先に同じ内容を完成させていたら、それを使う
-    if is_complete(&directory) {
+    if let Some(result) = existing() {
         let _ = remove_entry(&temporary);
-        return Ok(directory);
+        return result;
     }
-    // 書き出しの途中で終わったフォルダーが同じ名前で残っていると、名前を付け替えられない
+    // 壊れたフォルダーや、書き出しの途中で終わったフォルダーが同じ名前で残っていると、名前を付け替えられない
     if fs::symlink_metadata(&directory).is_ok() {
         let _ = remove_entry(&directory);
     }
@@ -178,18 +341,12 @@ pub fn prepare(
         std::thread::sleep(RENAME_INTERVAL);
         result = fs::rename(&temporary, &directory);
     }
-    match result {
-        Ok(()) => Ok(directory),
-        // 別のプロセスが先に同じ内容を置いたなら、それを使う
-        Err(_) if is_complete(&directory) => {
-            let _ = remove_entry(&temporary);
-            Ok(directory)
-        }
-        Err(error) => {
-            let _ = remove_entry(&temporary);
-            Err(error)
-        }
-    }
+    let Err(error) = result else {
+        return Ok(directory);
+    };
+    let _ = remove_entry(&temporary);
+    // 別のプロセスが先に同じ内容を置いたなら、それを使う。置き換えられなかった壊れた方は使わない
+    existing().unwrap_or_else(|| Err(error.into()))
 }
 
 /// `root` の中の、`keep`（フォルダーの名前）以外を消す。エラーは無視する。
@@ -304,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn key_is_a_fixed_value() {
+    fn key_changes_with_every_input() {
         let (words, shortcuts) = base();
         let key = cache_key(CHAR_ID, &words, &shortcuts);
         assert_eq!(key.len(), 32);
@@ -312,19 +469,13 @@ mod tests {
         // アプリの版を固定して、ハッシュの入れ方が変わっていないことを確かめる
         assert_eq!(
             cache_key_for("1.0.1", CHAR_ID, &words, &shortcuts),
-            "3ab301b9c36738d6b32bcdd3907b9f01"
+            "22b431010536689af3d22471f01bd592"
         );
         // アプリの版が変わると、鍵も変わる（今の版とは比べない。版を上げたときに落ちるため）
         assert_ne!(
             cache_key_for("1.0.1", CHAR_ID, &words, &shortcuts),
             cache_key_for("1.0.2", CHAR_ID, &words, &shortcuts)
         );
-    }
-
-    #[test]
-    fn key_changes_with_every_input() {
-        let (words, shortcuts) = base();
-        let key = cache_key(CHAR_ID, &words, &shortcuts);
         let mut keys = vec![
             cache_key(b"other", &words, &shortcuts),
             cache_key(CHAR_ID, &[], &[]),
@@ -403,10 +554,9 @@ mod tests {
         );
         assert!(directory.join("user.louds").is_file());
         assert!(directory.join("user_shortcuts.louds").is_file());
-        assert_eq!(
-            fs::read_to_string(directory.join(COMPLETE_FILE)).unwrap(),
-            FORMAT_VERSION.to_string()
-        );
+        assert!(fs::read_to_string(directory.join(COMPLETE_FILE))
+            .unwrap()
+            .starts_with(&format!("{FORMAT_VERSION}\nuser")));
         assert!(!fs::read_dir(&root).unwrap().flatten().any(|entry| entry
             .file_name()
             .to_string_lossy()
@@ -417,6 +567,138 @@ mod tests {
         let again = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
         assert_eq!(again, directory);
         assert!(directory.join("marker").is_file());
+    }
+
+    #[test]
+    fn a_lost_or_truncated_word_file_is_rebuilt() {
+        let temp = Temp::new();
+        let converter = converter();
+        let (words, shortcuts) = base();
+        let root = temp.0.join("root");
+        let directory = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
+        let files: Vec<PathBuf> = fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|x| x == "loudstxt3"))
+            .collect();
+        assert!(!files.is_empty());
+        for file in files {
+            let written = fs::read(&file).unwrap();
+            for broken in [Some(&written[..written.len() - 1]), None] {
+                match broken {
+                    Some(bytes) => fs::write(&file, bytes).unwrap(),
+                    None => fs::remove_file(&file).unwrap(),
+                }
+                prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
+                assert_eq!(fs::read(&file).unwrap(), written, "{}", file.display());
+            }
+        }
+    }
+
+    #[test]
+    fn a_broken_or_lost_louds_is_rebuilt() {
+        let temp = Temp::new();
+        let converter = converter();
+        let (words, shortcuts) = base();
+        let root = temp.0.join("root");
+        let directory = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
+        for name in ["user.louds", "user_shortcuts.louds"] {
+            let file = directory.join(name);
+            let written = fs::read(&file).unwrap();
+            for broken in [Some(&written[..written.len() - 1]), None] {
+                match broken {
+                    Some(bytes) => fs::write(&file, bytes).unwrap(),
+                    None => fs::remove_file(&file).unwrap(),
+                }
+                let again = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
+                assert_eq!(again, directory);
+                assert_eq!(fs::read(&file).unwrap(), written, "{name}");
+            }
+        }
+    }
+
+    /// ほかのファイルが開かれていて置き換えられない間は、壊れた方を使えるものとして返さない。
+    #[cfg(windows)]
+    #[test]
+    fn a_broken_louds_that_cannot_be_replaced_is_an_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = Temp::new();
+        let converter = converter();
+        let (words, shortcuts) = base();
+        let root = temp.0.join("root");
+        let directory = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
+        let file = directory.join("user.louds");
+        let written = fs::read(&file).unwrap();
+        fs::write(&file, "x").unwrap();
+        fs::write(directory.join("other"), "x").unwrap();
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(directory.join("other"))
+            .unwrap();
+        assert!(prepare(&converter, &root, CHAR_ID, &words, &shortcuts).is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        drop(locked);
+        prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), written);
+    }
+
+    /// 無いのが正しい LOUDS（語や短縮よみが 1 つも無い方）のために作り直さない。
+    #[test]
+    fn a_louds_that_is_not_expected_is_not_rebuilt() {
+        let temp = Temp::new();
+        let converter = converter();
+        let (words, shortcuts) = base();
+        let root = temp.0.join("root");
+        let cases: [(&[DicdataElement], &[DicdataElement]); 3] =
+            [(&words, &[]), (&[], &shortcuts), (&[], &[])];
+        for (words, shortcuts) in cases {
+            let directory = prepare(&converter, &root, CHAR_ID, words, shortcuts).unwrap();
+            fs::write(directory.join("marker"), "x").unwrap();
+            prepare(&converter, &root, CHAR_ID, words, shortcuts).unwrap();
+            assert!(directory.join("marker").is_file());
+        }
+    }
+
+    #[test]
+    fn a_louds_that_is_still_broken_after_writing_is_not_rewritten() {
+        let temp = Temp::new();
+        let (words, shortcuts) = base();
+        let root = temp.0.join("root");
+        let writes = AtomicU32::new(0);
+        let write = |directory: &Path| {
+            writes.fetch_add(1, Ordering::Relaxed);
+            fs::create_dir_all(directory)?;
+            fs::write(directory.join(COMPLETE_FILE), "1")
+        };
+        for _ in 0..3 {
+            assert!(prepare_with(&root, "key", &words, &shortcuts, &write).is_err());
+        }
+        assert_eq!(writes.load(Ordering::Relaxed), 1);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    /// ほかのプロセスが掴んでいて読めないだけなら、消さず、作り直さない。
+    #[cfg(windows)]
+    #[test]
+    fn a_louds_that_cannot_be_read_is_kept() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = Temp::new();
+        let converter = converter();
+        let (words, shortcuts) = base();
+        let root = temp.0.join("root");
+        let directory = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
+        fs::write(directory.join("marker"), "x").unwrap();
+        // もう一方が壊れていても、読めないファイルがある間は手を付けない
+        fs::write(directory.join("user_shortcuts.louds"), "x").unwrap();
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(directory.join("user.louds"))
+            .unwrap();
+        assert!(prepare(&converter, &root, CHAR_ID, &words, &shortcuts).is_err());
+        assert!(directory.join("marker").is_file());
+        drop(locked);
     }
 
     #[test]

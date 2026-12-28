@@ -16,7 +16,9 @@ impl Engine {
     }
 
     pub(super) fn learning_enabled(&self) -> bool {
-        self.settings.learning && self.learning_directory().is_some()
+        self.settings.learning
+            && (self.settings_loaded || !self.settings_unread)
+            && self.learning_directory().is_some()
     }
 
     /// 直前に返した候補のうち、確定した文字列のものを学習して、(予測なら予測の読み, その単語) を返す。

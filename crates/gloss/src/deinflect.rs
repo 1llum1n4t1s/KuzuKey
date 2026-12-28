@@ -3,6 +3,8 @@
 //! 候補の表記を、漢字を含む前の部分（語幹）と、かなだけの後ろの部分（語尾）に分け、語尾が活用・助詞として自然なときだけ、
 //! 見出しの形を返す。形態素解析ではなく、よくある形を並べた表（辞書に載っているか・品詞が合うかは、引く側が確かめる）。
 
+use crate::is_kanji;
+
 /// 見出しの形の種類。品詞の確認に使う。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -49,7 +51,7 @@ impl Lemma {
             return String::new();
         };
         // 来る（き・こ・く）は、語幹の読みを「く」にそろえる
-        if self.text.ends_with("来る") {
+        if self.text.ends_with("来る") && !self.text.ends_with("出来る") {
             let base = head.strip_suffix(['き', 'こ', 'く']).unwrap_or(head);
             return format!("{base}くる");
         }
@@ -458,10 +460,6 @@ fn is_hiragana(c: char) -> bool {
     matches!(c, '\u{3041}'..='\u{3096}' | 'ー')
 }
 
-fn is_kanji(c: char) -> bool {
-    matches!(c, '\u{4E00}'..='\u{9FFF}' | '々' | '〆')
-}
-
 fn follows(tail: &str, head: &str, rests: &[&str]) -> bool {
     tail.strip_prefix(head)
         .is_some_and(|rest| rests.contains(&rest))
@@ -657,5 +655,16 @@ mod tests {
             find("持って来た", "持って来る").reading("もってきた"),
             "もってくる"
         );
+        // 出来る（でき）は、くると読まない
+        assert_eq!(find("出来た", "出来る").reading("できた"), "できる");
+        assert_eq!(find("出来ます", "出来る").reading("できます"), "できる");
+        assert_eq!(find("出来ない", "出来る").reading("できない"), "できる");
+    }
+
+    #[test]
+    fn extension_kanji_are_stems_too() {
+        for surface in ["𠮟られた", "𠮟った", "𠮟ります"] {
+            assert!(texts(surface).contains(&"𠮟る".to_string()), "{surface}");
+        }
     }
 }

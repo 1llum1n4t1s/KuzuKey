@@ -175,6 +175,12 @@ mod tests {
             ],
         }
         .sanitized();
-        assert_eq!(dictionary.entries.len(), 2);
+        assert_eq!(
+            dictionary.entries,
+            [
+                word("らいと", "雷斗", "noun"),
+                word("らいと", "雷斗", "person")
+            ]
+        );
     }
 }

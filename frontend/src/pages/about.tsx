@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -49,6 +49,12 @@ function Version() {
 
     const busy = check.state === "checking" || check.state === "updating" || check.state === "started";
 
+    // 更新が始まると「今すぐ更新」は消えるので、確認のボタンへ移る
+    const checkButton = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (check.state === "started" && document.activeElement === document.body) checkButton.current?.focus();
+    }, [check.state]);
+
     // ボタンは disabled にしない（キーボードの操作位置が外れるため）。処理中の押し直しはここで無視する
     const checkUpdate = async () => {
         if (busy) return;
@@ -82,7 +88,7 @@ function Version() {
                     <dt className="text-muted-foreground">Zenzai モデル</dt>
                     <dd className="select-text">zenz-v3.2-small</dd>
                 </dl>
-                <Button variant="secondary" className="aria-disabled:opacity-50" onClick={checkUpdate} aria-disabled={busy}>
+                <Button ref={checkButton} variant="secondary" className="aria-disabled:opacity-50" onClick={checkUpdate} aria-disabled={busy}>
                     {check.state === "checking" ? "確認中…" : "アップデート確認"}
                 </Button>
             </div>

@@ -446,6 +446,7 @@ fn test_request_candidates_matches_swift() {
     let mut diffs: Vec<String> = Vec::new();
     let only = std::env::var("APIGOLDEN_ONLY").ok();
     let mut dump: Vec<serde_json::Value> = Vec::new();
+    let mut ran = 0_usize;
     for (case, expected) in cases.iter().zip(golden.iter()) {
         assert_eq!(case.id, expected.id);
         if let Some(only) = &only
@@ -455,6 +456,7 @@ fn test_request_candidates_matches_swift() {
         }
         let runs = run_case(case, &dictionary, &emoji_file);
         if only.is_some() {
+            ran += 1;
             dump.push(serde_json::json!({"id": case.id, "runs": runs}));
         }
         if runs.len() != expected.runs.len() {
@@ -501,6 +503,10 @@ fn test_request_candidates_matches_swift() {
     if let Ok(path) = std::env::var("APIGOLDEN_DUMP") {
         fs::write(path, serde_json::to_string(&dump).expect("json")).expect("write dump");
     }
+    assert!(
+        only.is_none() || ran > 0,
+        "APIGOLDEN_ONLY に一致するケースが無い: {only:?}"
+    );
     assert!(
         diffs.is_empty(),
         "{} 件が違う（全 {} 件）\n{}",

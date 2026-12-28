@@ -14,8 +14,6 @@
 //! ```
 //!
 //! 値の並びは大きい（語釈の本文）ので、開くときは先頭から `keys_end` までだけを読み、値は引くたびに読む。
-//! 古い形式 `"KZGLOSS1"`（キーと値が交互に並ぶ本体が `keys_end` の位置から始まる）も読める。こちらは、開くときにファイル全体を読む。
-//!
 //! 値は UTF-8 の文章で、1 行が 1 つの語義（`読み<TAB>品詞<TAB>語釈`。読みはひらがなで、分からなければ空。
 //! 読みは `,` で複数並べることがあり、`かく@書く` の `@` 以降は、その語義が表す漢字表記）。
 //!
@@ -53,9 +51,12 @@ pub fn is_extra(pos: &str) -> bool {
     pos.starts_with('~')
 }
 
+/// 漢字（拡張漢字と `々`・`〆` を含む）か。
+pub(crate) fn is_kanji(c: char) -> bool {
+    matches!(c, '々' | '〆' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
+}
+
 const MAGIC: &[u8; 8] = b"KZGLOSS2";
-/// キーと値が交互に並ぶ、古い形式。
-const MAGIC_V1: &[u8; 8] = b"KZGLOSS1";
 const HEADER_LEN: usize = 16;
 const RECORD_LEN: usize = 16;
 
@@ -65,7 +66,7 @@ pub struct Gloss {
     keys: Vec<u8>,
     records: Vec<Record>,
     values: Values,
-    /// ファイルの中の、値の並びの先頭の位置（古い形式では、本体の先頭）。
+    /// ファイルの中の、値の並びの先頭の位置。
     blob: usize,
 }
 
@@ -93,12 +94,8 @@ impl Gloss {
         let file_len = usize::try_from(file.metadata().ok()?.len()).ok()?;
         let mut bytes = vec![0; HEADER_LEN.min(file_len)];
         file.read_exact(&mut bytes).ok()?;
-        // 索引とキーまでを読む（値の並びは読まない）。古い形式は、キーと値が交互に並ぶので、全体を読む
-        let want = if bytes.get(..8)? == MAGIC {
-            read_u32(&bytes, 12)? as usize
-        } else {
-            file_len
-        };
+        // 索引とキーまでを読む（値の並びは読まない）
+        let want = read_u32(&bytes, 12)? as usize;
         if want < HEADER_LEN || want > file_len {
             return None;
         }
@@ -115,23 +112,17 @@ impl Gloss {
 
     /// `bytes` は、ファイルの先頭から（少なくとも）キーの並びの終わりまで。`file_len` はファイル全体の長さ。
     fn parse(bytes: &[u8], file_len: usize, values: Values) -> Option<Self> {
-        let current = match bytes.get(..8)? {
-            magic if magic == MAGIC => true,
-            magic if magic == MAGIC_V1 => false,
-            _ => return None,
-        };
+        if bytes.get(..8)? != MAGIC {
+            return None;
+        }
         let count = read_u32(bytes, 8)? as usize;
-        // 現行の形式では、キーの並びの終わり（= 値の並びの先頭）。古い形式では、本体の先頭
+        // キーの並びの終わり（= 値の並びの先頭）
         let blob = read_u32(bytes, 12)? as usize;
         let index_end = HEADER_LEN.checked_add(count.checked_mul(RECORD_LEN)?)?;
         if index_end > blob || blob > bytes.len() || blob > file_len {
             return None;
         }
-        let key_region = if current {
-            bytes.get(index_end..blob)?
-        } else {
-            bytes.get(blob..)?
-        };
+        let key_region = bytes.get(index_end..blob)?;
         let values_len = file_len - blob;
         let mut keys = Vec::new();
         let mut records = Vec::with_capacity(count);
@@ -404,13 +395,14 @@ mod tests {
         let good = encode(&BTreeMap::from([("a".to_string(), "b".to_string())]));
         assert!(Gloss::from_bytes(Vec::new()).is_none());
         assert!(Gloss::from_bytes(b"NOTGLOSS________".to_vec()).is_none());
-        // 索引が本体の外を指していても、引いて落ちない
+        // 索引が本体の外を指すものは、開かない
         let mut broken = good.clone();
         let last = broken.len() - 1;
         broken.truncate(last);
-        if let Some(gloss) = Gloss::from_bytes(broken) {
-            assert_eq!(gloss.lookup("a"), None);
-        }
+        assert!(Gloss::from_bytes(broken).is_none());
+        let mut old_magic = good.clone();
+        old_magic[..8].copy_from_slice(b"KZGLOSS1");
+        assert!(Gloss::from_bytes(old_magic).is_none());
         let mut huge_count = good;
         huge_count[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Gloss::from_bytes(huge_count).is_none());
@@ -446,6 +438,10 @@ mod tests {
             ("人".to_string(), "ひと\t名詞\t人間。".to_string()),
             ("高い".to_string(), "たかい\t形容詞\t上にある。".to_string()),
             ("幸い".to_string(), "さいわい\t名詞\t幸せ。".to_string()),
+            (
+                "出来る".to_string(),
+                "できる\t動詞\t可能である。".to_string(),
+            ),
         ]);
         let gloss = Gloss::from_bytes(encode(&entries)).expect("valid");
         let found = gloss.find("言った", "いった").expect("found");
@@ -474,6 +470,17 @@ mod tests {
             Some("高い".to_string())
         );
         assert_eq!(gloss.find("幸かった", "さいわかった"), None);
+        for (surface, reading) in [
+            ("出来た", "できた"),
+            ("出来ます", "できます"),
+            ("出来ない", "できない"),
+        ] {
+            assert_eq!(
+                gloss.find(surface, reading).and_then(|f| f.lemma),
+                Some("出来る".to_string()),
+                "{surface}"
+            );
+        }
     }
 
     #[test]
@@ -523,76 +530,6 @@ mod tests {
         assert!(!is_extra("名詞"));
     }
 
-    /// 古い形式（キーと値が交互に並ぶ本体）のファイルの中身。
-    fn encode_v1(entries: &BTreeMap<String, String>) -> Vec<u8> {
-        let mut index = Vec::new();
-        let mut blob = Vec::new();
-        for (key, value) in entries {
-            for part in [key, value] {
-                index.extend_from_slice(&(blob.len() as u32).to_le_bytes());
-                index.extend_from_slice(&(part.len() as u32).to_le_bytes());
-                blob.extend_from_slice(part.as_bytes());
-            }
-        }
-        let mut out = MAGIC_V1.to_vec();
-        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-        out.extend_from_slice(&((HEADER_LEN + index.len()) as u32).to_le_bytes());
-        out.extend_from_slice(&index);
-        out.extend_from_slice(&blob);
-        out
-    }
-
-    #[test]
-    fn old_format_files_still_open() {
-        let entries = BTreeMap::from([
-            ("あ".to_string(), "\t感動詞\t驚き。".to_string()),
-            (
-                "辞書".to_string(),
-                "じしょ\t名詞\t言葉を集めた本。".to_string(),
-            ),
-        ]);
-        let from_memory = Gloss::from_bytes(encode_v1(&entries)).expect("valid");
-        assert_eq!(
-            from_memory.lookup("辞書").as_deref(),
-            Some("じしょ\t名詞\t言葉を集めた本。")
-        );
-        let path = std::env::temp_dir().join(format!("gloss-v1-{}.bin", std::process::id()));
-        std::fs::write(&path, encode_v1(&entries)).expect("write");
-        let opened = Gloss::open(&path).expect("valid file");
-        for (key, value) in &entries {
-            assert_eq!(opened.lookup(key).as_deref(), Some(value.as_str()));
-        }
-        drop(opened);
-        std::fs::remove_file(path).expect("remove");
-    }
-
-    #[test]
-    fn open_reads_only_up_to_the_keys_and_rejects_cut_files() {
-        let entries = BTreeMap::from([
-            ("あ".to_string(), "x".repeat(1000)),
-            ("辞書".to_string(), "y".repeat(2000)),
-        ]);
-        let bytes = encode(&entries);
-        let dir = std::env::temp_dir();
-        let whole = dir.join(format!("gloss-v2-{}.bin", std::process::id()));
-        std::fs::write(&whole, &bytes).expect("write");
-        let gloss = Gloss::open(&whole).expect("valid file");
-        // 値は、引くときにファイルから読む。キーの並びの終わりまでしか持たない
-        assert_eq!(gloss.lookup("辞書").map(|value| value.len()), Some(2000));
-        drop(gloss);
-        std::fs::remove_file(&whole).expect("remove");
-        // 値の途中で切れたファイルは、開くときに壊れているとする
-        let cut = dir.join(format!("gloss-v2-cut-{}.bin", std::process::id()));
-        std::fs::write(&cut, &bytes[..bytes.len() - 10]).expect("write");
-        assert!(Gloss::open(&cut).is_none());
-        std::fs::remove_file(&cut).expect("remove");
-        // 先頭だけのファイルも、落ちずに壊れているとする
-        let short = dir.join(format!("gloss-v2-short-{}.bin", std::process::id()));
-        std::fs::write(&short, &bytes[..10]).expect("write");
-        assert!(Gloss::open(&short).is_none());
-        std::fs::remove_file(&short).expect("remove");
-    }
-
     #[test]
     fn extras_alone_do_not_make_a_reading_match() {
         let value = "したて\t~例\t下手に出る。\nうまい\t名詞\t上手。\nうまい\t~例\t字が下手だ。\nひとつき\t~例\t一月かかる。\nひとつき\t~類\t一か月";
@@ -640,12 +577,13 @@ mod tests {
             std::fs::remove_file(&path).expect("remove");
             assert!(opened.is_none(), "{name}");
         }
-    }
-
-    #[test]
-    fn empty_file_works() {
-        let gloss = Gloss::from_bytes(encode(&BTreeMap::new())).expect("valid");
-        assert!(gloss.is_empty());
-        assert_eq!(gloss.lookup("a"), None);
+        // 値の途中で切れたファイル・先頭だけのファイルも、開くときに壊れているとする
+        for (name, length) in [("cut", bytes.len() - 10), ("short", 10)] {
+            let path = dir.join(format!("gloss-{name}-{}.bin", std::process::id()));
+            std::fs::write(&path, &bytes[..length]).expect("write");
+            let opened = Gloss::open(&path);
+            std::fs::remove_file(&path).expect("remove");
+            assert!(opened.is_none(), "{name}");
+        }
     }
 }

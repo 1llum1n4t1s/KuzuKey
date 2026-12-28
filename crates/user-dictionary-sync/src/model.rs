@@ -9,8 +9,14 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use shared::user_dictionary::{UserDictionary, UserWord, MAX_ENTRIES};
 
+use crate::format::{MAX_STAMP_AT, MAX_STAMP_SEQ};
+
 /// 残す墓石の上限。超えたら刻印の古いものから落とす。
 pub const MAX_TOMBSTONES: usize = 100_000;
+
+/// これより先の時刻（西暦 2200 年）の刻印には、時計を合わせない。端末の時計の狂いではなく壊れた値とみなす
+/// （合わせると、この PC の刻印も使えない値になる）。iPhone 版の `maxObserved` と同じ。
+pub(crate) const MAX_OBSERVED_AT: u64 = 7_258_118_400_000;
 
 /// 語の同一性。同じ（読み, 語句, 品詞）は同じ語。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -69,28 +75,28 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// 他の端末の記録を見たら、時計を見た最大まで進める。未来の刻印も受け入れる。
+    /// 他の端末の記録を見たら、時計を見た最大まで進める。未来の刻印も受け入れるが、西暦 2200 年より先の
+    /// 時刻には合わせない。
     pub fn observe(&mut self, stamp: &Stamp) {
-        if (stamp.at, stamp.seq) > (self.at, self.seq) {
+        if stamp.at <= MAX_OBSERVED_AT && (stamp.at, stamp.seq) > (self.at, self.seq) {
             self.at = stamp.at;
             self.seq = stamp.seq;
         }
     }
 
     /// 新しい刻印。時刻は `now` と時計の大きいほうで、同じ時刻なら連番を 1 つ進める
-    /// （PC の時計が戻っても、前の刻印より大きくなる）。
+    /// （PC の時計が戻っても、前の刻印より大きくなる）。連番が上限なら、次の時刻の 0 にする。
     pub fn next(&mut self, now: u64, by: &str) -> Stamp {
-        let at = now.max(self.at);
-        let seq = if at == self.at {
-            self.seq.saturating_add(1)
+        if now > self.at {
+            (self.at, self.seq) = (now, 0);
+        } else if self.seq < MAX_STAMP_SEQ {
+            self.seq += 1;
         } else {
-            0
-        };
-        self.at = at;
-        self.seq = seq;
+            (self.at, self.seq) = (self.at.saturating_add(1), 0);
+        }
         Stamp {
-            at,
-            seq,
+            at: self.at,
+            seq: self.seq,
             by: by.to_string(),
         }
     }
@@ -235,9 +241,31 @@ impl State {
         doomed.len()
     }
 
+    /// この PC の編集の刻印。今の記録より新しくして、時計を合わせなかった先すぎる時刻の記録も上書きできる
+    /// ようにする。受理できる上限に達した記録は、上書きしない。
+    fn stamp_for(&self, clock: &mut Clock, device: &str, now: u64, key: &Key) -> Stamp {
+        let stamp = clock.next(now, device);
+        let Some(old) = self.entries.get(key).map(|entry| &entry.stamp) else {
+            return stamp;
+        };
+        if *old <= stamp {
+            return stamp;
+        }
+        let raised = Clock {
+            at: old.at,
+            seq: old.seq,
+        }
+        .next(0, device);
+        if raised.at <= MAX_STAMP_AT {
+            raised
+        } else {
+            stamp
+        }
+    }
+
     /// この PC の編集として、語を生きた状態にする（コメントの更新も）。
     fn put(&mut self, clock: &mut Clock, device: &str, now: u64, key: Key, comment: &str) {
-        let stamp = clock.next(now, device);
+        let stamp = self.stamp_for(clock, device, now, &key);
         self.merge_record(
             key,
             Entry {
@@ -249,7 +277,7 @@ impl State {
     }
 
     fn delete(&mut self, clock: &mut Clock, device: &str, now: u64, key: Key) {
-        let stamp = clock.next(now, device);
+        let stamp = self.stamp_for(clock, device, now, &key);
         self.merge_record(
             key,
             Entry {
@@ -616,6 +644,49 @@ mod tests {
     }
 
     #[test]
+    fn a_full_sequence_moves_to_the_next_millisecond() {
+        let mut clock = Clock {
+            at: 5,
+            seq: MAX_STAMP_SEQ,
+        };
+        let next = clock.next(1, A);
+        assert_eq!((next.at, next.seq), (6, 0));
+    }
+
+    #[test]
+    fn the_clock_does_not_follow_a_broken_time() {
+        let mut clock = Clock::default();
+        clock.observe(&stamp(MAX_OBSERVED_AT + 1, 0, B));
+        assert_eq!(clock, Clock::default());
+        clock.observe(&stamp(MAX_OBSERVED_AT, 0, B));
+        assert_eq!(clock.at, MAX_OBSERVED_AT);
+    }
+
+    #[test]
+    fn edits_overwrite_a_record_newer_than_the_clock() {
+        let target = key("あ", "亜", "noun");
+        let far = MAX_OBSERVED_AT + 1;
+        let mut state = State::new();
+        state.merge_record(target.clone(), live("", stamp(far, 3, B)));
+        let mut clock = Clock::default();
+        let remove = word("あ", "亜", "noun", "");
+        state.edit(&mut clock, A, 100, Some(&remove), None).unwrap();
+        let entry = state.get(&target).unwrap();
+        assert!(entry.deleted);
+        assert_eq!(entry.stamp, stamp(far, 4, A));
+        // 足し直し（put）も同じ
+        state.add_words(&mut clock, A, 100, std::slice::from_ref(&remove));
+        assert!(state.is_live(&target));
+        assert_eq!(state.get(&target).unwrap().stamp, stamp(far, 5, A));
+        // 受理できる上限の刻印は、超える刻印では上書きしない
+        let top = live("上限", stamp(MAX_STAMP_AT, MAX_STAMP_SEQ, B));
+        let mut state = State::new();
+        state.merge_record(target.clone(), top.clone());
+        state.edit(&mut clock, A, 100, Some(&remove), None).unwrap();
+        assert_eq!(state.get(&target), Some(&top));
+    }
+
+    #[test]
     fn clock_never_goes_backwards_and_accepts_future_stamps() {
         let mut clock = Clock::default();
         let first = clock.next(1000, A);
@@ -630,14 +701,14 @@ mod tests {
         let later = clock.next(2000, A);
         assert_eq!((later.at, later.seq), (2000, 0));
         // 他の端末の未来の刻印を見たら、そこから先の刻印になる（捨てない）
-        let future = stamp(9_000_000_000_000, 4, B);
+        let future = stamp(5_000_000_000_000, 4, B);
         clock.observe(&future);
         let after_future = clock.next(3000, A);
         assert!(after_future > future);
-        assert_eq!((after_future.at, after_future.seq), (9_000_000_000_000, 5));
+        assert_eq!((after_future.at, after_future.seq), (5_000_000_000_000, 5));
         // 古い刻印を見ても戻らない
         clock.observe(&stamp(1, 0, C));
-        assert_eq!(clock.at, 9_000_000_000_000);
+        assert_eq!(clock.at, 5_000_000_000_000);
         // 未来の刻印を取り込んだ語も、状態に残る
         let mut state = State::new();
         state.merge_record(key("あ", "亜", "noun"), live("", future.clone()));

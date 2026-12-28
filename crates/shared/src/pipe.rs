@@ -45,7 +45,7 @@ pub async fn connect(
 #[cfg(feature = "pipe-server")]
 mod server;
 #[cfg(feature = "pipe-server")]
-pub use server::TonicNamedPipeServer;
+pub use server::{Caller, TonicNamedPipeServer};
 
 /// 変換サーバーのパイプの基底名。
 pub const SERVER: &str = "kuzukey_server";

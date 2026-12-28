@@ -187,7 +187,17 @@ fn test_must_not_words() {
     for (key, word) in must_words {
         let c = composing(key, &InputStyle::Direct);
         let mut state = dicdata_store.prepare_state();
-        let result = lookup_last(&mut dicdata_store, &c, false, &mut state);
+        // 読み全体の語は無い読みもあるので、先頭の 1 字で終わる語から全体の語までを引く
+        let (input_range, surface_range) = last_ranges(&c);
+        let ends = |(start, end): IndexRange| (start, end.map(|end| 0..end.end));
+        let result = dicdata_store.lookup_dicdata(
+            &c,
+            Some(&ends(input_range)),
+            Some(&ends(surface_range)),
+            false,
+            &mut state,
+        );
+        assert!(!result.is_empty(), "{key}: 候補が無い");
         assert!(
             !result
                 .iter()

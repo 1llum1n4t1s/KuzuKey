@@ -10,7 +10,7 @@
     --kz-on-accent: #FFFFFF;
     --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
     /* 説明の文字の色と、面・選択中の行に重ねる模様。下の配色で必要なものだけ替える */
-    --kz-note: var(--kz-accent);
+    --kz-note: light-dark(#0071E3, #4D94FF);
     --kz-surface-image: none;
     --kz-accent-image: none;
     /* 枠の太さと角、下段の形。WindowsXP 風だけ替える */
@@ -33,6 +33,7 @@
     --kz-accent: #61AFEF;
     --kz-on-accent: #1B1F27;
     --kz-shadow: rgba(0, 0, 0, 0.55);
+    --kz-note: #61AFEF;
 }
 :root[data-theme="pastel-pink"],
 .kz-preview[data-theme="pastel-pink"] {

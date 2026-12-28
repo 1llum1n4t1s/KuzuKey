@@ -489,20 +489,6 @@ mod tests {
     }
 
     #[test]
-    fn splits_before_each_content_word() {
-        let data = [
-            noun("今日", "キョウ"),
-            particle("は", "ハ"),
-            noun("天気", "テンキ"),
-        ];
-        assert_eq!(
-            summary(&data),
-            [(4, "今日は".to_string(), 2), (3, "天気".to_string(), 1)]
-        );
-        assert!(split_clauses(&[]).is_empty());
-    }
-
-    #[test]
     fn keeps_an_empty_word_in_the_previous_clause() {
         let data = [
             noun("今日", "キョウ"),
@@ -513,6 +499,7 @@ mod tests {
             summary(&data),
             [(4, "今日".to_string(), 2), (3, "天気".to_string(), 1)]
         );
+        assert!(split_clauses(&[]).is_empty());
     }
 
     #[test]

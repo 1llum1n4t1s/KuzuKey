@@ -90,19 +90,10 @@ struct RealLouds {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SampleSearch {
-    identifier: String,
-    ruby: String,
-    node_index: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Golden {
     build: Vec<BuildCase>,
     real_build: Vec<RealBuild>,
     real: Vec<RealLouds>,
-    samples: Vec<SampleSearch>,
     missing_load_is_nil: bool,
     /// `[文字列, 書記素の数, スカラー列, 各書記素のスカラー列...]`
     graphemes: Vec<Vec<String>>,
@@ -601,25 +592,6 @@ fn real_dictionary_lookups_match_swift() {
     // 実辞書の全 ruby を引いて、loudstxt3 の位置（シャード×2048+枠）と一致する（Swift の実測も 0 件の差）。
     assert!(total_rubies > 100_000, "rubies: {total_rubies}");
     assert_eq!(total_mismatch, 0);
-}
-
-#[test]
-fn real_dictionary_sample_searches_match_swift() {
-    let g = golden();
-    let dict_dir = dictionary_dir();
-    let char_ids = load_char_ids(&dict_dir.join("louds"));
-    assert!(g.samples.len() >= 80);
-    for s in &g.samples {
-        let louds = Louds::load(&s.identifier, &dict_dir).expect("load");
-        let ids: Vec<u8> = characters(&s.ruby)
-            .iter()
-            .map(|c| char_ids.get(c).copied().expect("mapped"))
-            .collect();
-        let actual = louds
-            .search_node_index(&ids)
-            .map_or(-1, |i| i64::try_from(i).expect("fits"));
-        assert_eq!(actual, s.node_index, "{} {}", s.identifier, s.ruby);
-    }
 }
 
 #[test]

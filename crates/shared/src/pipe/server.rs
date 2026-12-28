@@ -1,7 +1,16 @@
 //! server と ui が、自分のパイプで tonic を受け付ける部品（feature `pipe-server`）。
 
 use futures_util::stream::{self, Stream};
-use std::{ffi::c_void, pin::Pin, ptr::addr_of_mut, time::Duration};
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::{
+    ffi::c_void,
+    ffi::OsString,
+    path::PathBuf,
+    pin::Pin,
+    ptr::{addr_of_mut, null_mut},
+    time::Duration,
+};
 use tokio::{
     io::{self, AsyncRead, AsyncWrite},
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
@@ -21,6 +30,13 @@ use windows::{
     },
 };
 
+use windows_sys::Win32::Security as sys;
+use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+
 #[allow(dead_code)]
 struct UnsafeSecurityAttributes(SECURITY_ATTRIBUTES);
 
@@ -31,10 +47,117 @@ pub struct TonicNamedPipeServer {
     inner: NamedPipeServer,
 }
 
-impl Connected for TonicNamedPipeServer {
-    type ConnectInfo = ();
+/// パイプにつないだプロセス。要求の `extensions` から取り出せる。
+#[derive(Debug, Clone, Copy)]
+pub struct Caller {
+    process: u32,
+}
 
-    fn connect_info(&self) -> Self::ConnectInfo {}
+impl Caller {
+    pub fn new(process: u32) -> Self {
+        Self { process }
+    }
+
+    /// 動いている exe のパス。
+    ///
+    /// # Errors
+    /// 終わったプロセスと、調べる権限の無いプロセス。
+    pub fn executable(self) -> io::Result<PathBuf> {
+        // `\\?\` を付けずに返るパスの上限
+        let mut path = vec![0u16; 32_768];
+        let mut length = path.len() as u32;
+        let process = self.open()?;
+        // SAFETY: ハンドルは process が持っている間有効。書き込み先の大きさを渡している。
+        unsafe {
+            if QueryFullProcessImageNameW(
+                process.as_raw_handle(),
+                PROCESS_NAME_WIN32,
+                path.as_mut_ptr(),
+                &mut length,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        path.truncate(length as usize);
+        Ok(OsString::from_wide(&path).into())
+    }
+
+    /// AppContainer の中か、整合性が中より低いプロセスか。
+    ///
+    /// # Errors
+    /// 終わったプロセスと、調べる権限の無いプロセス（昇格したものなど）。
+    pub fn is_low_privileged(self) -> io::Result<bool> {
+        let process = self.open()?;
+        let mut token = null_mut();
+        // SAFETY: ハンドルは process が持っている間有効で、開けたトークンは OwnedHandle が閉じる。
+        let token = unsafe {
+            if OpenProcessToken(process.as_raw_handle(), sys::TOKEN_QUERY, &mut token) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            OwnedHandle::from_raw_handle(token)
+        };
+        token_is_low_privileged(&token)
+    }
+
+    fn open(self) -> io::Result<OwnedHandle> {
+        // SAFETY: 開けたハンドルは OwnedHandle が閉じる。
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, self.process);
+            if process.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(OwnedHandle::from_raw_handle(process))
+        }
+    }
+}
+
+fn token_is_low_privileged(token: &OwnedHandle) -> io::Result<bool> {
+    const MEDIUM_INTEGRITY: u32 = 0x2000;
+    let token = token.as_raw_handle();
+    let mut in_container = 0u32;
+    // TOKEN_MANDATORY_LABEL と、その後ろに続く SID が入る大きさ
+    let mut label = [0usize; 16];
+    let mut length = 0;
+    // SAFETY: ハンドルは token が持っている間有効で、書き込み先の大きさを渡している。label は
+    // ポインターの境界にそろい、成功したときは正しい SID を指す。
+    unsafe {
+        if sys::GetTokenInformation(
+            token,
+            sys::TokenIsAppContainer,
+            (&raw mut in_container).cast(),
+            size_of::<u32>() as u32,
+            &mut length,
+        ) == 0
+            || sys::GetTokenInformation(
+                token,
+                sys::TokenIntegrityLevel,
+                label.as_mut_ptr().cast(),
+                size_of_val(&label) as u32,
+                &mut length,
+            ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = (*label.as_ptr().cast::<sys::TOKEN_MANDATORY_LABEL>())
+            .Label
+            .Sid;
+        let last = u32::from(*sys::GetSidSubAuthorityCount(sid)) - 1;
+        Ok(in_container != 0 || *sys::GetSidSubAuthority(sid, last) < MEDIUM_INTEGRITY)
+    }
+}
+
+impl Connected for TonicNamedPipeServer {
+    /// 分からなければ `None`
+    type ConnectInfo = Option<Caller>;
+
+    fn connect_info(&self) -> Self::ConnectInfo {
+        let mut process = 0;
+        // SAFETY: ハンドルは inner が持っている間有効で、出力は自分の変数。
+        let found =
+            unsafe { GetNamedPipeClientProcessId(self.inner.as_raw_handle(), &mut process) };
+        (found != 0).then(|| Caller::new(process))
+    }
 }
 
 impl AsyncRead for TonicNamedPipeServer {
@@ -339,6 +462,11 @@ mod tests {
         for _ in 0..3 {
             let client = super::super::open(&base).unwrap();
             let server = next(stream.as_mut()).await.unwrap().unwrap();
+            let caller = server.connect_info().unwrap();
+            assert_eq!(
+                caller.executable().unwrap(),
+                std::env::current_exe().unwrap()
+            );
             connected.push((client, server));
         }
     }

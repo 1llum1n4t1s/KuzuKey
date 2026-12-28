@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use md5::{Digest, Md5};
@@ -41,6 +42,9 @@ struct Entry {
     id: String,
     /// 最後に受け取ったか送った内容の md5。空なら、ドライブに同じ内容があるとはみなさない。
     md5: String,
+    /// 一覧に見つからなかった（自分のファイルは、大きすぎて読めないときも）ので、送り直す。`md5` は残して、一覧に戻ったときに写しの未送信の内容を
+    /// 上書きしないようにする。
+    missing: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +103,28 @@ fn named(items: Vec<Item>) -> Vec<(String, Item)> {
     named
 }
 
+/// ログに書いた失敗（同期がうまくいくまで、同じ失敗は書かない）。
+static LOGGED: Mutex<Vec<Failure>> = Mutex::new(Vec::new());
+
+/// まだ書いていない失敗なら、覚えて true。
+fn first_time(logged: &mut Vec<Failure>, failure: Failure) -> bool {
+    let first = !logged.contains(&failure);
+    if first {
+        logged.push(failure);
+    }
+    first
+}
+
+/// 失敗の種別（状態コードは数字）だけを残す。
+fn report(failure: Failure) {
+    let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+    if first_time(&mut logged, failure) {
+        shared::log_error!("Google Drive sync failed: {failure:?}");
+    }
+}
+
 fn kind_of(failure: Failure) -> ErrorKind {
+    report(failure);
     match failure {
         Failure::SignInRequired => ErrorKind::SignInRequired,
         Failure::StorageFull => ErrorKind::StorageFull,
@@ -218,16 +243,24 @@ impl Cycle<'_> {
                 .size
                 .as_deref()
                 .and_then(|size| size.parse::<u64>().ok());
+            present.insert(name.clone());
+            // 大きすぎるファイルは待っても直らないので、読まずに飛ばす（写しの前の内容は残す）。
+            // 自分のファイルは、同じファイルに送り直す
             if size.is_some_and(|size| size > MAX_FILE_BYTES) {
+                if name == own_name {
+                    let entry = index.files.entry(name.clone()).or_default();
+                    entry.id.clone_from(&item.id);
+                    entry.missing = true;
+                }
                 continue;
             }
-            present.insert(name.clone());
             let path = directory.join(name);
             let known = index.files.get(name);
             let same = |md5: &str| known.is_some_and(|entry| entry.md5 == md5) && path.is_file();
             if item.md5.as_deref().is_some_and(same) {
                 if let Some(entry) = index.files.get_mut(name) {
                     entry.id.clone_from(&item.id);
+                    entry.missing = false;
                 }
                 continue;
             }
@@ -239,7 +272,8 @@ impl Cycle<'_> {
                     continue;
                 }
                 Err(Failure::SignInRequired) => return Err(Failure::SignInRequired.into()),
-                Err(_) => {
+                Err(failure) => {
+                    report(failure);
                     unread.insert(name.clone());
                     continue;
                 }
@@ -255,6 +289,7 @@ impl Cycle<'_> {
                 Entry {
                     id: item.id.clone(),
                     md5,
+                    missing: false,
                 },
             );
         }
@@ -270,7 +305,7 @@ impl Cycle<'_> {
                 return true;
             }
             // 自分のファイルは番号を覚えて送り直す（検索にまだ出ないだけなら、同じファイルを書き直せる）
-            entry.md5.clear();
+            entry.missing = true;
             name == own_name
         });
         if *index != before {
@@ -292,7 +327,7 @@ impl Cycle<'_> {
         };
         let md5 = md5_hex(&data);
         let known = index.files.get(own_name);
-        if known.is_some_and(|entry| entry.md5 == md5) {
+        if known.is_some_and(|entry| entry.md5 == md5 && !entry.missing) {
             return Ok(());
         }
         // 送る直前に、接続が変わっていないことを確かめる
@@ -301,7 +336,12 @@ impl Cycle<'_> {
         }
         let id = drive.publish(own_name, &data, known.map(|entry| entry.id.as_str()))?;
         let _lock = self.lock()?;
-        index.files.insert(own_name.to_string(), Entry { id, md5 });
+        let entry = Entry {
+            id,
+            md5,
+            missing: false,
+        };
+        index.files.insert(own_name.to_string(), entry);
         self.save(index)
     }
 
@@ -358,7 +398,15 @@ impl Cycle<'_> {
     /// 同期を 1 回行う。失敗は `Outcome.error` に種別で返す。
     pub fn run(&self, drive: &mut Drive, memory: &mut Memory) -> Outcome {
         match self.run_steps(drive, memory) {
-            Ok(outcome) => outcome,
+            Ok(outcome) => {
+                if outcome.error.is_none() && !outcome.busy {
+                    LOGGED
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clear();
+                }
+                outcome
+            }
             Err(Stop::Busy) => Outcome {
                 busy: true,
                 ..Outcome::default()

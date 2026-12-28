@@ -20,6 +20,8 @@ pub struct AppState {
     // 最後に読んだ結果（読めなかったときは理由）。get_config のたびに読み直す
     settings: Mutex<Result<AppConfig, String>>,
     ipc: ipc::IPCService,
+    // 開くように指定されて、画面がまだ取り出していないページ
+    page: Mutex<Option<&'static str>>,
 }
 
 /// 設定を読み、無い項目を補って書き戻す。読めないファイルは上書きしない。
@@ -49,6 +51,7 @@ impl AppState {
             settings: Mutex::new(AppConfig::try_read()),
             // server には呼び出しのときに接続するので、動いていなくても失敗しない
             ipc: ipc::IPCService::new().expect("failed to create the IPC runtime"),
+            page: Mutex::new(requested_page(std::env::args())),
         }
     }
 
@@ -75,22 +78,41 @@ fn requested_page(mut arguments: impl Iterator<Item = String>) -> Option<&'stati
     })
 }
 
-/// 起動時に開くページ。`None` は「入力」。
+/// 起動の引数で指定されたページを置く。取り出される前の指定は、後のものに置き換える。
+/// 指定が無ければ何もせず `false`。
+fn keep_page(page: &Mutex<Option<&'static str>>, arguments: Vec<String>) -> bool {
+    let Some(requested) = requested_page(arguments.into_iter()) else {
+        return false;
+    };
+    *page.lock().unwrap() = Some(requested);
+    true
+}
+
+/// 置いてある指定を取り出す。
+fn take_page(page: &Mutex<Option<&'static str>>) -> Option<&'static str> {
+    page.lock().unwrap().take()
+}
+
+/// 指定されたページ。画面が起動時と `open-page` の通知で取り出す。起動時の `None` は「入力」。
 #[tauri::command]
-fn initial_page() -> Option<&'static str> {
-    requested_page(std::env::args())
+fn initial_page(state: tauri::State<AppState>) -> Option<&'static str> {
+    take_page(&state.page)
 }
 
 /// 開いている間にもう一度起動されたときは、今の窓を前に出し、ページの指定があれば画面に移らせる。
 fn show_running_window(app: &tauri::AppHandle, arguments: Vec<String>) {
+    // 窓や画面の準備の前でも失わないように、指定は先に置く
+    let requested = app
+        .try_state::<AppState>()
+        .is_some_and(|state| keep_page(&state.page, arguments));
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
-    if let Some(page) = requested_page(arguments.into_iter()) {
-        let _ = window.emit("open-page", page);
+    if requested {
+        let _ = window.emit("open-page", ());
     }
 }
 
@@ -233,11 +255,12 @@ async fn find_words_in_documents(
         return Ok(None);
     };
     let mut text = String::new();
+    let mut unread = Vec::new();
     let mut length = 0;
     for file in picked {
         let (path, name) = chosen(file)?;
         let bytes = read_import_file(&path).map_err(|reason| format!("{name}: {reason}"))?;
-        let part = document_import::text(&name, &bytes)?;
+        let part = document_import::text(&name, bytes, &mut unread)?;
         // 区切りの改行も数える。上限を超えたら、残りのファイルは読まない
         length += part.chars().count() + 1;
         document_import::check_length(length)?;
@@ -245,10 +268,9 @@ async fn find_words_in_documents(
         text.push('\n');
     }
     let current = store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())?;
-    let dictionary = shared::install_dir()
-        .ok_or("KuzuKey の導入先が見つかりません")?
-        .join("Dictionary");
-    document_import::preview(&text, &current.entries, &dictionary).map(Some)
+    let install_dir = shared::install_dir().ok_or("KuzuKey の導入先が見つかりません")?;
+    let dictionary = shared::bundled_dir(&install_dir, "Dictionary");
+    document_import::preview(&text, unread, &current.entries, &dictionary).map(Some)
 }
 
 #[derive(serde::Serialize)]
@@ -587,6 +609,28 @@ mod tests {
         file.dictionary_sync.drive_connection = "connected".to_string();
         let saved = keep_dictionary_sync(screen, file.clone());
         assert_eq!(saved.dictionary_sync, file.dictionary_sync);
+    }
+
+    fn arguments(page: &str) -> Vec<String> {
+        vec!["kuzukey-settings.exe".to_string(), page.to_string()]
+    }
+
+    #[test]
+    fn a_requested_page_is_taken_only_once() {
+        let page = Mutex::new(None);
+        assert!(keep_page(&page, arguments("--page=dictionary")));
+        // ページの指定が無い起動は、置いてある指定を消さない
+        assert!(!keep_page(&page, arguments("")));
+        assert_eq!(take_page(&page), Some("/dictionary"));
+        assert_eq!(take_page(&page), None);
+    }
+
+    #[test]
+    fn a_later_request_wins() {
+        let page = Mutex::new(None);
+        keep_page(&page, arguments("--page=dictionary"));
+        keep_page(&page, arguments("--updated"));
+        assert_eq!(take_page(&page), Some("/about?updated"));
     }
 
     // 起動時の書き戻しは、この判定が「同じ」なら省く。違う内容を「同じ」とすると、足した項目が書かれない

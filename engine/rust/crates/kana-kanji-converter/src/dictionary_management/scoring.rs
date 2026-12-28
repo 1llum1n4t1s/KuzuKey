@@ -40,16 +40,26 @@ impl Scoring {
     /// 辞書のフォルダーから読む。ファイルが無いか壊れているときは本家の点数にする
     #[must_use]
     pub fn load(dictionary: &Path) -> Self {
-        let Ok(json) = std::fs::read(dictionary.join("scoring.json")) else {
+        Self::load_with(dictionary, true)
+    }
+
+    /// [`Self::load`] の、読み取りの失敗を待って読み直すか（`wait`）を選ぶ版
+    pub(super) fn load_with(dictionary: &Path, wait: bool) -> Self {
+        let path = dictionary.join("scoring.json");
+        let failures = crate::file_system::read_failures();
+        let Ok(json) = crate::file_system::retry_read(wait, || std::fs::read(&path)) else {
             return Self::default();
         };
-        Self::parse(&json, dictionary).unwrap_or_else(|| {
-            eprintln!("scoring.json is broken; using the default scoring");
+        Self::parse(&json, dictionary, wait).unwrap_or_else(|| {
+            // `affinity.bin` を読めなかったときは、壊れてはいない
+            if failures == crate::file_system::read_failures() {
+                eprintln!("scoring.json is broken; using the default scoring");
+            }
             Self::default()
         })
     }
 
-    fn parse(json: &[u8], dictionary: &Path) -> Option<Self> {
+    fn parse(json: &[u8], dictionary: &Path, wait: bool) -> Option<Self> {
         let json: Value = serde_json::from_slice(json).ok()?;
         if json.get("format")?.as_u64()? != FORMAT {
             return None;
@@ -62,7 +72,8 @@ impl Scoring {
         Some(Self {
             threshold: number(&json, "threshold")?,
             eos: json.get("eos")?.as_bool()?,
-            affinity: Affinity::load(
+            affinity: Affinity::load_with(
+                wait,
                 &dictionary.join("affinity.bin"),
                 Weights {
                     content: number(affinity, "content")?,

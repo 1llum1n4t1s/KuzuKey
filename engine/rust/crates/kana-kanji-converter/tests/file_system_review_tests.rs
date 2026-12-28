@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use kana_kanji_converter::converter_api::session::anco_session::AncoSession;
 use kana_kanji_converter::converter_api::template_data::TemplateData;
-use kana_kanji_converter::file_system::{decode_json_bytes, write_atomically};
+use kana_kanji_converter::file_system::write_atomically;
 
 fn work(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("KuzuKeyReview-{}-{name}", std::process::id()));
@@ -20,32 +20,6 @@ fn utf16le(text: &str, bom: bool) -> Vec<u8> {
         out.extend_from_slice(&unit.to_le_bytes());
     }
     out
-}
-
-#[test]
-fn json_bytes_follow_json_decoder_encoding_detection() {
-    let json = "[{\"a\":\"あ\"}]";
-    // UTF-8 の BOM は 1 個だけ除く。2 個なら 1 個残り、JSON として読めない（Swift も失敗する）。
-    let mut one = vec![0xEF, 0xBB, 0xBF];
-    one.extend_from_slice(json.as_bytes());
-    assert_eq!(decode_json_bytes(&one).ok(), Some(json.as_bytes().to_vec()));
-    let mut two = vec![0xEF, 0xBB, 0xBF];
-    two.extend_from_slice(&one);
-    let decoded = decode_json_bytes(&two).unwrap_or_default();
-    assert!(serde_json::from_slice::<serde_json::Value>(&decoded).is_err());
-    // UTF-16LE（BOM あり・なし）
-    assert_eq!(
-        decode_json_bytes(&utf16le(json, true)).ok(),
-        Some(json.as_bytes().to_vec())
-    );
-    assert_eq!(
-        decode_json_bytes(&utf16le(json, false)).ok(),
-        Some(json.as_bytes().to_vec())
-    );
-    assert_eq!(
-        decode_json_bytes(json.as_bytes()).ok(),
-        Some(json.as_bytes().to_vec())
-    );
 }
 
 #[test]

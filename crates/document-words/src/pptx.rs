@@ -3,16 +3,20 @@
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-use crate::ooxml::Package;
+use crate::ooxml::{numeric_reference, Package};
 
 /// スライドの段落を、順に 1 行ずつにして返す。表のマス目も段落ごと。
 /// ノートと、図表（SmartArt・グラフ）の中の文字は入らない。
 pub fn text(bytes: &[u8]) -> Result<String, String> {
     let mut package = Package::open(bytes, "PowerPoint のファイル")?;
     // スライドが 1 枚も無いファイルもあるので、本体があるかで形式を確かめる
-    package.read("ppt/presentation.xml")?;
+    let main = package.main_part("ppt/presentation.xml");
+    package.read(&main)?;
+    let (folder, file) = main.split_at(main.rfind('/').map_or(0, |slash| slash + 1));
     let mut text = String::new();
-    for name in package.numbered("ppt/slides/slide") {
+    let relationships = package.relationships(folder, file);
+    let beside = format!("{folder}slides/slide");
+    for name in package.parts(&relationships, "/slide", &[&beside, "ppt/slides/slide"]) {
         let xml = package.read(&name)?;
         parse(&xml, &mut text).ok_or_else(|| package.broken())?;
     }
@@ -42,8 +46,11 @@ fn parse(xml: &str, text: &mut String) -> Option<()> {
                 _ => {}
             },
             Event::Text(part) if in_text && fallback == 0 => text.push_str(&part),
-            // `&amp;` など。言葉の切れ目として扱えば足りる
-            Event::GeneralRef(_) if in_text && fallback == 0 => text.push(' '),
+            Event::CData(part) if in_text && fallback == 0 => text.push_str(&part),
+            // `&amp;` などの名前の参照は、言葉の切れ目として扱えば足りる
+            Event::GeneralRef(reference) if in_text && fallback == 0 => {
+                text.push(numeric_reference(&reference).unwrap_or(' '));
+            }
             Event::Eof => return Some(()),
             _ => {}
         }

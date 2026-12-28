@@ -14,7 +14,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kana_kanji_converter::conversion_algorithms::LatticeNode;
 use kana_kanji_converter::converter_api::convert_request_options::{
     TypoCorrectionMode, ZenzaiMode,
 };
@@ -30,8 +29,8 @@ use kana_kanji_converter_default_dictionary::{
     AncoSessionOptions, DefaultDictionaryError, ResourceBundle,
     anco_session_with_default_dictionary, anco_session_with_dictionary_directory,
     converter_with_default_dictionary, converter_with_dictionary_directory,
-    dicdata_store_with_default_dictionary, dicdata_store_with_dictionary_directory,
-    text_replacer_with_default_emoji_dictionary, text_replacer_with_emoji_dictionary_file,
+    dicdata_store_with_default_dictionary, text_replacer_with_default_emoji_dictionary,
+    text_replacer_with_emoji_dictionary_file,
 };
 
 fn storage(sub: &str) -> PathBuf {
@@ -192,23 +191,6 @@ fn request_options() -> ConvertRequestOptions {
         TypoCorrectionMode::Disabled,
         None,
     )
-}
-
-fn contains_word(result: &[LatticeNode], word: &str) -> bool {
-    result.iter().any(|n| n.data.word == word)
-}
-
-/// `DicdataStoreTests.testLookupDicdata` の最初の一部と同じ確認を、`dicdata_store_with_dictionary_directory` で行う。
-#[test]
-fn dicdata_store_with_dictionary_directory_reads_the_dictionary() {
-    let mut dicdata_store = dicdata_store_with_dictionary_directory(&dictionary_directory(), false);
-    let mut c = ComposingText::new(0, Vec::new(), String::new());
-    c.insert_str_at_cursor_position("ヘンカン", &InputStyle::Roman2Kana);
-    let mut state = dicdata_store.prepare_state();
-    let result = dicdata_store.lookup_dicdata(&c, Some(&(0, Some(2..4))), None, true, &mut state);
-    assert!(!contains_word(&result, "変"));
-    assert!(contains_word(&result, "変化"));
-    assert!(contains_word(&result, "変換"));
 }
 
 /// `ConverterTests.testFullConversion` の最初の入力を、`converter_with_dictionary_directory`（読み込み済みの形も）で行う。

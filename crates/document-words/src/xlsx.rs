@@ -3,15 +3,23 @@
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-use crate::ooxml::Package;
+use crate::ooxml::{numeric_reference, Package};
 
 /// 全部のシートの文字のセルを、行を改行、列をタブで区切って返す。数値のセルは入らない。
 /// `max_chars` 字を超えたら、そこでやめる（超えた分を含むので、呼ぶ側で長さを確かめられる）。
 pub fn text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
     let mut package = Package::open(bytes, "Excel のブック")?;
-    package.read("xl/workbook.xml")?;
+    let main = package.main_part("xl/workbook.xml");
+    package.read(&main)?;
+    let (folder, file) = main.split_at(main.rfind('/').map_or(0, |slash| slash + 1));
     // 文字のセルが無いブックには、共有の文字列の表が無い
-    let shared = match package.read_optional("xl/sharedStrings.xml")? {
+    let relationships = package.relationships(folder, file);
+    let mut default = format!("{folder}sharedStrings.xml");
+    if package.find(&default).is_none() {
+        default = "xl/sharedStrings.xml".to_string();
+    }
+    let table = package.part(&relationships, "/sharedStrings", &default);
+    let shared = match package.read_optional(&table)? {
         Some(xml) => shared_strings(&xml).ok_or_else(|| package.broken())?,
         None => Vec::new(),
     };
@@ -21,7 +29,13 @@ pub fn text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
         length: 0,
         max_chars,
     };
-    for name in package.numbered("xl/worksheets/sheet") {
+    let beside = format!("{folder}worksheets/sheet");
+    let sheet_names = package.parts(
+        &relationships,
+        "/worksheet",
+        &[&beside, "xl/worksheets/sheet"],
+    );
+    for name in sheet_names {
         if sheets.length > max_chars {
             break;
         }
@@ -54,7 +68,10 @@ fn shared_strings(xml: &str) -> Option<Vec<String>> {
                 _ => {}
             },
             Event::Text(part) if in_text && phonetic == 0 => current.push_str(&part),
-            Event::GeneralRef(_) if in_text && phonetic == 0 => current.push(' '),
+            Event::CData(part) if in_text && phonetic == 0 => current.push_str(&part),
+            Event::GeneralRef(reference) if in_text && phonetic == 0 => {
+                current.push(numeric_reference(&reference).unwrap_or(' '));
+            }
             Event::Eof => return Some(strings),
             _ => {}
         }
@@ -95,12 +112,15 @@ impl Sheets {
                 Event::End(tag) => match tag.local_name().as_ref() {
                     "v" | "t" => in_value = false,
                     "rPh" => phonetic -= 1,
-                    "c" => self.cell(&kind, &value),
+                    "c" => self.cell(&kind, &value)?,
                     "row" => self.text.push('\n'),
                     _ => {}
                 },
                 Event::Text(part) if in_value && phonetic == 0 => value.push_str(&part),
-                Event::GeneralRef(_) if in_value && phonetic == 0 => value.push(' '),
+                Event::CData(part) if in_value && phonetic == 0 => value.push_str(&part),
+                Event::GeneralRef(reference) if in_value && phonetic == 0 => {
+                    value.push(numeric_reference(&reference).unwrap_or(' '));
+                }
                 Event::Eof => break,
                 _ => {}
             }
@@ -108,13 +128,13 @@ impl Sheets {
         Some(())
     }
 
-    fn cell(&mut self, kind: &str, value: &str) {
+    /// 共有の文字列の番号が、数値でないか表の外なら `None`
+    fn cell(&mut self, kind: &str, value: &str) -> Option<()> {
         let word = match kind {
-            "s" => value
-                .parse::<usize>()
-                .ok()
-                .and_then(|index| self.shared.get(index))
-                .map(String::as_str),
+            "s" => match value.trim() {
+                "" => None,
+                index => Some(self.shared.get(index.parse::<usize>().ok()?)?.as_str()),
+            },
             // 直接書いた文字列と、式の結果の文字列
             "str" | "inlineStr" => Some(value),
             _ => None,
@@ -124,5 +144,6 @@ impl Sheets {
             self.text.push_str(word);
             self.text.push('\t');
         }
+        Some(())
     }
 }

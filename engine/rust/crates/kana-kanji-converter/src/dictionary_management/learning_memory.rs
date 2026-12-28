@@ -1,8 +1,9 @@
 //! `DictionaryManagement/LearningMemory.swift`: 学習（長期記憶のファイル・一時記憶・`LearningManager`）。
 //!
-//! ファイルの形式・書き出しの順序・壊れたファイルの扱いは元のまま。
+//! ファイルの形式・書き出しの順序は元のまま。壊れたファイルなどの扱いで外す所は DECISIONS.md（ADR-054・059〜061）。
 //! 元が `Date()` から読む「今日」は、`LearningManager` が持つ時計（`Clock`）から読む（golden とテストで固定するため）。
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -19,7 +20,7 @@ use super::data_structure::{DictionaryBuilder, Louds, Loudstxt3Builder, Row};
 use super::dicdata_store::DicdataStore;
 use super::entry::{CIDData, DicdataElement, DicdataElementMetadata, MIDData};
 use super::learning_type::LearningType;
-use super::trap::{at_mut, at_ref, to_u8, to_u32, today_from_seconds};
+use super::trap::{at_mut, at_ref, to_u8, to_u32};
 use crate::PValue;
 
 /// `MemoryLayout<MetadataElement>.size`
@@ -438,7 +439,7 @@ impl LongTermLearningMemory {
         directory_url: &Path,
         max_memory_count: i64,
         char2_u8: &HashMap<Character, u8>,
-        today: impl FnOnce() -> u16,
+        today: impl FnOnce() -> Option<u16>,
     ) -> Result<(), LearningMemoryError> {
         // MARK: `.pause`ファイルが存在する場合、`merge`を行う前に`.2`ファイルの復活を試み、失敗した場合は`merge`を諦める。
         if Self::file_exist(&Self::pause_file_url(directory_url)) {
@@ -542,23 +543,25 @@ impl LongTermLearningMemory {
                         continue;
                     }
                     let mut metadata_element = metadata_element;
-                    if today < metadata_element.last_updated_day
-                        || today < metadata_element.last_used_day
-                    {
-                        // 変なデータが入っているとアンダーフローが起こるため、明示的に新しいデータを入れ直す
-                        metadata_element = MetadataElement::new(today, 1);
-                    }
-                    if today - metadata_element.last_used_day >= 128 {
-                        // 128日以上使っていない単語は除外
-                        continue;
+                    // 今日を表せないか、時計が記録より過去のときは、期限と半減を見ずに日付と回数を残す
+                    // （本家は今日・回数 1 に置き換えるので、時計が直ると消える。ADR-059）
+                    let today = today.filter(|&today| {
+                        today >= metadata_element.last_updated_day
+                            && today >= metadata_element.last_used_day
+                    });
+                    if let Some(today) = today {
+                        if today - metadata_element.last_used_day >= 128 {
+                            // 128日以上使っていない単語は除外
+                            continue;
+                        }
+                        // 最後に使った日から 32 日を超えるたびに半減する。保存する日付は最後に使った日なので、
+                        // 使うまでは次の保存でもまた半減する（本家と同じ）
+                        while today - metadata_element.last_updated_day > 32 {
+                            metadata_element.count >>= 1;
+                            metadata_element.last_updated_day += 32;
+                        }
                     }
                     let mut dicdata_element = dicdata_element;
-                    // 最後に使った日から 32 日を超えるたびに半減する。保存する日付は最後に使った日なので、
-                    // 使うまでは次の保存でもまた半減する（本家と同じ）
-                    while today - metadata_element.last_updated_day > 32 {
-                        metadata_element.count >>= 1;
-                        metadata_element.last_updated_day += 32;
-                    }
                     // カウントがゼロになる場合除外
                     if metadata_element.count == 0 {
                         continue;
@@ -577,6 +580,23 @@ impl LongTermLearningMemory {
         }
         // newTrieのデータからLOUDSを作り書き出す
         Self::update(&new_trie, directory_url)
+    }
+
+    /// 1 つの読みで保存する語。件数は 1 バイトなので、255 を超えたら最後に使った日が新しく
+    /// 回数が多い順に選ぶ（同じなら先の語）。並びは元のまま
+    fn kept_data_indices(data_indices: &[usize], metadata: &[MetadataElement]) -> Vec<usize> {
+        const LIMIT: usize = u8::MAX as usize;
+        if data_indices.len() <= LIMIT {
+            return data_indices.to_vec();
+        }
+        let mut order: Vec<(usize, usize)> = data_indices.iter().copied().enumerate().collect();
+        order.sort_by_key(|&(_, index)| {
+            let element = at_ref(metadata, index);
+            Reverse((element.last_used_day, element.count))
+        });
+        order.truncate(LIMIT);
+        order.sort_unstable_by_key(|&(position, _)| position);
+        order.into_iter().map(|(_, index)| index).collect()
     }
 
     /// ファイルを安全に書き出すため、以下の手順を取る
@@ -619,15 +639,14 @@ impl LongTermLearningMemory {
             for &(character, node_index) in &current_nodes {
                 let node = trie.node(node_index);
                 nodes2_characters.push(character);
-                let elements: Vec<DicdataElement> = node
-                    .data_indices
+                let kept = Self::kept_data_indices(&node.data_indices, &trie.metadata);
+                let elements: Vec<DicdataElement> = kept
                     .iter()
                     .map(|&index| at_ref(&trie.dicdata, index).clone())
                     .collect();
                 dicdata.push(DataBlock::new(&elements));
                 metadata.push(MetadataBlock {
-                    metadata: node
-                        .data_indices
+                    metadata: kept
                         .iter()
                         .map(|&index| *at_ref(&trie.metadata, index))
                         .collect(),
@@ -897,16 +916,6 @@ impl TemporalLearningMemoryTrie {
 
     /// `memorize(dicdataElement:chars:)`。`day` は元が `LearningManager.today` から読む「今日」。
     pub fn memorize(&mut self, dicdata_element: &DicdataElement, chars: &[u8], day: u16) {
-        self.memorize_with(dicdata_element, chars, || day);
-    }
-
-    /// `memorize` の「今日」を、元と同じく文字列の検証と辿りの後で初めて読む版。
-    pub fn memorize_with(
-        &mut self,
-        dicdata_element: &DicdataElement,
-        chars: &[u8],
-        today: impl FnOnce() -> u16,
-    ) {
         // Reject before creating nodes or metadata, including synthesized phrase entries.
         if !Loudstxt3Builder::is_valid_text(&dicdata_element.ruby, &dicdata_element.word) {
             return;
@@ -918,7 +927,6 @@ impl TemporalLearningMemoryTrie {
             ..dicdata_element.clone()
         };
         let index = self.find_or_create_node(chars);
-        let day = today();
         let found = self.node(index).data_indices.iter().copied().find(|&i| {
             Self::same_dicdata_if_ruby_is_equal(at_ref(&self.dicdata, i), dicdata_element)
         });
@@ -1154,12 +1162,34 @@ pub struct LearningManager {
     pub(crate) ignored: bool,
     /// 読みごとの、覚えた語の点の上限を決める経路の点（ADR-053）。学習やユーザー辞書が変わったら捨てる
     pub(super) reading_values: HashMap<String, Option<(PValue, String)>>,
+    /// `charID.chid` を読み取りの失敗で読めていないときの、辞書のフォルダー（あとで読み直す。ADR-062）
+    pub(super) unread_char2_u8: Option<PathBuf>,
 }
 
 impl LearningManager {
+    /// `charID.chid` を読み直す。読めたら置き換えて `true`
+    pub(super) fn reread_char2_u8(&mut self) -> bool {
+        let Some(url) = self.unread_char2_u8.take() else {
+            return false;
+        };
+        let failures = crate::file_system::read_failures();
+        let char2_u8 = Self::update_char2_int8(&url, false);
+        if failures != crate::file_system::read_failures() {
+            self.unread_char2_u8 = Some(url);
+        }
+        let read = !char2_u8.is_empty();
+        if read {
+            self.char2_u8 = char2_u8;
+        }
+        read
+    }
+
     /// `updateChar2Int8(bundleURL:target:)`: `louds/charID.chid` が読めなければ空のまま。
-    fn update_char2_int8(bundle_url: &Path) -> HashMap<Character, u8> {
-        match crate::file_system::read_to_string_utf8(&bundle_url.join("louds/charID.chid")) {
+    fn update_char2_int8(bundle_url: &Path, wait: bool) -> HashMap<Character, u8> {
+        let path = bundle_url.join("louds/charID.chid");
+        match crate::file_system::retry_read(wait, || {
+            crate::file_system::read_to_string_utf8(&path)
+        }) {
             Ok(string) => DictionaryBuilder::char_id_map(&string),
             Err(error) => {
                 swift_utils::debug!(
@@ -1180,8 +1210,13 @@ impl LearningManager {
     /// `init(dictionaryURL:)`（時計を指定する）
     #[must_use]
     pub fn with_clock(dictionary_url: &Path, clock: Clock) -> Self {
+        let failures = crate::file_system::read_failures();
+        let char2_u8 = Self::update_char2_int8(dictionary_url, true);
+        let unread_char2_u8 =
+            (failures != crate::file_system::read_failures()).then(|| dictionary_url.to_path_buf());
         Self {
-            char2_u8: Self::update_char2_int8(dictionary_url),
+            char2_u8,
+            unread_char2_u8,
             temporary_memory: TemporalLearningMemoryTrie::new(),
             config: LearningConfig::default(),
             memory_collapsed: false,
@@ -1193,9 +1228,17 @@ impl LearningManager {
     }
 
     /// `static var today`: `UInt16(Int(Date().timeIntervalSince1970) / 86400) - 19000`
+    /// 時計が `u16` の範囲（2022-01-08 から 2149-06-06 まで）の外なら `None`（本家は停止する。ADR-060）
     #[must_use]
-    pub fn today(&self) -> u16 {
-        today_from_seconds((self.clock)())
+    pub fn today(&self) -> Option<u16> {
+        let seconds = (self.clock)();
+        if !seconds.is_finite() {
+            return None;
+        }
+        // `as i64` は範囲外を端の値にするので、下の変換で `None` になる
+        u16::try_from(seconds.trunc() as i64 / 86_400)
+            .ok()?
+            .checked_sub(19_000)
     }
 
     /// `keyToChars(_:char2UInt8:)`
@@ -1318,9 +1361,10 @@ impl LearningManager {
             return;
         }
         self.reading_values.clear();
-        // 「今日」は元と同じく memorize の中で初めて読む（2022-01-08 より前の時計で trap するため）
-        let clock = self.clock.clone();
-        let day = || today_from_seconds(clock());
+        // 日付を表せない時計では、何も覚えない（ADR-060）
+        let Some(day) = self.today() else {
+            return;
+        };
         // 単語単位
         for datum in update_part {
             if !DicdataStore::need_w_value_memory(datum) {
@@ -1329,7 +1373,7 @@ impl LearningManager {
             let Some(chars) = Self::key_to_chars(&datum.ruby, &self.char2_u8) else {
                 continue;
             };
-            self.temporary_memory.memorize_with(datum, &chars, day);
+            self.temporary_memory.memorize(datum, &chars, day);
         }
 
         if data.len() + update_part.len() == 1 {
@@ -1357,7 +1401,7 @@ impl LearningManager {
                             else {
                                 continue;
                             };
-                            self.temporary_memory.memorize_with(&element, &chars, day);
+                            self.temporary_memory.memorize(&element, &chars, day);
                         } else {
                             // firstClauseとsecondClauseがあって文節境界でない場合, secondClauseをアップデート
                             new_second_clause.word.push_str(&datum.word);
@@ -1390,7 +1434,7 @@ impl LearningManager {
             if let (Some(first_clause), Some(second_clause)) = (&first_clause, &second_clause) {
                 let element = Self::joined(first_clause, second_clause);
                 if let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) {
-                    self.temporary_memory.memorize_with(&element, &chars, day);
+                    self.temporary_memory.memorize(&element, &chars, day);
                     last_pair = Some(element);
                 }
             }
@@ -1433,7 +1477,7 @@ impl LearningManager {
         let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) else {
             return;
         };
-        self.temporary_memory.memorize_with(&element, &chars, day);
+        self.temporary_memory.memorize(&element, &chars, day);
     }
 
     /// 2 つの文節をつないだ要素（lcid・rcid は前の文節、mid は後ろの文節）

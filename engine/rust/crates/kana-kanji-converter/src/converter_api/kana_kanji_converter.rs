@@ -283,6 +283,44 @@ impl KanaKanjiConverter {
         );
     }
 
+    /// 起動時に読めなかったファイルを読み直し、置き換わったら途中結果を捨てる（ADR-062）
+    pub(crate) fn reread_startup_files(&mut self) {
+        if self
+            .converter
+            .dicdata_store
+            .reread_startup_files(&mut self.dicdata_store_state, false)
+        {
+            self.discard_cached_conversions();
+        }
+    }
+
+    /// 起動時に読めなかったファイルを、間隔を空けずに 1 回だけ読み直す（本家に無い。ADR-062）。
+    /// 戻り値は、文字表を使ってよいか（読めた、または本当に無い）。偽の間にユーザー辞書を分けると、
+    /// 全部の語が「書けない語」になる
+    pub fn retry_unread_files(&mut self) -> bool {
+        if self
+            .converter
+            .dicdata_store
+            .reread_startup_files(&mut self.dicdata_store_state, true)
+        {
+            self.discard_cached_conversions();
+        }
+        !self.converter.dicdata_store.char_table_unread()
+    }
+
+    /// 辞書から作って覚えた途中結果（ラティス・予測・Zenzai のメモ）を捨てる
+    pub(crate) fn discard_cached_conversions(&mut self) {
+        for state in self.sessions.values_mut() {
+            state.previous_input_data = None;
+            state.lattice = Lattice::default();
+            state.completed_data = None;
+            state.zenzai_cache = None;
+            state.stable_prediction_candidate_cache = None;
+            state.left = None;
+        }
+        self.purge_zenzai_memoization_cache();
+    }
+
     /// `purgeZenzaiMemoizationCache()`
     pub fn purge_zenzai_memoization_cache(&mut self) {
         self.zenzai_memoization_cache = Arc::new(ZenzaiMemoizationCache::default());

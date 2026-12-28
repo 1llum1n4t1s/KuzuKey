@@ -11,6 +11,7 @@
 
 mod update;
 
+use shared::instance::single_instance;
 use shared::AppConfig;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
@@ -21,24 +22,22 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::ptr::null;
 use std::thread;
-use std::time::Duration;
-use windows_sys::core::PCWSTR;
+use std::time::{Duration, Instant};
 use windows_sys::w;
-use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
-};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED};
 use windows_sys::Win32::System::Com::{
     CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, OpenMutexW, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE,
-    SYNCHRONIZATION_SYNCHRONIZE,
+    OpenMutexW, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE, SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows_sys::Win32::UI::Shell::{
     ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
     SHELLEXECUTEINFOW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_SHUTTINGDOWN, SW_HIDE, SW_SHOWNOACTIVATE,
+};
 
 fn main() {
     match std::env::args_os()
@@ -55,7 +54,7 @@ fn main() {
 
 /// 昇格して動く。利用者が書ける場所へは書かない（設定ファイルは自動アップデートの有効・無効を読むだけ）。
 fn run_updater() {
-    let Some(_instance) = single_instance(w!("Local\\KuzuKeyUpdater")) else {
+    let Ok(Some(_instance)) = single_instance("Local\\KuzuKeyUpdater") else {
         return;
     };
     // 手動の導入中に、取得済みのインストーラーを重ねて走らせない
@@ -69,7 +68,7 @@ fn run_updater() {
 fn run_resident() {
     // タスクは利用者ごとに並べて起動する（Parallel）ので、同じセッションでの重なり（インストーラーの /Run・
     // 手で起動したもの）はここで防ぐ
-    let Some(_instance) = single_instance(w!("Local\\KuzuKeyLauncher")) else {
+    let Ok(Some(_instance)) = single_instance("Local\\KuzuKeyLauncher") else {
         return;
     };
     // 昇格して動く更新係は記録しない（install.log と state.json がある）
@@ -82,12 +81,66 @@ fn run_resident() {
     let ui = start_ui();
     reopen_settings();
 
-    if let Ok(status) = server.wait() {
-        shared::log::write("INFO", &format_args!("kuzukey-server.exe ended: {status}"));
+    let server = thread::spawn(move || {
+        if let Ok(status) = server.wait() {
+            shared::log::write("INFO", &format_args!("kuzukey-server.exe ended: {status}"));
+        }
+    });
+    keep_ui_running(ui, start_ui, || server.is_finished());
+    let _ = server.join();
+}
+
+/// ui が終わったら起動し直す（ui が無いと、client がつながれず IME 全体が使えない）。
+/// server が終わっていれば、起動し直さずに戻る。サインアウトの間は待つ（取り消されたら起動し直す）。
+fn keep_ui_running(
+    mut ui: Option<OwnedHandle>,
+    mut start: impl FnMut() -> Option<OwnedHandle>,
+    server_ended: impl Fn() -> bool,
+) {
+    let mut delay = UI_RESTART_DELAY;
+    loop {
+        let started = Instant::now();
+        if let Some(ui) = &ui {
+            // SAFETY: ハンドルは ui が持っている間有効。
+            unsafe { WaitForSingleObject(ui.as_raw_handle(), INFINITE) };
+        }
+        let lived = started.elapsed();
+        delay = restart_delay(delay, lived);
+        // すぐには起動しない。インストーラーとアンインストーラーは、ui に続けて launcher も止める
+        let due = Instant::now() + delay;
+        while Instant::now() < due || setup_running() || shutting_down() {
+            if server_ended() {
+                return;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        if server_ended() {
+            return;
+        }
+        shared::log::write(
+            "INFO",
+            &format_args!("ui.exe ended after {}s; restarting", lived.as_secs()),
+        );
+        ui = start();
     }
-    if let Some(ui) = ui {
-        // SAFETY: ハンドルは ui が持っている間有効。
-        unsafe { WaitForSingleObject(ui.as_raw_handle(), INFINITE) };
+}
+
+fn shutting_down() -> bool {
+    // SAFETY: 引数は定数だけ。
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+}
+
+const UI_RESTART_DELAY: Duration = Duration::from_secs(3);
+const MAX_UI_RESTART_DELAY: Duration = Duration::from_secs(30 * 60);
+/// これより長く動いていれば、落ち続けているとはみなさない
+const UI_STABLE: Duration = Duration::from_secs(60);
+
+/// 次に起動し直すまでの間隔。すぐに落ち続ける間は、`previous` の倍にする。
+fn restart_delay(previous: Duration, lived: Duration) -> Duration {
+    if lived >= UI_STABLE {
+        UI_RESTART_DELAY
+    } else {
+        (previous * 2).min(MAX_UI_RESTART_DELAY)
     }
 }
 
@@ -139,20 +192,6 @@ fn reopen_settings() {
 }
 
 const REOPEN_WITHIN: Duration = Duration::from_secs(120);
-
-/// このセッションに同じ役割の launcher がいなければ、印（mutex）を返す。
-fn single_instance(name: PCWSTR) -> Option<OwnedHandle> {
-    // SAFETY: name は NUL 終端で、返ったハンドルは OwnedHandle が閉じる。
-    unsafe {
-        let handle = CreateMutexW(null(), 0, name);
-        if handle.is_null() {
-            return None;
-        }
-        let existed = GetLastError() == ERROR_ALREADY_EXISTS;
-        let handle = OwnedHandle::from_raw_handle(handle);
-        (!existed).then_some(handle)
-    }
-}
 
 /// インストーラーがファイルを入れ替えている間は待つ（installer/Installer.iss が持つ mutex）。
 fn wait_for_setup() {
@@ -256,4 +295,22 @@ fn start_ui() -> Option<OwnedHandle> {
 
 fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(Some(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn the_ui_is_restarted_until_the_server_ends() {
+        let child = Command::new("cmd.exe").args(["/c", "exit"]).spawn();
+        let starts = Cell::new(0);
+        let start = || {
+            starts.set(starts.get() + 1);
+            None
+        };
+        keep_ui_running(Some(child.unwrap().into()), start, || starts.get() == 1);
+        assert_eq!(starts.get(), 1);
+    }
 }

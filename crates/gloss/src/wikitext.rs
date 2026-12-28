@@ -5,7 +5,7 @@
 //! リンクとテンプレートは、読める文字に直す（直せないテンプレートは捨てる）。
 //! 語義以外の行は、品詞の欄に `~` で始まる印（`crate::EXAMPLE` など）を付けて、語義の後ろに並べる。
 
-use crate::{ETYMOLOGY, EXAMPLE, SUBSENSE, SYNONYMS};
+use crate::{is_kanji, ETYMOLOGY, EXAMPLE, SUBSENSE, SYNONYMS};
 
 /// 1 つの項目に残す語義の数（補足の行は数えない）。
 const MAX_SENSES: usize = 20;
@@ -586,10 +586,6 @@ fn is_kanji_form(text: &str) -> bool {
         && text
             .chars()
             .all(|c| is_kanji(c) || matches!(c, '\u{3041}'..='\u{30FA}' | 'ー'))
-}
-
-fn is_kanji(c: char) -> bool {
-    matches!(c, '々' | '〆' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
 /// かな見出しの品詞の下の行（`{{ja-verb|越える|超える}}`・`{{ja-verb}}【[[書]]く・[[描]]く】`）にある漢字表記。

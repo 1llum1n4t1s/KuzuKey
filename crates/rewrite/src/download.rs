@@ -112,8 +112,13 @@ pub fn fetch(
         let mut failures = 0;
         // これまでに受け取れた長さ。これより先へ進んだら、失敗を数え直す
         let mut furthest = received;
+        // 続けて、長さの無い 200 だったために続きを残した回数
+        let mut kept = 0;
         loop {
-            match receive(spec, &mut file, cancelled, progress) {
+            let mut part_kept = false;
+            let result = receive(spec, &mut file, &mut part_kept, cancelled, progress);
+            kept = if part_kept { kept + 1 } else { 0 };
+            match result {
                 Ok(()) => break,
                 Err(FetchError::Network) => {
                     let length = file.metadata().map_err(storage)?.len();
@@ -122,6 +127,10 @@ pub fn fetch(
                         failures = 0;
                     }
                     if failures >= RETRIES {
+                        // どの回も長さが無い配信元では続きを足せないので、次の取得は最初から
+                        if kept > RETRIES {
+                            file.set_len(0).map_err(storage)?;
+                        }
                         return Err(FetchError::Network);
                     }
                     wait(spec.retry_wait * (1 << failures), cancelled)?;
@@ -169,9 +178,11 @@ fn wait(duration: Duration, cancelled: &dyn Fn() -> bool) -> Result<(), FetchErr
 }
 
 /// `file` の続きを 1 回の要求で受け取る。`spec.size` まで受け取れたら成功。
+/// 続きを残すために長さの無い 200 を受け取らなかったら、`part_kept` を立てる。
 fn receive(
     spec: &Spec,
     file: &mut File,
+    part_kept: &mut bool,
     cancelled: &dyn Fn() -> bool,
     progress: &dyn Fn(Progress),
 ) -> Result<(), FetchError> {
@@ -190,7 +201,17 @@ fn receive(
         if response.status == 416 {
             file.set_len(0).map_err(storage)?;
         }
-        if response.status != 200 {
+        // 取得するものより短いと書かれた 200 は別の内容（公衆無線の認証画面など）なので、続きを残す
+        if response.status != 200
+            || response
+                .content_length
+                .is_some_and(|length| length < spec.size)
+        {
+            return Err(FetchError::Network);
+        }
+        // 長さの無い 200 は中身を確かめられないので、続きがあれば触らない
+        if received > 0 && response.content_length.is_none() {
+            *part_kept = true;
             return Err(FetchError::Network);
         }
         // Range が使われなかったので、最初から
@@ -198,6 +219,23 @@ fn receive(
         file.rewind().map_err(storage)?;
         received = 0;
     }
+    let result = read_body(spec, file, &mut response, received, cancelled, progress);
+    // 長さの無い 200 が途中で終わったら、別の内容かもしれないので、続きにしない
+    if result.is_err() && !resumed && response.content_length.is_none() {
+        file.set_len(0).map_err(storage)?;
+    }
+    result
+}
+
+/// 応答の本文を、`received` の位置から `file` に書く。
+fn read_body(
+    spec: &Spec,
+    file: &mut File,
+    response: &mut http::Response,
+    mut received: u64,
+    cancelled: &dyn Fn() -> bool,
+    progress: &dyn Fn(Progress),
+) -> Result<(), FetchError> {
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         if cancelled() {
@@ -217,10 +255,9 @@ fn receive(
         progress(Progress::Downloading(received));
     }
     if received == spec.size {
-        Ok(())
-    } else {
-        Err(FetchError::Network)
+        return Ok(());
     }
+    Err(FetchError::Network)
 }
 
 #[cfg(test)]
@@ -327,22 +364,6 @@ mod tests {
     }
 
     #[test]
-    fn resumes_after_a_short_response() {
-        let directory = directory("resume");
-        let short = response("200 OK", "", BODY.len(), &BODY[..8]);
-        let rest = response(
-            "206 Partial Content",
-            "Content-Range: bytes 8-19/20\r\n",
-            12,
-            &BODY[8..],
-        );
-        let (spec, server) = serve(vec![short, rest]);
-        assert_eq!(run(&spec, &directory), Ok(()));
-        assert_eq!(server.join().unwrap(), [None, Some("bytes=8-".to_string())]);
-        std::fs::remove_dir_all(&directory).unwrap();
-    }
-
-    #[test]
     fn keeps_retrying_while_the_download_advances() {
         let directory = directory("advance");
         // 2 バイトずつ進んでは切れる（やり直しの回数より多い）
@@ -357,7 +378,14 @@ mod tests {
         }
         let (spec, server) = serve(responses);
         assert_eq!(run(&spec, &directory), Ok(()));
-        assert_eq!(server.join().unwrap().len(), 10);
+        let ranges: Vec<_> = std::iter::once(None)
+            .chain(
+                (2..BODY.len())
+                    .step_by(2)
+                    .map(|start| Some(format!("bytes={start}-"))),
+            )
+            .collect();
+        assert_eq!(server.join().unwrap(), ranges);
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -369,6 +397,92 @@ mod tests {
         assert_eq!(run(&spec, &directory), Ok(()));
         assert_eq!(server.join().unwrap(), [Some("bytes=4-".to_string())]);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// 認証前の公衆無線などが返す、短い別の内容の 200。
+    const PORTAL: &[u8] = b"<html>";
+
+    #[test]
+    fn a_short_200_keeps_the_part() {
+        let directory = directory("portal-part");
+        std::fs::write(directory.join("model.bin.part"), &BODY[..5]).unwrap();
+        let (spec, server) = serve(vec![ok(PORTAL); 4]);
+        assert_eq!(run(&spec, &directory), Err(FetchError::Network));
+        assert_eq!(server.join().unwrap().len(), 4);
+        assert_eq!(
+            std::fs::read(directory.join("model.bin.part")).unwrap(),
+            &BODY[..5]
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// `Content-Length` を書かずに、閉じて終わる 200。
+    fn no_length(body: &[u8]) -> Vec<u8> {
+        [b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", body].concat()
+    }
+
+    #[test]
+    fn a_200_without_length_keeps_the_part() {
+        let directory = directory("unsized-part");
+        std::fs::write(directory.join("model.bin.part"), &BODY[..5]).unwrap();
+        let rest = response(
+            "206 Partial Content",
+            "Content-Range: bytes 5-19/20\r\n",
+            15,
+            &BODY[5..],
+        );
+        let (spec, server) = serve(vec![no_length(PORTAL), rest]);
+        assert_eq!(run(&spec, &directory), Ok(()));
+        let range = Some("bytes=5-".to_string());
+        assert_eq!(server.join().unwrap(), [range.clone(), range]);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn starts_over_when_every_response_has_no_length() {
+        let directory = directory("unsized-always");
+        let part = directory.join("model.bin.part");
+        std::fs::write(&part, &BODY[..5]).unwrap();
+        let (spec, server) = serve(vec![no_length(BODY); 4]);
+        assert_eq!(run(&spec, &directory), Err(FetchError::Network));
+        assert_eq!(server.join().unwrap().len(), 4);
+        // 次の取得は、最初から受け取れる
+        let (spec, server) = serve(vec![no_length(BODY)]);
+        assert_eq!(run(&spec, &directory), Ok(()));
+        assert_eq!(server.join().unwrap(), [None]);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_broken_200_without_length_is_not_resumed_from() {
+        let directory = directory("unsized-broken");
+        let body = vec![b'a'; 100_000];
+        // 読み取り 1 回分を渡した後、次の区切りが壊れていて、本文の途中で読み取りが失敗する
+        let broken = [
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n10000\r\n"
+                [..],
+            &[b'x'; 0x10000],
+            b"\r\nzz\r\n",
+        ]
+        .concat();
+        let (mut spec, server) = serve(vec![broken, ok(&body)]);
+        spec.size = body.len() as u64;
+        spec.sha256 = sha256(&body);
+        assert_eq!(run(&spec, &directory), Ok(()));
+        assert_eq!(server.join().unwrap(), [None, None]);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_short_200_is_not_resumed_from() {
+        // 長さのある応答と、長さを書かずに閉じる応答
+        for (name, first) in [("sized", ok(PORTAL)), ("unsized", no_length(PORTAL))] {
+            let directory = directory(name);
+            let (spec, server) = serve(vec![first, ok(BODY)]);
+            assert_eq!(run(&spec, &directory), Ok(()), "{name}");
+            assert_eq!(server.join().unwrap(), [None, None], "{name}");
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
     }
 
     #[test]

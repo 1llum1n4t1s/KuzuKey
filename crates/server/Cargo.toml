@@ -26,3 +26,7 @@ default = []
 # 言い換えの推論も同じ llama.cpp を使うので、ここで有効にする。
 zenzai = ["kana-kanji-converter/zenzai", "rewrite/llama"]
 zenzai-cpu = ["zenzai", "kana-kanji-converter/zenzai-cpu"]
+
+[dev-dependencies]
+shared = { path = "../shared", features = ["pipe-client"] }
+tower = "0.5.3"

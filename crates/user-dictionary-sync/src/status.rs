@@ -30,6 +30,8 @@ pub enum ErrorKind {
     DriveUnavailable,
     /// Google ドライブの空き容量が足りない。
     StorageFull,
+    /// 自分の端末ファイルが読める上限（64 MiB）を超えるので、書かなかった。
+    TooLarge,
     /// それ以外。
     Other,
 }
@@ -92,9 +94,13 @@ mod tests {
             ("sign_in_required", ErrorKind::SignInRequired),
             ("drive_unavailable", ErrorKind::DriveUnavailable),
             ("storage_full", ErrorKind::StorageFull),
+            ("too_large", ErrorKind::TooLarge),
         ] {
             std::fs::write(paths.status(), format!(r#"{{"error":"{name}"}}"#)).unwrap();
             assert_eq!(read(&paths).unwrap().error, Some(kind));
         }
+        // 知らない種別（新しい版が書いた状態）は、状態が無いものとして扱う
+        std::fs::write(paths.status(), r#"{"error":"from_the_future"}"#).unwrap();
+        assert!(read(&paths).is_none());
     }
 }

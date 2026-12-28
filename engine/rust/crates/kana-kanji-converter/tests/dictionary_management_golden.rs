@@ -569,7 +569,13 @@ fn memory_golden_replay_writes_identical_files() {
     for scenario in &scenarios {
         let mut runner = MemoryRunner::new(&scenario.name, &dictionary_mock());
         let mut tail_files: Vec<(String, String)> = Vec::new();
+        // 時計が過去へ戻るシナリオは、op 5 の保存から本家と違う（ADR-059）。その手前で打ち切り、
+        // tail のファイルも照合しない
+        let cut = (scenario.name == "clock-backwards").then_some(5);
         for (index, op) in scenario.ops.iter().enumerate() {
+            if Some(index) == cut {
+                break;
+            }
             if index == scenario.tail_start {
                 tail_files = runner
                     .list_files()
@@ -588,11 +594,13 @@ fn memory_golden_replay_writes_identical_files() {
             .iter()
             .map(|f| (f.name.clone(), f.b64.clone()))
             .collect();
-        assert_eq!(
-            expected, tail_files,
-            "{}: tail 直前のファイル",
-            scenario.name
-        );
+        if cut.is_none() {
+            assert_eq!(
+                expected, tail_files,
+                "{}: tail 直前のファイル",
+                scenario.name
+            );
+        }
         assert_eq!(scenario.steps.len(), scenario.ops.len());
     }
     assert!(steps_total > 700, "steps={steps_total}");

@@ -88,6 +88,7 @@ export function DictionaryTransfer({ count, onImported }: { count: number; onImp
 
     // ファイルの選択は保存の順番待ちに入れない（ダイアログを開いている間、他の保存を止めないため）
     const pick = async () => {
+        if (reading) return;
         setReading(true);
         try {
             const picked = await invoke<ImportPreview | null>("read_user_dictionary_import");
@@ -135,7 +136,14 @@ export function DictionaryTransfer({ count, onImported }: { count: number; onImp
 
     return (
         <div className="flex gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={reading} onClick={pick}>
+            <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="aria-disabled:opacity-50"
+                aria-disabled={reading}
+                onClick={pick}
+            >
                 インポート
             </Button>
             <Button type="button" variant="outline" size="sm" disabled={count === 0} onClick={() => setExporting(true)}>

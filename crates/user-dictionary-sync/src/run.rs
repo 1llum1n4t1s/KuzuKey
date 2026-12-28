@@ -8,13 +8,17 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::folder::{self, Listed};
-use crate::format::{self, DeviceFile, ParseError, Published, Seen, SyncRecord, MAX_PENDING};
+use crate::format::{
+    self, DeviceFile, ParseError, Published, Seen, SyncRecord, MAX_HISTORY, MAX_PENDING,
+};
 use crate::model::MAX_TOMBSTONES;
 use crate::status::ErrorKind;
 use crate::store::{self, modified_nanos, Paths, RecordState, StoreError, WriteLock};
 
 /// 1 日（ミリ秒）。全読み直しと再公開の間隔、未来の刻印の警告の境。
 pub const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+/// 自分のファイルを読めないときに、状態に出さずにやり直す回数（server の `BUSY_RETRIES` と同じ）。
+const OWN_UNREADABLE_RETRIES: u32 = 3;
 
 pub struct Context<'a> {
     pub paths: &'a Paths,
@@ -37,6 +41,8 @@ pub struct Memory {
     devices: u32,
     newer_version: bool,
     future_stamp: bool,
+    /// 公開した記録が無いまま、自分のファイルを続けて読めなかった回数。
+    own_unreadable: u32,
 }
 
 impl Memory {
@@ -209,7 +215,7 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
                 Some(*record)
             }
             Recovery::Fresh => None,
-            Recovery::Retry => return retry_later(memory),
+            Recovery::Retry => return wait_for_own_file(memory),
             Recovery::Failed(kind) => return fail(kind),
         },
         Err(error) => return fail(kind_of(&error)),
@@ -220,6 +226,17 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
     if has_unread(&listing, &loaded, &record.seen) {
         return retry_later(memory);
     }
+    // 公開した記録が無いのに自分のファイルを読めなければ、公開しない。指紋を残さずに公開に進むと、公開も
+    // 失敗したときに、次の回で前の自分のファイルを別の PC のものとみなす
+    let own_name = format!("{device}.json");
+    let own_unreadable = record.published.is_none()
+        && loaded
+            .iter()
+            .any(|loaded| loaded.listed.name == own_name && matches!(loaded.result, Load::Retry));
+    if own_unreadable {
+        return wait_for_own_file(memory);
+    }
+    memory.own_unreadable = 0;
 
     let words = dictionary
         .as_ref()
@@ -242,8 +259,10 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
     let Taken {
         changed,
         collision,
+        stale,
         retry,
-    } = take_in(&mut record, &loaded, &format!("{device}.json"));
+        own,
+    } = take_in(&mut record, &loaded, &own_name);
     dirty |= changed;
     // 初回合流は、他の PC の記録を先に取り込んでから、この PC の語を足す
     if first_join {
@@ -285,8 +304,15 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
 
     // 公開するか。公開するなら、内容と、書いた後に記録する値を決める
     let own_name = format!("{device}.json");
-    let digest = format::digest(&device, &record.state);
-    let decision = decide_publish(&record, &own_name, &digest, now, day_passed, collision);
+    let (decision, digest) = decide_publish(
+        &record,
+        &own_name,
+        || format::digest(&device, &record.state),
+        now,
+        day_passed,
+        collision,
+        stale,
+    );
     let (local_revision, revision) = (record.local_revision, record.revision);
     let bytes = (decision == Decision::Write).then(|| {
         format::write_device_file(
@@ -301,6 +327,7 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
     let published = Published {
         digest,
         pending: Vec::new(),
+        history: Vec::new(),
         at: now,
         local_revision,
         revision,
@@ -313,12 +340,20 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
             pending.pending.retain(|older| *older != published.digest);
             pending.pending.push(published.digest.clone());
             let excess = pending.pending.len().saturating_sub(MAX_PENDING);
-            pending.pending.drain(..excess);
+            // 押し出す指紋も、置き場にある内容かもしれないので残す
+            for older in pending.pending.drain(..excess) {
+                remember(&mut pending.history, older);
+            }
+            // 書けない間も、置き場にある自分の内容の指紋は残す（保留から押し出されたり、公開した記録を
+            // 忘れた後だったりしても、衝突と間違えない）
+            if let Some(own) = own.filter(|own| !collision && *own != pending.digest) {
+                remember(&mut pending.history, own);
+            }
             record.published = Some(pending);
             dirty = true;
         }
         Decision::MarkPublished => {
-            record.published = Some(published.clone());
+            record.published = Some(succeed(record.published.take(), &published));
             dirty = true;
         }
         Decision::Skip => {}
@@ -351,7 +386,7 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
     let mut confirmed = true;
     if let Some(bytes) = &bytes {
         match publish_and_confirm(paths, &directory, &device, bytes, &published) {
-            Some(sent) => {
+            Ok(sent) => {
                 outcome.published = true;
                 own_stat = sent.own_stat;
                 match sent.confirmation {
@@ -367,7 +402,10 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
                     Err(error) => outcome.error = Some(kind_of(&error)),
                 }
             }
-            None => outcome.error = Some(ErrorKind::PublishFailed),
+            Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
+                outcome.error = Some(ErrorKind::TooLarge);
+            }
+            Err(_) => outcome.error = Some(ErrorKind::PublishFailed),
         }
     }
 
@@ -414,8 +452,12 @@ struct Taken {
     changed: bool,
     /// 自分の名前のファイルを、別の PC が書いていた。
     collision: bool,
+    /// 自分のファイルが、前に公開した内容に戻っていた。公開し直す。
+    stale: bool,
     /// 読めなかったファイルがある。
     retry: bool,
+    /// 読んだ自分のファイルの指紋。
+    own: Option<String>,
 }
 
 /// 読んだファイルを記録に取り込む。
@@ -423,7 +465,9 @@ fn take_in(record: &mut SyncRecord, loaded: &[Loaded], own_name: &str) -> Taken 
     let mut taken = Taken {
         changed: false,
         collision: false,
+        stale: false,
         retry: false,
+        own: None,
     };
     let mut unusable = 0_usize;
     for loaded in loaded {
@@ -452,13 +496,24 @@ fn take_in(record: &mut SyncRecord, loaded: &[Loaded], own_name: &str) -> Taken 
                         record.own_extra.clone_from(&file.extra);
                         taken.changed = true;
                     }
-                    // 自分の名前のファイルが、前回公開した内容と違えば、同じ端末 ID の別の PC がある
+                    // 自分の名前のファイルが、公開したことのない内容なら、同じ端末 ID の別の PC がある
                     let digest = format::digest(&file.device, &file.state);
                     if let Some(published) = &record.published {
-                        if digest != published.digest && !published.pending.contains(&digest) {
-                            taken.collision = true;
+                        if digest != published.digest {
+                            if published.pending.contains(&digest)
+                                || published.history.contains(&digest)
+                            {
+                                taken.stale = true;
+                                // 書き直せるまで、次の回も読む（公開に失敗しても、古い内容を残さない）
+                                if let Some(seen) = record.seen.get_mut(name) {
+                                    seen.modified = 0;
+                                }
+                            } else {
+                                taken.collision = true;
+                            }
                         }
                     }
+                    taken.own = Some(digest);
                 }
             }
             Load::Unusable { newer } => {
@@ -492,15 +547,17 @@ enum Decision {
     Write,
 }
 
-/// 公開するかを決める。`digest` は今の状態の指紋。
+/// 公開するかを決める。`digest` は今の状態の指紋を作る（公開しないときは作らず、空を返す）。`stale` は、
+/// 自分のファイルが前に公開した内容に戻っていたこと。
 fn decide_publish(
     record: &SyncRecord,
     own_name: &str,
-    digest: &str,
+    digest: impl FnOnce() -> String,
     now: u64,
     day_passed: bool,
     collision: bool,
-) -> Decision {
+    stale: bool,
+) -> (Decision, String) {
     // 自分のファイルが読めない（壊れている・読めなかった）ときは、無いときと同じに、公開し直す
     let own_listed = record
         .seen
@@ -511,16 +568,45 @@ fn decide_publish(
         record.local_revision > published.local_revision
             || (record.revision > published.revision && now.saturating_sub(published.at) >= DAY_MS)
     });
-    if !(due || day_passed || !own_listed || collision) {
-        return Decision::Skip;
+    if !(due || day_passed || !own_listed || collision || stale) {
+        return (Decision::Skip, String::new());
     }
-    let identical =
-        previous.is_some_and(|published| published.digest == digest) && own_listed && !collision;
-    if identical && !day_passed {
+    let digest = digest();
+    let identical = previous.is_some_and(|published| published.digest == digest)
+        && own_listed
+        && !collision
+        && !stale;
+    let decision = if identical && !day_passed {
         Decision::MarkPublished
     } else {
         Decision::Write
+    };
+    (decision, digest)
+}
+
+/// 公開済みの記録を `next` に置き換える。前の指紋と保留は、以前の指紋として残す。
+fn succeed(previous: Option<Published>, next: &Published) -> Published {
+    let mut next = next.clone();
+    let Some(previous) = previous else {
+        return next;
+    };
+    let mut history = previous.history;
+    for older in std::iter::once(previous.digest).chain(previous.pending) {
+        if !older.is_empty() {
+            remember(&mut history, older);
+        }
     }
+    history.retain(|kept| *kept != next.digest);
+    next.history = history;
+    next
+}
+
+/// 以前の指紋を、重複なく末尾に入れる。`MAX_HISTORY` を超えた分は古いものから落とす。
+fn remember(history: &mut Vec<String>, digest: String) {
+    history.retain(|kept| *kept != digest);
+    history.push(digest);
+    let excess = history.len().saturating_sub(MAX_HISTORY);
+    history.drain(..excess);
 }
 
 /// 自分のファイルを書けた後に分かったこと。
@@ -530,20 +616,20 @@ struct Sent {
     confirmation: Result<Option<Confirmation>, StoreError>,
 }
 
-/// ロックの外で公開して、公開済みを記録する。書けなければ、記録せずに None（次の回でやり直す）。
+/// ロックの外で公開して、公開済みを記録する。書けなければ、記録せずに失敗を返す（次の回でやり直す）。
 fn publish_and_confirm(
     paths: &Paths,
     directory: &Path,
     device: &str,
     bytes: &[u8],
     published: &Published,
-) -> Option<Sent> {
-    folder::publish(directory, device, bytes).ok()?;
+) -> std::io::Result<Sent> {
+    folder::publish(directory, device, bytes)?;
     let own_stat = folder::stat(directory, &format!("{device}.json"));
     #[cfg(test)]
     tests::before_confirm();
     let confirmation = confirm_published(paths, published, device, own_stat.as_ref());
-    Some(Sent {
+    Ok(Sent {
         own_stat,
         confirmation,
     })
@@ -568,6 +654,18 @@ fn retry_later(memory: &mut Memory) -> Outcome {
     Outcome {
         busy: true,
         ..Outcome::default()
+    }
+}
+
+/// 自分のファイルを読めるまで何も変えない。やり直し（busy）の回は画面の状態が変わらないので、続くなら
+/// 失敗にして知らせる。
+fn wait_for_own_file(memory: &mut Memory) -> Outcome {
+    memory.own_unreadable = memory.own_unreadable.saturating_add(1);
+    let outcome = retry_later(memory);
+    if memory.own_unreadable > OWN_UNREADABLE_RETRIES {
+        fail(ErrorKind::Other)
+    } else {
+        outcome
     }
 }
 
@@ -616,10 +714,8 @@ fn recover_record(
         own_extra: file.extra.clone(),
         published: Some(Published {
             digest: format::digest(device, &file.state),
-            pending: Vec::new(),
             at: now,
-            local_revision: 0,
-            revision: 0,
+            ..Published::default()
         }),
         ..SyncRecord::default()
     };
@@ -650,7 +746,7 @@ fn confirm_published(
         return Ok(None);
     }
     let edited = current.local_revision != published.local_revision;
-    current.published = Some(published.clone());
+    current.published = Some(succeed(current.published.take(), published));
     if let Some(stat) = own_stat {
         current.seen.insert(
             format!("{device}.json"),
@@ -1352,6 +1448,252 @@ mod tests {
     }
 
     #[test]
+    fn an_older_version_of_the_own_file_is_published_again() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        let device = pc.device();
+        let older = std::fs::read(own_file(&pc, base.path())).unwrap();
+        pc.add(2000, "い", "伊", "");
+        pc.sync(base.path(), 2100);
+        // クラウドが前の版に戻した。最初の公開は、置き換えられずに失敗する
+        std::fs::write(own_file(&pc, base.path()), &older).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(own_file(&pc, base.path()))
+            .unwrap();
+        assert_eq!(
+            pc.sync(base.path(), 3000).error,
+            Some(ErrorKind::PublishFailed)
+        );
+        drop(held);
+        let outcome = pc.sync(base.path(), 3100);
+        assert!(outcome.error.is_none() && outcome.published);
+        assert_eq!(pc.device(), device, "衝突とみなさない");
+        let file =
+            format::parse_device_file(&std::fs::read(own_file(&pc, base.path())).unwrap()).unwrap();
+        assert_eq!(file.state.live_count(), 2);
+        assert!(pc.sync(base.path(), 3200).unchanged);
+    }
+
+    #[test]
+    fn a_broken_clock_saved_by_an_older_version_is_repaired() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        let mut other = Pc::new();
+        other.sync(base.path(), 1200);
+        {
+            let lock = store::lock(&pc.paths).unwrap();
+            let mut record = lock.read_record().unwrap().unwrap();
+            record.clock = Clock {
+                at: format::MAX_STAMP_AT,
+                seq: format::MAX_STAMP_SEQ,
+            };
+            lock.write_record(&record).unwrap();
+        }
+        pc.remove(2000, "あ", "亜");
+        pc.sync(base.path(), 2100);
+        other.sync(base.path(), 2200);
+        pc.memory.reset();
+        pc.sync(base.path(), 2300);
+        assert!(pc.words().is_empty() && other.words().is_empty());
+    }
+
+    #[test]
+    fn an_own_file_over_the_limit_is_not_written() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        let before = std::fs::read(own_file(&pc, base.path())).unwrap();
+        {
+            let lock = store::lock(&pc.paths).unwrap();
+            let mut record = lock.read_record().unwrap().unwrap();
+            // 見出しに持ち回る項目で、上限を超えさせる
+            let big = "x".repeat(format::MAX_FILE_BYTES as usize);
+            record.own_extra.insert("big".into(), big.into());
+            lock.write_record(&record).unwrap();
+        }
+        // 編集は止めない
+        pc.add(2000, "い", "伊", "");
+        let outcome = pc.sync(base.path(), 2100);
+        assert_eq!(outcome.error, Some(ErrorKind::TooLarge));
+        assert!(!outcome.published);
+        assert_eq!(std::fs::read(own_file(&pc, base.path())).unwrap(), before);
+        assert_eq!(pc.words().len(), 2);
+    }
+
+    /// 読めるが置き換えられないように、自分のファイルを開いたままにする。
+    fn hold_own_file(pc: &Pc, base: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(own_file(pc, base))
+            .unwrap()
+    }
+
+    #[test]
+    fn publish_failures_after_forgetting_the_folder_keep_the_device_id() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        let device = pc.device();
+        pc.add(2000, "い", "伊", "");
+        store::forget_folder(&pc.paths).unwrap();
+        // フォルダーの変更やつなぎ直しの後は、公開できるまで毎回全部読む
+        pc.memory.reset();
+        let held = hold_own_file(&pc, base.path());
+        for now in [2100, 2200] {
+            assert_eq!(
+                pc.sync(base.path(), now).error,
+                Some(ErrorKind::PublishFailed)
+            );
+            assert_eq!(pc.device(), device, "衝突とみなさない");
+        }
+        drop(held);
+        assert!(pc.sync(base.path(), 2300).published);
+        assert_eq!(pc.device(), device);
+        // 公開したことのない内容は、今までどおり別の PC とみなす
+        let bytes = write_device_file(&device, "PC", "1", 1, &State::new(), &BTreeMap::new());
+        std::fs::write(own_file(&pc, base.path()), bytes).unwrap();
+        pc.sync(base.path(), 3000);
+        assert_ne!(pc.device(), device);
+    }
+
+    #[test]
+    fn an_unconfirmed_publish_is_remembered_beyond_the_pending_limit() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        let device = pc.device();
+        // 公開は成功し、確定の前に止まった
+        {
+            let on_disk = format::digest(&device, &pc.record().unwrap().state);
+            let lock = store::lock(&pc.paths).unwrap();
+            let mut record = lock.read_record().unwrap().unwrap();
+            record.published = Some(Published {
+                digest: "older".into(),
+                pending: vec![on_disk],
+                ..Published::default()
+            });
+            lock.write_record(&record).unwrap();
+        }
+        pc.memory.reset();
+        let held = hold_own_file(&pc, base.path());
+        for round in 0..(MAX_PENDING as u64 + 3) {
+            pc.add(2000 + round, "い", &format!("伊{round}"), "");
+            assert_eq!(
+                pc.sync(base.path(), 3000 + round).error,
+                Some(ErrorKind::PublishFailed)
+            );
+            assert_eq!(pc.device(), device, "衝突とみなさない");
+        }
+        drop(held);
+    }
+
+    /// 読むことも置き換えることもできないように、自分のファイルを開いたままにする。
+    fn lock_own_file(pc: &Pc, base: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(own_file(pc, base))
+            .unwrap()
+    }
+
+    #[test]
+    fn an_unreadable_own_file_after_forgetting_the_folder_is_not_published_over() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        let device = pc.device();
+        pc.add(2000, "い", "伊", "");
+        store::forget_folder(&pc.paths).unwrap();
+        pc.memory.reset();
+        let held = lock_own_file(&pc, base.path());
+        // 少しの間はすぐやり直し、続くなら画面に出す
+        for now in [2100, 2200, 2300] {
+            let outcome = pc.sync(base.path(), now);
+            assert!(outcome.busy && outcome.error.is_none());
+        }
+        for now in [2400, 2500] {
+            let outcome = pc.sync(base.path(), now);
+            assert!(!outcome.busy);
+            assert_eq!(outcome.error, Some(ErrorKind::Other));
+        }
+        drop(held);
+        let outcome = pc.sync(base.path(), 2600);
+        assert!(outcome.published && outcome.error.is_none());
+        assert_eq!(pc.device(), device, "衝突とみなさない");
+        let bytes = write_device_file(&device, "PC", "1", 1, &State::new(), &BTreeMap::new());
+        std::fs::write(own_file(&pc, base.path()), bytes).unwrap();
+        pc.sync(base.path(), 3000);
+        assert_ne!(pc.device(), device);
+    }
+
+    #[test]
+    fn an_unreadable_own_file_while_rebuilding_the_record_is_reported() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        std::fs::write(pc.paths.sync_record(), "{broken").unwrap();
+        pc.memory.reset();
+        let held = lock_own_file(&pc, base.path());
+        for now in [2100, 2200, 2300] {
+            assert!(pc.sync(base.path(), now).busy);
+        }
+        assert_eq!(pc.sync(base.path(), 2400).error, Some(ErrorKind::Other));
+        drop(held);
+        assert!(pc.sync(base.path(), 2500).error.is_none());
+    }
+
+    #[test]
+    fn a_pending_digest_survives_edits_while_the_own_file_is_unreadable() {
+        let base = folder();
+        let mut pc = Pc::new();
+        pc.add(1000, "あ", "亜", "");
+        pc.sync(base.path(), 1100);
+        let device = pc.device();
+        // 公開は成功し、確定の前に止まった
+        {
+            let on_disk = format::digest(&device, &pc.record().unwrap().state);
+            let lock = store::lock(&pc.paths).unwrap();
+            let mut record = lock.read_record().unwrap().unwrap();
+            record.published = Some(Published {
+                digest: "older".into(),
+                pending: vec![on_disk],
+                ..Published::default()
+            });
+            lock.write_record(&record).unwrap();
+        }
+        pc.memory.reset();
+        let held = lock_own_file(&pc, base.path());
+        for round in 0..(MAX_PENDING as u64 + 3) {
+            pc.add(2000 + round, "い", &format!("伊{round}"), "");
+            assert_eq!(
+                pc.sync(base.path(), 3000 + round).error,
+                Some(ErrorKind::PublishFailed)
+            );
+        }
+        drop(held);
+        assert!(pc.sync(base.path(), 4000).published);
+        assert_eq!(pc.device(), device, "衝突とみなさない");
+    }
+
+    #[test]
     fn pending_digests_are_kept_in_order_and_limited() {
         let base = folder();
         let mut pc = Pc::new();
@@ -1386,6 +1728,7 @@ mod tests {
         let published = Published {
             digest: "d".into(),
             pending: Vec::new(),
+            history: Vec::new(),
             at: 5,
             local_revision: 1,
             revision: 1,

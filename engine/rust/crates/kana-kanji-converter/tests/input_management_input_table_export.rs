@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::error::Error;
 
 use kana_kanji_converter::input_management::input_style_manager::ExportError;
+use kana_kanji_converter::input_management::input_tables::default_roman_to_kana_map;
 use kana_kanji_converter::input_management::{
     InputPiece, InputStyleManager, InputTable, KeyElement, Modifier, ValueElement,
 };
@@ -107,7 +108,10 @@ fn test_export_table_throws_on_unsupported_key() -> TestResult {
 
 #[test]
 fn test_keeping_original_order() -> TestResult {
-    let url = std::env::temp_dir().join("kuzukey_input_management_export_order.tsv");
+    let url = std::env::temp_dir().join(format!(
+        "kuzukey_input_management_{}_export_order.tsv",
+        std::process::id()
+    ));
     std::fs::write(&url, "a\tあ\nka\tか\n")?;
     let table = InputStyleManager::load_table(&url);
     std::fs::remove_file(&url)?;
@@ -122,6 +126,19 @@ fn test_keeping_original_order() -> TestResult {
 fn test_default_table_export() -> TestResult {
     let table = InputTable::default_roman_to_kana();
     let tsv = InputStyleManager::export_table(&table).map_err(|e| format!("{e:?}"))?;
-    assert!(tsv.starts_with("a\tあ"));
+    // 表の順（元の対の順）のあとに、末尾の規則が 3 つ続く
+    let mut expected: Vec<String> = default_roman_to_kana_map()
+        .iter()
+        .map(|(key, value)| format!("{key}\t{value}"))
+        .collect();
+    expected.extend(
+        [
+            "{composition-separator}\t",
+            "n{composition-separator}\tん",
+            "n{any character}\tん{any character}",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(tsv, expected.join("\n"));
     Ok(())
 }

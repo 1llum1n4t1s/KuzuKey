@@ -500,14 +500,6 @@ impl Loudstxt3Builder {
         write_atomically(url, &result)
     }
 
-    /// 既定の `entriesPerShard` で `write_aligned` する。
-    ///
-    /// # Errors
-    /// ファイルの書き込みに失敗したとき。
-    pub fn write_aligned2048(items: &[Loudstxt3Item], url: &Path) -> io::Result<()> {
-        Self::write_aligned(items, url, DictionaryBuilder::ENTRIES_PER_SHARD)
-    }
-
     /// 固定の件数ごとに分けて loudstxt3 を連番で書く。書いたファイルの数を返す。
     ///
     /// # Errors

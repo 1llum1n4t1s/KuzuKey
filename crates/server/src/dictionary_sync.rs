@@ -1,6 +1,7 @@
 //! ユーザー辞書の同期の専用スレッド。同期フォルダーを読み書きし、他の PC の変更を取り込むのは server だけ。
 //!
-//! 変換用のロックの外で動き、辞書が変わったときだけ、呼び出し側（`reload`）に変換エンジンの辞書を読み直させる。
+//! 変換用のロックの外で動き、毎回呼び出し側（`refresh`）を呼ぶ。`refresh` は、辞書が変わったときと、
+//! 読めなかった設定と辞書があるときに、変換エンジンに読み直させる。
 //! 起動の 10 秒後に 1 回、以後は 60 秒ごと（フォルダーの失敗の後は 5 分あけて）と、UpdateConfig で起こされたときに
 //! 1 回行う。ファイルの監視はしない。1 回の流れは `user_dictionary_sync::run`。Google ドライブにつないでいるときは、
 //! その前後の受け取りと送信を含めて `google_drive::sync`。
@@ -17,7 +18,7 @@ use google_drive::{auth, token};
 use user_dictionary_sync::folder;
 use user_dictionary_sync::run::{self, Context, Memory, Outcome};
 use user_dictionary_sync::status::{self, ErrorKind, Status};
-use user_dictionary_sync::store::{self, Paths};
+use user_dictionary_sync::store::{self, Paths, StoreError};
 
 use crate::settings::{dictionary_sync_settings, DictionarySyncSettings};
 
@@ -60,20 +61,24 @@ impl Waker {
     }
 }
 
-/// 同期のスレッドを始める。`reload` は、`user_dictionary.json` が変わったときに呼ぶ（変換エンジンの辞書の読み直し）。
-pub fn spawn(settings_file: Option<PathBuf>, reload: impl Fn() + Send + 'static) -> Arc<Waker> {
+/// 同期のスレッドを始める。`refresh` は回ごとに呼び、`user_dictionary.json` が変わったかを渡す
+/// （変換エンジンの辞書の読み直しと、読めなかった設定・辞書の読み直し）。
+pub fn spawn(
+    settings_file: Option<PathBuf>,
+    refresh: impl Fn(bool) + Send + 'static,
+) -> Arc<Waker> {
     let waker = Arc::new(Waker::default());
     let thread_waker = Arc::clone(&waker);
     let spawned = std::thread::Builder::new()
         .name("dictionary-sync".to_string())
-        .spawn(move || worker(settings_file.as_deref(), &reload, &thread_waker));
+        .spawn(move || worker(settings_file.as_deref(), &refresh, &thread_waker));
     if let Err(error) = spawned {
         shared::log_error!("Failed to start the dictionary sync thread: {error}");
     }
     waker
 }
 
-fn worker(settings_file: Option<&Path>, reload: &dyn Fn(), waker: &Waker) {
+fn worker(settings_file: Option<&Path>, refresh: &dyn Fn(bool), waker: &Waker) {
     let Some(paths) = Paths::from_env() else {
         return;
     };
@@ -91,56 +96,75 @@ fn worker(settings_file: Option<&Path>, reload: &dyn Fn(), waker: &Waker) {
     let mut active = false;
     let mut delay = START_DELAY;
     let mut busy_runs = 0_u32;
-    // 起動時の接続は「変わった」とみなさない（前回うまくいった時刻を残す）
-    let mut connection = dictionary_sync_settings(settings_file).drive_connection;
+    // 起動時の行き先は「変わった」とみなさない（前回うまくいった時刻を残す）
+    let mut destination = Destination::default();
+    if let Some(settings) = dictionary_sync_settings(settings_file) {
+        destination.observe(&settings);
+    }
     let mut drive: Option<Drive> = None;
     loop {
         waker.wait(delay);
         delay = POLL;
-        let settings = dictionary_sync_settings(settings_file);
-        // つなぎ直したり方式を変えたりしたら、前の接続の状態は使わない
-        if connection != settings.drive_connection {
-            connection.clone_from(&settings.drive_connection);
+        // 設定を読めない間は今の状態を変えず、busy と同じように少し後でやり直す
+        let Some(settings) = dictionary_sync_settings(settings_file) else {
+            reload_guarded(refresh, false);
+            retry_soon(&mut busy_runs, &mut delay);
+            continue;
+        };
+        // つなぎ直したり、方式やフォルダーを変えたりしたら、前の行き先の状態は使わない
+        if destination.observe(&settings) {
             drive = None;
             memory.reset();
             last_success = 0;
         }
+        let connection = settings.drive_connection.as_str();
         if !settings.enable || (settings.folder.is_empty() && connection.is_empty()) {
             // 止めている間は、フォルダーに触らない。再開したときは、全部を読み直す
             if active {
                 memory.reset();
                 active = false;
             }
+            busy_runs = 0;
+            reload_guarded(refresh, false);
             continue;
         }
         active = true;
         // 設定アプリは、頼んだ後に始まった同期だけを待ち終わりとみなすので、始めた時刻を残す
         let started = store::now_millis();
-        let outcome = if connection.is_empty() {
-            run_guarded(&settings, &paths, &forbidden, &computer, &mut memory)
-        } else {
-            let connected = || {
-                let current = dictionary_sync_settings(settings_file);
-                current.enable && current.drive_connection == connection
-            };
-            let cycle = Cycle {
-                paths: &paths,
-                connection: &connection,
-                connected: &connected,
-                now: store::now_millis(),
-                computer: &computer,
-                app_version: env!("CARGO_PKG_VERSION"),
-            };
-            run_drive_guarded(&cycle, &mut drive, &mut memory)
-        };
-        if outcome.dictionary_changed {
-            reload();
-        }
-        if outcome.busy {
-            busy_runs = busy_runs.saturating_add(1);
-            if busy_runs <= BUSY_RETRIES {
-                delay = BUSY_DELAY;
+        // 前の行き先で見た記録と公開した記録を忘れられるまでは、同期しない
+        let outcome = match destination.forget_old(|| store::forget_folder(&paths)) {
+            Err(error) => Outcome {
+                error: Some(match error {
+                    StoreError::LockTimeout => ErrorKind::LockTimeout,
+                    StoreError::DictionaryUnreadable => ErrorKind::DictionaryUnreadable,
+                    StoreError::RecordNewer => ErrorKind::RecordNewer,
+                    _ => ErrorKind::Other,
+                }),
+                ..Outcome::default()
+            },
+            Ok(()) if connection.is_empty() => {
+                run_guarded(&settings, &paths, &forbidden, &computer, &mut memory)
             }
+            Ok(()) => {
+                let connected = || {
+                    dictionary_sync_settings(settings_file).is_some_and(|current| {
+                        current.enable && current.drive_connection == connection
+                    })
+                };
+                let cycle = Cycle {
+                    paths: &paths,
+                    connection,
+                    connected: &connected,
+                    now: store::now_millis(),
+                    computer: &computer,
+                    app_version: env!("CARGO_PKG_VERSION"),
+                };
+                run_drive_guarded(&cycle, &mut drive, &mut memory)
+            }
+        };
+        reload_guarded(refresh, outcome.dictionary_changed);
+        if outcome.busy {
+            retry_soon(&mut busy_runs, &mut delay);
             continue;
         }
         busy_runs = 0;
@@ -173,6 +197,7 @@ fn worker(settings_file: Option<&Path>, reload: &dyn Fn(), waker: &Waker) {
                     | ErrorKind::SignInRequired
                     | ErrorKind::DriveUnavailable
                     | ErrorKind::StorageFull
+                    | ErrorKind::TooLarge
             )
         ) {
             delay = FOLDER_FAILURE_DELAY;
@@ -202,13 +227,7 @@ fn run_guarded(
         computer,
         app_version: env!("CARGO_PKG_VERSION"),
     };
-    catch_unwind(AssertUnwindSafe(|| run::run_once(&context, memory))).unwrap_or_else(|_| {
-        memory.reset();
-        Outcome {
-            error: Some(ErrorKind::Other),
-            ..Outcome::default()
-        }
-    })
+    guarded(memory, |memory| run::run_once(&context, memory))
 }
 
 /// Google ドライブの同期 1 回。許可が無い（このビルドで使えないときも）なら、ログインを求める。
@@ -224,16 +243,7 @@ fn run_drive_guarded(cycle: &Cycle<'_>, drive: &mut Option<Drive>, memory: &mut 
             ..Outcome::default()
         };
     };
-    let outcome =
-        catch_unwind(AssertUnwindSafe(|| cycle.run(client, memory))).unwrap_or_else(|_| {
-            memory.reset();
-            Outcome {
-                error: Some(ErrorKind::Other),
-                // 辞書を書いた後かもしれないので、読み直させる
-                dictionary_changed: true,
-                ..Outcome::default()
-            }
-        });
+    let outcome = guarded(memory, |memory| cycle.run(client, memory));
     // 保存した許可を、次の回で読み直す
     if outcome.error == Some(ErrorKind::SignInRequired) {
         *drive = None;
@@ -245,5 +255,116 @@ fn run_drive_guarded(cycle: &Cycle<'_>, drive: &mut Option<Drive>, memory: &mut 
 fn report(outcome: &Outcome) {
     if let Some(error) = outcome.error {
         shared::log_error!("User dictionary sync failed: {error:?}");
+    }
+}
+
+/// 短い間隔でやり直す。続けて `BUSY_RETRIES` 回を超えたら、`POLL` のままにする。
+fn retry_soon(busy_runs: &mut u32, delay: &mut Duration) {
+    *busy_runs = busy_runs.saturating_add(1);
+    if *busy_runs <= BUSY_RETRIES {
+        *delay = BUSY_DELAY;
+    }
+}
+
+/// 同期 1 回分。panic しても失敗の結果にして返す。
+fn guarded(memory: &mut Memory, run: impl FnOnce(&mut Memory) -> Outcome) -> Outcome {
+    catch_unwind(AssertUnwindSafe(|| run(memory))).unwrap_or_else(|_| {
+        memory.reset();
+        Outcome {
+            error: Some(ErrorKind::Other),
+            // 辞書を書いた後かもしれないので、読み直させる
+            dictionary_changed: true,
+            ..Outcome::default()
+        }
+    })
+}
+
+/// 読み直し。途中で panic しても、スレッドを止めない。engine は読み直せなかった印を読む前に下ろすので、
+/// panic した読み直しを自動で繰り返さない。
+fn reload_guarded(refresh: &dyn Fn(bool), dictionary_changed: bool) {
+    if catch_unwind(AssertUnwindSafe(|| refresh(dictionary_changed))).is_err() {
+        shared::log_error!("Reloading the settings or the user dictionary panicked");
+    }
+}
+
+/// 同期の行き先（フォルダーと Google ドライブの接続）の変化を見て、前の行き先の記録を忘れる必要を持つ。
+#[derive(Default)]
+struct Destination {
+    current: Option<(String, String)>,
+    forget: bool,
+}
+
+impl Destination {
+    /// 前に見た行き先から変わっていれば `true`。最初に見た値は、変わったとみなさない。
+    fn observe(&mut self, settings: &DictionarySyncSettings) -> bool {
+        let next = (settings.folder.clone(), settings.drive_connection.clone());
+        let changed = self
+            .current
+            .as_ref()
+            .is_some_and(|current| *current != next);
+        self.forget |= changed;
+        self.current = Some(next);
+        changed
+    }
+
+    /// 忘れる必要があれば `forget` を行う。成功するまで、必要の印を残す。
+    fn forget_old<E>(&mut self, forget: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+        if self.forget {
+            forget()?;
+            self.forget = false;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicked_run_asks_for_a_reload() {
+        let outcome = guarded(&mut Memory::default(), |_| panic!("sync panic for test"));
+        assert_eq!(outcome.error, Some(ErrorKind::Other));
+        // 辞書を書いた後かもしれない
+        assert!(outcome.dictionary_changed);
+    }
+
+    #[test]
+    fn a_panicked_reload_does_not_stop_the_thread() {
+        reload_guarded(&|_| panic!("reload panic for test"), true);
+    }
+
+    #[test]
+    fn the_old_folder_is_forgotten_after_the_destination_changes() {
+        let settings = |folder: &str, connection: &str| DictionarySyncSettings {
+            enable: true,
+            folder: folder.to_string(),
+            drive_connection: connection.to_string(),
+        };
+        // (忘れる処理を呼んだか, うまくいったか)
+        let forget = |destination: &mut Destination, ok: bool| {
+            let mut called = false;
+            let result = destination.forget_old(|| {
+                called = true;
+                if ok {
+                    Ok(())
+                } else {
+                    Err(())
+                }
+            });
+            (called, result.is_ok())
+        };
+        let mut destination = Destination::default();
+        // 起動時の最初の値は、変わったとみなさない
+        assert!(!destination.observe(&settings("a", "")));
+        assert_eq!(forget(&mut destination, true), (false, true));
+        assert!(destination.observe(&settings("b", "")));
+        assert_eq!(forget(&mut destination, false), (true, false));
+        // 成功するまで残る
+        assert!(!destination.observe(&settings("b", "")));
+        assert_eq!(forget(&mut destination, true), (true, true));
+        assert_eq!(forget(&mut destination, true), (false, true));
+        assert!(destination.observe(&settings("b", "drive")));
+        assert_eq!(forget(&mut destination, true), (true, true));
     }
 }

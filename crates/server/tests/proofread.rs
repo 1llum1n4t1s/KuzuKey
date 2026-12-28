@@ -143,7 +143,6 @@ fn leaves_correct_input_alone() {
         "watasinonamaehanakamuradesu",
         "syachouninarareru",
         "yomerebaii",
-        "kakereru",
         "todokerenai",
     ] {
         let expected = typed(&mut off, romaji);

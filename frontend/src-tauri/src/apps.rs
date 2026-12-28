@@ -341,14 +341,26 @@ fn link_exe(target: &str, arguments: &str) -> Option<PathBuf> {
     }
     let target = Path::new(target);
     let name = exe_name(target)?;
-    let mut words = arguments.split_whitespace();
-    match words.next() {
-        None => Some(target.to_path_buf()),
-        Some("--processStart") if name.eq_ignore_ascii_case("update.exe") => {
-            let app = words.next()?.trim_matches('"');
-            newest_squirrel_app(target.parent()?, app)
-        }
-        Some(_) => None,
+    let arguments = arguments.trim();
+    if arguments.is_empty() {
+        return Some(target.to_path_buf());
+    }
+    if !name.eq_ignore_ascii_case("update.exe") {
+        return None;
+    }
+    newest_squirrel_app(target.parent()?, process_start_app(arguments)?)
+}
+
+/// `--processStart` の後の exe の名前。空白を含む名前は `"` で囲まれている。
+fn process_start_app(arguments: &str) -> Option<&str> {
+    let rest = arguments.strip_prefix("--processStart")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').map(|(app, _)| app),
+        None => rest.split_whitespace().next(),
     }
 }
 
@@ -485,9 +497,25 @@ mod tests {
         let update = update.to_str().unwrap();
         let squirrel = link_exe(update, "--processStart Discord.exe");
         let missing = link_exe(update, "--processStart Other.exe");
+        let spaced = app.with_file_name("My App.exe");
+        std::fs::write(&spaced, "").unwrap();
+        let quoted = link_exe(
+            update,
+            r#"--processStart "My App.exe" --process-start-args "--a b""#,
+        );
+        let followed = link_exe(
+            update,
+            "--processStart Discord.exe --process-start-args --x",
+        );
+        let unclosed = link_exe(update, r#"--processStart "Discord.exe"#);
+        let other_option = link_exe(update, "--process-start-args Discord.exe");
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(squirrel, Some(app));
+        assert_eq!(squirrel.as_ref(), Some(&app));
         assert_eq!(missing, None);
+        assert_eq!(quoted, Some(spaced));
+        assert_eq!(followed, Some(app));
+        assert_eq!(unclosed, None);
+        assert_eq!(other_option, None);
 
         assert_eq!(
             link_exe(r"C:\Apps\Code.exe", ""),

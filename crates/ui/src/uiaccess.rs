@@ -5,9 +5,9 @@ use std::{ffi::c_void, ptr::addr_of_mut};
 
 use anyhow::Result;
 use windows::{
-    core::{BOOL, PWSTR},
+    core::{Owned, BOOL, PWSTR},
     Win32::{
-        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+        Foundation::{CloseHandle, HANDLE},
         Security::{
             DuplicateTokenEx, GetTokenInformation, LookupPrivilegeValueW, PrivilegeCheck,
             SecurityAnonymous, SecurityImpersonation, SetTokenInformation, TokenImpersonation,
@@ -17,19 +17,29 @@ use windows::{
         },
         System::{
             Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32,
+                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
                 TH32CS_SNAPPROCESS,
             },
             Environment::GetCommandLineW,
             SystemServices::PRIVILEGE_SET_ALL_NECESSARY,
             Threading::{
-                CreateProcessAsUserW, ExitProcess, GetCurrentProcess, GetStartupInfoW, OpenProcess,
-                OpenProcessToken, SetThreadToken, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+                CreateProcessAsUserW, ExitProcess, GetCurrentProcess, GetExitCodeProcess,
+                GetStartupInfoW, OpenProcess, OpenProcessToken, SetThreadToken,
+                WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
                 PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
             },
         },
     },
 };
+
+/// `PROCESSENTRY32W::szExeFile`（NUL 終端）が winlogon の実行ファイル名か。
+fn is_winlogon(exe_file: &[u16]) -> bool {
+    let end = exe_file
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(exe_file.len());
+    String::from_utf16_lossy(&exe_file[..end]).eq_ignore_ascii_case("winlogon.exe")
+}
 
 /// get token from current process
 fn open_current_process_token() -> Result<HANDLE> {
@@ -84,68 +94,63 @@ pub fn duplicate_winlogon_token(
     unsafe {
         LookupPrivilegeValueW(None, SE_TCB_NAME, &mut privilege_set.Privilege[0].Luid)?;
 
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?;
-        anyhow::ensure!(
-            snapshot != INVALID_HANDLE_VALUE,
-            "CreateToolhelp32Snapshot failed"
-        );
+        // 失敗は Err で返る
+        let snapshot = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?);
 
-        let mut process_entry = PROCESSENTRY32 {
-            dwSize: std::mem::size_of::<PROCESSENTRY32>() as u32,
+        let mut process_entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
 
-        Process32First(snapshot, &mut process_entry)?;
-        while let Ok(()) = Process32Next(snapshot, &mut process_entry) {
-            // check if the process is winlogon
-            let exe_string = process_entry
-                .szExeFile
-                .iter()
-                .map(|&c| c as u8)
-                .collect::<Vec<_>>();
-            let exe_string = String::from_utf8(exe_string)?;
+        let mut next = Process32FirstW(*snapshot, &mut process_entry);
+        while next.is_ok() {
+            if is_winlogon(&process_entry.szExeFile) {
+                // 列挙の後に終わったものや、同じ名前の開けないプロセスは飛ばす
+                let Ok(process) = OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    process_entry.th32ProcessID,
+                ) else {
+                    next = Process32NextW(*snapshot, &mut process_entry);
+                    continue;
+                };
+                let process = Owned::new(process);
 
-            if !exe_string.to_lowercase().contains("winlogon") {
-                continue;
+                let mut token = Owned::new(HANDLE::default());
+                if OpenProcessToken(*process, TOKEN_QUERY | TOKEN_DUPLICATE, &mut *token).is_err() {
+                    next = Process32NextW(*snapshot, &mut process_entry);
+                    continue;
+                }
+
+                let mut privilege_result = BOOL::default();
+                PrivilegeCheck(*token, &mut privilege_set as *mut _, &mut privilege_result)?;
+
+                let mut token_session_id: u32 = 0;
+                let mut token_info_length: u32 = 0;
+
+                GetTokenInformation(
+                    *token,
+                    TokenSessionId,
+                    Some(addr_of_mut!(token_session_id) as *mut c_void),
+                    std::mem::size_of::<u32>() as u32,
+                    &mut token_info_length,
+                )?;
+
+                // 別のセッション（コンソールと RDP、ユーザーの切り替え）の winlogon も列挙されるので飛ばす。
+                // SE_TCB を持たない同じ名前のプロセスも飛ばす
+                if privilege_result.as_bool() && token_session_id == session_id {
+                    DuplicateTokenEx(
+                        *token,
+                        desired_access,
+                        None,
+                        SecurityImpersonation,
+                        TokenImpersonation,
+                        h_token,
+                    )?;
+                    return Ok(());
+                }
             }
-
-            let process = OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION,
-                false,
-                process_entry.th32ProcessID,
-            )?;
-
-            let mut token = HANDLE::default();
-            OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &mut token)?;
-
-            let mut privilege_result = false.into();
-            PrivilegeCheck(token, &mut privilege_set as *mut _, &mut privilege_result)?;
-
-            let mut token_session_id: u32 = 0;
-            let mut token_info_length: u32 = 0;
-
-            GetTokenInformation(
-                token,
-                TokenSessionId,
-                Some(addr_of_mut!(token_session_id) as *mut c_void),
-                std::mem::size_of::<u32>() as u32,
-                &mut token_info_length,
-            )?;
-
-            // 別のセッション（コンソールと RDP、ユーザーの切り替え）の winlogon も列挙されるので飛ばす
-            if token_session_id != session_id {
-                continue;
-            }
-
-            DuplicateTokenEx(
-                token,
-                desired_access,
-                None,
-                SecurityImpersonation,
-                TokenImpersonation,
-                h_token,
-            )?;
-            return Ok(());
+            next = Process32NextW(*snapshot, &mut process_entry);
         }
     }
 
@@ -153,32 +158,31 @@ pub fn duplicate_winlogon_token(
 }
 
 pub fn create_uiaccess_token(token_handle: &mut HANDLE) -> Result<()> {
-    let mut token_self = HANDLE::default();
-
     unsafe {
+        let mut token_self = Owned::new(HANDLE::default());
         OpenProcessToken(
             GetCurrentProcess(),
             TOKEN_QUERY | TOKEN_DUPLICATE,
-            &mut token_self,
+            &mut *token_self,
         )?;
 
         let mut session_id = 0;
         let mut token_info_length = 0;
 
         GetTokenInformation(
-            token_self,
+            *token_self,
             TokenSessionId,
             Some(addr_of_mut!(session_id) as *mut c_void),
             std::mem::size_of::<u32>() as u32,
             &mut token_info_length,
         )?;
 
-        let mut system_token_handle = HANDLE::default();
+        let mut system_token_handle = Owned::new(HANDLE::default());
         duplicate_winlogon_token(session_id, TOKEN_IMPERSONATE, &mut system_token_handle)?;
 
-        SetThreadToken(None, Some(system_token_handle))?;
+        SetThreadToken(None, Some(*system_token_handle))?;
         DuplicateTokenEx(
-            token_self,
+            *token_self,
             TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
             None,
             SecurityAnonymous,
@@ -206,7 +210,8 @@ pub fn prepare_uiaccess_token() -> Result<()> {
         return Ok(());
     }
 
-    let mut token_handle = HANDLE::default();
+    // 安全性: 空のハンドルは閉じない。作れたものだけを、抜けるときに閉じる
+    let mut token_handle = unsafe { Owned::new(HANDLE::default()) };
     create_uiaccess_token(&mut token_handle)?;
 
     let mut startup_info = STARTUPINFOW::default();
@@ -215,7 +220,7 @@ pub fn prepare_uiaccess_token() -> Result<()> {
     unsafe {
         GetStartupInfoW(&mut startup_info);
         CreateProcessAsUserW(
-            Some(token_handle),
+            Some(*token_handle),
             None,
             Some(PWSTR(GetCommandLineW().as_ptr() as *mut u16)),
             None,
@@ -229,8 +234,35 @@ pub fn prepare_uiaccess_token() -> Result<()> {
         )?;
 
         println!("Process created with UIAccess token");
-        CloseHandle(process_info.hProcess)?;
-        CloseHandle(process_info.hThread)?;
-        ExitProcess(0);
+        let _ = CloseHandle(process_info.hThread);
+        // launcher はこのプロセスの終わりを ui の終わりとみなすので、起動した ui と一緒に終わる
+        WaitForSingleObject(process_info.hProcess, INFINITE);
+        let mut code = 1;
+        let _ = GetExitCodeProcess(process_info.hProcess, &mut code);
+        ExitProcess(code);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str) -> [u16; 260] {
+        let mut buffer = [0; 260];
+        for (slot, unit) in buffer.iter_mut().zip(name.encode_utf16()) {
+            *slot = unit;
+        }
+        buffer
+    }
+
+    #[test]
+    fn only_winlogon_exe_is_winlogon() {
+        assert!(is_winlogon(&entry("winlogon.exe")));
+        assert!(is_winlogon(&entry("WinLogon.EXE")));
+        assert!(!is_winlogon(&entry("fakewinlogon.exe")));
+        assert!(!is_winlogon(&entry("winlogon.exe.scr")));
+        // 下位の 8bit だけを見ると winlogon.exe になる名前
+        assert!(!is_winlogon(&entry("\u{0177}inlogon.exe")));
+        assert!(!is_winlogon(&entry("メモ帳.exe")));
     }
 }

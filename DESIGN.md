@@ -19,7 +19,7 @@ server と ui は、ほかのアプリが CPU を使い切っていても入力�
 
 入力中の応答には、前に確定した文と辞書の言葉から作る予測候補も付けます。確定済みの文字列を選んで変換し直す再変換では、client が選択した文字列を送り（`Reconvert`）、server が読みを推定して文節変換を始めます。どちらも [docs/design/prediction-and-reconversion.md](docs/design/prediction-and-reconversion.md) にあります。選択した文章の言い換え（`Rewrite`）は、engine の入力中の状態に触れず、選んだ言い換え方の案を 1 つ返します（[docs/design/rewrite.md](docs/design/rewrite.md)）。選択の上の「言い換え・翻訳」ボタンだけは、ui ではなく client の DLL が自分の窓で描きます。言い換え方の一覧と「置き換える」のクリックは、ui から client へウィンドウメッセージで戻します。
 
-3 プロセスは名前付きパイプ上の gRPC（tonic）で通信します。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため）。パイプの分け方、設定とユーザー辞書の読み書きの分担は [docs/design/ipc-and-settings.md](docs/design/ipc-and-settings.md) にあります。
+3 プロセスは名前付きパイプ上の gRPC（tonic）で通信します。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため。入力中に接続が無くなったときだけ、最初の 1 キーは入力を終えるのに使います）。パイプの分け方、設定とユーザー辞書の読み書きの分担は [docs/design/ipc-and-settings.md](docs/design/ipc-and-settings.md) にあります。
 
 ## 設計判断
 

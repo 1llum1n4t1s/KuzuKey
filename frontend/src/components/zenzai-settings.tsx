@@ -83,13 +83,15 @@ export function ZenzaiSettings({
                         <Switch
                             {...label}
                             checked={zenzai.enable}
-                            // 使えなくなった場合も、オフにはできる
-                            disabled={!usable && !zenzai.enable}
-                            onCheckedChange={(enable) =>
+                            // 使えなくなった場合も、オフにはできる。オフにした後のフォーカスを失わないように disabled は使わない
+                            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                            aria-disabled={!usable && !zenzai.enable}
+                            onCheckedChange={(enable) => {
+                                if (enable && !usable) return;
                                 save((data) => {
                                     data.zenzai = { ...data.zenzai, enable };
-                                })
-                            }
+                                });
+                            }}
                         />
                     )}
                 </SettingRow>

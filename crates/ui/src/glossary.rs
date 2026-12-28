@@ -3,6 +3,8 @@
 //! 辞書は exe の隣の `Gloss\gloss.bin`（`crates/gloss` の `gloss-build` が作ったもの）。
 //! 最初に必要になったときに読み、無い・壊れているときは語釈を出さない（候補の表示には影響しない）。
 
+use std::path::{Path, PathBuf};
+
 use gloss::Gloss;
 
 pub struct Glossary {
@@ -27,7 +29,7 @@ impl Glossary {
             self.loaded = true;
             self.gloss = std::env::current_exe()
                 .ok()
-                .and_then(|exe| Some(exe.parent()?.join("Gloss").join("gloss.bin")))
+                .and_then(|exe| Some(gloss_path(exe.parent()?)))
                 .and_then(|path| Gloss::open(&path));
         }
         let Some(gloss) = &self.gloss else {
@@ -65,10 +67,25 @@ impl Glossary {
     }
 }
 
+/// exe のあるフォルダー `base` の語釈の辞書。
+fn gloss_path(base: &Path) -> PathBuf {
+    shared::bundled_dir(base, "Gloss").join("gloss.bin")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn the_installed_gloss_of_this_version_is_read() {
+        let base = std::env::temp_dir().join(format!("kuzukey-gloss-{}", std::process::id()));
+        // ui の版は shared と同じ（installer/Installer.iss が照合する版）
+        let own = base.join(format!("Gloss-{}", env!("CARGO_PKG_VERSION")));
+        std::fs::create_dir_all(&own).unwrap();
+        assert_eq!(gloss_path(&base), own.join("gloss.bin"));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()

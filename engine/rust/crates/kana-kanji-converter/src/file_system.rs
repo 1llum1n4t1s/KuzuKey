@@ -2,9 +2,11 @@
 //!
 //! 実測の根拠は `tests/fs_behavior_swift.rs` のコメントに残している。
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// 先頭の BOM（`U+FEFF`）。
 const BOM: char = '\u{FEFF}';
@@ -19,6 +21,95 @@ pub fn read_to_string_utf8(path: &Path) -> io::Result<String> {
     let string = String::from_utf8(bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(strip_leading_bom(string))
+}
+
+thread_local! {
+    static READ_FAILURES: Cell<u64> = const { Cell::new(0) };
+    static FAILED_PATHS: RefCell<Option<HashSet<PathBuf>>> = const { RefCell::new(None) };
+}
+
+/// 読み取りの失敗を数える。無い・中身が違う（読み直しても変わらない）ものは数えない
+pub(crate) fn note_read_failure(error: &io::Error) {
+    if !matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+    ) {
+        READ_FAILURES.set(READ_FAILURES.get().wrapping_add(1));
+    }
+}
+
+/// 1 回の変換の範囲。この間に [`read`] が読めなかったファイルは、開き直さない
+pub(crate) struct ConversionReads {
+    outermost: bool,
+}
+
+impl ConversionReads {
+    pub(crate) fn begin() -> Self {
+        let outermost = FAILED_PATHS.with_borrow_mut(|paths| {
+            let outermost = paths.is_none();
+            paths.get_or_insert_default();
+            outermost
+        });
+        Self { outermost }
+    }
+}
+
+impl Drop for ConversionReads {
+    fn drop(&mut self) {
+        if self.outermost {
+            FAILED_PATHS.set(None);
+        }
+    }
+}
+
+/// 変換の途中で引く辞書のファイルを読む。失敗は [`note_read_failure`] と同じく数える
+pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let failed = FAILED_PATHS.with_borrow(|paths| {
+        paths
+            .as_ref()
+            .is_some_and(|paths| !paths.is_empty() && paths.contains(path))
+    });
+    let result = if failed {
+        Err(io::Error::other("unreadable in this conversion"))
+    } else {
+        fs::read(path)
+    };
+    result.inspect_err(|error| {
+        let before = read_failures();
+        note_read_failure(error);
+        if before != read_failures() {
+            FAILED_PATHS.with_borrow_mut(|paths| {
+                if let Some(paths) = paths {
+                    paths.insert(path.to_path_buf());
+                }
+            });
+        }
+    })
+}
+
+/// このスレッドで数えた失敗の数。値を作る前後で違えば、その値は覚えない（ADR-062）
+pub(crate) fn read_failures() -> u64 {
+    READ_FAILURES.get()
+}
+
+/// 起動時に読むファイルの読み込み。無い・中身が違う以外の失敗（ほかのプロセスが掴んでいるなど）は数え、
+/// `wait` なら間を空けて読み直す。待つのは 1 つのファイルで最大 0.2 秒（起動時の 6 つで 1.2 秒まで）。
+pub(crate) fn retry_read<T>(wait: bool, mut read: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut result = read();
+    for milliseconds in [20, 40, 60, 80] {
+        match &result {
+            Err(error)
+                if wait
+                    && !matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) => {}
+            _ => break,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(milliseconds));
+        result = read();
+    }
+    result.inspect_err(note_read_failure)
 }
 
 /// 先頭の BOM を 1 個だけ取り除く。

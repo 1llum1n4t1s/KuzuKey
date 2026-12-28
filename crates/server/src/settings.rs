@@ -124,11 +124,16 @@ impl ZenzaiSettings {
         }
     }
 
-    pub fn load(&mut self, path: &Path) {
+    /// ファイルがあるのに読めなかったときは `false`（今の値を保つ。後で読み直す）。
+    pub fn load(&mut self, path: &Path) -> bool {
         match std::fs::read(path) {
             Ok(json) => self.apply_json(&json),
-            Err(error) => shared::log_error!("Failed to read settings: {error}"),
+            Err(error) => {
+                shared::log_error!("Failed to read settings: {error}");
+                return error.kind() == std::io::ErrorKind::NotFound;
+            }
         }
+        true
     }
 }
 
@@ -227,11 +232,18 @@ pub struct DictionarySyncSettings {
     pub drive_connection: String,
 }
 
-pub fn dictionary_sync_settings(path: Option<&Path>) -> DictionarySyncSettings {
-    let Some(bytes) = path.and_then(|path| std::fs::read(path).ok()) else {
-        return DictionarySyncSettings::default();
+/// ファイルが無い・壊れているときは無効（既定）。ファイルがあるのに読めないときは `None`（今の状態を変えない）。
+pub fn dictionary_sync_settings(path: Option<&Path>) -> Option<DictionarySyncSettings> {
+    let Some(path) = path else {
+        return Some(DictionarySyncSettings::default());
     };
-    dictionary_sync_settings_from(&bytes)
+    match std::fs::read(path) {
+        Ok(bytes) => Some(dictionary_sync_settings_from(&bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(DictionarySyncSettings::default())
+        }
+        Err(_) => None,
+    }
 }
 
 fn dictionary_sync_settings_from(bytes: &[u8]) -> DictionarySyncSettings {
@@ -279,6 +291,31 @@ pub fn default_history_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_not_taken_as_sync_off() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let directory =
+            std::env::temp_dir().join(format!("kuzukey-sync-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.json");
+        std::fs::write(&path, r#"{"dictionary_sync":{"enable":true,"folder":"x"}}"#).unwrap();
+        assert_eq!(dictionary_sync_settings(Some(&path)).unwrap().folder, "x");
+        // 共有を許さずに開くと、ほかからは読めない
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert_eq!(dictionary_sync_settings(Some(&path)), None);
+        drop(held);
+        std::fs::remove_file(&path).unwrap();
+        let off = Some(DictionarySyncSettings::default());
+        assert_eq!(dictionary_sync_settings(Some(&path)), off);
+        assert_eq!(dictionary_sync_settings(None), off);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 
     fn current() -> ZenzaiSettings {
         ZenzaiSettings {
@@ -355,10 +392,6 @@ mod tests {
             dictionary_sync_settings_from(br#"{"dictionary_sync":{"enable":true,"folder":5}}"#);
         assert!(partial.enable);
         assert_eq!(partial.folder, "");
-        assert_eq!(
-            dictionary_sync_settings(None),
-            DictionarySyncSettings::default()
-        );
     }
 
     #[test]

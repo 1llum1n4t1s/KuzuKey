@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use kana_kanji_converter::dictionary_management::data_structure::{DictionaryBuilder, Louds};
+use kana_kanji_converter::dictionary_management::data_structure::{
+    DictionaryBuilder, Louds, LoudsFiles,
+};
 use swift_utils::{Character, characters};
 
 fn resource_url() -> PathBuf {
@@ -61,5 +63,67 @@ mod louds_tests {
         assert!(dicdata.iter().any(|d| d.word == "司会"));
         assert!(dicdata.iter().any(|d| d.word == "視界"));
         assert!(dicdata.iter().any(|d| d.word == "死界"));
+    }
+}
+
+/// 学習・ユーザー辞書の LOUDS は、`loudschars2` と数が合わなければ読まない（ADR-061）。
+#[test]
+fn test_malformed_user_louds_is_rejected() {
+    let dir = std::env::temp_dir().join(format!("LoudsInvalid-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create dir");
+    let louds = dir.join("user.louds");
+    let chars = dir.join("user.loudschars2");
+    let check = || Louds::check_user_files(&dir, "user").expect("check");
+    assert_eq!(check(), LoudsFiles::Missing);
+
+    // ノード 3 つ（根の 2 つと子 1 つ）
+    let bits = DictionaryBuilder::make_louds_data(&[true, false, true, false, false]);
+    std::fs::write(&louds, &bits).expect("louds");
+    std::fs::write(&chars, [0, 0, 1]).expect("chars");
+    assert_eq!(check(), LoudsFiles::Valid);
+    assert!(Louds::load_user_dictionary(&dir).is_some());
+
+    for (bytes, nodes) in [
+        (Vec::new(), vec![0, 0, 1]),
+        (bits[..4].to_vec(), vec![0, 0, 1]),
+        ([bits.clone(), bits.clone()].concat(), vec![0, 0, 1]),
+        (bits.clone(), vec![0, 0]),
+        (bits.clone(), vec![0, 0, 1, 1]),
+        (bits.clone(), vec![0]),
+        (bits.clone(), Vec::new()),
+    ] {
+        std::fs::write(&louds, &bytes).expect("louds");
+        std::fs::write(&chars, &nodes).expect("chars");
+        assert_eq!(check(), LoudsFiles::Invalid, "{} {nodes:?}", bytes.len());
+        assert!(Louds::load_user_dictionary(&dir).is_none());
+    }
+    std::fs::remove_dir_all(&dir).expect("remove");
+}
+
+/// 同梱の辞書の LOUDS は、どれもこの条件を満たす（学習の書き出しと同じ形）。
+#[test]
+fn test_bundled_louds_files_pass_the_check() {
+    for dictionary in [
+        resource_url(),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../../../Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage/Dictionary",
+        ),
+    ] {
+        let directory = dictionary.join("louds");
+        let mut count = 0;
+        for entry in std::fs::read_dir(&directory).expect("read dir") {
+            let path = entry.expect("entry").path();
+            if path.extension().is_none_or(|e| e != "louds") {
+                continue;
+            }
+            let name = path.file_stem().expect("stem").to_string_lossy().into_owned();
+            assert_eq!(
+                Louds::check_user_files(&directory, &name).expect("check"),
+                LoudsFiles::Valid,
+                "{name}"
+            );
+            count += 1;
+        }
+        assert!(count > 0);
     }
 }

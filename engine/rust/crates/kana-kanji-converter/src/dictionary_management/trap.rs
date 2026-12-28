@@ -50,29 +50,6 @@ pub(super) fn to_u32(value: usize) -> u32 {
     u32::try_from(value).expect("value does not fit in UInt32")
 }
 
-/// `LearningManager.today`: `UInt16(Int(Date().timeIntervalSince1970) / 86400) - 19000`
-/// （`Int(Double)`・`UInt16(Int)`・`UInt16 - 19000` のどれかが収まらなければ停止する）。
-#[expect(
-    clippy::expect_used,
-    reason = "Swift の Int(Double)・UInt16(Int)・UInt16 の引き算は収まらないと停止する"
-)]
-pub(super) fn today_from_seconds(seconds: f64) -> u16 {
-    // INFALLIBLE: 現在時刻（2022 年 1 月 8 日から約 200 年）なら収まる。範囲外なら Swift も停止する。
-    assert!(
-        seconds.is_finite(),
-        "Double value cannot be converted to Int"
-    );
-    let truncated = seconds.trunc();
-    assert!(
-        (-9.2e18..9.2e18).contains(&truncated),
-        "Double value cannot be converted to Int"
-    );
-    let days = (truncated as i64) / 86_400;
-    let days = u16::try_from(days).expect("Not enough bits to represent the passed value");
-    days.checked_sub(19_000)
-        .expect("Arithmetic operation results in an overflow")
-}
-
 /// `slice[range]`（範囲外は停止）。
 #[expect(
     clippy::indexing_slicing,

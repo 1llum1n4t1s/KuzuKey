@@ -26,6 +26,7 @@ use crate::{
         theme::get_theme,
     },
     globals::{DllModule, GUID_TEXT_SERVICE, TEXTSERVICE_LANGBARITEMSINK_COOKIE},
+    guard,
 };
 
 use anyhow::{Context as _, Result};
@@ -137,8 +138,8 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn GetIcon(&self) -> Result<HICON> {
         let hinst = DllModule::hinst()?;
-        let state = &IMEState::get()?;
-        let input_mode = &state.input_mode;
+        // IMEState はロックなので、レジストリとアイコンを読む前に手放す
+        let input_mode = IMEState::get()?.input_mode.clone();
         let theme = get_theme()?;
 
         let icon_id = match input_mode {
@@ -178,34 +179,48 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
     }
 }
 
+// `macros::anyhow` はすべての失敗を E_FAIL にするので、理由を返すここは `guard` で包む
 impl ITfSource_Impl for TextServiceFactory_Impl {
-    #[macros::anyhow]
-    fn AdviseSink(&self, riid: *const GUID, punk: Ref<IUnknown>) -> Result<u32> {
-        let riid = unsafe { *riid };
+    fn AdviseSink(&self, riid: *const GUID, punk: Ref<IUnknown>) -> windows::core::Result<u32> {
+        guard::result(|| {
+            if riid.is_null() || unsafe { *riid } != ITfLangBarItemSink::IID || punk.is_null() {
+                return Err(E_INVALIDARG.into());
+            }
 
-        if riid != ITfLangBarItemSink::IID {
-            return Err(anyhow::Error::new(windows_core::Error::from_hresult(
-                E_INVALIDARG,
-            )));
-        }
-
-        if punk.is_null() {
-            return Err(anyhow::Error::new(windows_core::Error::from_hresult(
-                E_INVALIDARG,
-            )));
-        }
-
-        Ok(TEXTSERVICE_LANGBARITEMSINK_COOKIE)
+            Ok(TEXTSERVICE_LANGBARITEMSINK_COOKIE)
+        })
     }
 
-    #[macros::anyhow]
-    fn UnadviseSink(&self, dw_cookie: u32) -> Result<()> {
-        if dw_cookie != TEXTSERVICE_LANGBARITEMSINK_COOKIE {
-            return Err(anyhow::Error::new(windows_core::Error::from_hresult(
-                CONNECT_E_CANNOTCONNECT,
-            )));
-        }
+    fn UnadviseSink(&self, dw_cookie: u32) -> windows::core::Result<()> {
+        guard::result(|| {
+            if dw_cookie != TEXTSERVICE_LANGBARITEMSINK_COOKIE {
+                return Err(CONNECT_E_CANNOTCONNECT.into());
+            }
 
-        Ok(())
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::{core::ComObject, Win32::UI::TextServices::ITfSource};
+
+    use crate::tsf::factory::TextServiceFactory;
+
+    use super::*;
+
+    #[test]
+    fn tells_the_caller_why_a_sink_was_refused() {
+        let source: ITfSource = ComObject::new(TextServiceFactory::default()).to_interface();
+        let sink = IUnknown::from(TextServiceFactory::default());
+
+        let refused = unsafe { source.AdviseSink(&ITfSource::IID, &sink) };
+        assert_eq!(refused.map_err(|error| error.code()), Err(E_INVALIDARG));
+        let refused = unsafe { source.UnadviseSink(TEXTSERVICE_LANGBARITEMSINK_COOKIE + 1) };
+        assert_eq!(
+            refused.map_err(|error| error.code()),
+            Err(CONNECT_E_CANNOTCONNECT)
+        );
     }
 }

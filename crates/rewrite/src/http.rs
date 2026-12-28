@@ -11,7 +11,8 @@ use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2,
     WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3, WINHTTP_OPTION_REDIRECT_POLICY,
     WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_SECURE_PROTOCOLS,
-    WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_QUERY_STATUS_CODE,
 };
 
 struct Handle(*mut c_void);
@@ -82,6 +83,28 @@ pub(crate) struct Response {
     _session: Handle,
     pub status: u32,
     pub content_range: Option<String>,
+    pub content_length: Option<u64>,
+}
+
+/// 応答ヘッダーを文字列で読む。無ければ `None`。
+///
+/// # Safety
+/// `request` は応答を受け取った後の要求のハンドル。
+unsafe fn header(request: &Handle, query: u32) -> Option<String> {
+    let mut value = [0u16; 128];
+    let mut size = std::mem::size_of_val(&value) as u32;
+    // SAFETY: 書き込み先は呼び出しの間だけ使い、大きさは size で伝える。
+    let found = unsafe {
+        WinHttpQueryHeaders(
+            request.0,
+            query,
+            null(),
+            value.as_mut_ptr().cast(),
+            &mut size,
+            null_mut(),
+        )
+    } != 0;
+    found.then(|| String::from_utf16_lossy(&value[..size as usize / 2]))
 }
 
 impl io::Read for Response {
@@ -172,24 +195,17 @@ pub(crate) fn get(url: &str, start: u64) -> io::Result<Response> {
             &mut size,
             null_mut(),
         ))?;
-        let mut range = [0u16; 128];
-        let mut size = std::mem::size_of_val(&range) as u32;
-        // 無ければ失敗する
-        let found = WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_CONTENT_RANGE,
-            null(),
-            range.as_mut_ptr().cast(),
-            &mut size,
-            null_mut(),
-        ) != 0;
-        let content_range = found.then(|| String::from_utf16_lossy(&range[..size as usize / 2]));
+        let content_range = header(&request, WINHTTP_QUERY_CONTENT_RANGE);
+        // 4 GiB を超えうるので、数値の指定（32 ビット）ではなく文字列で読む
+        let content_length = header(&request, WINHTTP_QUERY_CONTENT_LENGTH)
+            .and_then(|value| value.trim().parse().ok());
         Ok(Response {
             request,
             _connection: connection,
             _session: session,
             status,
             content_range,
+            content_length,
         })
     }
 }

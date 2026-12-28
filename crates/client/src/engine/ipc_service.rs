@@ -644,6 +644,38 @@ impl IPCService {
     }
 }
 
+/// 接続が無いまま入力を捨てた後に、ui に残る候補ウィンドウを閉じる。ui のパイプにだけつなぐ。
+/// 接続と呼び出しを合わせて `CONNECT_TIMEOUT` まで待つ。
+pub fn close_candidate_window() -> Result<()> {
+    close_window_on(shared::pipe::UI.to_string())
+}
+
+fn close_window_on(pipe: String) -> Result<()> {
+    // current_thread の runtime はスレッドを作らないので、全アプリに読み込まれる DLL の中に何も残さない
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let ui = Endpoint::try_from("http://[::]:50052")?;
+    let close = async {
+        let channel = ui
+            .connect_with_connector(service_fn(move |_| {
+                let pipe = pipe.clone();
+                async move { connect(&pipe).await }
+            }))
+            .await?;
+        let mut client = WindowServiceClient::new(channel);
+        client.hide_window(shared::proto::EmptyResponse {}).await?;
+        client
+            .set_candidate(shared::proto::SetCandidateRequest::default())
+            .await?;
+        anyhow::Ok(())
+    };
+    // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
+    runtime
+        .block_on(async { tokio::time::timeout(CONNECT_TIMEOUT, close).await })
+        .map_err(|_| TimedOut)?
+}
+
 /// 接続が切れたときの RPC の失敗を、実際の tonic の channel で作る（テスト用）。
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -743,10 +775,42 @@ mod tests {
         assert!(service.is_stuck());
         assert!(elapsed >= SERVER_TIMEOUT + UI_TIMEOUT, "{elapsed:?}");
         // 印が無ければ 10 秒以上かかる
-        assert!(
-            elapsed < SERVER_TIMEOUT + UI_TIMEOUT + Duration::from_secs(2),
-            "{elapsed:?}"
-        );
+        assert!(elapsed < Duration::from_secs(9), "{elapsed:?}");
+    }
+
+    #[test]
+    fn closing_the_candidate_window_without_a_connection_does_not_block() {
+        use tokio::{io::AsyncReadExt as _, net::windows::named_pipe::ServerOptions};
+
+        // ui が起動していなければ、待たずに戻る
+        let missing = format!("kuzukey_test_no_ui_{}", std::process::id());
+        let error = close_window_on(missing).expect_err("no ui");
+        assert!(!is_timeout(&error), "{error:?}");
+
+        // 応答しない ui は、合計の期限で打ち切る
+        let silent = format!("kuzukey_test_silent_ui_{}", std::process::id());
+        let session = shared::pipe::session_id().expect("session");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let mut server = runtime.block_on(async {
+            ServerOptions::new()
+                .create(shared::pipe::path(&silent, session))
+                .expect("pipe")
+        });
+        let started = Instant::now();
+        let error = close_window_on(silent).expect_err("times out");
+        assert!(is_timeout(&error), "{error:?}");
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        // ui には呼び出しが届いている
+        let mut preface = [0; 3];
+        runtime.block_on(async {
+            server.connect().await.expect("connected");
+            server.read_exact(&mut preface).await.expect("read");
+        });
+        assert_eq!(&preface, b"PRI");
     }
 
     #[test]

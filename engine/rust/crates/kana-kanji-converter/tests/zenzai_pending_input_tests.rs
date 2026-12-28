@@ -127,6 +127,29 @@ fn test_pending_input_falls_back_when_the_cache_does_not_continue() {
             input.convert_target()
         );
     }
+
+    // 打ちかけを除いた読みが、キャッシュを作った入力の読みと同じときだけ引き継ぐ
+    let cache = ZenzaiCache::new(
+        ComposingText::new(0, Vec::new(), "きょうは".to_string()),
+        PrefixConstraint::from_bytes(Vec::new()),
+        None,
+        None,
+        None,
+    );
+    let continues = |target: &str, dropped: usize| {
+        let next = ComposingText::new(0, Vec::new(), target.to_string());
+        cache.continues_with_pending_input(&next, dropped)
+    };
+    assert!(continues("きょうはk", 1));
+    assert!(continues("きょうはky", 2));
+    // 打ちかけが無ければ、読み全体を比べる
+    assert!(continues("きょうは", 0));
+    // 「ん」「っ」が確定した、1 字以上先へ進んだ、削除で戻った
+    assert!(!continues("きょうはんk", 1));
+    assert!(!continues("きょうはっk", 1));
+    assert!(!continues("きょうはかk", 1));
+    assert!(!continues("きょうk", 1));
+    assert!(!continues("あ", 5));
 }
 
 #[test]

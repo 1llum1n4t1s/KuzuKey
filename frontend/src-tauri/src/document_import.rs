@@ -22,6 +22,15 @@ pub struct DocumentPreview {
     pub words: Vec<DocumentWord>,
     /// `words` に出す数の上限。
     pub max: usize,
+    /// 読めなかったページがある文書。
+    pub unread: Vec<UnreadPages>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UnreadPages {
+    pub name: String,
+    /// 1 から数えたページ
+    pub pages: Vec<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,14 +48,23 @@ pub const EXTENSIONS: &[&str] = &[
 ];
 
 /// ファイルの中身を文章にする。PDF と Office の文書は拡張子で見分け、ほかはテキストとして読む。
-pub fn text(name: &str, bytes: &[u8]) -> Result<String, String> {
+/// 読めなかったページは `unread` に足す。
+pub fn text(name: &str, bytes: Vec<u8>, unread: &mut Vec<UnreadPages>) -> Result<String, String> {
     let lower = name.to_ascii_lowercase();
     let text = match lower.rsplit('.').next().unwrap_or_default() {
-        "pdf" => pdf::text(bytes, MAX_CHARS),
-        "docx" => docx::text(bytes),
-        "pptx" => pptx::text(bytes),
-        "xlsx" | "xlsm" => xlsx::text(bytes, MAX_CHARS),
-        _ => decode(bytes).map(|(text, _)| text).ok_or_else(|| {
+        "pdf" => pdf::text(bytes, MAX_CHARS).map(|pdf| {
+            if !pdf.unread.is_empty() {
+                unread.push(UnreadPages {
+                    name: name.to_string(),
+                    pages: pdf.unread,
+                });
+            }
+            pdf.text
+        }),
+        "docx" => docx::text(&bytes),
+        "pptx" => pptx::text(&bytes),
+        "xlsx" | "xlsm" => xlsx::text(&bytes, MAX_CHARS),
+        _ => decode(&bytes).map(|(text, _)| text).ok_or_else(|| {
             "文字コードを判別できませんでした。UTF-8・UTF-16（BOM 付き）・Shift_JIS のファイルを選んでください"
                 .to_string()
         }),
@@ -68,6 +86,7 @@ pub fn check_length(chars: usize) -> Result<(), String> {
 /// 文章から言葉を探す。登録済みの言葉は除く。
 pub fn preview(
     text: &str,
+    unread: Vec<UnreadPages>,
     current: &[UserWord],
     dictionary: &Path,
 ) -> Result<DocumentPreview, String> {
@@ -98,5 +117,6 @@ pub fn preview(
     Ok(DocumentPreview {
         words,
         max: MAX_WORDS,
+        unread,
     })
 }

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Cloud, Folder, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, LoadState, Section } from "@/components/page";
+import { Card, LoadState, Section, SettingCard, SettingRow } from "@/components/page";
 import { describeError, enqueue, type AppConfig } from "@/lib/config";
 
 type SyncConfig = AppConfig["dictionary_sync"];
@@ -19,6 +20,25 @@ type SyncStatus = {
     future_stamp: boolean;
 };
 
+/** 同期先の 1 つ。 */
+type Destination = {
+    id: string;
+    icon: LucideIcon;
+    title: string;
+    /** 選ぶ手がかり。説明の上に目立たせて出す */
+    recommendation?: string;
+    description: string;
+    /** 使っている（止めている間も含む）ときの、アカウントやフォルダー。使っていなければ null */
+    current: string | null;
+    /** このビルドで選べるか */
+    available: boolean;
+    /** 使っているときのボタン */
+    changeLabel: string;
+    connect: () => void;
+    /** ログインを待っている間の案内と取り消し */
+    waiting: { message: string; cancel: () => void } | null;
+};
+
 // エラーの種別ごとの、決まった文。語やフォルダーの名前は入れない
 const ERRORS: Record<string, string> = {
     folder_missing: "同期のフォルダーが見つかりません。フォルダーを元の場所に戻すか、フォルダーを変更してください",
@@ -31,6 +51,7 @@ const ERRORS: Record<string, string> = {
     sign_in_required: "Google ドライブを使う許可が切れました。もう一度ログインしてください。",
     drive_unavailable: "Google ドライブにつながりませんでした。通信の状態を確かめて、もう一度同期してください。",
     storage_full: "Google ドライブの空き容量が足りません。空き容量を増やしてから、もう一度同期してください。",
+    too_large: "ユーザー辞書が大きすぎて同期できません。単語かコメントを減らしてください。",
 };
 const OTHER_ERROR = "同期できませんでした";
 
@@ -117,6 +138,16 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
             .catch(() => {});
     }, [unnamed, syncedAt, loadConfig]);
 
+    const primaryRef = useRef<HTMLButtonElement>(null);
+    const destinationsRef = useRef<HTMLDivElement>(null);
+    const stopped = useRef(false);
+    // 停止で「同期を止める」が消えた後は、「同期を再開」へ、それも無ければ同期先の欄へフォーカスを移す
+    useEffect(() => {
+        if (!stopped.current || sync?.enable) return;
+        stopped.current = false;
+        if (document.activeElement === document.body) (primaryRef.current ?? destinationsRef.current)?.focus();
+    }, [sync]);
+
     // 操作は 1 つずつ行う。失敗は理由を出して、状態を読み直す
     const act = async (task: () => Promise<unknown>, failure: string) => {
         setBusy(true);
@@ -143,6 +174,7 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     const stop = () =>
         act(async () => {
             const cleaned = await invoke<boolean>("stop_dictionary_sync");
+            stopped.current = true;
             toast("同期を止めました", {
                 description: cleaned
                     ? undefined
@@ -195,43 +227,59 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     const drive = sync.drive_connection !== "";
     const started = drive || sync.folder !== "";
 
-    const driveButton = (title: string, variant: "secondary" | "outline" = "outline") =>
-        driveAvailable && (
-            <Button type="button" variant={variant} disabled={busy} onClick={signIn}>
-                {title}
-            </Button>
-        );
+    // 同期先を足すときは、ここに 1 つ足す（1 つが 1 行になる）
+    const destinations: Destination[] = [
+        {
+            id: "google-drive",
+            icon: Cloud,
+            title: "Google ドライブ",
+            recommendation: "iPhone・iPad 版の KuzuKey と同期する場合は、こちらを選んでください。",
+            description:
+                "Google にログインします。ほかの端末でも、同じ Google アカウントを選びます。KuzuKey が読み書きするのは、自分で作った同期用のファイルだけです。パソコンの Google ドライブのフォルダーを選んだ端末とは、そろいません。",
+            current: drive ? sync.drive_account || "アカウントを確認できません" : null,
+            available: driveAvailable,
+            changeLabel: status?.error === "sign_in_required" ? "もう一度ログイン" : "アカウントを変更",
+            connect: signIn,
+            waiting: signingIn
+                ? { message: "ブラウザーで Google にログインしてください。", cancel: cancelSignIn }
+                : null,
+        },
+        {
+            id: "folder",
+            icon: Folder,
+            title: "フォルダー",
+            description: "OneDrive や Dropbox など、端末どうしで共有しているフォルダーを選びます。iPhone・iPad では選べないサービスがあります。",
+            current: !drive && sync.folder !== "" ? sync.folder : null,
+            available: true,
+            changeLabel: "フォルダーを変更",
+            connect: choose,
+            waiting: null,
+        },
+    ];
 
     return (
         <Section title="ほかの PC との同期">
             <Card className="space-y-3 p-4">
                 <p className="text-xs text-muted-foreground">
-                    同じ Google アカウントか、同じフォルダーを選んだ端末の間で、ユーザー辞書の単語をそろえます。iPhone、iPad 版の KuzuKey とも使えます。
+                    同じ同期先を選んだ端末の間で、ユーザー辞書の単語をそろえます。
                     単語と読み（コメントを含む）は、暗号化せずに保存します。自分だけが使うアカウントやフォルダーを選んでください。
                 </p>
-                {started && (
-                    <div className="space-y-1 text-xs [overflow-wrap:anywhere]">
+                {started && !sync.enable && (
+                    <p className="text-xs text-muted-foreground">
+                        同期を止めています（フォルダーのファイルは残してあります）
+                    </p>
+                )}
+                {sync.enable && (
+                    <div className="space-y-1 text-xs">
                         <p>
-                            <span className="text-muted-foreground">{drive ? "Google ドライブ: " : "フォルダー: "}</span>
-                            {drive ? sync.drive_account || "アカウントを確認できません" : sync.folder}
+                            <span className="text-muted-foreground">最後の同期: </span>
+                            {status && status.last_success_at > 0 ? formatTime(status.last_success_at) : "まだありません"}
                         </p>
-                        {sync.enable ? (
-                            <>
-                                <p>
-                                    <span className="text-muted-foreground">最後の同期: </span>
-                                    {status && status.last_success_at > 0
-                                        ? formatTime(status.last_success_at)
-                                        : "まだありません"}
-                                </p>
-                                {status && status.devices > 0 && (
-                                    <p>
-                                        <span className="text-muted-foreground">見つかった端末: </span>
-                                        この端末を含めて{status.devices}台
-                                    </p>
-                                )}
-                            </>
-                        ) : (
-                            <p className="text-muted-foreground">同期を止めています（フォルダーのファイルは残してあります）</p>
+                        {status && status.devices > 0 && (
+                            <p>
+                                <span className="text-muted-foreground">見つかった端末: </span>
+                                この端末を含めて{status.devices}台
+                            </p>
                         )}
                     </div>
                 )}
@@ -250,68 +298,114 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
                         1 日以上先の時刻の記録があります。ほかの PC の日時が進みすぎていないか確かめてください
                     </p>
                 )}
-                {signingIn && (
-                    <p role="status" className="text-xs text-muted-foreground">
-                        ブラウザーで Google にログインしてください。
-                    </p>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                    {!started ? (
-                        <>
-                            {driveButton("Google ドライブで同期を始める", "secondary")}
-                            <Button type="button" variant="secondary" disabled={busy} onClick={choose}>
-                                フォルダーを選んで同期を始める
-                            </Button>
-                        </>
-                    ) : sync.enable ? (
-                        <>
-                            <Button type="button" variant="secondary" disabled={busy} onClick={now}>
-                                今すぐ同期
-                            </Button>
-                            {drive ? (
-                                <>
-                                    {status?.error === "sign_in_required" &&
-                                        driveButton("Google にもう一度ログイン", "secondary")}
-                                    {driveButton("Google アカウントを変更")}
-                                    <Button type="button" variant="outline" disabled={busy} onClick={choose}>
-                                        フォルダーでの同期に変える
-                                    </Button>
-                                </>
-                            ) : (
-                                <>
-                                    <Button type="button" variant="outline" disabled={busy} onClick={choose}>
-                                        フォルダーを変更
-                                    </Button>
-                                    {driveButton("Google ドライブでの同期に変える")}
-                                </>
-                            )}
-                            <Button type="button" variant="outline" disabled={busy} onClick={stop}>
+                {started && (
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* 止めた後と再開した後にフォーカスが残るように、1 つのボタンにする */}
+                        <Button
+                            ref={primaryRef}
+                            type="button"
+                            variant="secondary"
+                            className="aria-disabled:opacity-50"
+                            aria-disabled={busy}
+                            onClick={() => {
+                                if (busy) return;
+                                void (sync.enable ? now() : resume());
+                            }}
+                        >
+                            {sync.enable ? "今すぐ同期" : "同期を再開"}
+                        </Button>
+                        {sync.enable && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="aria-disabled:opacity-50"
+                                aria-disabled={busy}
+                                onClick={() => {
+                                    if (busy) return;
+                                    void stop();
+                                }}
+                            >
                                 同期を止める
                             </Button>
-                        </>
-                    ) : (
-                        <>
-                            <Button type="button" variant="secondary" disabled={busy} onClick={resume}>
-                                同期を再開
-                            </Button>
-                            <Button type="button" variant="outline" disabled={busy} onClick={choose}>
-                                フォルダーを変更
-                            </Button>
-                            {driveButton("Google ドライブでの同期に変える")}
-                        </>
-                    )}
-                    {signingIn && (
-                        <Button type="button" variant="outline" onClick={cancelSignIn}>
-                            ログインを取り消す
-                        </Button>
-                    )}
-                </div>
-                {driveAvailable && !started && (
-                    <p className="text-xs text-muted-foreground">
-                        Google にログインします。KuzuKey が読み書きするのは、自分で作った同期用のファイルだけです。ほかの端末でも、同じ Google アカウントを選びます。パソコンの Google ドライブのフォルダーを選んだ端末とは、そろいません。
-                    </p>
+                        )}
+                    </div>
                 )}
             </Card>
+            <SettingCard ref={destinationsRef} tabIndex={-1} role="group" aria-label="同期先">
+                {destinations
+                    .filter(({ available, current }) => available || current !== null)
+                    .map((destination) => (
+                        <DestinationRow
+                            key={destination.id}
+                            destination={destination}
+                            started={started}
+                            enabled={sync.enable}
+                            busy={busy}
+                        />
+                    ))}
+            </SettingCard>
         </Section>
+    );
+}
+
+/** 同期先の 1 行。使っている同期先には、そのアカウントやフォルダーを示す。 */
+function DestinationRow({
+    destination: { icon: Icon, title, recommendation, description, current, available, changeLabel, connect, waiting },
+    started,
+    enabled,
+    busy,
+}: {
+    destination: Destination;
+    started: boolean;
+    enabled: boolean;
+    busy: boolean;
+}) {
+    const connectLabel = started ? "この同期先に変える" : "同期を始める";
+    return (
+        <SettingRow
+            icon={<Icon aria-hidden className="size-6 flex-none" />}
+            title={title}
+            description={
+                <>
+                    {recommendation && (
+                        <span className="mb-1 block font-medium text-foreground">{recommendation}</span>
+                    )}
+                    {description}
+                    {current !== null && (
+                        <span className="mt-1 block text-foreground [overflow-wrap:anywhere]">
+                            {enabled ? "使用中" : "停止中"}: {current}
+                        </span>
+                    )}
+                    {waiting && (
+                        <span role="status" className="mt-1 block text-foreground">
+                            {waiting.message}
+                        </span>
+                    )}
+                </>
+            }
+        >
+            {(label) =>
+                (waiting || available) && (
+                    // 始めると同じボタンが取り消しになるので、二重クリックと Enter の押し続けは 1 回だけ受ける
+                    <Button
+                        type="button"
+                        variant={waiting || started ? "outline" : "secondary"}
+                        className="aria-disabled:opacity-50"
+                        aria-describedby={label["aria-labelledby"]}
+                        aria-disabled={!waiting && busy}
+                        onKeyDown={(event) => {
+                            if (event.repeat && event.key === "Enter") event.preventDefault();
+                        }}
+                        onClick={(event) => {
+                            if (event.detail > 1) return;
+                            if (waiting) waiting.cancel();
+                            else if (!busy) connect();
+                        }}
+                    >
+                        {waiting ? "ログインを取り消す" : current !== null ? changeLabel : connectLabel}
+                    </Button>
+                )
+            }
+        </SettingRow>
     );
 }

@@ -1,6 +1,8 @@
 //! 選び直した 1 文節の表記を先頭に出すことと、日付の候補。同梱する辞書を使う。
 //! `KUZUKEY_ZENZ_GGUF` にモデルを指定し、`zenzai-cpu` の機能を付けると、Zenzai ありで確かめる。
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
 use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 use shared::proto::Suggestion;
@@ -153,10 +155,27 @@ fn today() -> (i64, i64, i64) {
     shared::log::local_date()
 }
 
+/// `test` を今日の日付で行う。途中で日付が変わった回は、成否を見ずにやり直す。
+fn on_one_day(test: impl Fn((i64, i64, i64))) {
+    loop {
+        let day = today();
+        let result = catch_unwind(AssertUnwindSafe(|| test(day)));
+        if today() == day {
+            if let Err(panic) = result {
+                resume_unwind(panic);
+            }
+            return;
+        }
+    }
+}
+
 #[test]
 fn dates_are_listed_for_the_words_of_days_and_years() {
+    on_one_day(check_listed_dates);
+}
+
+fn check_listed_dates((year, month, day): (i64, i64, i64)) {
     let mut engine = engine("dates");
-    let (year, month, day) = today();
     let dates = [
         format!("{year}/{month}/{day}"),
         format!("{year}年{month}月{day}日"),
@@ -179,8 +198,11 @@ fn dates_are_listed_for_the_words_of_days_and_years() {
 
 #[test]
 fn a_date_is_not_learned() {
+    on_one_day(check_a_date_is_not_learned);
+}
+
+fn check_a_date_is_not_learned((year, month, day): (i64, i64, i64)) {
     let mut engine = engine("dates-learned");
-    let (year, month, day) = today();
     let date = format!("{year}年{month}月{day}日");
     let first = typed(&mut engine, "きょう")[0].text.clone();
     choose(&mut engine, "きょう", &date);
@@ -264,6 +286,10 @@ fn forgetting_a_history_item_forgets_the_choice() {
 
 #[test]
 fn a_date_committed_before_the_rest_is_not_a_correction() {
+    on_one_day(check_a_date_committed_before_the_rest);
+}
+
+fn check_a_date_committed_before_the_rest((year, month, day): (i64, i64, i64)) {
     let mut engine = engine("dates-clause");
     typed(&mut engine, "きょうとうきょうにいく");
     let mut response = engine.edit_clauses(Action::Start, 1);
@@ -273,7 +299,6 @@ fn a_date_committed_before_the_rest_is_not_a_correction() {
     while response.clauses[0].reading.chars().count() < 3 {
         response = engine.edit_clauses(Action::Resize, 1);
     }
-    let (year, month, day) = today();
     let date = format!("{year}/{month}/{day}");
     let at = response.candidates.iter().position(|text| *text == date);
     engine.edit_clauses(Action::Select, i32::try_from(at.unwrap()).unwrap());
@@ -287,8 +312,12 @@ fn a_date_committed_before_the_rest_is_not_a_correction() {
 
 #[test]
 fn dates_are_listed_while_the_last_n_is_pending() {
+    on_one_day(check_dates_while_the_last_n_is_pending);
+}
+
+fn check_dates_while_the_last_n_is_pending(today: (i64, i64, i64)) {
     let mut engine = engine("dates-pending");
-    let year = format!("{}年", today().0 + 1);
+    let year = format!("{}年", today.0 + 1);
     let suggestions = typed(&mut engine, "rainen");
     let at = position(&suggestions, &year);
     let response = engine.edit_clauses(Action::Start, 1);

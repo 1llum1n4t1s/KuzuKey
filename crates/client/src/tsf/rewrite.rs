@@ -31,7 +31,7 @@ use shared::rewrite_text::{has_japanese, is_prose};
 use crate::engine::{
     client_action::{ClientAction, SelectedText, SetSelectionType},
     composition::{warn_on_error, CompositionState, Reconversion},
-    ipc_service::{Candidates, IPCService},
+    ipc_service::{close_candidate_window, Candidates, IPCService},
     keymap,
     rewrite::{self, Click, Job, Session, Target},
     rewrite_bar::{Change, Delayed, Selected, Watched, DEFER_MILLIS, DELAY_MILLIS, WATCH_MILLIS},
@@ -232,6 +232,10 @@ impl TextServiceFactory {
             .ok()
             .and_then(|state| state.ipc_service.clone());
         self.abandon_input(ipc_service.as_mut());
+        // ui に残る一覧と箱を消す。ロックを取れないときは、接続の有無が分からないので送らない
+        if IMEState::get().is_ok_and(|state| state.ipc_service.is_none()) {
+            warn_on_error("close the candidate window", close_candidate_window());
+        }
         self.drop_finished_rewrite();
         let notify = self.borrow().ok().and_then(|text_service| {
             text_service

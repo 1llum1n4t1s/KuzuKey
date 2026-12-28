@@ -54,6 +54,26 @@ pub(super) unsafe fn is_private_field(context: &ITfContext, cookie: u32, range: 
     read().unwrap_or(false)
 }
 
+/// server に送る (後ろの文, 私的な欄か)。`saved` は入力中に保存してある値（入力中でなければ `None`）。
+fn context_to_send(
+    saved: Option<&(String, bool)>,
+    read_following: String,
+    read_private: bool,
+) -> (String, bool) {
+    match saved {
+        // 途中で読み取りに失敗しても、私的な欄の印と後ろの文を失わない
+        Some((following, private)) => (following.clone(), read_private || *private),
+        None => (read_following, read_private),
+    }
+}
+
+/// 文章の切れ端を読む。切り口で割れたサロゲートは捨てる。
+fn decode_surrounding(units: &[u16]) -> String {
+    char::decode_utf16(units.iter().copied())
+        .filter_map(Result::ok)
+        .collect()
+}
+
 impl TextServiceFactory {
     fn to_parent_document_if_exists(
         &self,
@@ -156,12 +176,9 @@ impl TextServiceFactory {
                 TF_ES_SYNC | TF_ES_READ,
                 Rc::new({
                     let composition = text_service.borrow_composition()?;
-                    // 入力中は選択が入力中の文字列の中にあるので、後ろの文は始めるときに読んだものを使う
-                    let (preview_count, following) = if composition.tip_composition.is_some() {
-                        (composition.caret, Some(composition.following.clone()))
-                    } else {
-                        (0, None)
-                    };
+                    // 入力中は選択が入力中の文字列の中にあるので、後ろの文は読まない
+                    let composing = composition.tip_composition.is_some();
+                    let preview_count = if composing { composition.caret } else { 0 };
                     drop(composition);
 
                     // 文章を読めない欄でも分かるように、欄の種類は別に受け取る
@@ -191,10 +208,11 @@ impl TextServiceFactory {
 
                         private_input.set(is_private_field(&parent_context, cookie, &range));
 
-                        let following = match &following {
-                            Some(following) => following.clone(),
+                        let following = if composing {
+                            String::new()
+                        } else {
                             // 読めないアプリでも、前の文は使う
-                            None => (|| -> windows::core::Result<String> {
+                            (|| -> windows::core::Result<String> {
                                 let following_range = range.Clone()?;
                                 following_range.Collapse(cookie, TF_ANCHOR_END)?;
                                 let mut shifted = 0;
@@ -216,11 +234,11 @@ impl TextServiceFactory {
                                     &mut text,
                                     &mut length,
                                 )?;
-                                Ok(String::from_utf16_lossy(
+                                Ok(decode_surrounding(
                                     text.get(..length as usize).unwrap_or(&text),
                                 ))
                             })()
-                            .unwrap_or_default(),
+                            .unwrap_or_default()
                         };
 
                         let mut preceding_range_shifted = 0;
@@ -257,9 +275,8 @@ impl TextServiceFactory {
                             &mut pcch,
                         )?;
 
-                        let preceding = String::from_utf16_lossy(
-                            pchtext.get(..pcch as usize).unwrap_or(&pchtext),
-                        );
+                        let preceding =
+                            decode_surrounding(pchtext.get(..pcch as usize).unwrap_or(&pchtext));
                         Ok((preceding, following))
                     }
                 }),
@@ -272,13 +289,24 @@ impl TextServiceFactory {
                     Default::default()
                 }
             };
-            text_service.borrow_mut_composition()?.following = following_text.clone();
+            let (following_text, private_input) = {
+                let mut composition = text_service.borrow_mut_composition()?;
+                let saved = composition
+                    .tip_composition
+                    .is_some()
+                    .then(|| (composition.following.clone(), composition.private_input));
+                let (following, private) =
+                    context_to_send(saved.as_ref(), following_text, private_input.get());
+                composition.following = following.clone();
+                composition.private_input = private;
+                (following, private)
+            };
 
             let Some(mut ipc_service) = IMEState::get()?.ipc_service.clone() else {
                 return Ok(());
             };
 
-            ipc_service.set_context(preceding_text, following_text, private_input.get())?;
+            ipc_service.set_context(preceding_text, following_text, private_input)?;
 
             Ok(())
         })();
@@ -292,5 +320,47 @@ impl TextServiceFactory {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_field_kind_and_the_following_text_during_an_input() {
+        let text = |value: &str| value.to_string();
+        // 入力中は、後ろの文を書き換えず、読めなくなっても私的な欄の印を落とさない
+        let saved = (text("後ろ"), true);
+        assert_eq!(
+            context_to_send(Some(&saved), String::new(), false),
+            (text("後ろ"), true)
+        );
+        let saved = (text("後ろ"), false);
+        assert_eq!(
+            context_to_send(Some(&saved), String::new(), true),
+            (text("後ろ"), true)
+        );
+        // 入力中でなければ、読めた値で置き換える
+        assert_eq!(
+            context_to_send(None, text("次"), false),
+            (text("次"), false)
+        );
+    }
+
+    #[test]
+    fn drops_surrogates_split_at_the_cut() {
+        let units: Vec<u16> = "𠮷a𠮷".encode_utf16().collect();
+        assert_eq!(decode_surrounding(&units), "𠮷a𠮷");
+        // 先頭の下位だけ、末尾の上位だけ
+        assert_eq!(
+            decode_surrounding(units.get(1..).unwrap_or_default()),
+            "a𠮷"
+        );
+        assert_eq!(
+            decode_surrounding(units.get(..4).unwrap_or_default()),
+            "𠮷a"
+        );
+        assert_eq!(decode_surrounding(&[]), "");
     }
 }

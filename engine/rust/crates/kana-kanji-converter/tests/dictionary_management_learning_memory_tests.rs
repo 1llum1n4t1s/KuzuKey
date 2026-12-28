@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kana_kanji_converter::converter_api::Candidate;
@@ -703,4 +704,118 @@ fn test_reset_after_an_interrupted_save_enables_learning_again() {
     assert!(!manager.enabled());
     manager.reset_memory().expect("reset");
     assert!(manager.enabled());
+}
+
+/// `seconds`（1970-01-01 UTC から）を指す、動かせる時計の学習
+fn manager_with_clock(seconds: &Arc<AtomicUsize>, memory_url: &Path) -> LearningManager {
+    let seconds = Arc::clone(seconds);
+    let mut manager = LearningManager::with_clock(
+        &resource_url(),
+        Arc::new(move || seconds.load(Ordering::SeqCst) as f64),
+    );
+    let _ = manager.update_config(get_config_for_memory_test(memory_url));
+    manager
+}
+
+fn stored_words(directory: &Path) -> Vec<(String, f32)> {
+    let data = fs::read(directory.join("memory0.loudstxt3")).expect("read");
+    parse_all(&data)
+        .into_iter()
+        .map(|element| (element.word.clone(), element.value()))
+        .collect()
+}
+
+/// 時計が過去へ戻っている間に保存しても、戻った後に前の学習の回数は変わらず消えない（ADR-059）。
+#[test]
+fn test_clock_going_backwards_keeps_learned_words() {
+    const DAY: usize = 86_400;
+    const NOW: usize = 1_735_689_600;
+    for days_back in [200, 10] {
+        let dir = TmpDir::new("LearningMemoryClock");
+        let seconds = Arc::new(AtomicUsize::new(NOW));
+        let mut manager = manager_with_clock(&seconds, dir.path());
+        let old = element("テスト", "テスト", CIDData::一般名詞, -10.0);
+        for _ in 0..2 {
+            manager.update(std::slice::from_ref(&old));
+            assert!(manager.save().expect("save"));
+        }
+        let before = stored_words(dir.path());
+
+        seconds.store(NOW - days_back * DAY, Ordering::SeqCst);
+        manager.update(&[element("テスター", "テスター", CIDData::一般名詞, -12.0)]);
+        assert!(manager.save().expect("save"));
+        seconds.store(NOW, Ordering::SeqCst);
+        manager.update(&[element("テス", "テス", CIDData::一般名詞, -12.0)]);
+        assert!(manager.save().expect("save"));
+
+        let after = stored_words(dir.path());
+        assert!(
+            before.iter().all(|word| after.contains(word)),
+            "{days_back}: {after:?}"
+        );
+    }
+}
+
+/// 同じ読みの語が 256 以上でも保存でき、最近使った 255 語が残る。
+#[test]
+fn test_save_keeps_the_most_recent_words_of_one_reading() {
+    let dir = TmpDir::new("LearningMemoryManyWords");
+    // 2025-01-01（日付は 1089）
+    let seconds = Arc::new(AtomicUsize::new(1_735_689_600));
+    let mut manager = manager_with_clock(&seconds, dir.path());
+    let ids: Vec<u8> = LearningManager::key_to_chars("テスト", &manager.char2_u8).expect("chars");
+    let mut trie = TemporalLearningMemoryTrie::new();
+    for i in 0..300 {
+        // どちらも、次の保存で半減しない日
+        let day = if i < 100 { 1060 } else { 1080 };
+        let word = format!("語{i}");
+        trie.memorize(
+            &element(&word, "テスト", CIDData::一般名詞, -10.0),
+            &ids,
+            day,
+        );
+    }
+    LongTermLearningMemory::update(&trie, dir.path()).expect("update");
+
+    let check = |newest: &str| {
+        let words: Vec<String> = stored_words(dir.path()).into_iter().map(|w| w.0).collect();
+        assert_eq!(words.len(), 255, "{newest}");
+        assert!(words.iter().any(|word| word == newest), "{newest}");
+        assert!(words.iter().any(|word| word == "語299"));
+        assert!(!words.iter().any(|word| word == "語99"));
+        // 件数（4 バイト）、根の 2 ノードと途中の 2 ノードの 0 件の後に、この読みの件数がある
+        let metadata = fs::read(dir.path().join("memory.memorymetadata")).expect("metadata");
+        assert_eq!(metadata.get(8), Some(&255), "{newest}");
+    };
+    check("語100");
+    for newest in ["新語", "新語二"] {
+        manager.update(&[element(newest, "テスト", CIDData::一般名詞, -10.0)]);
+        assert!(manager.save().expect("save"));
+        check(newest);
+    }
+}
+
+/// 切り詰められた `memory.louds` は「無い」として扱い、次の保存で書き直す（ADR-061）。
+#[test]
+fn test_truncated_memory_louds_is_rewritten_by_the_next_save() {
+    let dir = TmpDir::new("LearningMemoryTruncated");
+    let mut manager = LearningManager::new(&resource_url());
+    let _ = manager.update_config(get_config_for_memory_test(dir.path()));
+    manager.update(&[element("テスト", "テスト", CIDData::一般名詞, -10.0)]);
+    assert!(manager.save().expect("save"));
+    // 根の 2 ノードだけのビット列に切り詰める（子を探すと範囲外になる形）
+    let path = dir.path().join("memory.louds");
+    fs::write(&path, DictionaryBuilder::make_louds_data(&[true, false])).expect("truncate");
+
+    let mut store = DicdataStore::new(&resource_url(), false);
+    let ids = char_ids(&store, "テスト");
+    let mut state = store.prepare_state();
+    state.update_learning_config(get_config_for_memory_test(dir.path()));
+    assert!(learned(&mut store, &mut state, &ids).is_empty());
+
+    manager.update(&[element("テスター", "テスター", CIDData::一般名詞, -12.0)]);
+    assert!(manager.save().expect("save"));
+    let mut state = store.prepare_state();
+    state.update_learning_config(get_config_for_memory_test(dir.path()));
+    assert!(!learned(&mut store, &mut state, &ids).is_empty());
 }

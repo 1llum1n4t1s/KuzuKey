@@ -15,6 +15,7 @@ use swift_utils::Character;
 pub use dictionary_builder::{
     DictionaryBuilder, Loudstxt3Builder, Loudstxt3Group, Loudstxt3Item, Row,
 };
+pub use loading::LoudsFiles;
 pub use louds::{Louds, MovingTowardPrefixSearchHelper};
 
 /// Swift の `Character` の `<`。文字列としての比較（NFC にそろえたスカラー値の辞書順）。

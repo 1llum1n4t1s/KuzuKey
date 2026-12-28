@@ -369,7 +369,8 @@ fn test_branching_search_handles_long_keys_and_bounds_results() {
         let mut memory = TemporalLearningMemoryTrie::new();
         let today =
             kana_kanji_converter::dictionary_management::learning_memory::LearningManager::new(url)
-                .today();
+                .today()
+                .expect("today");
         for entry in &entries {
             let chars: Vec<u8> = characters(&entry.ruby).iter().map(id).collect();
             memory.memorize(entry, &chars, today);

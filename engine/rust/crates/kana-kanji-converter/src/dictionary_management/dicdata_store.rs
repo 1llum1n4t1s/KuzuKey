@@ -8,12 +8,18 @@
 //! `getDicdataFromLoudstxt3` のシャード分け、`Set(prefixIndices)`。Swift 側は実行ごとに順序が変わり得るので、
 //! 呼び出し側とテストは集合として比べる。
 
+#[cfg(all(test, windows))]
+#[path = "read_failure_tests.rs"]
+mod read_failure_tests;
+
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use swift_utils::{
@@ -196,7 +202,16 @@ pub struct DicdataStore {
     pub(super) last_left: Option<Arc<LeftContext>>,
     /// 打った読みごとの、標準の辞書の予測（ADR-046）。(読み, 読みがちょうど同じ語も含めるか) で引く
     word_predictions: HashMap<(String, bool), WordPredictions>,
+    /// 読み取りの失敗で読めていない、起動時のファイル（ADR-062）
+    unread_char_id: bool,
+    unread_mm: bool,
+    unread_scoring: bool,
+    /// 読み直して失敗したあと、次に読み直す時刻
+    reread_after: Option<Instant>,
 }
+
+/// 起動時のファイルの読み直しに失敗したあと、空ける間
+const REREAD_INTERVAL: Duration = Duration::from_secs(5);
 
 /// 点の高い順の予測の語
 type WordPredictions = Arc<[(PValue, DicdataElement)]>;
@@ -223,7 +238,9 @@ impl DicdataStore {
     /// `init(dictionaryURL:preloadDictionary:)`
     #[must_use]
     pub fn new(dictionary_url: &Path, preload_dictionary: bool) -> Self {
+        let failures = crate::file_system::read_failures();
         let scoring = Scoring::load(dictionary_url);
+        let unread_scoring = failures != crate::file_system::read_failures();
         let mut store = Self {
             cc_parsed: vec![false; CIDData::extended_count()],
             cc_lines: HashMap::new(),
@@ -243,6 +260,10 @@ impl DicdataStore {
             left: None,
             last_left: None,
             word_predictions: HashMap::new(),
+            unread_char_id: false,
+            unread_mm: false,
+            unread_scoring,
+            reread_after: None,
         };
         store.setup(preload_dictionary);
         store
@@ -250,22 +271,51 @@ impl DicdataStore {
 
     /// 初期化時のセットアップ用の関数。プロパティリストを読み込み、連接確率リストを読み込んで行分割し保存しておく。
     fn setup(&mut self, preload_dictionary: bool) {
-        match crate::file_system::read_to_string_utf8(
-            &self.dictionary_url.join("louds/charID.chid"),
-        ) {
+        self.read_char_id(true);
+        self.read_mm(true);
+        if preload_dictionary {
+            self.preload_dictionary();
+        }
+    }
+
+    /// `charID.chid` が読み取りの失敗で読めていないか
+    pub(crate) fn char_table_unread(&self) -> bool {
+        self.unread_char_id
+    }
+
+    /// `louds/charID.chid` を読む。読めたら `true`
+    fn read_char_id(&mut self, wait: bool) -> bool {
+        let char_id_url = self.dictionary_url.join("louds/charID.chid");
+        let failures = crate::file_system::read_failures();
+        let read = crate::file_system::retry_read(wait, || {
+            crate::file_system::read_to_string_utf8(&char_id_url)
+        });
+        self.unread_char_id = failures != crate::file_system::read_failures();
+        match read {
             Ok(string) => {
                 self.chars_id = DictionaryBuilder::char_id_map(&string);
+                true
             }
             Err(error) => {
                 debug!(
                     "Error: louds/charID.chidが存在しません。このエラーは深刻ですが、テスト時には無視できる場合があります。Description:",
                     error
                 );
+                false
             }
         }
-        match fs::read(self.dictionary_url.join("mm.binary")) {
+    }
+
+    /// `mm.binary` を読む。読めなければ点数をすべて 0 にして `false`
+    fn read_mm(&mut self, wait: bool) -> bool {
+        let mm_url = self.dictionary_url.join("mm.binary");
+        let failures = crate::file_system::read_failures();
+        let read = crate::file_system::retry_read(wait, || fs::read(&mm_url));
+        self.unread_mm = failures != crate::file_system::read_failures();
+        match read {
             Ok(binary_data) => {
                 self.mm_value = to_array::<f32>(&binary_data);
+                true
             }
             Err(error) => {
                 debug!(
@@ -273,11 +323,60 @@ impl DicdataStore {
                     error
                 );
                 self.mm_value = vec![0.0; self.mid_count * self.mid_count];
+                false
             }
         }
-        if preload_dictionary {
-            self.preload_dictionary();
+    }
+
+    /// 起動時に読み取りの失敗で読めなかったファイルを、待たずに 1 回だけ読み直す（ADR-062）。
+    /// 失敗したら `REREAD_INTERVAL` の間は読まない（`now` なら間を待たない）。
+    /// どれかを置き換えたら、それから作った値を捨てて `true`
+    pub(crate) fn reread_startup_files(
+        &mut self,
+        state: &mut DicdataStoreState,
+        now: bool,
+    ) -> bool {
+        let pending = |store: &Self, state: &DicdataStoreState| {
+            store.unread_char_id
+                || store.unread_mm
+                || store.unread_scoring
+                || state.learning_memory_manager.unread_char2_u8.is_some()
+        };
+        if !pending(self, state)
+            || !now
+                && self
+                    .reread_after
+                    .is_some_and(|after| Instant::now() < after)
+        {
+            return false;
         }
+        let mut replaced = state.learning_memory_manager.reread_char2_u8();
+        if self.unread_char_id {
+            replaced |= self.read_char_id(false);
+        }
+        if self.unread_mm {
+            replaced |= self.read_mm(false);
+        }
+        if self.unread_scoring {
+            let failures = crate::file_system::read_failures();
+            let scoring = Scoring::load_with(&self.dictionary_url, false);
+            self.unread_scoring = failures != crate::file_system::read_failures();
+            if !self.unread_scoring {
+                self.threshold = scoring.threshold;
+                self.eos = scoring.eos;
+                self.affinity = scoring.affinity;
+                self.learned = scoring.learned;
+                state.learning_memory_manager.counts_once = self.uses_scoring();
+                replaced = true;
+            }
+        }
+        self.reread_after = pending(self, state).then(|| Instant::now() + REREAD_INTERVAL);
+        if replaced {
+            self.word_predictions.clear();
+            self.last_left = None;
+            state.learning_memory_manager.reading_values.clear();
+        }
+        replaced
     }
 
     /// ファイルI/Oの遅延を減らすために、辞書を事前に読み込む関数。
@@ -448,10 +547,11 @@ impl DicdataStore {
             if state.user_dictionary_has_loaded() {
                 return state.user_dictionary_louds();
             }
-            let loaded = state
-                .user_dictionary_url
-                .as_deref()
-                .and_then(Louds::load_user_dictionary);
+            // 読めなかったときは何も覚えず、次の打鍵で読み直す（`user_shortcuts`・`memory`・標準も同じ）
+            let loaded = match state.user_dictionary_url.as_deref() {
+                Some(url) => Louds::try_load_user(url, "user").ok()?,
+                None => None,
+            };
             if let Some(louds) = loaded {
                 let louds = Arc::new(louds);
                 state.update_user_dictionary_louds(Some(Arc::clone(&louds)));
@@ -466,10 +566,10 @@ impl DicdataStore {
             if state.user_shortcuts_has_loaded() {
                 return state.user_shortcuts_louds();
             }
-            let loaded = state
-                .user_dictionary_url
-                .as_deref()
-                .and_then(Louds::load_user_shortcuts);
+            let loaded = match state.user_dictionary_url.as_deref() {
+                Some(url) => Louds::try_load_user(url, "user_shortcuts").ok()?,
+                None => None,
+            };
             if let Some(louds) = loaded {
                 let louds = Arc::new(louds);
                 state.update_user_shortcuts_louds(Some(Arc::clone(&louds)));
@@ -484,7 +584,10 @@ impl DicdataStore {
             if state.memory_has_loaded() {
                 return state.memory_louds();
             }
-            let loaded = state.memory_url().as_deref().and_then(Louds::load_memory);
+            let loaded = match state.memory_url() {
+                Some(url) => Louds::try_load_user(&url, "memory").ok()?,
+                None => None,
+            };
             if let Some(louds) = loaded {
                 let louds = Arc::new(louds);
                 state.update_memory_louds(Some(Arc::clone(&louds)));
@@ -510,9 +613,13 @@ impl DicdataStore {
         let preloaded = (identifier != query)
             .then(|| self.loudses.remove(&identifier))
             .flatten();
-        if let Some(louds) =
-            preloaded.or_else(|| Louds::load(&identifier, &self.dictionary_url).map(Arc::new))
-        {
+        let loaded = match preloaded {
+            Some(louds) => Some(louds),
+            None => Louds::try_load(&identifier, &self.dictionary_url)
+                .ok()?
+                .map(Arc::new),
+        };
+        if let Some(louds) = loaded {
             self.loudses.insert(key.to_string(), Arc::clone(&louds));
             self.imported_loudses.insert(key.into_owned());
             Some(louds)
@@ -839,16 +946,11 @@ impl DicdataStore {
         {
             for (key, value) in &dict {
                 let file_id = format!("{identifier}{key}");
-                let standard = cache(&file_id);
-                let shard = if standard.is_none() {
-                    state.user_dictionary_shard(&file_id)
-                } else {
-                    None
-                };
+                let shard = state.user_dictionary_shard(&file_id);
                 data.extend(Louds::get_user_dictionary_data_for_loudstxt3(
                     &file_id,
                     value,
-                    standard.or(shard.as_deref()),
+                    shard.as_deref(),
                     user_dictionary_url,
                 ));
             }
@@ -861,16 +963,11 @@ impl DicdataStore {
         {
             for (key, value) in &dict {
                 let file_id = format!("{identifier}{key}");
-                let standard = cache(&file_id);
-                let shard = if standard.is_none() {
-                    state.user_dictionary_shard(&file_id)
-                } else {
-                    None
-                };
+                let shard = state.user_dictionary_shard(&file_id);
                 data.extend(Louds::get_user_shortcuts_data_for_loudstxt3(
                     &file_id,
                     value,
-                    standard.or(shard.as_deref()),
+                    shard.as_deref(),
                     user_dictionary_url,
                 ));
             }
@@ -883,16 +980,11 @@ impl DicdataStore {
         {
             for (key, value) in &dict {
                 let file_id = format!("{identifier}{key}");
-                let standard = cache(&file_id);
-                let shard = if standard.is_none() {
-                    state.memory_shard(&file_id)
-                } else {
-                    None
-                };
+                let shard = state.memory_shard(&file_id);
                 data.extend(Louds::get_memory_data_for_loudstxt3(
                     &file_id,
                     value,
-                    standard.or(shard.as_deref()),
+                    shard.as_deref(),
                     &memory_url,
                 ));
             }
@@ -900,16 +992,35 @@ impl DicdataStore {
                 element.metadata = DicdataElementMetadata::IS_LEARNED;
             }
         }
-        for (key, value) in &dict {
-            // Default dictionary shards are stored under escaped identifiers with concatenated shard suffix
-            let escaped = DictionaryBuilder::escaped_identifier(identifier);
-            let file_id = format!("{escaped}{key}");
-            data.extend(Louds::get_data_for_loudstxt3(
-                &file_id,
-                value,
-                cache(&file_id),
-                &self.dictionary_url,
-            ));
+        // ここまではユーザー辞書か学習の行だけ。壊れた ID の行は、点の表の範囲外を引くので捨てる
+        let below = |id: i64, count: usize| usize::try_from(id).is_ok_and(|id| id < count);
+        data.retain(|element| {
+            below(element.lcid, self.cid_count)
+                && below(element.rcid, self.cid_count)
+                && below(element.mid, self.mid_count)
+        });
+        // 自分の LOUDS がある辞書の添字は、同じ名前の標準の辞書のシャードでは意味が無い
+        let has_own_louds = match identifier {
+            "user" => state.user_dictionary_louds().is_some(),
+            "user_shortcuts" => state.user_shortcuts_louds().is_some(),
+            "memory" => state.memory_louds().is_some(),
+            _ => false,
+        };
+        if !has_own_louds {
+            for (key, value) in &dict {
+                // Default dictionary shards are stored under escaped identifiers with concatenated shard suffix
+                let escaped = DictionaryBuilder::escaped_identifier(identifier);
+                let file_id = format!("{escaped}{key}");
+                let shard = cache(&file_id).map(Cow::Borrowed).or_else(|| {
+                    let path = self
+                        .dictionary_url
+                        .join(format!("louds/{file_id}.loudstxt3"));
+                    crate::file_system::read(&path).ok().map(Cow::Owned)
+                });
+                if let Some(shard) = shard {
+                    data.extend(Louds::parse_loudstxt3_binary(&shard, value));
+                }
+            }
         }
         data
     }
@@ -1415,6 +1526,7 @@ impl DicdataStore {
         let standard = match self.word_predictions.get(&(key.to_string(), include_exact)) {
             Some(standard) => Arc::clone(standard),
             None => {
+                let failures = crate::file_system::read_failures();
                 let indices = self.word_prediction_indices(
                     &first,
                     &char_ids,
@@ -1438,8 +1550,11 @@ impl DicdataStore {
                     self.word_predictions
                         .retain(|(key, _), _| character_count(key) == 1);
                 }
-                self.word_predictions
-                    .insert((key.to_string(), include_exact), Arc::clone(&ranked));
+                // 読み取りに失敗していれば、語か順が欠けているので覚えない
+                if failures == crate::file_system::read_failures() {
+                    self.word_predictions
+                        .insert((key.to_string(), include_exact), Arc::clone(&ranked));
+                }
                 ranked
             }
         };
@@ -1830,10 +1945,10 @@ impl DicdataStore {
         })
     }
 
-    /// `loadCCBinary(url:)`
-    fn load_cc_binary(path: &Path) -> Vec<(i32, f32)> {
-        match fs::read(path) {
-            Ok(binary_data) => binary_data
+    /// `loadCCBinary(url:)`。無いときは空、ほかの読み取りの失敗は `Err`
+    fn load_cc_binary(path: &Path) -> io::Result<Vec<(i32, f32)>> {
+        match crate::file_system::read(path) {
+            Ok(binary_data) => Ok(binary_data
                 .as_chunks::<8>()
                 .0
                 .iter()
@@ -1842,13 +1957,17 @@ impl DicdataStore {
                     let value = f32::from_ne_bytes(chunk.get(4..8)?.try_into().ok()?);
                     Some((key, value))
                 })
-                .collect(),
+                .collect()),
             Err(error) => {
                 debug!(
                     "Error: 品詞連接コストデータの読み込みに失敗しました。このエラーは深刻ですが、テスト時には無視できる場合があります。",
                     error
                 );
-                Vec::new()
+                if error.kind() == io::ErrorKind::NotFound {
+                    Ok(Vec::new())
+                } else {
+                    Err(error)
+                }
             }
         }
     }
@@ -1882,7 +2001,10 @@ impl DicdataStore {
     /// `loadCCLine(_:)`
     fn load_cc_line(&mut self, former: usize) {
         let path = self.dictionary_url.join(format!("cb/{former}.binary"));
-        let values = Self::load_cc_binary(&path);
+        // 読めなかったときは読んだことにせず、次に引くときに読み直す
+        let Ok(values) = Self::load_cc_binary(&path) else {
+            return;
+        };
         *at_mut(&mut self.cc_parsed, former) = true;
         let Some(&(_, first_value)) = values.first() else {
             return;

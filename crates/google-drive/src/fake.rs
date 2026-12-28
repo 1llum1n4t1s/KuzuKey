@@ -102,6 +102,22 @@ impl FakeDrive {
         }
     }
 
+    pub fn restore(&self, id: &str) {
+        for file in &mut self.state().files {
+            if file.id == id {
+                file.trashed = false;
+            }
+        }
+    }
+
+    pub fn replace(&self, id: &str, data: Vec<u8>) {
+        for file in &mut self.state().files {
+            if file.id == id {
+                file.data.clone_from(&data);
+            }
+        }
+    }
+
     pub fn rename(&self, id: &str, name: &str) {
         for file in &mut self.state().files {
             if file.id == id {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Command, Globe, TextSelect, WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -104,6 +104,15 @@ const REWRITE_KEYS = [
 export const Rewrite = () => {
     const { config, error, reload, change } = useConfig();
     const { status, retry } = useRewriteStatus();
+    const failed = status?.state === "failed";
+    const enableSwitch = useRef<HTMLButtonElement>(null);
+    const retried = useRef(false);
+    // 「もう一度ダウンロード」は失敗の状態でなくなると消えるので、スイッチへ移る
+    useLayoutEffect(() => {
+        if (failed || !retried.current) return;
+        retried.current = false;
+        if (document.activeElement === document.body) enableSwitch.current?.focus();
+    }, [failed]);
 
     if (!config) {
         return (
@@ -114,7 +123,6 @@ export const Rewrite = () => {
     }
 
     const enable = config.rewrite.enable;
-    const failed = status?.state === "failed";
     const downloading = status?.state === "downloading" && status.total > 0;
 
     return (
@@ -129,12 +137,15 @@ export const Rewrite = () => {
                         {(label) => (
                             <Switch
                                 {...label}
+                                ref={enableSwitch}
                                 checked={enable}
-                                // 使えなくなった場合も、オフにはできる
-                                disabled={status?.state === "unsupported" && !enable}
-                                onCheckedChange={(value) =>
-                                    change("rewrite", { enable: value })
-                                }
+                                // 使えなくなった場合も、オフにはできる。オフにした後のフォーカスを失わないように disabled は使わない
+                                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                                aria-disabled={status?.state === "unsupported" && !enable}
+                                onCheckedChange={(value) => {
+                                    if (value && status?.state === "unsupported") return;
+                                    change("rewrite", { enable: value });
+                                }}
                             />
                         )}
                     </SettingRow>
@@ -166,7 +177,13 @@ export const Rewrite = () => {
                             </div>
                         )}
                         {failed && (
-                            <Button size="sm" onClick={retry}>
+                            <Button
+                                size="sm"
+                                onClick={() => {
+                                    retried.current = true;
+                                    void retry();
+                                }}
+                            >
                                 もう一度ダウンロード
                             </Button>
                         )}

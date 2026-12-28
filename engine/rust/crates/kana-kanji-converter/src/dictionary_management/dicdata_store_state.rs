@@ -7,7 +7,6 @@
 //! 引数で個別の更新関数を呼ぶだけなので、同じ更新は `update_*` を直接呼べば足りる）。
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -155,7 +154,8 @@ impl DicdataStoreState {
         if let Some(shard) = shards.get(file_id) {
             return Some(Arc::clone(shard));
         }
-        let data = fs::read(memory_url.join(format!("{file_id}.loudstxt3"))).ok()?;
+        let data =
+            crate::file_system::read(&memory_url.join(format!("{file_id}.loudstxt3"))).ok()?;
         let shard: Arc<[u8]> = Arc::from(data);
         shards.insert(file_id.to_owned(), Arc::clone(&shard));
         Some(shard)
@@ -174,7 +174,8 @@ impl DicdataStoreState {
         if let Some(shard) = shards.get(file_id) {
             return Some(Arc::clone(shard));
         }
-        let data = fs::read(user_dictionary_url.join(format!("{file_id}.loudstxt3"))).ok()?;
+        let path = user_dictionary_url.join(format!("{file_id}.loudstxt3"));
+        let data = crate::file_system::read(&path).ok()?;
         let shard: Arc<[u8]> = Arc::from(data);
         shards.insert(file_id.to_owned(), Arc::clone(&shard));
         Some(shard)
@@ -298,9 +299,14 @@ impl DicdataStoreState {
             "user_shortcuts.loudschars2",
             "user_shortcuts.louds",
         ];
-        let has_user_dictionary_file = user_dictionary_files
-            .iter()
-            .any(|name| user_dictionary_url.join(name).exists());
+        let mut has_user_dictionary_file = false;
+        for name in user_dictionary_files {
+            match user_dictionary_url.join(name).try_exists() {
+                Ok(exists) => has_user_dictionary_file |= exists,
+                // あるかどうかを調べられないときは、共有せず、答えも覚えない
+                Err(_) => return false,
+            }
+        }
         self.static_conversion_cache_eligibility = Some(!has_user_dictionary_file);
         !has_user_dictionary_file
     }

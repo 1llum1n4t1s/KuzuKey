@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Type, ALargeSmall, Bold, BookOpen, SunMoon } from "lucide-react";
 import { isTheme, THEMES, useTheme } from "@/components/theme-provider";
@@ -57,6 +57,10 @@ export const Appearance = () => {
         if (next !== clampSize(config.appearance.font_size)) change("appearance", { font_size: next });
     };
     useFlushOnClose(commitSize);
+    // 別のページへ移るときに、確定していない入力を保存する
+    const commitSizeRef = useRef(commitSize);
+    commitSizeRef.current = commitSize;
+    useEffect(() => () => commitSizeRef.current(), []);
 
     if (!config || !theme) {
         return (

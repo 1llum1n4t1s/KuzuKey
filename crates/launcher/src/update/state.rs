@@ -43,6 +43,9 @@ pub struct Pending {
     pub sha256: String,
     pub stage: Stage,
     pub at: u64,
+    /// この版のインストーラーを適用した回数。
+    #[serde(default)]
+    pub attempts: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +183,12 @@ mod tests {
         assert_eq!(state.last_checked_at, 7);
         assert_eq!(state.pending.as_ref().unwrap().stage, Stage::Applying);
         assert_eq!(state.failed[0].reason, Reason::Publisher);
+        // 回数の無い（旧版が書いた）記録は 0 回
+        assert_eq!(state.pending.as_ref().unwrap().attempts, 0);
+        let mut counted = state.clone();
+        counted.pending.as_mut().unwrap().attempts = 2;
+        let written = serde_json::to_vec(&counted).unwrap();
+        assert_eq!(State::parse(&written), counted);
         assert_eq!(
             state.last_result.as_ref().unwrap().outcome,
             Outcome::Rejected

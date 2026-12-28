@@ -7,8 +7,10 @@ use kuzukey_server::engine::Engine;
 use kuzukey_server::reading::Segment;
 use kuzukey_server::service::MyKuzukeyService;
 use kuzukey_server::typo::Tuning;
+use shared::pipe::{connect, Caller, TonicNamedPipeServer};
 use shared::proto::edit_clauses_request::Action;
-use shared::proto::kuzukey_service_server::KuzukeyService;
+use shared::proto::kuzukey_service_client::KuzukeyServiceClient;
+use shared::proto::kuzukey_service_server::{KuzukeyService, KuzukeyServiceServer};
 use shared::proto::{
     AppendTextRequest, ClearTextRequest, ComposingText, EditClausesRequest, EditClausesResponse,
     ForgetCandidateRequest, MoveCursorRequest, RemoveTextRequest, SetContextRequest,
@@ -204,14 +206,66 @@ async fn reports_a_history_that_cannot_be_removed() {
         .share_mode(0)
         .open(&file)
         .unwrap();
-    let reset = || {
-        service.update_config(Request::new(UpdateConfigRequest {
-            reset_learning: true,
-        }))
-    };
+    let reset = || service.apply_config(true);
     assert_eq!(reset().await.unwrap_err().code(), tonic::Code::Internal);
     drop(held);
     reset().await.unwrap();
+}
+
+/// 学習を全部消せるのは設定アプリだけ。設定の読み直しは、どこからでも受ける。
+#[tokio::test]
+async fn only_the_settings_app_may_reset_the_learning() {
+    let (_home, service) = learning_service("reset-caller");
+    let service = service.with_settings_app(r"C:\Windows\System32\cmd.exe".into());
+    let request = |reset_learning, caller| {
+        let mut request = Request::new(UpdateConfigRequest { reset_learning });
+        request.extensions_mut().insert::<Option<Caller>>(caller);
+        service.update_config(request)
+    };
+    let other = Some(Caller::new(std::process::id()));
+    for caller in [None, other] {
+        let error = request(true, caller).await.unwrap_err();
+        assert_eq!(error.code(), tonic::Code::PermissionDenied);
+        request(false, caller).await.unwrap();
+    }
+}
+
+/// 設定アプリからの消去は、本物のパイプを通しても受ける。
+#[tokio::test]
+async fn the_settings_app_resets_the_learning_through_the_pipe() {
+    let own = std::env::current_exe().unwrap();
+    let (_home, service) = learning_service("reset-pipe");
+    let service = service.with_settings_app(own);
+    let base = format!("kuzukey_test_caller_{}", std::process::id());
+    let service = KuzukeyServiceServer::new(service);
+    let pipe = TonicNamedPipeServer::new(&base);
+    tokio::spawn(async move {
+        tonic::transport::Server::builder()
+            .add_service(service)
+            .serve_with_incoming(pipe)
+            .await
+    });
+    let mut attempts = 0;
+    let channel = loop {
+        let endpoint = tonic::transport::Endpoint::from_static("http://[::]:50051");
+        let base = base.clone();
+        let connector = tower::service_fn(move |_| {
+            let base = base.clone();
+            async move { connect(&base).await }
+        });
+        match endpoint.connect_with_connector(connector).await {
+            Ok(channel) => break channel,
+            // 待ち受けが始まるまで
+            Err(error) => assert!(attempts < 100, "{error}"),
+        }
+        attempts += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let mut client = KuzukeyServiceClient::new(channel);
+    let request = UpdateConfigRequest {
+        reset_learning: true,
+    };
+    client.update_config(request).await.unwrap();
 }
 
 /// 打った読みを、先頭の候補のまま通常の確定をする。確定した文字列を返す。
@@ -602,50 +656,6 @@ async fn converts_typed_romaji() {
 }
 
 #[tokio::test]
-async fn user_words_with_a_middle_dot_in_the_reading_are_suggested() {
-    let directory =
-        std::env::temp_dir().join(format!("kuzukey-server-test-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    std::fs::write(
-        directory.join("user_dictionary.json"),
-        r#"{"entries":[
-            {"reading":"えふ・えふ","word":"中黒の試験語","pos":"noun"},
-            {"reading":"さん・ば","word":"中黒の短縮語","pos":"short-reading"}
-        ]}"#,
-    )
-    .unwrap();
-    let service = service_with(Some(directory.join("settings.json")));
-
-    // client はローマ字入力の「/」を「・」にしてから、1 打鍵ずつ送る
-    for (keys, hiragana, word) in [
-        ("efu・efu", "えふ・えふ", "中黒の試験語"),
-        ("san・ba", "さん・ば", "中黒の短縮語"),
-    ] {
-        let mut composing_text = ComposingText::default();
-        for key in keys.chars() {
-            composing_text = append(&service, &key.to_string()).await;
-        }
-        assert_eq!(composing_text.hiragana, hiragana);
-        let found = composing_text
-            .suggestions
-            .iter()
-            .find(|s| s.text == word)
-            .unwrap_or_else(|| panic!("{word} is not suggested"));
-        assert_eq!(
-            (found.corresponding_count, found.subtext.as_str()),
-            (keys.chars().count() as i32, "")
-        );
-        service
-            .clear_text(Request::new(ClearTextRequest::default()))
-            .await
-            .unwrap();
-    }
-
-    drop(service);
-    std::fs::remove_dir_all(&directory).unwrap();
-}
-
-#[tokio::test]
 async fn shrinking_by_a_suggested_count_keeps_the_rest() {
     let service = service();
     let composing_text = append(&service, "kyouhaiitenkidesu").await;
@@ -1027,7 +1037,7 @@ async fn suggestions_per_keystroke(
     states
 }
 
-/// 比較に使う入力と、最後の打鍵で候補に出るはずのユーザー語。
+/// 比較に使う入力と、最後の打鍵で候補に出るはずのユーザー語。client はローマ字入力の「/」を「・」にして送る。
 const COMPARISON_INPUTS: [(&str, &[&str]); 11] = [
     ("efu・efu", &["中黒の試験語"]),
     ("san・ba", &["中黒の短縮語"]),
@@ -1218,12 +1228,15 @@ async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
                 ),
             }
         }
-        // どちらの経路も、最後の打鍵でユーザー語を出す
+        // どちらの経路も、最後の打鍵で、打った全部を使うユーザー語を出す
+        let typed = keys.chars().count() as i32;
         for words in [&from_louds, &from_dynamic] {
             let last = words.last().unwrap();
             for word in expected_words {
                 assert!(
-                    last.iter().any(|(text, _, _)| text == word),
+                    last.iter().any(|(text, count, rest)| text == word
+                        && *count == typed
+                        && rest.is_empty()),
                     "{word} is not suggested for {keys}"
                 );
             }

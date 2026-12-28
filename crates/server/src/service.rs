@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::task::Poll;
 use std::time::Duration;
 
+use shared::pipe::Caller;
 use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
 use shared::proto::{
@@ -37,6 +38,8 @@ pub struct MyKuzukeyService {
     order: Arc<tokio::sync::Mutex<()>>,
     // client に渡す設定は、変換や学習の保存を待たずに読む（engine のロックを取らない）
     settings_file: Option<PathBuf>,
+    /// 学習を全部消すことを許す exe
+    settings_app: Option<PathBuf>,
     // engine が前後の文章を入力の始まりでしか使わないか。推論中でも client に答えられるよう、ロックの外に持つ
     context_at_start: Arc<AtomicBool>,
     // ユーザー辞書の同期のスレッドを起こす合図。スレッドを始めるのは main だけなので、始めるまでは無い
@@ -59,6 +62,7 @@ impl MyKuzukeyService {
     pub fn new(engine: Engine) -> Self {
         Self {
             settings_file: engine.settings_file(),
+            settings_app: crate::settings_app::path().ok(),
             context_at_start: Arc::new(AtomicBool::new(!engine.uses_zenzai())),
             engine: Arc::new(Mutex::new(engine)),
             order: Arc::default(),
@@ -74,14 +78,50 @@ impl MyKuzukeyService {
     }
 
     /// ユーザー辞書の同期のスレッドを始める（2 回目以降は何もしない）。同期は変換用のロックの外で動き、
-    /// 辞書が変わったときだけ、ロックを取って変換エンジンの辞書を読み直す。
+    /// 回ごとにロックを取って、辞書が変わっていれば読み直し、読めなかった設定と辞書も読み直す。
     pub fn start_dictionary_sync(&self) {
         self.dictionary_sync.get_or_init(|| {
             let engine = Arc::clone(&self.engine);
-            crate::dictionary_sync::spawn(self.settings_file.clone(), move || {
-                lock(&engine).reload_user_dictionary();
+            let context_at_start = Arc::clone(&self.context_at_start);
+            crate::dictionary_sync::spawn(self.settings_file.clone(), move |dictionary_changed| {
+                let mut engine = lock(&engine);
+                engine.refresh_unread(dictionary_changed);
+                context_at_start.store(!engine.uses_zenzai(), Ordering::Relaxed);
             })
         });
+    }
+
+    /// 設定アプリとみなす exe を差し替える（テスト用）。
+    #[must_use]
+    pub fn with_settings_app(mut self, exe: PathBuf) -> Self {
+        self.settings_app = Some(exe);
+        self
+    }
+
+    /// 設定と辞書を読み直させる。`reset_learning` なら、学習した入力履歴も消す。
+    pub async fn apply_config(&self, reset_learning: bool) -> Result<(), Status> {
+        // 変換の列を待たずに、言い換えの取得と子プロセスを設定に合わせる
+        if let Some(rewriter) = self.rewriter.get() {
+            rewriter.config_changed();
+        }
+        let context_at_start = Arc::clone(&self.context_at_start);
+        self.run(move |engine| {
+            engine.load_config();
+            context_at_start.store(!engine.uses_zenzai(), Ordering::Relaxed);
+            if reset_learning {
+                engine.reset_learning()
+            } else {
+                Ok(())
+            }
+        })
+        .await?
+        // 理由は engine がログに残す
+        .map_err(|_| Status::internal("failed to reset the learning data"))?;
+        // 同期の設定やユーザー辞書が変わったかもしれないので、同期のスレッドをすぐ起こす
+        if let Some(waker) = self.dictionary_sync.get() {
+            waker.wake();
+        }
+        Ok(())
     }
 
     #[allow(clippy::result_large_err)]
@@ -292,28 +332,21 @@ impl KuzukeyService for MyKuzukeyService {
         &self,
         request: Request<UpdateConfigRequest>,
     ) -> Result<Response<UpdateConfigResponse>, Status> {
+        // AppContainer を含むどのアプリもパイプにつながるので、全部を消す操作は設定アプリにだけ許す
+        let caller = request.extensions().get::<Option<Caller>>().copied();
         let reset_learning = request.into_inner().reset_learning;
-        // 変換の列を待たずに、言い換えの取得と子プロセスを設定に合わせる
-        if let Some(rewriter) = self.rewriter.get() {
-            rewriter.config_changed();
+        let allowed = || {
+            caller
+                .flatten()
+                .zip(self.settings_app.as_deref())
+                .is_some_and(|(caller, app)| crate::settings_app::is_caller(caller, app))
+        };
+        if reset_learning && !allowed() {
+            return Err(Status::permission_denied(
+                "only the settings app can reset the learning data",
+            ));
         }
-        let context_at_start = Arc::clone(&self.context_at_start);
-        self.run(move |engine| {
-            engine.load_config();
-            context_at_start.store(!engine.uses_zenzai(), Ordering::Relaxed);
-            if reset_learning {
-                engine.reset_learning()
-            } else {
-                Ok(())
-            }
-        })
-        .await?
-        // 理由は engine がログに残す
-        .map_err(|_| Status::internal("failed to reset the learning data"))?;
-        // 同期の設定やユーザー辞書が変わったかもしれないので、同期のスレッドをすぐ起こす
-        if let Some(waker) = self.dictionary_sync.get() {
-            waker.wake();
-        }
+        self.apply_config(reset_learning).await?;
         Ok(Response::new(UpdateConfigResponse {}))
     }
 
@@ -339,12 +372,15 @@ impl KuzukeyService for MyKuzukeyService {
         request: Request<ReconvertRequest>,
     ) -> Result<Response<EditClausesResponse>, Status> {
         let text = request.into_inner().text;
-        // 読みの推定は、engine のロックを取らずに行う
-        let segments = tokio::task::spawn_blocking(move || crate::reading::analyze(&text))
-            .await
-            .map_err(|error| Status::internal(format!("analyzing the reading failed: {error}")))?
-            .unwrap_or_default();
-        let response = self.run(move |engine| engine.reconvert(&segments)).await?;
+        let engine = Arc::clone(&self.engine);
+        // 後の要求に追い越されないように、受け付けた順の列に並んでから読みを推定する。
+        // 推定の間は、engine のロックを取らない
+        let response = self
+            .in_order(move || {
+                let segments = crate::reading::analyze(&text).unwrap_or_default();
+                lock(&engine).reconvert(&segments)
+            })
+            .await?;
         Ok(Response::new(response))
     }
 
@@ -512,8 +548,11 @@ mod tests {
         release.send(()).unwrap();
         holder.join().unwrap();
 
-        tokio::time::sleep(SAVE_DELAY + Duration::from_secs(2)).await;
-        assert!(saved());
+        let deadline = std::time::Instant::now() + SAVE_DELAY + Duration::from_secs(20);
+        while !saved() {
+            assert!(std::time::Instant::now() < deadline, "not saved");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
 
         drop(service);
         std::fs::remove_dir_all(&directory).unwrap();
@@ -551,6 +590,42 @@ mod tests {
 
         assert_eq!(first.await.unwrap(), "あ");
         assert_eq!(third.await.unwrap(), "あいう");
+    }
+
+    // 読みの推定を待つ間に届いた要求が、再変換を追い越さない
+    #[tokio::test]
+    async fn reconverts_in_the_order_requests_arrived() {
+        let service = service(None);
+        service.run(|engine| engine.append_text("a")).await.unwrap();
+        // 改行を含む文字列は、日本語の機能の有無によらず推定せず、入力を消すだけになる
+        let mut reconvert = service.reconvert(Request::new(ReconvertRequest {
+            text: "\n".to_string(),
+        }));
+        let mut append = Box::pin(service.run(|engine| engine.append_text("i").hiragana));
+        std::future::poll_fn(|context| {
+            assert!(reconvert.as_mut().poll(context).is_pending());
+            assert!(append.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        reconvert.await.unwrap();
+        assert_eq!(append.await.unwrap(), "い");
+    }
+
+    #[tokio::test]
+    async fn passes_private_input_to_the_engine() {
+        let service = service(None);
+        for private_input in [true, false] {
+            service
+                .set_context(Request::new(SetContextRequest {
+                    private_input,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap();
+            let passed = service.run(|engine| engine.private_input()).await.unwrap();
+            assert_eq!(passed, private_input);
+        }
     }
 
     #[tokio::test]

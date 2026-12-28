@@ -7,6 +7,7 @@
 
 use efficient_ngram::ZenzTokenizer;
 use serde::Deserialize;
+use swift_utils::characters;
 
 #[derive(Deserialize)]
 struct Golden {
@@ -129,7 +130,7 @@ fn per_scalar_encoding_of_every_unicode_scalar_matches_swift() {
 }
 
 /// 全文 encode（正規表現による分割・added token の切り出し）を、空白・アポストロフィ・数字・結合文字・added token を
-/// 含む 190 個の入力で Swift と照合する。値は `"id,id,..."`（空は ""）。
+/// 含む 215 個の入力で Swift と照合する。値は `"id,id,..."`（空は ""）。
 #[test]
 fn whole_text_encoding_of_tricky_inputs_matches_swift() {
     let cases: Vec<(String, String)> =
@@ -153,4 +154,22 @@ fn whole_text_encoding_of_tricky_inputs_matches_swift() {
         failures.len(),
         cases.len()
     );
+}
+
+// 以下は、実測の記録に無い入力の確認。
+
+#[test]
+fn decode_drops_out_of_range_ids() {
+    let tokenizer = ZenzTokenizer::new(true).expect("data");
+    assert_eq!(tokenizer.decode(&[6000, 6001, 9999, -1]), "");
+}
+
+#[test]
+fn encode_decode_round_trips_for_japanese_text() {
+    let tokenizer = ZenzTokenizer::new(true).expect("data");
+    for text in ["こんにちは世界", "ガッツポーズ", "日本語のテスト、です。"]
+    {
+        assert_eq!(tokenizer.decode(&tokenizer.encode(text)), text);
+        assert_eq!(characters(text).len(), text.chars().count());
+    }
 }

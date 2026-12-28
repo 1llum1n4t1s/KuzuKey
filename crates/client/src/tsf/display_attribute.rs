@@ -30,19 +30,40 @@ impl ITfDisplayAttributeProvider_Impl for TextServiceFactory_Impl {
         Ok(enum_info.into())
     }
 
-    #[macros::anyhow]
+    // 引数の誤りは `E_INVALIDARG` で返すので、`macros::anyhow` を通さない
     fn GetDisplayAttributeInfo(
         &self,
         guid: *const windows_core::GUID,
     ) -> windows::core::Result<ITfDisplayAttributeInfo> {
-        let guid = unsafe { *guid };
-        let attributes = EnumDisplayAttributeInfo::new();
-        for attribute in attributes.attributes {
-            if attribute.guid == guid {
-                return Ok(attribute.into());
-            }
-        }
-        anyhow::bail!("Display attribute not found");
+        crate::guard::result(|| display_attribute_info(guid))
+    }
+}
+
+fn display_attribute_info(guid: *const GUID) -> windows::core::Result<ITfDisplayAttributeInfo> {
+    // SAFETY: NULL でなければ、呼び出し側の GUID を指す
+    let guid = unsafe { guid.as_ref() }.ok_or(E_INVALIDARG)?;
+    EnumDisplayAttributeInfo::new()
+        .attributes
+        .into_iter()
+        .find(|attribute| attribute.guid == *guid)
+        .map(Into::into)
+        .ok_or_else(|| E_INVALIDARG.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_an_unknown_display_attribute() {
+        let code = |guid: *const GUID| {
+            display_attribute_info(guid)
+                .map(drop)
+                .map_err(|error| error.code())
+        };
+        assert_eq!(code(&GUID_DISPLAY_ATTRIBUTE), Ok(()));
+        assert_eq!(code(&GUID::zeroed()), Err(E_INVALIDARG));
+        assert_eq!(code(std::ptr::null()), Err(E_INVALIDARG));
     }
 }
 

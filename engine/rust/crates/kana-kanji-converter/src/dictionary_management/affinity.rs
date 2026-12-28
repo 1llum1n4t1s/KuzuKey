@@ -8,7 +8,7 @@
 //!   「けんしん」で、「検診」より「健診」を選べる。
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
 
 use super::entry::{CIDData, DicdataElement, DicdataElementMetadata};
@@ -136,13 +136,13 @@ impl ScoreTable {
     /// 得点 0 を表す値。これより小さければ減点
     const ZERO: f32 = 100.0;
 
-    fn read(reader: &mut impl Read, length: usize) -> Option<Self> {
+    fn read(reader: &mut impl Read, length: usize) -> io::Result<Self> {
         let mut slots = Vec::with_capacity(length);
         let mut buffer = vec![0u8; 64 * 1024];
         while slots.len() < length {
             let size = (length - slots.len()).saturating_mul(4).min(buffer.len());
-            let chunk = buffer.get_mut(..size)?;
-            reader.read_exact(chunk).ok()?;
+            let chunk = buffer.get_mut(..size).ok_or_else(broken)?;
+            read_exact(reader, chunk)?;
             slots.extend(
                 chunk
                     .as_chunks::<4>()
@@ -153,7 +153,10 @@ impl ScoreTable {
             );
         }
         // 空きが無い表は、表に無い組を引いたときに探し終わらない
-        slots.contains(&0).then_some(Self { slots })
+        slots
+            .contains(&0)
+            .then_some(Self { slots })
+            .ok_or_else(broken)
     }
 
     /// 組の得点の一覧から表を作る。得点は -5.9〜9.3 に収める
@@ -218,34 +221,54 @@ pub fn tables_to_bytes(tables: &[ScoreTable]) -> Vec<u8> {
 /// [`tables_to_bytes`] の逆。形式や表の数が違うか壊れていれば `None`
 #[must_use]
 pub fn tables_from_bytes<const N: usize>(bytes: &[u8]) -> Option<[ScoreTable; N]> {
-    read_tables(bytes, bytes.len() as u64)
+    read_tables(bytes, bytes.len() as u64).ok()
+}
+
+/// 形式違い・長さ不足。読み直しても変わらない（`InvalidData`）
+fn broken() -> io::Error {
+    io::Error::from(io::ErrorKind::InvalidData)
+}
+
+/// 途中で終わるのは長さ不足。ほかの読み取りの失敗はそのまま返す
+fn read_exact(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<()> {
+    reader.read_exact(buffer).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            broken()
+        } else {
+            error
+        }
+    })
 }
 
 /// `remaining` バイトの表を読む。ファイル全体を一度に持たず、少しずつ表へ読み込む
 fn read_tables<const N: usize>(
     mut reader: impl Read,
-    mut remaining: u64,
-) -> Option<[ScoreTable; N]> {
+    remaining: u64,
+) -> io::Result<[ScoreTable; N]> {
     let mut magic = [0; MAGIC.len()];
-    remaining = remaining.checked_sub(magic.len() as u64)?;
-    reader.read_exact(&mut magic).ok()?;
+    let mut remaining = remaining
+        .checked_sub(magic.len() as u64)
+        .ok_or_else(broken)?;
+    read_exact(&mut reader, &mut magic)?;
     if &magic != MAGIC {
-        return None;
+        return Err(broken());
     }
     let mut tables = Vec::with_capacity(N);
     for _ in 0..N {
         let mut length = [0; 4];
-        remaining = remaining.checked_sub(4)?;
-        reader.read_exact(&mut length).ok()?;
+        remaining = remaining.checked_sub(4).ok_or_else(broken)?;
+        read_exact(&mut reader, &mut length)?;
         let length = u32::from_le_bytes(length);
         // 確保する前に、残りに収まるかを見る
-        remaining = remaining.checked_sub(u64::from(length) * 4)?;
+        remaining = remaining
+            .checked_sub(u64::from(length) * 4)
+            .ok_or_else(broken)?;
         tables.push(ScoreTable::read(&mut reader, length as usize)?);
     }
     if remaining != 0 {
-        return None;
+        return Err(broken());
     }
-    tables.try_into().ok()
+    tables.try_into().map_err(|_| broken())
 }
 
 /// 得点を点数にするときの強さ
@@ -276,9 +299,18 @@ impl Affinity {
     /// 表を読む。形式が違うか壊れていれば `None`
     #[must_use]
     pub fn load(path: &Path, weights: Weights) -> Option<Self> {
-        let file = File::open(path).ok()?;
-        let length = file.metadata().ok()?.len();
-        let [content, neighbor, far] = read_tables(file, length)?;
+        Self::load_with(true, path, weights)
+    }
+
+    /// [`Self::load`] の、開けないときに待って開き直すか（`wait`）を選ぶ版
+    pub(super) fn load_with(wait: bool, path: &Path, weights: Weights) -> Option<Self> {
+        // 開いてから読み終えるまでの失敗を数えて、読み直せるようにする（範囲ロックは読むときに失敗する）
+        let [content, neighbor, far] = crate::file_system::retry_read(wait, || {
+            let file = File::open(path)?;
+            let length = file.metadata()?.len();
+            read_tables(file, length)
+        })
+        .ok()?;
         Some(Self {
             content,
             neighbor,

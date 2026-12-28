@@ -2,9 +2,16 @@
 
 use pdf_oxide::PdfDocument;
 
+#[derive(Debug)]
+pub struct PdfText {
+    pub text: String,
+    /// 読めなかったページ（1 から）。画像だけのページは含まない
+    pub unread: Vec<usize>,
+}
+
 /// ページの順に、本文を返す。`max_chars` 字を超えたら、そこでやめる
 /// （超えた分を含むので、呼ぶ側で長さを確かめられる）。画像だけのページの文字は読まない。
-pub fn text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
+pub fn text(bytes: Vec<u8>, max_chars: usize) -> Result<PdfText, String> {
     // 変わった PDF で解析が止まっても、アプリごと止めずにエラーにする
     std::panic::catch_unwind(|| read(bytes, max_chars)).unwrap_or_else(|_| Err(broken()))
 }
@@ -13,15 +20,15 @@ fn broken() -> String {
     "PDF を読めませんでした。壊れているか、パスワードが付いています".to_string()
 }
 
-fn read(bytes: &[u8], max_chars: usize) -> Result<String, String> {
-    let document = PdfDocument::from_bytes(bytes.to_vec()).map_err(|_| broken())?;
+fn read(bytes: Vec<u8>, max_chars: usize) -> Result<PdfText, String> {
+    let document = PdfDocument::from_bytes(bytes).map_err(|_| broken())?;
     let pages = document.page_count().map_err(|_| broken())?;
     let mut text = String::new();
     let mut length = 0;
-    let mut failed = false;
+    let mut unread = Vec::new();
     for page in 0..pages {
         let Ok(mut spans) = document.extract_spans(page) else {
-            failed = true;
+            unread.push(page + 1);
             continue;
         };
         // ライブラリは上の行から左右に並べ替えて返すので、描かれた順に戻す。並べ替えたままだと、
@@ -46,13 +53,13 @@ fn read(bytes: &[u8], max_chars: usize) -> Result<String, String> {
         }
     }
     if text.trim().is_empty() {
-        return Err(if failed {
+        return Err(if !unread.is_empty() {
             broken()
         } else {
             "PDF に文字がありません（画像だけの PDF は読めません）".to_string()
         });
     }
-    Ok(text)
+    Ok(PdfText { text, unread })
 }
 
 /// ひと続きに描かれた文字と、その位置。座標は左下が原点。
@@ -101,15 +108,16 @@ impl Part {
             && self.y < bottom + self.height * 1.5
     }
 
-    /// `next` が、この行を折り返した続き。`edge` は段の本文の右端
-    fn wraps_to(&self, next: &Part, edge: f32) -> bool {
+    /// `next` が、この行を折り返した続き。`edge` は段の本文の右端を調べる（全部のまとまりを
+    /// 見るので、ほかの条件が通ったときだけ呼ぶ）
+    fn wraps_to(&self, next: &Part, edge: impl FnOnce() -> f32) -> bool {
         let drop = self.y - next.y;
         drop > 0.0
             && drop < self.height * 2.0
             && (self.height - next.height).abs() < 1.0
             && (self.x - next.x).abs() < self.height * 2.5
-            && self.right > edge - self.height * 1.5
             && self.right - self.x > self.height * MIN_WRAPPED
+            && self.right > edge() - self.height * 1.5
     }
 }
 
@@ -176,7 +184,7 @@ fn page_text(pieces: &[Piece]) -> String {
             if last.above_in_column(part) || last.wraps_to_left(part, bottom) {
             } else if last.same_row(part.y) {
                 text.push('\t');
-            } else if last_alone && alone && last.wraps_to(part, edge(last)) {
+            } else if last_alone && alone && last.wraps_to(part, || edge(last)) {
                 space_between_latin(&mut text, &part.text);
             } else {
                 text.push('\n');

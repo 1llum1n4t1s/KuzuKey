@@ -3,7 +3,7 @@
 //! ファイルの解釈は元と同じバイト列の読み方にする（LOUDS 本体は `Data.toArray(of: UInt64.self)` のあと
 //! `.littleEndian`、loudstxt3 は 1 バイトずつ組み立てるリトルエンディアン）。
 
-use std::fs;
+use std::io;
 use std::path::Path;
 
 use swift_utils::data_utils::to_array;
@@ -30,74 +30,157 @@ fn read_u32_le(data: &[u8], offset: usize) -> u32 {
     b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
-impl Louds {
-    /// `loadLOUDSBinary(from:)`
-    fn load_louds_binary(path: &Path) -> Option<Vec<u64>> {
-        match fs::read(path) {
-            Ok(data) => Some(to_array::<u64>(&data)),
-            Err(error) => {
-                debug!(error);
-                None
+/// 学習・ユーザー辞書の LOUDS のファイルの状態（[`Louds::check_user_files`]）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoudsFiles {
+    /// 読めて、形が合う
+    Valid,
+    /// `louds` か `loudschars2` が無い
+    Missing,
+    /// 2 つの数が合わないか、木として正しくない（切り詰めなど。ADR-061・063）
+    Invalid,
+}
+
+/// 書き出す LOUDS は、ノードが N 個なら 2N-1 ビット（0 が N 個）で、余りは 1 で埋める
+///
+/// 先頭は根だけを子に持つ `10`。そのあと節を番号順に「子の数だけの 1 と 0」で並べるので、0 を `z` 個
+/// 読んだ所で、そこまでの 1 は `z` 個以上（次に並べる節が宣言済みで、子の番号が自分より大きい）。
+/// N 個目の 0 では、1 はちょうど N-1 個。これを満たせば、検索は範囲の中で終わる
+fn is_tree(bits: &[u64], nodes: usize) -> bool {
+    if nodes < 2
+        || bits.len() != (2 * nodes - 1).div_ceil(64)
+        || bits.first().map(|w| w >> 62) != Some(2)
+    {
+        return false;
+    }
+    let (mut ones, mut zeros) = (0_usize, 0_usize);
+    for &word in bits {
+        let word_ones = word.count_ones() as usize;
+        let word_zeros = 64 - word_ones;
+        // 1 が 64 個以上先行していれば、このワードの中で追い付かれないので、数えるだけでよい
+        if ones >= zeros + 64 && zeros + word_zeros < nodes {
+            ones += word_ones;
+            zeros += word_zeros;
+            continue;
+        }
+        for bit in (0..64).rev() {
+            if word >> bit & 1 == 1 {
+                ones += 1;
+            } else {
+                zeros += 1;
+                let fits = if zeros < nodes {
+                    ones >= zeros
+                } else {
+                    zeros == nodes && ones == nodes - 1
+                };
+                if !fits {
+                    return false;
+                }
             }
         }
     }
+    zeros == nodes
+}
 
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tree_tests;
+
+impl Louds {
     /// LOUDS をファイルから読み込む。
     ///
     /// - `identifier`: ファイル名。
     /// - 戻り値: 存在すれば LOUDS データを返し、存在しなければ `None` を返す。
     #[must_use]
     pub fn load(identifier: &str, dictionary_url: &Path) -> Option<Self> {
-        let chars_url = dictionary_url.join(format!("louds/{identifier}.loudschars2"));
-        let louds_url = dictionary_url.join(format!("louds/{identifier}.louds"));
-        Self::load_files(&chars_url, &louds_url)
+        Self::try_load(identifier, dictionary_url).ok().flatten()
     }
 
     /// `loadMemory(memoryURL:)`
     #[must_use]
     pub fn load_memory(memory_url: &Path) -> Option<Self> {
-        Self::load_files(
-            &memory_url.join("memory.loudschars2"),
-            &memory_url.join("memory.louds"),
-        )
+        Self::try_load_user(memory_url, "memory").ok().flatten()
     }
 
     /// `loadUserDictionary(userDictionaryURL:)`
     #[must_use]
     pub fn load_user_dictionary(user_dictionary_url: &Path) -> Option<Self> {
-        Self::load_files(
-            &user_dictionary_url.join("user.loudschars2"),
-            &user_dictionary_url.join("user.louds"),
-        )
+        Self::try_load_user(user_dictionary_url, "user")
+            .ok()
+            .flatten()
     }
 
     /// `loadUserShortcuts(userDictionaryURL:)`
     #[must_use]
     pub fn load_user_shortcuts(user_dictionary_url: &Path) -> Option<Self> {
-        Self::load_files(
-            &user_dictionary_url.join("user_shortcuts.loudschars2"),
-            &user_dictionary_url.join("user_shortcuts.louds"),
-        )
+        Self::try_load_user(user_dictionary_url, "user_shortcuts")
+            .ok()
+            .flatten()
     }
 
-    /// `load(charsURL:loudsURL:)`
-    fn load_files(chars_url: &Path, louds_url: &Path) -> Option<Self> {
-        let node_index2id = match fs::read(chars_url) {
-            Ok(data) => data,
-            Err(error) => {
-                debug!(format!(
-                    "Error: {}に対するLOUDSファイルが存在しません。このエラーは無視できる可能性があります。 Description: {error}",
-                    louds_url.display()
-                ));
-                return None;
+    /// [`Self::load`] の、「無い」（`Ok(None)`）と読み取りの失敗（`Err`）を分ける版
+    pub(crate) fn try_load(identifier: &str, dictionary_url: &Path) -> io::Result<Option<Self>> {
+        Self::try_load_user(&dictionary_url.join("louds"), identifier)
+    }
+
+    /// `directory` の `{base_name}.louds` を読む。形が合わなければ「無い」にする（ADR-061・ADR-063）
+    pub(crate) fn try_load_user(directory: &Path, base_name: &str) -> io::Result<Option<Self>> {
+        Ok(match Self::read_checked_files(directory, base_name)? {
+            (LoudsFiles::Valid, louds) => louds,
+            _ => None,
+        })
+    }
+
+    /// `directory` の `{base_name}.louds` と `.loudschars2` が、読み込める形かを調べる（本家に無い。ADR-061）。
+    /// `base_name` は `user`・`user_shortcuts`・`memory`。
+    ///
+    /// # Errors
+    /// ファイルはあるのに読めないとき（ほかのプロセスが掴んでいるなど）。
+    pub fn check_user_files(directory: &Path, base_name: &str) -> io::Result<LoudsFiles> {
+        Ok(Self::read_checked_files(directory, base_name)?.0)
+    }
+
+    fn read_checked_files(
+        directory: &Path,
+        base_name: &str,
+    ) -> io::Result<(LoudsFiles, Option<Self>)> {
+        let Some((bits, node_index2id)) = Self::read_files(directory, base_name)? else {
+            return Ok((LoudsFiles::Missing, None));
+        };
+        if !is_tree(&bits, node_index2id.len()) {
+            return Ok((LoudsFiles::Invalid, None));
+        }
+        Ok((LoudsFiles::Valid, Some(Self::new(bits, &node_index2id))))
+    }
+
+    /// `load(charsURL:loudsURL:)` の読み込み。どちらかが無ければ `None`
+    fn read_files(directory: &Path, name: &str) -> io::Result<Option<(Vec<u64>, Vec<u8>)>> {
+        let read = |extension: &str| {
+            let path = directory.join(format!("{name}.{extension}"));
+            match crate::file_system::read(&path) {
+                Ok(data) => Ok(Some(data)),
+                Err(error) => {
+                    debug!(format!(
+                        "Error: {}を読めません。無いだけなら無視できる可能性があります。 Description: {error}",
+                        path.display()
+                    ));
+                    if error.kind() == io::ErrorKind::NotFound {
+                        Ok(None)
+                    } else {
+                        Err(error)
+                    }
+                }
             }
         };
-        let bytes = Self::load_louds_binary(louds_url)?;
+        let Some(node_index2id) = read("loudschars2")? else {
+            return Ok(None);
+        };
+        let Some(data) = read("louds")? else {
+            return Ok(None);
+        };
         // `.littleEndian`: ネイティブで読んだ値をリトルエンディアンの解釈にそろえる。
-        Some(Self::new(
-            bytes.into_iter().map(u64::to_le).collect(),
-            &node_index2id,
-        ))
+        let bits = to_array::<u64>(&data).into_iter().map(u64::to_le).collect();
+        Ok(Some((bits, node_index2id)))
     }
 
     /// 1 つの ruby に当たる loudstxt3 のエントリを読む。
@@ -232,7 +315,7 @@ impl Louds {
         if let Some(cache) = cache {
             return Self::parse_loudstxt3_binary(cache, indices);
         }
-        match fs::read(path) {
+        match crate::file_system::read(path) {
             Ok(data) => Self::parse_loudstxt3_binary(&data, indices),
             Err(error) => {
                 debug!(function, error);

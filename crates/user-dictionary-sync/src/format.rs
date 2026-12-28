@@ -10,7 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use shared::user_dictionary::UserWord;
 
-use crate::model::{Clock, Entry, Key, Record, Stamp, State};
+use crate::model::{Clock, Entry, Key, Record, Stamp, State, MAX_OBSERVED_AT};
 
 /// 端末ファイルの `format`。
 pub const DEVICE_FORMAT: &str = "kuzukey-user-dictionary-sync";
@@ -76,15 +76,15 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// ファイルの 1 行（記録）。
-#[derive(Debug, Serialize, Deserialize)]
-struct WireRecord {
+/// 読んだファイルの 1 行（記録）。
+#[derive(Debug, Deserialize)]
+struct RawRecord {
     reading: String,
     word: String,
     pos: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     comment: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default)]
     deleted: bool,
     at: u64,
     #[serde(default)]
@@ -92,11 +92,26 @@ struct WireRecord {
     by: String,
 }
 
+/// 書くファイルの 1 行。状態から借りて、複製しない。
+#[derive(Serialize)]
+struct WireRecord<'a> {
+    reading: &'a str,
+    word: &'a str,
+    pos: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment: Option<&'a str>,
+    #[serde(skip_serializing_if = "is_false")]
+    deleted: bool,
+    at: u64,
+    seq: u32,
+    by: &'a str,
+}
+
 /// 1 行が読めなければ、その行だけ捨てられるようにする。
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum MaybeRecord {
-    Record(WireRecord),
+    Record(RawRecord),
     Other(serde::de::IgnoredAny),
 }
 
@@ -106,7 +121,7 @@ fn too_long(text: &str, max_chars: usize) -> bool {
 }
 
 /// 上限を確かめ、語として使えるものだけを、整えた形で返す。
-fn accept(raw: WireRecord) -> Option<Record> {
+fn accept(raw: RawRecord) -> Option<Record> {
     if too_long(&raw.reading, MAX_READING_CHARS)
         || too_long(&raw.word, MAX_WORD_CHARS)
         || too_long(&raw.pos, MAX_POS_CHARS)
@@ -147,21 +162,18 @@ fn accept(raw: WireRecord) -> Option<Record> {
     })
 }
 
-fn wire(record: &Record) -> WireRecord {
-    WireRecord {
-        reading: record.key.reading.clone(),
-        word: record.key.word.clone(),
-        pos: record.key.pos.clone(),
-        comment: (!record.entry.deleted).then(|| record.entry.comment.clone()),
-        deleted: record.entry.deleted,
-        at: record.entry.stamp.at,
-        seq: record.entry.stamp.seq,
-        by: record.entry.stamp.by.clone(),
-    }
-}
-
-fn record_line(record: &Record) -> String {
-    serde_json::to_string(&wire(record)).unwrap_or_default()
+fn record_line(key: &Key, entry: &Entry) -> String {
+    serde_json::to_string(&WireRecord {
+        reading: &key.reading,
+        word: &key.word,
+        pos: &key.pos,
+        comment: (!entry.deleted).then_some(entry.comment.as_str()),
+        deleted: entry.deleted,
+        at: entry.stamp.at,
+        seq: entry.stamp.seq,
+        by: &entry.stamp.by,
+    })
+    .unwrap_or_default()
 }
 
 /// `{...,"records":[<1 行ずつ>]}`。`header` は `}` で終わる JSON のオブジェクト。
@@ -170,10 +182,10 @@ fn with_records(header: &str, state: &State) -> Vec<u8> {
     text.push_str(header.strip_suffix('}').unwrap_or(header));
     text.push_str(",\"records\":[");
     let mut first = true;
-    for record in state.records() {
+    for (key, entry) in state.iter() {
         text.push_str(if first { "\n" } else { ",\n" });
         first = false;
-        text.push_str(&record_line(&record));
+        text.push_str(&record_line(key, entry));
     }
     if !first {
         text.push('\n');
@@ -188,8 +200,8 @@ pub fn digest(device: &str, state: &State) -> String {
     hasher.update(b"kuzukey-user-dictionary-sync-digest\n");
     hasher.update(device.as_bytes());
     hasher.update(b"\n");
-    for record in state.records() {
-        hasher.update(record_line(&record).as_bytes());
+    for (key, entry) in state.iter() {
+        hasher.update(record_line(key, entry).as_bytes());
         hasher.update(b"\n");
     }
     hasher
@@ -359,6 +371,9 @@ pub fn write_device_file(
 /// 覚えておく、公開済みと確かめていない指紋の数。
 pub const MAX_PENDING: usize = 8;
 
+/// 覚えておく、以前の公開の指紋の数。
+pub const MAX_HISTORY: usize = 256;
+
 /// 最後に公開した内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -369,6 +384,10 @@ pub struct Published {
     /// 衝突と間違えないため。公開が続けて途中で止まっても、フォルダーにあるのはこのどれかになる）。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<String>,
+    /// 以前に公開した（しようとした）内容の指紋（新しい順に後ろで最大 `MAX_HISTORY` 個）。クラウドが自分の
+    /// ファイルを前の版に戻したときに、衝突と間違えないため。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<String>,
     /// 公開した時刻（ミリ秒）。
     pub at: u64,
     /// 公開した内容の `local_revision` と `revision`。
@@ -473,8 +492,16 @@ impl SyncRecord {
         check_header(bytes, STATE_FORMAT, Limits::STATE)?;
         let raw: RawSyncRecord = serde_json::from_slice(bytes).map_err(|_| ParseError::Invalid)?;
         let (state, _) = collect(raw.records, Limits::STATE)?;
+        let mut clock = raw.clock;
+        // 旧版は、壊れた時刻の刻印にも時計を合わせて保存した。そのままだと編集の刻印が使えない値になる
+        if clock.at > MAX_OBSERVED_AT {
+            clock = Clock::default();
+            for (_, entry) in state.iter() {
+                clock.observe(&entry.stamp);
+            }
+        }
         Ok(SyncRecord {
-            clock: raw.clock,
+            clock,
             local_revision: raw.local_revision,
             revision: raw.revision,
             published: raw.published,
@@ -566,6 +593,45 @@ mod tests {
         assert_eq!(parsed.computer, "PC");
         assert_eq!(parsed.written_at, 1234);
         assert_eq!(parsed.dropped, 0);
+    }
+
+    #[test]
+    fn written_bytes_and_digest_do_not_change() {
+        let mut state = sample_state();
+        let special = record("え", "\"絵\\", false, 40);
+        state.merge_record(special.key, special.entry);
+        let extra = BTreeMap::from([("note".to_string(), Value::from("x"))]);
+        let lines = [
+            format!(
+                r#"{{"reading":"あ","word":"亜","pos":"noun","comment":"メモ","at":10,"seq":0,"by":"{A}"}}"#
+            ),
+            format!(
+                r#"{{"reading":"い","word":"伊","pos":"noun","comment":"メモ","at":20,"seq":0,"by":"{A}"}}"#
+            ),
+            format!(
+                r#"{{"reading":"う","word":"宇","pos":"noun","deleted":true,"at":30,"seq":0,"by":"{A}"}}"#
+            ),
+            format!(
+                r#"{{"reading":"え","word":"\"絵\\","pos":"noun","comment":"メモ","at":40,"seq":0,"by":"{A}"}}"#
+            ),
+        ];
+        let expected = format!(
+            "{{\"format\":\"{DEVICE_FORMAT}\",\"version\":1,\"device\":\"{A}\",\"computer\":\"PC\",\"app_version\":\"1\",\"written_at\":1,\"note\":\"x\",\"records\":[\n{}\n]}}\n",
+            lines.join(",\n")
+        );
+        let bytes = write_device_file(A, "PC", "1", 1, &state, &extra);
+        assert_eq!(String::from_utf8(bytes).unwrap(), expected);
+        let mut hasher = Sha256::new();
+        hasher.update(format!("kuzukey-user-dictionary-sync-digest\n{A}\n"));
+        for line in &lines {
+            hasher.update(format!("{line}\n"));
+        }
+        let hex: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(digest(A, &state), hex);
     }
 
     #[test]
@@ -782,6 +848,7 @@ mod tests {
             published: Some(Published {
                 digest: "d".into(),
                 pending: vec!["p".into(), "q".into()],
+                history: vec!["h".into()],
                 at: 11,
                 local_revision: 6,
                 revision: 8,

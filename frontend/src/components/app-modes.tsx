@@ -1,5 +1,6 @@
 // アプリごとの入力モード（settings.json の `input.initial_mode`・`input.app_modes`）
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { AppWindow, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -45,7 +46,9 @@ function AppPicker({
     refresh,
     added,
     onPick,
+    triggerRef,
 }: {
+    triggerRef: React.Ref<HTMLButtonElement>;
     apps: AppEntry[] | null;
     error: string | null;
     refresh: () => void;
@@ -61,6 +64,7 @@ function AppPicker({
         setOpen(false);
     };
     const chooseFile = async () => {
+        if (choosing) return;
         setChoosing(true);
         try {
             const entry = await invoke<AppEntry | null>("choose_app");
@@ -94,7 +98,7 @@ function AppPicker({
             }}
         >
             <DialogTrigger asChild>
-                <Button type="button" variant="secondary">
+                <Button ref={triggerRef} type="button" variant="secondary">
                     <Plus />
                     アプリを追加
                 </Button>
@@ -149,7 +153,13 @@ function AppPicker({
                     )}
                 </div>
                 <div className="flex flex-wrap justify-between gap-2">
-                    <Button type="button" variant="outline" disabled={choosing} onClick={chooseFile}>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        className="aria-disabled:opacity-50"
+                        aria-disabled={choosing}
+                        onClick={chooseFile}
+                    >
                         <FolderOpen />
                         ファイルから選ぶ
                     </Button>
@@ -206,8 +216,17 @@ export function AppModes({
         }));
     };
 
+    const card = useRef<HTMLDivElement>(null);
+    const addButton = useRef<HTMLButtonElement>(null);
+    // 押したボタンは行ごと消えるので、次の行の同じボタンへ、無ければ「アプリを追加」へ移る
+    const remove = (app: string, row: number) => {
+        flushSync(() => change((current) => ({ app_modes: without(current.app_modes, app) })));
+        const next = card.current?.querySelectorAll<HTMLElement>("[data-remove-app]")[row];
+        (next ?? addButton.current)?.focus();
+    };
+
     return (
-        <SettingCard>
+        <SettingCard ref={card}>
             <SettingRow
                 icon={<AppWindow />}
                 title="最初の入力モード"
@@ -223,7 +242,7 @@ export function AppModes({
                     />
                 )}
             </SettingRow>
-            {input.app_modes.map((rule) => {
+            {input.app_modes.map((rule, row) => {
                 const entry = [...(apps ?? []), ...picked].find((known) => sameApp(known.app, rule.app));
                 const name = entry?.name ?? rule.app;
                 return (
@@ -247,7 +266,8 @@ export function AppModes({
                             variant="ghost"
                             size="icon"
                             aria-label={`${name} の指定を削除`}
-                            onClick={() => change((current) => ({ app_modes: without(current.app_modes, rule.app) }))}
+                            data-remove-app
+                            onClick={() => remove(rule.app, row)}
                         >
                             <Trash2 />
                         </Button>
@@ -257,6 +277,7 @@ export function AppModes({
             <SubRow className="flex flex-wrap items-center justify-between gap-3">
                 <p className="min-w-32 flex-1 text-xs text-muted-foreground">アプリごとに別のモードを指定できます</p>
                 <AppPicker
+                    triggerRef={addButton}
                     apps={apps}
                     error={error}
                     refresh={refresh}

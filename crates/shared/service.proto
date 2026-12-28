@@ -168,7 +168,7 @@ message EditClausesRequest {
   }
   Action action = 1;
   int32 value = 2;
-  string text = 3; // SET_TEXT のときだけ
+  string text = 3; // SET_TEXT と INSERT のときだけ
 }
 
 message EditClausesResponse {

@@ -32,7 +32,8 @@ function render() {
           <OpenPage />
           <ScrollToTop />
           <AppSidebar />
-          <main className="min-w-0 flex-1 p-6 max-sm:p-3">
+          {/* tabIndex は、押した操作が消えたときのフォーカスの行き先にするため */}
+          <main tabIndex={-1} className="min-w-0 flex-1 p-6 max-sm:p-3">
             <ThemeProvider>
               {/* 窓を広げても、見出しと右端の操作が離れすぎないようにする */}
               <div className="mx-auto max-w-4xl">

@@ -17,13 +17,21 @@ import type { Word } from "@/components/dictionary-transfer";
 import { describeError, enqueue } from "@/lib/config";
 
 type Found = { word: string; reading: string; count: number; uncertain: boolean };
-type Preview = { words: Found[]; max: number };
+type Unread = { name: string; pages: number[] };
+type Preview = { words: Found[]; max: number; unread: Unread[] };
 type Row = Found & { chosen: boolean };
 type AddResult = { dictionary: { entries: Word[] }; added: number; over_limit: number };
 
 // 登録できる読み（crates/shared の user_dictionary と同じ）
 const READING = /^[ぁ-ゖァ-ヶ・ー]{1,60}$/;
 const valid = (row: Row) => READING.test(row.reading.trim());
+
+// 読めなかったページの多い文書でも、表示が長くなりすぎないようにする
+const PAGES_SHOWN = 10;
+const unreadPages = ({ name, pages }: Unread) => {
+    const rest = pages.length - PAGES_SHOWN;
+    return `${name} の ${pages.slice(0, PAGES_SHOWN).join("・")} ページ${rest > 0 ? `（ほか ${rest} ページ）` : ""}`;
+};
 
 // 調べている途中の結果。ほかの画面へ移って戻っても、二重に始めず続きを待つ
 let searching: Promise<Preview | null> | null = null;
@@ -32,12 +40,14 @@ let searching: Promise<Preview | null> | null = null;
 export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void }) {
     const [rows, setRows] = useState<Row[]>([]);
     const [max, setMax] = useState(0);
+    const [unread, setUnread] = useState<Unread[]>([]);
     const [choosing, setChoosing] = useState(false);
     const [reading, setReading] = useState(false);
     // 読みか選択を直したか
     const [edited, setEdited] = useState(false);
 
     const mounted = useRef(false);
+    const button = useRef<HTMLButtonElement>(null);
 
     const pick = async () => {
         searching ??= invoke<Preview | null>("find_words_in_documents");
@@ -51,6 +61,7 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
                 // 読みが不確かな言葉は、確かめてから選んでもらう
                 setRows(found.words.map((word) => ({ ...word, chosen: !word.uncertain })));
                 setMax(found.max);
+                setUnread(found.unread);
                 setEdited(false);
                 setChoosing(true);
             }
@@ -105,12 +116,28 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
 
     return (
         <>
-            <Button type="button" variant="outline" size="sm" disabled={reading} onClick={pick}>
+            <Button
+                ref={button}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="aria-disabled:opacity-50"
+                aria-disabled={reading}
+                onClick={() => {
+                    if (reading) return;
+                    void pick();
+                }}
+            >
                 {reading ? "調べています…" : "文書から追加"}
             </Button>
             <AlertDialog open={choosing} onOpenChange={setChoosing}>
                 <AlertDialogContent
                     className="sm:max-w-2xl"
+                    // ページを移って戻った後の結果は、ボタンを押さずに開くので、閉じた後の行き先をここで決める
+                    onCloseAutoFocus={(event) => {
+                        event.preventDefault();
+                        button.current?.focus();
+                    }}
                     // 変換を取り消す Esc、読みや選択を直した後の Esc では閉じない
                     onEscapeKeyDown={(event) => {
                         if (edited || event.isComposing || event.keyCode === 229) event.preventDefault();
@@ -126,6 +153,12 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
                                       rows.length >= max ? `（${max} 語まで）` : ""
                                   }。「要確認」は読みを推定した言葉です。読みはここで直せます。`
                                 : "文書の言葉は、どれも登録しなくても変換できるか、読みが分かりませんでした。"}
+                            {unread.length > 0 && (
+                                <span className="mt-2 block max-h-24 overflow-auto text-foreground [overflow-wrap:anywhere]">
+                                    読めなかったページがあり、その言葉は入っていません:{" "}
+                                    {unread.map(unreadPages).join("、")}
+                                </span>
+                            )}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     {rows.length > 0 && (

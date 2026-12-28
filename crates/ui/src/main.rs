@@ -15,7 +15,6 @@ use tao::{
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
 };
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use tonic::transport::Server;
 use uiaccess::prepare_uiaccess_token;
 use utils::{get_candidate_window_position, indicator_position, opens_above, work_area};
@@ -53,7 +52,10 @@ pub enum UserEvent {
     Ready,
     /// 入力モード表示のページの読み込みが終わった。
     IndicatorReady,
-    UpdateInputMethod(String),
+    /// 入力モード表示を出してから時間がたった。値は出したときの世代。
+    HideIndicator(u64),
+    /// パイプの待ち受けが終わった。
+    PipeClosed,
     WindowAction(WindowAction),
     /// ×を押した候補の記憶を消せなかった。
     ForgetFailed {
@@ -141,6 +143,21 @@ fn post_choice(message: u32, choice: Choice, index: i32) {
             "Failed to post the chosen candidate: {:#010x}",
             error.code().0
         );
+    }
+}
+
+/// 入力モード表示を出したり隠したりした世代。隠す予約は、そのあと世代が進んでいれば無効。
+#[derive(Default)]
+struct IndicatorGeneration(u64);
+
+impl IndicatorGeneration {
+    fn advance(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        self.0 == generation
     }
 }
 
@@ -388,19 +405,25 @@ async fn run() -> anyhow::Result<()> {
         controller: window_controller.clone(),
     };
 
+    let event_loop_proxy = event_loop.create_proxy();
+
     // start grpc server
+    let pipe_proxy = event_loop_proxy.clone();
     tokio::spawn(async move {
         println!("WindowServer listening");
-        Server::builder()
+        let result = Server::builder()
             .add_service(WindowServiceServer::new(grpc_service))
             .serve_with_incoming(TonicNamedPipeServer::new(shared::pipe::UI))
-            .await
-            .expect("gRPC server failed");
+            .await;
+        // 待ち受けの無い ui は何も出せないので、窓だけを残さず終わる
+        match result {
+            Ok(()) => shared::log_error!("The pipe server stopped"),
+            Err(error) => shared::log_error!("The pipe server failed: {error}"),
+        }
+        let _ = pipe_proxy.send_event(UserEvent::PipeClosed);
     });
 
-    let event_loop_proxy = event_loop.create_proxy();
-    // 入力モード表示を隠すタスク。イベントループのクロージャだけが持つ
-    let mut indicator_task: Option<JoinHandle<()>> = None;
+    let mut indicator_generation = IndicatorGeneration::default();
 
     let candidate_window = candidate::create_candidate_window(&event_loop)?;
     let mut applied_appearance = appearance::load().unwrap_or_default();
@@ -465,7 +488,7 @@ async fn run() -> anyhow::Result<()> {
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
-        let indicator_hwnd = indicator_window.hwnd();
+        let indicator_hwnd = HWND(indicator_window.hwnd() as *mut std::ffi::c_void);
 
         match event {
             Event::NewEvents(StartCause::Init) => {}
@@ -545,18 +568,12 @@ async fn run() -> anyhow::Result<()> {
                         },
                     ),
                 },
-                UserEvent::UpdateInputMethod(input_method) => {
-                    // パイプから届いた文字列なので、JS の文字列リテラルにして渡す
-                    let text = serde_json::to_string(&input_method)
-                        .context("Failed to serialize input method")
-                        .unwrap();
-                    if let Err(error) =
-                        evaluate(&indicator_webview, &format!("updateInputMethod({text})"))
-                    {
-                        shared::log_error!("Failed to update the input mode indicator: {error}");
+                UserEvent::HideIndicator(generation) => {
+                    if indicator_generation.is_current(generation) {
+                        let _ = unsafe { ShowWindow(indicator_hwnd, SW_HIDE) };
                     }
-                    input_mode = Some(text);
                 }
+                UserEvent::PipeClosed => *control_flow = ControlFlow::ExitWithCode(1),
                 UserEvent::Resize { width, height, seq } => {
                     state.applied_seq = seq;
                     // 幅の下限は 225（CSS px）、上限はモニターの作業領域
@@ -601,15 +618,8 @@ async fn run() -> anyhow::Result<()> {
                             state.show_requested = true;
 
                             // if mode indicator is already shown, hide it
-                            if let Some(task) = indicator_task.take() {
-                                task.abort();
-                                let _ = unsafe {
-                                    ShowWindow(
-                                        HWND(indicator_hwnd as *mut std::ffi::c_void),
-                                        SW_HIDE,
-                                    )
-                                };
-                            }
+                            indicator_generation.advance();
+                            let _ = unsafe { ShowWindow(indicator_hwnd, SW_HIDE) };
 
                             state.sync_visibility(&candidate_window);
                         }
@@ -682,7 +692,7 @@ async fn run() -> anyhow::Result<()> {
                                 );
 
                                 let _ = SetWindowPos(
-                                    HWND(indicator_hwnd as *mut std::ffi::c_void),
+                                    indicator_hwnd,
                                     Some(HWND_TOPMOST),
                                     0,
                                     0,
@@ -813,29 +823,26 @@ async fn run() -> anyhow::Result<()> {
                                     )
                                 },
                             );
-                            event_loop_proxy
-                                .send_event(UserEvent::UpdateInputMethod(input_method))
+                            let generation = indicator_generation.advance();
+                            // パイプから届いた文字列なので、JS の文字列リテラルにして渡す
+                            let text = serde_json::to_string(&input_method)
+                                .context("Failed to serialize input method")
                                 .unwrap();
-
-                            if let Some(task) = indicator_task.take() {
-                                task.abort();
+                            if let Err(error) =
+                                evaluate(&indicator_webview, &format!("updateInputMethod({text})"))
+                            {
+                                shared::log_error!(
+                                    "Failed to update the input mode indicator: {error}"
+                                );
                             }
+                            input_mode = Some(text);
+                            let _ = unsafe { ShowWindow(indicator_hwnd, SW_SHOWNOACTIVATE) };
 
-                            indicator_task = Some(tokio::spawn(async move {
-                                let _ = unsafe {
-                                    ShowWindow(
-                                        HWND(indicator_hwnd as *mut std::ffi::c_void),
-                                        SW_SHOWNOACTIVATE,
-                                    )
-                                };
+                            let proxy = event_loop_proxy.clone();
+                            tokio::spawn(async move {
                                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                                let _ = unsafe {
-                                    ShowWindow(
-                                        HWND(indicator_hwnd as *mut std::ffi::c_void),
-                                        SW_HIDE,
-                                    )
-                                };
-                            }));
+                                let _ = proxy.send_event(UserEvent::HideIndicator(generation));
+                            });
                         }
                     }
                 }
@@ -881,6 +888,20 @@ mod tests {
         state.sent_seq = 2;
         state.size.height = 200.0;
         assert_eq!(state.side(&work, &caret, 1.0), Some(false));
+    }
+
+    #[test]
+    fn only_the_latest_input_mode_indicator_is_hidden_by_its_timer() {
+        let mut indicator = IndicatorGeneration::default();
+        let first = indicator.advance();
+        assert!(indicator.is_current(first));
+        // 出し直すと、前の予約では隠さない
+        let second = indicator.advance();
+        assert!(!indicator.is_current(first));
+        assert!(indicator.is_current(second));
+        // 候補を出して隠したあとも、前の予約は効かない
+        indicator.advance();
+        assert!(!indicator.is_current(second));
     }
 
     #[test]

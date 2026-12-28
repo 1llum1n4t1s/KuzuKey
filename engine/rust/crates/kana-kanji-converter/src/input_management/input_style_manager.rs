@@ -99,7 +99,7 @@ fn is_whitespace_set(c: char) -> bool {
 }
 
 /// `content.components(separatedBy: .newlines)`: 区切り文字 1 つごとに分ける（連続すると空の要素ができる）。
-fn components_by_newlines(content: &str) -> Vec<&str> {
+pub(crate) fn components_by_newlines(content: &str) -> Vec<&str> {
     content.split(is_newline).collect()
 }
 

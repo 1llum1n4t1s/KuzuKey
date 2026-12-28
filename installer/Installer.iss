@@ -7,6 +7,13 @@
 #define MyAppURL "https://github.com/1llum1n4t1s/KuzuKey/"
 ; 版リソースには数値の版だけを入れられる（"0.1.0-alpha.1" は "0.1.0"）
 #define MyAppNumericVersion Copy(MyAppVersion, 1, Pos("-", MyAppVersion + "-") - 1)
+; 辞書などのフォルダー名の版は、製品側では crates/shared の版で決まる。食い違うと製品が辞書を見つけられない
+#define SharedVersion ReadIni(AddBackslash(SourcePath) + "..\crates\shared\Cargo.toml", "package", "version")
+#if SharedVersion != MyAppVersion
+  #error crates/shared の版と MyAppVersion が違います
+#endif
+; このインストーラーに入れる exe のハッシュ（build/ の署名は ISCC より前に済んでいる）
+#define ExeHash(str Name) GetSHA256OfFile(AddBackslash(SourcePath) + "..\build\" + Name)
 
 [Setup]
 ; NOTE: The value of AppId uniquely identifies this application. Do not use the same AppId value in installers for other applications.
@@ -14,6 +21,8 @@
 AppId={{6C095DB7-0AB3-40A5-A019-F2AD31F8810D}
 ; ファイルの入れ替えの途中でやめると、常駐を止めて DLL を外した状態で残る
 AllowCancelDuringInstall=no
+; 常駐と設定アプリは自前で止め、DLL は改名で退避するので、読み込んでいる他のアプリを閉じさせない
+CloseApplications=no
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 ; セットアップ画面に出る版付きの名前。Inno Setup 7 は既定から「バージョン」を省くので、6 と同じ形を指定する
@@ -67,14 +76,24 @@ SignedUninstaller=yes
 Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [Files]
-Source: "../build/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey.dll"; Flags: ignoreversion regserver 64bit
-Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey32.dll"; Flags: ignoreversion regserver 32bit
-Source: "../NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
+; 上から順に入れる。途中で失敗しても元の IME が使えるように、版ごとのフォルダーの辞書などの大きなもの、exe、DLL の順にする
+; （docs/agents/auto-update.md）。辞書などは uninsneveruninstall を付け、失敗の巻き戻しで exe を残したまま消えないようにする
+; （アンインストールは [UninstallDelete] で消す）
+Source: "../build/Dictionary/*"; DestDir: "{app}\Dictionary-{#MyAppVersion}"; Flags: ignoreversion recursesubdirs uninsneveruninstall; AfterInstall: FlushBundled
+Source: "../build/EmojiDictionary/*"; DestDir: "{app}\EmojiDictionary-{#MyAppVersion}"; Flags: ignoreversion recursesubdirs uninsneveruninstall; AfterInstall: FlushBundled
+Source: "../build/Gloss/*"; DestDir: "{app}\Gloss-{#MyAppVersion}"; Flags: ignoreversion recursesubdirs uninsneveruninstall; AfterInstall: FlushBundled
+Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe,launcher.exe,\kuzukey-settings.exe,\kuzukey-server.exe,\ui.exe,\kuzukey_windows.dll,\x86,\Dictionary,\EmojiDictionary,\Gloss"; AfterInstall: FlushInstalled
+; launcher の直前に置く（この書き切りで、先に書いた辞書も確定させる）
+Source: "../NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: FlushInstalled
 ; 入れ替える直前にも常駐を止める（準備の後にログオンタスクが launcher を起動すると、exe が使用中になる）
-Source: "../build/launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopResidents
-Source: "../build/*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "kuzukey-setup.exe,launcher.exe,\kuzukey_windows.dll,\x86"
+Source: "../build/launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: BeginReplacingExes; AfterInstall: FlushInstalled
+Source: "../build/kuzukey-settings.exe"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: FlushInstalled
+Source: "../build/kuzukey-server.exe"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: FlushInstalled
+Source: "../build/ui.exe"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: FlushInstalled
 Source: "./KuzuKey Startup.xml"; Flags: dontcopy noencryption
 Source: "./KuzuKey Update.xml"; Flags: dontcopy noencryption
+Source: "../build/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey.dll"; Flags: ignoreversion regserver 64bit; BeforeInstall: SetAsideImeDll('kuzukey.dll'); AfterInstall: FlushInstalled
+Source: "../build/x86/kuzukey_windows.dll"; DestDir: "{app}"; DestName: "kuzukey32.dll"; Flags: ignoreversion regserver 32bit; BeforeInstall: SetAsideImeDll('kuzukey32.dll'); AfterInstall: FlushInstalled
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]
@@ -82,10 +101,6 @@ Source: "./KuzuKey Update.xml"; Flags: dontcopy noencryption
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\kuzukey-settings.exe"
 
 [InstallDelete]
-; 上書きインストールで、辞書を build/ から入れ直す（旧版の辞書だけにあったファイルが残らないように）
-Type: filesandordirs; Name: "{app}\Dictionary"; Check: IsKuzuKeyInstalled
-Type: filesandordirs; Name: "{app}\EmojiDictionary"; Check: IsKuzuKeyInstalled
-Type: filesandordirs; Name: "{app}\Gloss"; Check: IsKuzuKeyInstalled
 ; 旧版の昇格した ui が作った WebView2 のデータ（今は利用者の %LOCALAPPDATA% に作る）
 Type: filesandordirs; Name: "{app}\ui.exe.WebView2"; Check: IsKuzuKeyInstalled
 ; 旧版が登録せずに入れていた DLL の写し（登録するのは kuzukey.dll・kuzukey32.dll）
@@ -112,6 +127,11 @@ Type: files; Name: "{app}\update.vbs"
 Type: filesandordirs; Name: "{app}\ui.exe.WebView2"
 ; 自動アップデートの取得物と状態
 Type: filesandordirs; Name: "{app}\Update"
+; 辞書など（uninsneveruninstall で記録しないので、版ごとのフォルダーと旧形式をここで消す）
+Type: filesandordirs; Name: "{app}\Dictionary*"
+Type: filesandordirs; Name: "{app}\EmojiDictionary*"
+Type: filesandordirs; Name: "{app}\Gloss*"
+Type: files; Name: "{app}\kuzukey*.dll.*.old"
 
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; \
@@ -122,6 +142,11 @@ Filename: "{sys}\schtasks.exe"; \
   Flags: runhidden runascurrentuser; RunOnceId: "DeleteUpdateTask"
 
 [Code]
+type
+  TIoStatus = record
+    Status, Information: Int64;
+  end;
+
 var
   // ssPostInstall まで進んだか（自動アップデートの失敗を見分ける）
   InstallCompleted: Boolean;
@@ -129,18 +154,78 @@ var
   OldAppDir: String;
   // ファイルを入れ替えている間だけ持つ。launcher はこれがある間は起動を待つ
   SetupMutexHandle: THandle;
+  // 導入とアンインストールの排他。導入が最後まで済むか、プロセスが終わるまで持つ
+  InstanceMutexHandle: THandle;
+  // ほかの導入かアンインストールが動いていて断った（断った側は後始末も常駐の起動もしない）
+  Refused: Boolean;
   // 開いていた設定アプリを終了したセッション（`,` 区切り。導入の後にそのセッションで開き直す）
   ReopenSessions: String;
+  // この版の辞書フォルダーを読む exe が入っているかもしれない
+  BundledInUse: Boolean;
+  // 退避した旧版の DLL の名前（退避していなければ空）
+  OldDll64, OldDll32: String;
 
 function KernelCreateMutex(Attributes: Integer; InitialOwner: BOOL; Name: String): THandle;
   external 'CreateMutexW@kernel32.dll stdcall';
 function KernelCloseHandle(Handle: THandle): BOOL;
   external 'CloseHandle@kernel32.dll stdcall';
+function KernelReleaseMutex(Handle: THandle): BOOL;
+  external 'ReleaseMutex@kernel32.dll stdcall';
+function KernelWaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function KernelCreateFile(Name: String; Access, ShareMode: DWORD; Attributes: Integer; Disposition, Flags: DWORD; Template: Integer): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function NtFlushBuffersFileEx(Handle: THandle; Flags: DWORD; Parameters: Integer; ParametersSize: DWORD; var IoStatus: TIoStatus): Integer;
+  external 'NtFlushBuffersFileEx@ntdll.dll stdcall';
 
 // 旧版の KuzuKey が入っているフォルダーだけを InstallDelete の対象にする（導入先に既存の他のフォルダーを選んだ場合を守る）
 function IsKuzuKeyInstalled: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\kuzukey-server.exe'));
+end;
+
+// 導入とアンインストールが重なると、相手の辞書や退避した DLL を消すので、同時には 1 つだけ動かす。
+// Global\KuzuKeySetup は常駐を起動する前に閉じ、その後も旧版の削除が続くので、別の名前にする。
+// 持てなければ False。作成した側かは見ず所有権を取るので、確認と作成の間に隙間が無い
+function AcquireInstanceMutex: Boolean;
+var
+  Handle: THandle;
+  State: DWORD;
+begin
+  Result := InstanceMutexHandle <> 0;
+  if Result then
+    Exit;
+  Handle := KernelCreateMutex(0, False, 'Global\KuzuKeySetupInstance');
+  if Handle = 0 then
+    Exit;
+  // 0 は取得、$80 は持っていたプロセスが終了して手放されたもの
+  State := KernelWaitForSingleObject(Handle, 0);
+  Result := (State = 0) or (State = $80);
+  if Result then
+    InstanceMutexHandle := Handle
+  else
+    KernelCloseHandle(Handle);
+end;
+
+procedure ReleaseInstanceMutex;
+begin
+  if InstanceMutexHandle = 0 then
+    Exit;
+  KernelReleaseMutex(InstanceMutexHandle);
+  KernelCloseHandle(InstanceMutexHandle);
+  InstanceMutexHandle := 0;
+end;
+
+function BusyMessage: String;
+begin
+  Result := '{#MyAppName} の別のインストールかアンインストールが実行中です。終わってから、もう一度実行してください。';
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := AcquireInstanceMutex;
+  if not Result then
+    SuppressibleMsgBox(BusyMessage, mbError, MB_OK, IDOK);
 end;
 
 // 導入を進めると同じキーが新しい場所に書き換わるので、始める前に読む
@@ -208,19 +293,41 @@ begin
   end;
 end;
 
+// 使われていない退避先の名前（<Path>.N.old）
+function UnusedOldPath(const Path: String): String;
+var
+  I: Integer;
+begin
+  I := 1;
+  while FileOrDirExists(Path + '.' + IntToStr(I) + '.old') do
+    I := I + 1;
+  Result := Path + '.' + IntToStr(I) + '.old';
+end;
+
+// ウイルス対策などが一時的に開いていることがあるので、数回やり直す
+function RenameWithRetry(const Source, Dest: String): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to 5 do
+  begin
+    Result := RenameFile(Source, Dest);
+    if Result then
+      Exit;
+    Sleep(500);
+  end;
+  Log('Failed to rename: ' + Source + ' -> ' + Dest);
+end;
+
 // 他のアプリが読み込み中の DLL は消せないが名前は変えられる。退避して再起動時に消す。
 // 元の名前を再起動時の削除に予約しないので、再起動前に入れ直しても新しい DLL は消えない。
 procedure DisplaceLockedFile(const Path: String);
 var
   OldPath: String;
-  I: Integer;
 begin
   if not FileExists(Path) or DeleteFile(Path) then
     Exit;
-  I := 1;
-  while FileExists(Path + '.' + IntToStr(I) + '.old') do
-    I := I + 1;
-  OldPath := Path + '.' + IntToStr(I) + '.old';
+  OldPath := UnusedOldPath(Path);
   if RenameFile(Path, OldPath) then
     ScheduleDelete(OldPath)
   else
@@ -233,10 +340,147 @@ begin
   DisplaceLockedFile(ExpandConstant('{app}\kuzukey32.dll'));
 end;
 
+// 入れ替えの直前に、旧版の DLL を消さずに退避する（失敗したら戻す）
+procedure SetAsideImeDll(const Name: String);
+var
+  Path, OldPath: String;
+begin
+  Path := ExpandConstant('{app}\') + Name;
+  if not FileExists(Path) then
+    Exit;
+  OldPath := UnusedOldPath(Path);
+  if not RenameWithRetry(Path, OldPath) then
+    Exit;
+  if Name = 'kuzukey.dll' then
+    OldDll64 := OldPath
+  else
+    OldDll32 := OldPath;
+end;
+
+procedure DiscardImeDll(const OldPath: String);
+begin
+  if (OldPath <> '') and not DeleteFile(OldPath) then
+    ScheduleDelete(OldPath);
+end;
+
+// 巻き戻しで登録が外れることがあるので、戻した後に登録し直す
+procedure RestoreImeDll(const Name, OldPath: String; Is64Bit: Boolean);
+var
+  Path: String;
+begin
+  if OldPath = '' then
+    Exit;
+  Path := ExpandConstant('{app}\') + Name;
+  if not FileExists(Path) and not RenameWithRetry(OldPath, Path) then
+    Exit;
+  try
+    RegisterServer(Is64Bit, Path, False);
+  except
+    Log('Failed to register: ' + Path + ': ' + GetExceptionMessage);
+  end;
+end;
+
+// ディスクへ書き切る。Flags は 0 が通常、2 が NO_SYNC（装置の書き込みキャッシュの確定を待たない）。
+// 失敗してもログだけで続ける（BeforeInstall・AfterInstall の例外では導入を中止できない）
+function FlushFile(const Path: String; Flags: DWORD): Boolean;
+var
+  Handle: THandle;
+  Invalid: Integer;
+  IoStatus: TIoStatus;
+begin
+  Invalid := -1;
+  // GENERIC_WRITE、読み書き削除を共有、OPEN_EXISTING
+  Handle := KernelCreateFile(Path, $40000000, 7, 0, 3, 0, 0);
+  Result := Handle <> THandle(Invalid);
+  if Result then
+  begin
+    Result := NtFlushBuffersFileEx(Handle, Flags, 0, 0, IoStatus) = 0;
+    KernelCloseHandle(Handle);
+  end;
+  if not Result then
+    Log('Failed to flush: ' + Path);
+end;
+
+procedure FlushInstalled;
+begin
+  FlushFile(ExpandConstant(CurrentFilename), 0);
+end;
+
+// 辞書はファイルが多いので、軽い書き切りにして後の通常の書き切りで確定させる。
+// 使われているかもしれないフォルダーの上書き（同じ版の入れ直し）と、NO_SYNC に対応しない ReFS では通常の書き切りにする
+procedure FlushBundled;
+begin
+  if BundledInUse or not FlushFile(ExpandConstant(CurrentFilename), 2) then
+    FlushInstalled;
+end;
+
+procedure BeginReplacingExes;
+begin
+  StopResidents;
+  if IsKuzuKeyInstalled then
+    BundledInUse := True;
+end;
+
+// この導入と前回までの導入が退避した DLL（<名前>.N.old）を消す。[InstallDelete] で消そうとすると、
+// 削除を予約済みのファイルが Inno の事前の検査に当たって導入が止まる
+procedure DiscardOldImeDlls(const Name: String);
+var
+  Found: TFindRec;
+begin
+  if not FindFirst(ExpandConstant('{app}\') + Name + '.*.old', Found) then
+    Exit;
+  try
+    repeat
+      DiscardImeDll(ExpandConstant('{app}\') + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+// 辞書などのフォルダーは版ごとの <名前>-<版> で、製品（crates/shared の bundled_dir）は自分の版のものを読む。
+// この版以外（旧版の版ごとのフォルダーと、版の付かない旧形式）を消す。消せないものは次の導入で消す
+procedure DiscardOtherBundledDirs(const Name: String);
+var
+  Found: TFindRec;
+  Path: String;
+begin
+  if not FindFirst(ExpandConstant('{app}\') + Name + '*', Found) then
+    Exit;
+  try
+    repeat
+      if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (CompareText(Found.Name, Name + '-{#MyAppVersion}') <> 0) then
+      begin
+        Path := ExpandConstant('{app}\') + Found.Name;
+        if not DelTree(Path, True, True, True) then
+          Log('Failed to delete: ' + Path);
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+// 入っている exe がこのインストーラーのものか（対話の導入ではファイルをスキップできる）
+function IsOurExe(const Name, Hash: String): Boolean;
+begin
+  try
+    Result := CompareText(GetSHA256OfFile(ExpandConstant('{app}\') + Name), Hash) = 0;
+  except
+    Result := False;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   AppDir: String;
 begin
+  Refused := not AcquireInstanceMutex;
+  if Refused then
+  begin
+    Result := BusyMessage;
+    Exit;
+  end;
   AppDir := ExpandConstant('{app}');
   // 画面では変えられないが、/DIR で利用者が書ける場所を指定されると昇格して起動する exe を差し替えられる
   if CompareText(AppDir, ExpandConstant('{commonpf64}\{#MyAppName}')) <> 0 then
@@ -246,6 +490,7 @@ begin
   end;
   if SetupMutexHandle = 0 then
     SetupMutexHandle := KernelCreateMutex(0, False, 'Global\KuzuKeySetup');
+  BundledInUse := DirExists(AppDir + '\Dictionary-{#MyAppVersion}');
   if IsKuzuKeyInstalled then
     StopKuzuKeyProcesses(AppDir);
   // 旧版の server がパイプを持ったままだと、新しい server が起動できない
@@ -253,7 +498,6 @@ begin
     StopKuzuKeyProcesses(OldAppDir)
   else
     OldAppDir := '';
-  DisplaceImeDlls;
   Result := '';
 end;
 
@@ -388,6 +632,8 @@ begin
   if CurStep = ssPostInstall then
   begin
     InstallCompleted := True;
+    DiscardOldImeDlls('kuzukey.dll');
+    DiscardOldImeDlls('kuzukey32.dll');
     // 作り直しに失敗しても、利用者が書ける場所を指す昇格タスクを残さない
     if OldAppDir <> '' then
     begin
@@ -408,6 +654,17 @@ begin
     // 更新では、利用者が入力方式の一覧から外した状態を変えない
     if not IsUpdateMode then
       UpdateInputMethod('Add');
+    // 旧版の辞書は、残る exe がすべて今回のものになってから消す。server を早く起動するので最後に行う
+    if IsOurExe('kuzukey-server.exe', '{#ExeHash("kuzukey-server.exe")}')
+      and IsOurExe('ui.exe', '{#ExeHash("ui.exe")}')
+      and IsOurExe('kuzukey-settings.exe', '{#ExeHash("kuzukey-settings.exe")}') then
+    begin
+      DiscardOtherBundledDirs('Dictionary');
+      DiscardOtherBundledDirs('EmojiDictionary');
+      DiscardOtherBundledDirs('Gloss');
+    end;
+    // 完了画面を開いたままでも、次の導入とアンインストールを断らない
+    ReleaseInstanceMutex;
   end;
 end;
 
@@ -415,6 +672,24 @@ end;
 // （SetupMutexHandle は常駐を止める前に持つ）。成功したときは ssPostInstall で起動する
 procedure DeinitializeSetup;
 begin
+  // 先の導入が動いているので、何も戻さず、常駐も起動しない（起動すると先の導入が exe を置き換えられない）
+  if Refused then
+    Exit;
+  // 失敗したときは、Inno の巻き戻しの後にここで旧版の DLL を戻す
+  if not InstallCompleted then
+  begin
+    RestoreImeDll('kuzukey.dll', OldDll64, True);
+    RestoreImeDll('kuzukey32.dll', OldDll32, False);
+    // 新しく入れた導入の失敗では、記録されない辞書などが残るので消す
+    if (SetupMutexHandle <> 0) and not BundledInUse then
+    begin
+      DelTree(ExpandConstant('{app}\Dictionary-{#MyAppVersion}'), True, True, True);
+      DelTree(ExpandConstant('{app}\EmojiDictionary-{#MyAppVersion}'), True, True, True);
+      DelTree(ExpandConstant('{app}\Gloss-{#MyAppVersion}'), True, True, True);
+      // 空のときだけ消える
+      RemoveDir(ExpandConstant('{app}'));
+    end;
+  end;
   if not InstallCompleted and (IsUpdateMode or (SetupMutexHandle <> 0)) then
     RunTasks;
 end;

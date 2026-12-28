@@ -81,15 +81,9 @@ Swift のテスト名 → Rust のテスト名。期待値は元のまま。Rust
 | --- | --- |
 | StringTests（StringUtilsTests.swift）.testEnglishDictionaryWordsAndPrefixes | string_tests::test_english_dictionary_words_and_prefixes |
 
-### EfficientNGramTests → `crates/efficient-ngram/tests/efficient_ngram_tests.rs`（3 件）
+### EfficientNGramTests → `crates/efficient-ngram/tests/swift_golden.rs`
 
-元は `#if canImport(SwiftyMarisa)` の中で、Windows では実行されない（0 件）。トークナイザだけで足りる 3 件を Rust で実行する。
-
-| Swift（SwiftNGramTests） | Rust |
-| --- | --- |
-| testTokenizers | test_tokenizers |
-| testTokenizerDecodedVocabBoundaryProbe | test_tokenizer_decoded_vocab_boundary_probe |
-| testFastTokenizerPathMatchesSlowForRepresentativeInputs | test_fast_tokenizer_path_matches_slow_for_representative_inputs |
+元は `#if canImport(SwiftyMarisa)` の中で、Windows では実行されない（0 件）。トークナイザだけで足りる 3 件は、実測の照合と重なるので消した。実測に無い範囲外の ID の decode と日本語の往復は残した（`decode_drops_out_of_range_ids`・`encode_decode_round_trips_for_japanese_text`）。
 
 Trainer 系のテスト（testTrain\*、プロファイル用など）は範囲外（ADR-005）。marisa が要るテストは移さない（ADR-011）。
 
@@ -132,7 +126,7 @@ Entry と InputTables だけで完結する Swift テストは無い。次は、
 
 Entry と InputTables の Rust の確認は、Swift のソースから読み取った挙動の単体テスト（`crates/kana-kanji-converter/tests/wave0_tests.rs`、8 件）で行う。表の件数（292・611・121・118）と additionalMapping の並びを含む。
 
-### DataStructure → `crates/kana-kanji-converter/tests/data_structure_*_tests.rs`（Swift 23 件 → Rust 23 件、全部通る）
+### DataStructure → `crates/kana-kanji-converter/tests/data_structure_*_tests.rs`（Swift 23 件のうち、実測の照合に重なる分を消し・統合して Rust 11 件、全部通る）
 
 Swift のソース → Rust: `DataStructure/LOUDS.swift` → `src/dictionary_management/data_structure/louds.rs`（`Louds`・`MovingTowardPrefixSearchHelper`）、`extension LOUDS.swift` → `loading.rs`（`Louds` の読み込み・`parse_binary`・`parse_loudstxt3_binary`）、`DictionaryBuilder.swift` → `dictionary_builder.rs`（`DictionaryBuilder`・`Loudstxt3Builder`・`Row`）。期待値は元のまま。辞書は `Tests/KanaKanjiConverterModuleTests/DictionaryMock` を直接読む。
 
@@ -140,8 +134,9 @@ Swift のソース → Rust: `DataStructure/LOUDS.swift` → `src/dictionary_man
 | --- | --- |
 | LOUDSTests.testSearchNodeIndex | `data_structure_louds_tests.rs`::louds_tests::test_search_node_index |
 | LOUDSParsingTests.testValidFieldsAndTrailingOmittedWordInDataSlice / testTruncatedNumericRowsAreRejected / testFieldCountMismatchRejectsWholeRubyGroup / testInvalidUTF8RejectsWholeRubyGroup / testValidUTF8BytesArePreserved / testMalformedEntryDoesNotDiscardOtherEntries / testInvalidHeadersAndOffsetsAreRejected | `data_structure_louds_parsing_tests.rs`::louds_parsing_tests::test_valid_fields_and_trailing_omitted_word_in_data_slice / test_truncated_numeric_rows_are_rejected / test_field_count_mismatch_rejects_whole_ruby_group / test_invalid_utf8_rejects_whole_ruby_group / test_valid_utf8_bytes_are_preserved / test_malformed_entry_does_not_discard_other_entries / test_invalid_headers_and_offsets_are_rejected |
-| DictionaryBuilderTests.testExportAndLoadUserDictionary_RoundTrip / testExportShardByFirstChar_RoundTrip / testLoudstxt3BuilderBinaryParseConsistency / testLoudstxt3WritersOmitTabRowsWithoutMovingSlots / testExportOmitsTabsInRubyAndWord / testWordOmissionExactMatchOnly / testEscapedIdentifierFilenames / testAligned2048EmptySlotsAreParsable / testExportWithCustomShardShiftWritesAlignedFiles | `data_structure_dictionary_builder_tests.rs`::dictionary_builder_tests::test_export_and_load_user_dictionary_round_trip / test_export_shard_by_first_char_round_trip / test_loudstxt3_builder_binary_parse_consistency / test_loudstxt3_writers_omit_tab_rows_without_moving_slots / test_export_omits_tabs_in_ruby_and_word / test_word_omission_exact_match_only / test_escaped_identifier_filenames / test_aligned2048_empty_slots_are_parsable / test_export_with_custom_shard_shift_writes_aligned_files |
-| DictionaryBuilderTests.testEscapedIdentifierAsciiLetters / AsciiSymbolsAndSpace / HiraganaKatakanaKanji / MultiScalarEmojiFlag / ReservedIdentifiersRemainUnchanged / EmptyString | 同 `dictionary_builder_tests`::test_escaped_identifier_ascii_letters / _ascii_symbols_and_space / _hiragana_katakana_kanji / _multi_scalar_emoji_flag / _reserved_identifiers_remain_unchanged / _empty_string |
+| DictionaryBuilderTests.testLoudstxt3WritersOmitTabRowsWithoutMovingSlots / testEscapedIdentifierFilenames | `data_structure_dictionary_builder_tests.rs`::dictionary_builder_tests::test_loudstxt3_writers_omit_tab_rows_without_moving_slots / test_escaped_identifier_filenames |
+| DictionaryBuilderTests.testEscapedIdentifierReservedIdentifiersRemainUnchanged / EmptyString（1 件に統合） | 同 `dictionary_builder_tests`::test_escaped_identifier_reserved_and_empty_identifiers |
+| DictionaryBuilderTests の残り 11 件（往復・シャード・解析・タブ・省略・空き枠・shard_shift・エスケープした識別子） | 消した（`data_structure_golden.rs` の書き出しのバイト一致と読み込みの照合が覆う） |
 
 - `testEscapedIdentifierFilenames` の最後の `DicdataStore.loadLOUDS(query:state:)` は、DictionaryManagement の移植で足した。
 - 他の単位が要って移せないテストは無い（DicdataStoreTests・LearningMemoryTests・TemporalLearningMemoryTrieTests・JapaneseNumberConversionTests は別の単位）。
@@ -150,10 +145,10 @@ Swift のソース → Rust: `DataStructure/LOUDS.swift` → `src/dictionary_man
 
 - 合成した入力 20 ケース（既定の分割・先頭の文字ごとの分割・分割の幅 3/4・非 BMP・正規等価・タブ・値の端・空・LOUDS のビット数の境目）を DictionaryBuilder に通した全ファイルが、Swift と**バイト単位で同一**（全ファイルの名前・サイズ・FNV-1a 64、小さいファイルは中身も）。
 - 実辞書（`azooKey_dictionary_storage/Dictionary`）の `[0021]`・`[3042]`・`[30B7]` の loudstxt3 を全部読み戻して作り直したファイルが、Swift と同一（実辞書の同名ファイルとの一致数も同じ）。
-- 実辞書の全識別子 221 個について、Swift の LOUDS 読み込みの結果とハッシュが一致: 全ノードの `childNodeIndices`、loudstxt3 の全項目の解析、全 ruby の `searchNodeIndex`（loudstxt3 の位置と食い違い 0 件）、存在しない列の検索、`prefixNodeIndices`（深さ・件数違いと `charOptions`）、`MovingTowardPrefixSearchHelper` の連続更新。代表の 83 件は ruby と値を JSON に直接持つ。
+- 実辞書の全識別子 221 個について、Swift の LOUDS 読み込みの結果とハッシュが一致: 全ノードの `childNodeIndices`、loudstxt3 の全項目の解析、全 ruby の `searchNodeIndex`（loudstxt3 の位置と食い違い 0 件）、存在しない列の検索、`prefixNodeIndices`（深さ・件数違いと `charOptions`）、`MovingTowardPrefixSearchHelper` の連続更新。JSON が持つ代表の 83 件は全 ruby の照合に含まれるので、個別には比べない。
 - 元の `String.contains("\t")` は Foundation の一致規則（タブの直後に結合文字が続くと見つからない）。Rust は `swift_utils::replacing_occurrences` と同じ規則で判定する（`graphemes`・`containsTab` の実測 17 件で確認）。
 
-### DictionaryManagement 直下 → `crates/kana-kanji-converter/tests/dictionary_management_*.rs`（Swift 26 件 → Rust 26 件、全部通る）
+### DictionaryManagement 直下 → `crates/kana-kanji-converter/tests/dictionary_management_*.rs`（Swift 26 件のうち、実測の照合に重なる 1 件を消して Rust 25 件、全部通る）
 
 Swift のソース → Rust（`src/dictionary_management/`）: `DicdataStore.swift` → `dicdata_store.rs`（表は `dicdata_tables.rs`・`numeric_table.rs`・`spell_out.rs`）、`DicdataStoreState.swift` → `dicdata_store_state.rs`、`LearningMemory.swift` → `learning_memory.rs`、`LearningType.swift` → `learning_type.rs`、`TypoCorrection.swift` → `typo_correction.rs`、`JapaneseNumber.swift` → `japanese_number.rs`。DicdataStore が要る他単位の最小の型は仮置き（`converter_api/` の `Candidate`・`KeyboardLanguage`、`conversion_algorithms/` の `LatticeNode`・`RegisteredNode`・`PostCompositionPredictionCandidate` など。該当の単位を移すときに置き換える）。
 
@@ -161,14 +156,14 @@ Swift のソース → Rust（`src/dictionary_management/`）: `DicdataStore.swi
 | --- | --- |
 | DicdataStoreTests.testExportUserDictionaryAndReadViaDicdataStore | `dictionary_management_dicdata_store_tests.rs`::test_export_user_dictionary_and_read_via_dicdata_store |
 | LearningMemoryTests.testTabsAreNotLearnedAsWordsOrCombinedEntries / testSaveKeepsLaterShardsWhenEarlierShardIsMissing / testSaveDiscardsCorruptStoredEntries / testSaveSkipsWhenNoPendingMemory / testPauseFileIsClearedOnInit / testMemoryFilesCreateAndRemove / testForgetMemory / testCoarseForgetMemory | `dictionary_management_learning_memory_tests.rs`::test_tabs_are_not_learned_as_words_or_combined_entries / test_save_keeps_later_shards_when_earlier_shard_is_missing / test_save_discards_corrupt_stored_entries / test_save_skips_when_no_pending_memory / test_pause_file_is_cleared_on_init / test_memory_files_create_and_remove / test_forget_memory / test_coarse_forget_memory |
-| TemporalLearningMemoryTrieTests（5 件） | `dictionary_management_temporal_learning_memory_trie_tests.rs`::test_memorize_rejects_unrepresentable_text / test_memorize_and_match / test_memorize_twice / test_memorize_update_count_and_forget / test_coarse_forget |
-| JapaneseNumberConversionTests.testJapaneseNumberConversion | `dictionary_management_japanese_number_conversion_tests.rs`::test_japanese_number_conversion |
+| TemporalLearningMemoryTrieTests（5 件） | `dictionary_management_temporal_learning_memory_trie_tests.rs`::test_memorize_rejects_unrepresentable_text / test_memorize_and_match / test_memorize_update_count_and_forget（test_memorize_twice を統合） / test_coarse_forget |
+| JapaneseNumberConversionTests.testJapaneseNumberConversion | 消した（`dictionary_management_golden.rs`::dicdata_golden_japanese_number が同じ読みの語と値を比べる） |
 | DicdataStoreTests（DefaultDictionary 側、11 件: testMustWords / testMustNotWords / testMustCorrectTypo / testMustCorrectTypoRoman2Kana / testLookupDicdata / testWiseDicdata / testDynamicUserDict / testDynamicUserShortcuts / testDynamicUserDictWithConversion / testDynamicUserDictWordLongerThanDictionaryPrefixes / testPossibleNexts） | `dictionary_management_default_dictionary_dicdata_store_tests.rs`::test_must_words ... test_possible_nexts（同名の snake_case）。標準辞書 `azooKey_dictionary_storage/Dictionary` を直接読む。元の 11 件は全部 DicdataStore だけで動くので全部移した |
 | DictionaryBuilderTests.testEscapedIdentifierFilenames の最後の `loadLOUDS` | `data_structure_dictionary_builder_tests.rs`::dictionary_builder_tests::test_escaped_identifier_filenames に追加（上の DataStructure の注記は、これで解消） |
 
 往復 golden（`tests/dictionary_management_golden.rs`、`tests/golden/memory.json`・`dicdata.json`、Swift 6.4.3 の実測）:
 
-- `memory.json`: LearningMemory・ユーザー辞書・一時学習の操作列 41 シナリオ（時計は固定）。各ステップ後の全ファイル（`memory.louds`・`.loudschars2`・`.memorymetadata`・`memory{N}.loudstxt3`・`.pause`・`.2` の一時ファイル）が Swift と**バイト単位で同一**。破損・途中書き・空のファイルの読み込みと、置換（`.2`→`.pause`→本体→削除）・`reset` の順序も元のとおり。
+- `memory.json`: LearningMemory・ユーザー辞書・一時学習の操作列 41 シナリオ（時計は固定）。各ステップ後の全ファイル（`memory.louds`・`.loudschars2`・`.memorymetadata`・`memory{N}.loudstxt3`・`.pause`・`.2` の一時ファイル）が Swift と**バイト単位で同一**。破損・途中書き・空のファイルの読み込みと、置換（`.2`→`.pause`→本体→削除）・`reset` の順序も元のとおり。時計が過去へ戻る `clock-backwards` は、本家と違う op 5 の手前まで照合する（ADR-059）。
 - 双方向: Rust が Swift の書いたファイルを読んで同じ状態になる（`memory_golden_rust_reads_files_written_by_swift`）。Swift が Rust の書いたファイルを読む向きは `GoldenGen memory-cross`（Rust が書き直した各シナリオの途中ファイルを Swift に読ませ、41/41 が golden の続きと一致）。
 - `dicdata.json`: spell-out（漢数字、17489 件、|n| 9e12 まで）、静的表（wordTypes・penaltyRatio・predictionUsable・needWValueMemory・includeMM・isClause）、全角→半角表、JapaneseNumber（26548 件）、`Character.isNumber` の範囲表（235 範囲）。
 
@@ -223,9 +218,9 @@ Foundation の暦・乱数に頼る所は、時刻（UNIX 秒と UTC との差�
 | ConverterAPI/EnglishDictionaryTests | `converter_api_english_dictionary_tests.rs` | 11 |
 | ConverterAPI/PredictiveInputCacheTests | `converter_api_predictive_input_cache_tests.rs` | 9 |
 | DefaultDictionary/TextReplacerTests | `converter_api_text_replacer_tests.rs`（絵文字辞書 E16.0 を直接指す） | 1 |
-| DefaultDictionary/AncoSessionRequestTests・ConverterSessionTests・ScenarioTests・AncoSessionTests | `converter_api_{anco_session_request,converter_session,scenario,anco_session}_tests.rs` | 3・3・3・10 |
+| DefaultDictionary/AncoSessionRequestTests・ConverterSessionTests・ScenarioTests・AncoSessionTests | `converter_api_{anco_session_request,converter_session,scenario,anco_session}_tests.rs`（AncoSessionTests の一時フォルダー作成の 1 件は、必ず成功するので消した） | 3・3・3・9 |
 | DefaultDictionary/ConverterTests（実辞書） | `converter_api_default_dictionary_converter_tests.rs`（正解表は Swift のソースから機械抽出） | 16 |
-| DefaultDictionary/MozcCommandTests | `converter_api_mozc_command_tests.rs`（`MozcCommand` もテスト側に移した） | 4 |
+| DefaultDictionary/MozcCommandTests | 消した（`MozcCommand` はテスト側の定義で、製品コードを呼ばない） | 0 |
 | ZenzPromptBuilderTests の 2 件（`testZenzaiMemoizationCacheSurvivesStopComposition`・`...IsScopedToConverterAndCanBePurged`） | `converter_api_zenzai_memoization_cache_tests.rs`（`===` は `Arc::ptr_eq`） | 2 |
 
 テスト名は Swift の名前の snake_case。DicdataStoreTests（11 件）は `dictionary_management_default_dictionary_dicdata_store_tests.rs`（前の担当）。
@@ -239,7 +234,7 @@ Swift の実測との照合（`tests/converter_api_golden.rs`、データは `te
 - `test_date_formatter_matches_swift`: `DateFormatter` 3192 件（ja_JP・en_US、gregorian・japanese、G y M L d E a h H K k m s S と引用符、改暦前のユリウス暦、元号 233 件）。`D`・`w`・`Q`・`u`・`e`・`c`・`z`・`Z` の各文字は対応していない（テンプレートの書式で使われる範囲を超える）。
 - `test_width_transform_matches_swift`: `fullwidthToHalfwidth` の順・逆（U+0000–U+2FFFF の全文字）。
 
-### KanaKanjiConverterModuleWithDefaultDictionary → `crates/kana-kanji-converter-default-dictionary/`（Swift のテストは移すものなし。Rust の新規 11 件）
+### KanaKanjiConverterModuleWithDefaultDictionary → `crates/kana-kanji-converter-default-dictionary/`（Swift のテストは移すものなし。Rust の新規 10 件）
 
 Swift のソース → Rust（`src/`）: `KanaKanjiConverterModuleWithDefaultDictionary.swift` の `DicdataStore.withDefaultDictionary` → `default_dictionary::dicdata_store_with_default_dictionary`、`KanaKanjiConverter.withDefaultDictionary` → `converter_with_default_dictionary`、`TextReplacer.withDefaultEmojiDictionary` → `text_replacer_with_default_emoji_dictionary`、`AncoSession+DefaultDictionary.swift` の `init(defaultDictionaryRequestOptions:...)` → `anco_session_with_default_dictionary`（`requestOptions` 以外の引数は `AncoSessionOptions`。既定値は元と同じ）。`Bundle.module` の解決は `resource_bundle::ResourceBundle`。`@_exported import KanaKanjiConverterModule` は `pub use kana_kanji_converter`。
 
@@ -247,7 +242,7 @@ Swift のソース → Rust（`src/`）: `KanaKanjiConverterModuleWithDefaultDic
 
 Swift の `.withDefaultDictionary` を使うテストは、`swift-test-baseline.md` の Windows で通る 220 件では、`ConverterTests`（16 件）・`ConverterSessionTests`（3）・`DicdataStoreTests`（11）・`TextReplacerTests`（1）・`ScenarioTests`（3）・`AncoSessionTests`（10）で、すべて wave 1 で移している。残りの `ZenzaiTests` 14 件・`ZenzaiTypoFingerprintTests` 1 件は `#if Zenzai || ZenzaiCPU` の中でモデルが要り、基準の外（未移植のまま）。このため wave 2 で新しく移す Swift テストは 0 件。
 
-Rust の新規テスト（`tests/default_dictionary_tests.rs`、11 件）: バンドルの探し方（下の実測 A・B・C・D と、探す順、テストの実行ファイルの隣では `Err` になること）、`*_with_dictionary_directory` の4つが実辞書で変換・検索・絵文字検索・セッション入力を行えること（期待値は既存のテストと同じ）。
+Rust の新規テスト（`tests/default_dictionary_tests.rs`、10 件）: バンドルの探し方（下の実測 A・B・C・D と、探す順、テストの実行ファイルの隣では `Err` になること）、`*_with_dictionary_directory` が実辞書で変換・絵文字検索・セッション入力を行えること（辞書の検索は `dicdata_store` のテストが確かめる）（期待値は既存のテストと同じ）。
 
 ### Bundle.module の解決（Windows、Swift 6.4.3 の実測）
 
@@ -323,7 +318,7 @@ Swift 6.4.3 の Unicode は Rust 側より古い版と新しい版が混ざり�
 Swift のソース → Rust（`src/`）: `Anco.swift`＋swift-argument-parser の解析 → `anco.rs`・`argument_parser.rs`（`SplitArguments`・`LenientParser`・エラー文言・「Did you mean」を移した最小実装）。`SharedConversionOptions.swift` と各コマンドの引数 → `options.rs`。`RunCommand`・`SessionCommand`・`EvaluateCommand`・`ZenzEvaluateCommand` → 同名の `*_command.rs`。`--help` の本文は元の実出力を `help_text.rs` に静的文字列で持つ（幅 80）。Foundation の出力（`URL.description`・`NSError`・`UUID`・CRT の `\r\n`）→ `foundation.rs`。`JSONEncoder`（prettyPrinted・sortedKeys）と `DecodingError` の文言 → `json.rs`。
 
 - 単体テスト（`src/` 内、18 件）: 引数の分解・Levenshtein、Foundation の文字列、JSON の符号化・復号、評価の順位とエントロピー。
-- `tests/cli_tests.rs`（9 件）: ヘルプの同値（`--help`・`-h`・`help X`・`--help-hidden`）と CRLF、「Did you mean」、不正値の Help 行、余分な値、検証エラーのルート usage、fallback に回る形、辞書バンドルが無いときのエラー（ADR-020）、zenz_evaluate・evaluate のエラー。
+- `tests/cli_tests.rs`（8 件）: ヘルプの CRLF（`--help`・`-h`・`help X`・`--help-hidden` の同値は `dict_ngram_tests.rs`）、「Did you mean」、不正値の Help 行、余分な値、検証エラーのルート usage、fallback に回る形、辞書バンドルが無いときのエラー（ADR-020）、zenz_evaluate・evaluate のエラー。
 - `rust-anything app replay`（`rust/app` を `anco.exe` にして 577 ケース）: 577/577 一致、fallback 0%。evaluate の成功系・zenz_evaluate・help は記録が 0 件なので、元の `CliTool.exe` と作業フォルダーを分けて 100 件ほど突き合わせた（差は下の「元と違う挙動」だけ）。
 
 Windows の標準出力は CRT のテキストモードで `\n` が `\r\n` になる。ライブラリ側の `print` の移し（`println!` 7 箇所）を `swift_utils::stdout::print_line` に変えた（`debug!` も同じ）。

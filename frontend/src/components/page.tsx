@@ -4,7 +4,7 @@ import { Slot } from "@radix-ui/react-slot";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { MENU } from "@/lib/menu";
-import { cn } from "@/lib/utils";
+import { cn, focusMain } from "@/lib/utils";
 
 /** 1 ページの枠。見出しとアイコンは、左の一覧（MENU）の項目から取る。 */
 export function Page({ note, children }: { note?: string; children: React.ReactNode }) {
@@ -145,7 +145,15 @@ export function LoadState({ what, error, reload }: { what: string; error: string
                 <br />
                 再読み込みしても直らないときは、設定アプリを開き直してください。
             </p>
-            <Button onClick={reload}>再読み込み</Button>
+            <Button
+                onClick={() => {
+                    // この欄は「読み込み中」に替わって消える
+                    focusMain();
+                    reload();
+                }}
+            >
+                再読み込み
+            </Button>
         </Card>
     );
 }

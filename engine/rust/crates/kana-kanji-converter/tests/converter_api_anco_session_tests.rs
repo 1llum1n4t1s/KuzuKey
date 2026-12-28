@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use kana_kanji_converter::converter_api::convert_request_options::{
     Metadata, TypoCorrectionMode, ZenzaiMode, ZenzaiV3DependentMode, ZenzaiVersionDependentMode,
@@ -15,11 +16,12 @@ use kana_kanji_converter::converter_api::session::anco_session::Action;
 use kana_kanji_converter::converter_api::session::{
     AncoSession, AncoSessionRequest, TypoCorrection,
 };
+use kana_kanji_converter::converter_api::special_conversion::SpecialCandidateProvider;
 use kana_kanji_converter::converter_api::{
-    ConvertRequestOptions, KanaKanjiConverter, KeyboardLanguage, PredictionMode,
+    Candidate, ConvertRequestOptions, KanaKanjiConverter, KeyboardLanguage, PredictionMode,
 };
 use kana_kanji_converter::dictionary_management::learning_type::LearningType;
-use kana_kanji_converter::input_management::InputStyle;
+use kana_kanji_converter::input_management::{ComposingText, InputStyle};
 use swift_utils::characters;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -196,61 +198,86 @@ fn test_dump_command_writes_history() {
     );
 }
 
-#[test]
-fn test_input_and_output_learning_creates_temporary_memory_directory() {
-    let memory_directory = temp_path();
-    let request_options = options_with(
-        LearningType::InputAndOutput,
-        memory_directory.clone(),
-        ZenzaiMode::off(),
-    );
-    fs::create_dir_all(&request_options.memory_directory_url).expect("create dir");
-    let session = make_session(request_options);
+/// 変換に渡った設定を記録する。
+#[derive(Default)]
+struct OptionsRecorder(Mutex<Option<ConvertRequestOptions>>);
 
-    let exists = session.memory_directory_url().exists();
-    let _ = fs::remove_dir_all(&memory_directory);
-    assert!(exists);
+impl SpecialCandidateProvider for OptionsRecorder {
+    #[expect(
+        clippy::expect_used,
+        reason = "テストの記録。ロックが壊れていたらテストが失敗してよい"
+    )]
+    fn provide_candidates(
+        &self,
+        _converter: &KanaKanjiConverter,
+        _input_data: &ComposingText,
+        options: &ConvertRequestOptions,
+    ) -> Vec<Candidate> {
+        let mut options = options.clone();
+        options.special_candidate_providers.clear();
+        *self.0.lock().expect("lock") = Some(options);
+        Vec::new()
+    }
+}
+
+fn recording_session(
+    mut request_options: ConvertRequestOptions,
+) -> (AncoSession, Arc<OptionsRecorder>) {
+    let recorder = Arc::new(OptionsRecorder::default());
+    request_options.special_candidate_providers = vec![recorder.clone()];
+    (make_session(request_options), recorder)
 }
 
 #[test]
 fn test_cfg_updates_session_state() {
-    let mut session = make_session(default_options());
+    let (mut session, recorder) = recording_session(default_options());
 
-    let top_n_result = session
-        .execute(set_config("displayTopN", "3"))
-        .expect("execute");
-    let style_result = session
-        .execute(set_config("inputStyle", "roman2kana"))
-        .expect("execute");
-    let whole_result = session
+    for (key, value) in [
+        ("displayTopN", "3"),
+        ("inputStyle", "roman2kana"),
+        ("predictionMode", "manualmix"),
+    ] {
+        let result = session.execute(set_config(key, value)).expect("execute");
+        assert_eq!(result.action, Action::ConfigUpdated);
+    }
+    session.execute(input("k")).expect("execute");
+    let result = session.execute(input("a")).expect("execute");
+
+    assert_eq!(result.composing_text.convert_target(), "か");
+    assert_eq!(result.displayed_candidates.len(), 3);
+    let options = recorder.0.lock().expect("lock").take().expect("options");
+    assert_eq!(
+        options.require_japanese_prediction,
+        PredictionMode::ManualMix
+    );
+
+    // 全体変換だけにすると、読みの一部だけの候補が消え、特殊変換も呼ばれない
+    let readings = |session: &mut AncoSession| -> Vec<String> {
+        session
+            .execute(input("あずーきー"))
+            .expect("execute")
+            .candidates
+            .iter()
+            .map(|c| c.data.iter().map(|d| d.ruby.as_str()).collect())
+            .collect()
+    };
+    let (mut session, _) = recording_session(default_options());
+    assert!(readings(&mut session).iter().any(|r| r != "アズーキー"));
+
+    let (mut session, recorder) = recording_session(default_options());
+    let whole = session
         .execute(set_config("onlyWholeConversion", "true"))
         .expect("execute");
-    let predict_result = session
-        .execute(set_config("predictionMode", "manualmix"))
-        .expect("execute");
-
-    assert_eq!(top_n_result.action, Action::ConfigUpdated);
-    assert_eq!(top_n_result.message.as_deref(), Some("displayTopN=3"));
-    assert_eq!(style_result.action, Action::ConfigUpdated);
-    assert_eq!(
-        style_result.message.as_deref(),
-        Some("inputStyle=roman2kana")
-    );
-    assert_eq!(whole_result.action, Action::ConfigUpdated);
-    assert_eq!(
-        whole_result.message.as_deref(),
-        Some("onlyWholeConversion=true")
-    );
-    assert_eq!(predict_result.action, Action::ConfigUpdated);
-    assert_eq!(
-        predict_result.message.as_deref(),
-        Some("predictionMode=manualmix")
-    );
+    assert_eq!(whole.action, Action::ConfigUpdated);
+    let whole_readings = readings(&mut session);
+    assert!(!whole_readings.is_empty());
+    assert!(whole_readings.iter().all(|r| r == "アズーキー"));
+    assert!(recorder.0.lock().expect("lock").is_none());
 }
 
 #[test]
 fn test_cfg_updates_zenzai_config() {
-    let request_options = options_with(
+    let (mut session, recorder) = recording_session(options_with(
         LearningType::Nothing,
         PathBuf::new(),
         ZenzaiMode::on(
@@ -260,11 +287,7 @@ fn test_cfg_updates_zenzai_config() {
             None,
             ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode::default()),
         ),
-    );
-    let mut session = make_session(request_options);
-    let directory = temp_path();
-    fs::create_dir_all(&directory).expect("create dir");
-    let history_url = directory.join("history.txt");
+    ));
 
     for (key, value) in [
         ("zenzai.inferenceLimit", "24"),
@@ -277,21 +300,19 @@ fn test_cfg_updates_zenzai_config() {
     ] {
         session.execute(set_config(key, value)).expect("execute");
     }
-    session
-        .execute(AncoSessionRequest::DumpHistory(Some(
-            history_url.to_string_lossy().into_owned(),
-        )))
-        .expect("execute");
-    let content = fs::read_to_string(&history_url).expect("read");
-    let _ = fs::remove_dir_all(&directory);
+    session.execute(input("a")).expect("execute");
 
-    assert!(content.contains(":cfg zenzai.inferenceLimit=24"));
-    assert!(content.contains(":cfg zenzai.requestRichCandidates=true"));
-    assert!(content.contains(":cfg zenzai.experimentalPredictiveInput=true"));
-    assert!(content.contains(":cfg zenzai.profile=developer"));
-    assert!(content.contains(":cfg zenzai.topic=swift"));
-    assert!(content.contains(":cfg zenzai.rightContext=を取る"));
-    assert!(content.contains(":cfg zenzai.alignmentSeparator=true"));
+    let options = recorder.0.lock().expect("lock").take().expect("options");
+    assert_eq!(options.zenzai_mode.inference_limit, 24);
+    assert!(options.zenzai_mode.request_rich_candidates);
+    assert!(options.experimental_zenzai_predictive_input);
+    let ZenzaiVersionDependentMode::V3(mode) = options.zenzai_mode.version_dependent_mode else {
+        panic!("V3 のままのはず");
+    };
+    assert_eq!(mode.profile.as_deref(), Some("developer"));
+    assert_eq!(mode.topic.as_deref(), Some("swift"));
+    assert_eq!(mode.right_side_context.as_deref(), Some("を取る"));
+    assert!(mode.enable_alignment_separator);
 }
 
 #[test]

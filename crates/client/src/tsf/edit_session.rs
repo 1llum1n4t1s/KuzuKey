@@ -2,7 +2,7 @@ use macros::anyhow;
 use windows::{
     core::{implement, ComObject, IUnknown, Interface as _, GUID},
     Win32::{
-        Foundation::RECT,
+        Foundation::{E_FAIL, RECT},
         System::Variant::VARIANT,
         UI::{
             HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
@@ -26,7 +26,11 @@ use anyhow::{Context as _, Result};
 use shared::rewrite_text::is_break;
 
 use crate::{
-    engine::state::IMEState,
+    engine::{
+        client_action::ClientAction,
+        composition::{warn_on_error, CompositionState},
+        state::IMEState,
+    },
     extension::StringExt as _,
     globals::{
         GUID_DISPLAY_ATTRIBUTE, GUID_DISPLAY_ATTRIBUTE_CONVERTED, GUID_DISPLAY_ATTRIBUTE_TARGET,
@@ -118,6 +122,101 @@ fn body_to_write<'a>(original: &str, text: &'a str) -> Option<(&'a str, usize)> 
         .then(|| text.strip_suffix(tail))
         .flatten()
         .map(|body| (body, tail.encode_utf16().count()))
+}
+
+/// 入力中の文字列を書き（`write`）、確定分を composition から外し（`detach`）、表示属性・カーソル・選択を
+/// 整える（`decorate`）。戻り値が `true` なら、呼び出し側は入力を終える。
+///
+/// 確定分が無ければ、`write` の失敗だけを返す。整える失敗を返すと、composition を始める書き込みでは
+/// 文字が文書に残ったままアプリが同じキーを処理して、二重になる。
+/// 確定分（`has_committed`）を外せないまま入力を続けると、次の書き込みが確定分を消すので、入力を終える。
+fn write_stages(
+    has_committed: bool,
+    write: impl FnOnce() -> windows::core::Result<()>,
+    detach: impl FnOnce() -> windows::core::Result<()>,
+    decorate: impl FnOnce() -> windows::core::Result<()>,
+) -> windows::core::Result<bool> {
+    let written = write();
+    if has_committed {
+        if let Err(error) = written.and_then(|()| detach()) {
+            tracing::warn!("Failed to take the committed text out: {error:?}");
+            return Ok(true);
+        }
+    } else {
+        written?;
+    }
+    warn_on_error("decorate the composition", decorate());
+    Ok(false)
+}
+
+/// `shift_start` の段を順に行う。戻り値が `true` なら、呼び出し側は入力を終える。
+///
+/// 確定分を外せなければ（`detach`）、打った文字が消えないように全体を書いて（`write_all`）終える。
+/// 外せたら残りを書き（`write_rest`）、整える（`decorate`）。
+fn shift_stages(
+    detach: impl FnOnce() -> windows::core::Result<()>,
+    write_rest: impl FnOnce() -> windows::core::Result<()>,
+    write_all: impl FnOnce() -> windows::core::Result<()>,
+    decorate: impl FnOnce() -> windows::core::Result<()>,
+) -> windows::core::Result<bool> {
+    if let Err(error) = detach() {
+        tracing::warn!("Failed to take the committed text out: {error:?}");
+        warn_on_error("write the composition", write_all());
+        return Ok(true);
+    }
+    write_rest()?;
+    warn_on_error("decorate the composition", decorate());
+    Ok(false)
+}
+
+/// composition の先頭から `length`（UTF-16 の単位）を外す。文書の文字には触れない。
+///
+/// # Safety
+/// `cookie` は、`composition` の context への書き込みロックを持つ edit session のものであること。
+unsafe fn shift_composition_start(
+    cookie: u32,
+    composition: &ITfComposition,
+    length: i32,
+) -> windows::core::Result<()> {
+    let start = composition.GetRange()?;
+    start.Collapse(cookie, TF_ANCHOR_START)?;
+    let mut shifted: i32 = 0;
+    start.ShiftStart(cookie, length, &mut shifted, std::ptr::null())?;
+    if shifted != length {
+        return Err(E_FAIL.into());
+    }
+    composition.ShiftStart(cookie, &start)
+}
+
+/// 確定分を外せなかった composition を、文書の文字に触れずに終える。
+///
+/// `deferred`（呼び出し元へ戻った後の実行）なら、`OnCompositionTerminated` と同じく入力も終える。
+/// そうでなければ、呼び出し元の `run_actions` が終わりで終える。
+///
+/// # Safety
+/// `cookie` は、`context` への書き込みロックを持つ edit session のものであること。
+unsafe fn finish_composition(
+    this: &ITfCompositionSink,
+    context: &ITfContext,
+    cookie: u32,
+    composition: &ITfComposition,
+    deferred: bool,
+) -> Result<()> {
+    let factory = this.cast_object::<TextServiceFactory>()?;
+    // 先に状態から外す。終わった composition に、次の書き込みをしない
+    let ours = factory.drop_terminated_composition(cookie, Some(composition));
+    if matches!(ours, Ok(true)) {
+        let caret_to_end = composition.GetRange().and_then(|range| {
+            range.Collapse(cookie, TF_ANCHOR_END)?;
+            set_selection(context, cookie, range)
+        });
+        warn_on_error("move the caret", caret_to_end);
+    }
+    warn_on_error("end the composition", composition.EndComposition(cookie));
+    if ours? && deferred {
+        factory.handle_action(&[ClientAction::EndComposition], CompositionState::None)?;
+    }
+    Ok(())
 }
 
 /// `range` の画面上の位置。取れなければ、始点に畳んだ範囲で取り直す。
@@ -276,6 +375,7 @@ impl TextServiceFactory {
         current.rewrite_target = None;
         // 次の入力で読めなかったときに、この入力の後ろの文章を使わない
         current.following.clear();
+        current.private_input = false;
         // 再変換の元の文字列は、次の入力に持ち越さない
         current.reconversion = None;
 
@@ -470,6 +570,9 @@ impl TextServiceFactory {
             } else {
                 None
             };
+            let this = text_service.this::<ITfCompositionSink>()?;
+            // 後から実行されたかを、書き込みの中で見分ける
+            let returned = Rc::new(Cell::new(false));
             // 始めた composition を受け取るので、始めるときは同期で行う
             let flags = if start.is_some() {
                 TF_ES_SYNC | TF_ES_READWRITE
@@ -500,56 +603,62 @@ impl TextServiceFactory {
                     let text = text.as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
                     let selection_context = context.clone();
+                    let returned = returned.clone();
                     let replacing = replacing.map(|replacing| {
                         let original: Vec<u16> = replacing.original.encode_utf16().collect();
                         (original, replacing.keep, replacing.target)
                     });
 
-                    let write = move |cookie: u32,
-                                      composition: &ITfComposition|
-                          -> windows::core::Result<()> {
+                    let write = move |cookie: u32, composition: &ITfComposition| -> Result<()> {
                         unsafe {
-                            let mut range = composition.GetRange()?;
-                            range.SetText(cookie, 0, &text)?;
-
-                            let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                            // 前の表示の属性（太い下線など）が残らないようにする
-                            if !text.is_empty() {
-                                prop.Clear(cookie, &range)?;
-                            }
-                            if committed_len > 0 {
-                                let start = range.Clone()?;
-                                start.Collapse(cookie, TF_ANCHOR_START)?;
-                                let mut shifted: i32 = 0;
-                                start.ShiftStart(
-                                    cookie,
-                                    committed_len,
-                                    &mut shifted,
-                                    std::ptr::null(),
-                                )?;
-                                composition.ShiftStart(cookie, &start)?;
-                                range = composition.GetRange()?;
-                            }
-                            for &(start, end, atom) in &attributes {
-                                let span = range.Clone()?;
-                                span.Collapse(cookie, TF_ANCHOR_START)?;
-                                let mut shifted: i32 = 0;
-                                span.ShiftEnd(cookie, end, &mut shifted, std::ptr::null())?;
-                                span.ShiftStart(cookie, start, &mut shifted, std::ptr::null())?;
-                                let pvar = VARIANT::from(atom as i32);
-                                prop.SetValue(cookie, &span, &pvar)?;
-                            }
-
-                            match caret {
-                                Some(caret) => {
-                                    range.Collapse(cookie, TF_ANCHOR_START)?;
-                                    let mut moved: i32 = 0;
-                                    range.ShiftEnd(cookie, caret, &mut moved, std::ptr::null())?;
-                                    range.Collapse(cookie, TF_ANCHOR_END)?;
+                            // 確定分を外す前の全体
+                            let whole = composition.GetRange();
+                            let write_text = || whole.clone()?.SetText(cookie, 0, &text);
+                            let detach =
+                                || shift_composition_start(cookie, composition, committed_len);
+                            let decorate = || -> windows::core::Result<()> {
+                                let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
+                                // 前の表示の属性（太い下線など）が残らないようにする
+                                if !text.is_empty() {
+                                    prop.Clear(cookie, &whole.clone()?)?;
                                 }
-                                None => range.Collapse(cookie, TF_ANCHOR_END)?,
+                                let range = composition.GetRange()?;
+                                for &(start, end, atom) in &attributes {
+                                    let span = range.Clone()?;
+                                    span.Collapse(cookie, TF_ANCHOR_START)?;
+                                    let mut shifted: i32 = 0;
+                                    span.ShiftEnd(cookie, end, &mut shifted, std::ptr::null())?;
+                                    span.ShiftStart(cookie, start, &mut shifted, std::ptr::null())?;
+                                    let pvar = VARIANT::from(atom as i32);
+                                    prop.SetValue(cookie, &span, &pvar)?;
+                                }
+
+                                match caret {
+                                    Some(caret) => {
+                                        range.Collapse(cookie, TF_ANCHOR_START)?;
+                                        let mut moved: i32 = 0;
+                                        range.ShiftEnd(
+                                            cookie,
+                                            caret,
+                                            &mut moved,
+                                            std::ptr::null(),
+                                        )?;
+                                        range.Collapse(cookie, TF_ANCHOR_END)?;
+                                    }
+                                    None => range.Collapse(cookie, TF_ANCHOR_END)?,
+                                }
+                                set_selection(&context, cookie, range)
+                            };
+                            if write_stages(committed_len > 0, write_text, detach, decorate)? {
+                                finish_composition(
+                                    &this,
+                                    &context,
+                                    cookie,
+                                    composition,
+                                    returned.get(),
+                                )?;
                             }
-                            set_selection(&context, cookie, range)
+                            Ok(())
                         }
                     };
 
@@ -597,19 +706,23 @@ impl TextServiceFactory {
                         if let Err(error) = write(cookie, &composition) {
                             // 持ち主のいない composition を残さない
                             composition.EndComposition(cookie)?;
-                            return Err(error.into());
+                            return Err(error);
                         }
                         Ok(composition)
                     }
                 }),
             );
+            returned.set(true);
             if starting {
                 let mut current = text_service.borrow_mut_composition()?;
                 // 書き込みの途中でアプリが終わらせたときは、`drop_terminated_composition` が下ろしている
                 let alive = std::mem::take(&mut current.starting);
                 let composition = written?.context("Failed to start a composition")?;
-                anyhow::ensure!(alive, "The app terminated the new composition");
-                current.tip_composition = Some(composition);
+                // 文書には書いた後なので、失敗にするとアプリが同じキーをもう一度処理して二重になる。
+                // 入力は `run_actions` の終わりで終える
+                if alive {
+                    current.tip_composition = Some(composition);
+                }
             } else {
                 written?;
             }
@@ -636,6 +749,9 @@ impl TextServiceFactory {
         // if let の条件式で借りると本体の終わりまで返らず、下で書き換えられない
         let tip = text_service.borrow_composition()?.tip_composition.clone();
         if let Some(composition) = tip {
+            let this = text_service.this::<ITfCompositionSink>()?;
+            // 後から実行されたかを、書き込みの中で見分ける
+            let returned = Rc::new(Cell::new(false));
             edit_session(
                 text_service.tid,
                 text_service.context()?,
@@ -644,46 +760,60 @@ impl TextServiceFactory {
                     let committed_len = committed.encode_utf16().count() as i32;
                     let text_len = text.encode_utf16().count() as i32;
                     let shown = format!("{text}{subtext}").as_str().to_wide_16_unpadded();
+                    let all = format!("{committed}{text}{subtext}")
+                        .as_str()
+                        .to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
                     let display_attribute_atom = text_service.display_attribute_atom.clone();
+                    let returned = returned.clone();
 
                     move |cookie| unsafe {
-                        // first, shift the start of the composition
-                        let range = composition.GetRange()?;
-                        let mut shifted: i32 = 0;
+                        // 表示属性を消せなくても、確定分は外す
+                        let cleared = composition.GetRange().and_then(|range| {
+                            context
+                                .GetProperty(&GUID_PROP_ATTRIBUTE)?
+                                .Clear(cookie, &range)
+                        });
+                        warn_on_error("clear the display attribute", cleared);
 
-                        // and clear the display attribute
-                        let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                        prop.Clear(cookie, &range)?;
+                        let detach =
+                            || shift_composition_start(cookie, &composition, committed_len);
+                        let write_rest = || composition.GetRange()?.SetText(cookie, 0, &shown);
+                        let write_all = || composition.GetRange()?.SetText(cookie, 0, &all);
+                        // `text` に表示属性を付けて、カーソルを末尾に置く
+                        let decorate = || -> windows::core::Result<()> {
+                            let range = composition.GetRange()?;
+                            let display_attribute =
+                                display_attribute_atom.get(&GUID_DISPLAY_ATTRIBUTE);
+                            if let Some(display_attribute) =
+                                display_attribute.filter(|_| text_len > 0)
+                            {
+                                let span = range.Clone()?;
+                                span.Collapse(cookie, TF_ANCHOR_START)?;
+                                let mut shifted: i32 = 0;
+                                span.ShiftEnd(cookie, text_len, &mut shifted, std::ptr::null())?;
+                                let pvar = VARIANT::from(*display_attribute as i32);
+                                let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
+                                prop.SetValue(cookie, &span, &pvar)?;
+                            }
 
-                        range.Collapse(cookie, TF_ANCHOR_START)?;
-                        range.ShiftStart(cookie, committed_len, &mut shifted, std::ptr::null())?;
-
-                        composition.ShiftStart(cookie, &range)?;
-
-                        // then, write the rest and set the display attribute on `text`
-                        let range = composition.GetRange()?;
-
-                        range.SetText(cookie, 0, &shown)?;
-
-                        let display_attribute = display_attribute_atom.get(&GUID_DISPLAY_ATTRIBUTE);
-                        if let Some(display_attribute) = display_attribute.filter(|_| text_len > 0)
-                        {
-                            let span = range.Clone()?;
-                            span.Collapse(cookie, TF_ANCHOR_START)?;
-                            span.ShiftEnd(cookie, text_len, &mut shifted, std::ptr::null())?;
-                            let pvar = VARIANT::from(*display_attribute as i32);
-                            let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                            prop.SetValue(cookie, &span, &pvar)?;
+                            range.Collapse(cookie, TF_ANCHOR_END)?;
+                            set_selection(&context, cookie, range)
+                        };
+                        if shift_stages(detach, write_rest, write_all, decorate)? {
+                            finish_composition(
+                                &this,
+                                &context,
+                                cookie,
+                                &composition,
+                                returned.get(),
+                            )?;
                         }
-
-                        range.Collapse(cookie, TF_ANCHOR_END)?;
-                        set_selection(&context, cookie, range)?;
-
                         Ok(())
                     }
                 }),
             )?;
+            returned.set(true);
             text_service.borrow_mut_composition()?.caret =
                 (text.encode_utf16().count() + subtext.encode_utf16().count()) as i32;
         } else {
@@ -693,7 +823,7 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// アプリが composition を終わらせたときの後始末。文書の文字列には触れない。
+    /// アプリが composition を終わらせたとき（と `finish_composition`）の後始末。文書の文字列には触れない。
     ///
     /// 自分のものでなければ何もせず `false` を返す。
     pub fn drop_terminated_composition(
@@ -888,6 +1018,83 @@ impl TextServiceFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Foundation::{E_ACCESSDENIED, E_FAIL};
+
+    fn ok() -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn fails() -> windows::core::Result<()> {
+        Err(E_FAIL.into())
+    }
+
+    #[test]
+    fn succeeds_once_the_text_is_written() {
+        // 文字を書いた後の失敗を返すと、アプリが同じキーを処理して二重になる
+        for has_committed in [false, true] {
+            assert_eq!(write_stages(has_committed, ok, ok, fails), Ok(false));
+        }
+
+        let mut later = false;
+        let failed = write_stages(
+            false,
+            || Err(E_ACCESSDENIED.into()),
+            ok,
+            || {
+                later = true;
+                Ok(())
+            },
+        );
+        assert_eq!(failed.map_err(|error| error.code()), Err(E_ACCESSDENIED));
+        assert!(!later);
+    }
+
+    #[test]
+    fn ends_the_input_when_the_committed_text_stays_in_the_composition() {
+        // 次の書き込みは composition 全体を書き換えるので、残したまま続けると確定分が消える
+        assert_eq!(write_stages(true, ok, fails, ok), Ok(true));
+        // 書けなかったときも、文書に出ている確定分は server がもう持っていない
+        assert_eq!(write_stages(true, fails, ok, ok), Ok(true));
+    }
+
+    #[test]
+    fn detaches_the_committed_text_even_if_the_attributes_fail() {
+        let mut detached = false;
+        let detach = || {
+            detached = true;
+            Ok(())
+        };
+        assert_eq!(write_stages(true, ok, detach, fails), Ok(false));
+        assert!(detached);
+    }
+
+    #[test]
+    fn writes_everything_before_ending_when_the_start_does_not_shift() {
+        for write_all_fails in [false, true] {
+            let (mut rest, mut all) = (false, false);
+            let finish = shift_stages(
+                fails,
+                || {
+                    rest = true;
+                    Ok(())
+                },
+                || {
+                    all = true;
+                    if write_all_fails {
+                        fails()
+                    } else {
+                        Ok(())
+                    }
+                },
+                ok,
+            );
+            assert_eq!(finish, Ok(true));
+            assert!(all && !rest);
+        }
+        assert_eq!(shift_stages(ok, ok, fails, fails), Ok(false));
+        let failed = shift_stages(ok, fails, ok, ok);
+        assert_eq!(failed.map_err(|error| error.code()), Err(E_FAIL));
+    }
 
     #[test]
     fn keeps_the_trailing_breaks_out_of_the_write() {

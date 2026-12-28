@@ -113,8 +113,11 @@ impl DicdataStore {
             return;
         }
         let known = self.last_left.take().filter(|left| left.words == words);
+        let failures = crate::file_system::read_failures();
         let left = known.or_else(|| self.build_left(words, state).map(Arc::new));
-        self.last_left.clone_from(&left);
+        if failures == crate::file_system::read_failures() {
+            self.last_left.clone_from(&left);
+        }
         self.left = left;
     }
 
@@ -205,6 +208,7 @@ impl DicdataStore {
         if let Some(value) = state.learning_memory_manager.reading_values.get(ruby) {
             return value.clone();
         }
+        let failures = crate::file_system::read_failures();
         let text = ruby.to_hiragana();
         let count = character_count(&text);
         let mut positions: BTreeMap<usize, Vec<(Path, String)>> = BTreeMap::new();
@@ -253,6 +257,9 @@ impl DicdataStore {
             .into_iter()
             .map(|(path, text)| (path.value + self.get_eos_value(path.rcid), text))
             .reduce(|a, b| if b.0 > a.0 { b } else { a });
+        if failures != crate::file_system::read_failures() {
+            return value;
+        }
         let values = &mut state.learning_memory_manager.reading_values;
         if values.len() >= READING_VALUE_LIMIT {
             values.clear();

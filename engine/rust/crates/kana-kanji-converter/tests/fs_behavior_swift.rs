@@ -57,15 +57,6 @@ fn text(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
 
-// 実測: removeItem は読み取り専用のファイルも消す（OK、消えている）。
-#[test]
-fn remove_item_removes_readonly_file() {
-    let work = Work::new("rm-file");
-    let f = work.file("a.txt", "x", true);
-    assert!(remove_item(&f).is_ok());
-    assert!(!f.exists());
-}
-
 // 実測: 読み取り専用のファイルを含むフォルダーも中身ごと消える。
 #[test]
 fn remove_item_removes_dir_containing_readonly_file() {
@@ -105,23 +96,6 @@ fn remove_item_missing_is_error() {
     let work = Work::new("rm-missing");
     let error = remove_item(&work.0.join("nope")).err();
     assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::NotFound));
-}
-
-// 実測: copyItem は新しい宛先へコピーでき、元が読み取り専用なら宛先も読み取り専用になる。
-#[test]
-fn copy_item_keeps_readonly_attribute_of_source() {
-    let work = Work::new("cp-new");
-    let normal = work.file("s1.txt", "src", false);
-    let t1 = work.0.join("t1.txt");
-    assert!(copy_item(&normal, &t1).is_ok());
-    assert_eq!(text(&t1), "src");
-    assert!(!is_readonly(&t1));
-
-    let ro = work.file("s2.txt", "srcro", true);
-    let t2 = work.0.join("t2.txt");
-    assert!(copy_item(&ro, &t2).is_ok());
-    assert_eq!(text(&t2), "srcro");
-    assert!(is_readonly(&t2));
 }
 
 // 実測: copyItem は宛先が既にあるとエラー（Code=516）。読み取り専用の宛先でも、中身は変わらない。

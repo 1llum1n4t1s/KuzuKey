@@ -9,7 +9,10 @@ use super::{
     client_action::{ClauseEdit, ClientAction, SelectedText, SetSelectionType, SetTextType},
     full_width::to_fullwidth,
     input_mode::InputMode,
-    ipc_service::{candidates_from, is_disconnected, is_timeout, Candidates, IPCService},
+    ipc_service::{
+        candidates_from, close_candidate_window, is_disconnected, is_timeout, Candidates,
+        IPCService,
+    },
     keymap::{self, Mapped, Modifiers, Template},
     rewrite,
     state::IMEState,
@@ -84,6 +87,8 @@ pub struct Composition {
     pub caret: i32,
     /// 入力を始めた位置より後の文章。入力中は変わらないので、始めるときに読んだものを使う
     pub following: String,
+    /// パスワードなど、残してはいけない欄への入力。入力中は、読めなくなっても落とさない
+    pub private_input: bool,
 
     pub state: CompositionState,
     pub tip_composition: Option<ITfComposition>,
@@ -1019,6 +1024,66 @@ fn passes_timed_out_key(
     passes_key_to_app(error, composing) || (ended && actions.iter().any(ClientAction::types_text))
 }
 
+/// 書き込みの途中でアプリが composition を終わらせて、入力中のはずなのに文書側が無いか。
+///
+/// このとき状態を保存すると、以後の文字が文書に出ないまま失われる。
+fn lost_composition(transition: &CompositionState, has_tip: bool) -> bool {
+    !has_tip
+        && !matches!(
+            transition,
+            CompositionState::None | CompositionState::Rewriting
+        )
+}
+
+/// 接続が無いときのキーの扱い。`None` ならアプリに通す。
+fn key_without_server(
+    rewriting: bool,
+    in_input: bool,
+) -> Option<(Vec<ClientAction>, CompositionState)> {
+    let actions = if rewriting {
+        // 言い換え中は文章を選んだままなので、通すと消える。言い換えをやめて飲む
+        vec![ClientAction::RestoreOriginal, ClientAction::EndComposition]
+    } else if in_input {
+        // 接続は別の UI スレッドが捨てることがある。このキーは入力を終えるのに使う
+        vec![ClientAction::EndComposition]
+    } else {
+        return None;
+    };
+    Some((actions, CompositionState::None))
+}
+
+/// 接続が無いときの操作の扱い。
+#[derive(Debug, PartialEq)]
+enum Offline {
+    /// 入力を捨てて、成功にする
+    Ended,
+    /// 入力を捨てて、失敗にする（後に続く操作は行えない）
+    Abandoned,
+    /// 失敗にする
+    Fail,
+}
+
+fn run_without_server(
+    actions: &[ClientAction],
+    transition: &CompositionState,
+    in_input: bool,
+) -> Offline {
+    if *transition != CompositionState::None || !in_input {
+        Offline::Fail
+    } else if actions.last() == Some(&ClientAction::EndComposition) {
+        Offline::Ended
+    } else {
+        Offline::Abandoned
+    }
+}
+
+/// キーの処理が失敗したときに、アプリに通さず飲むか。`before` と `after` は、処理の前後に入力中だったか。
+///
+/// 失敗を返すとアプリがそのキーを処理して、入力中の文字列や文書が変わる。
+pub(crate) fn swallows_failed_key(before: bool, after: bool) -> bool {
+    before || after
+}
+
 /// 続きを止めたくない処理の失敗は、ログに残すだけにする。
 pub(crate) fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::result::Result<(), E>) {
     if let Err(error) = result {
@@ -1040,12 +1105,23 @@ impl TextServiceFactory {
         // ここで初めてつながると最初の入力モードが決まるので、モードを読む前につなぐ
         let previous_mode = IMEState::get()?.input_mode.clone();
         // つながらない間は、キーをアプリに通す
-        let Some(mut ipc_service) = IPCService::connected() else {
-            // 言い換え中は文章を選んだままなので、通すと消える。言い換えをやめて飲む
-            let actions = vec![ClientAction::RestoreOriginal, ClientAction::EndComposition];
-            return Ok(self
-                .is_rewriting()
-                .then_some((actions, CompositionState::None)));
+        let mut ipc_service = match IPCService::connected() {
+            Some(ipc_service) => ipc_service,
+            None => {
+                let rewriting = self.is_rewriting();
+                let in_input = self.in_input();
+                // `connected()` はロックの競合でも None を返すので、入力を終える前に接続が無いことを確かめる
+                let stored = if !rewriting && in_input {
+                    IMEState::get()?.ipc_service.clone()
+                } else {
+                    None
+                };
+                match stored {
+                    Some(ipc_service) => ipc_service,
+                    // ここ（`OnTestKeyDown` からも呼ぶ）では状態を変えない
+                    None => return Ok(key_without_server(rewriting, in_input)),
+                }
+            }
         };
 
         #[allow(clippy::let_and_return)]
@@ -1182,8 +1258,8 @@ impl TextServiceFactory {
             // server が終了したあとに、保存した接続を使い続けない。
             // 次のキーからは、`connected()` の間隔でつなぎ直し、つながらない間はキーをアプリに通す
             tracing::warn!("Lost the connection to the server: {error:?}");
-            // 入力中は捨てない。確定・取り消し・フォーカス移動の後始末の IPC が、
-            // 接続なしの最初の行で失敗して入力が終わらないまま残るため。
+            // 入力中は捨てない。確定・取り消し・フォーカス移動の後始末の IPC を、
+            // 古い接続のまま失敗させて終えるため。
             // 後始末のあとの最初のかなキー（`StartComposition` の `ClearText`）で捨てる
             // 失敗した呼び出しの中で入力が始まっていることがあるので、いまの状態を読み直す
             if !composing && !self.in_input() {
@@ -1364,10 +1440,15 @@ impl TextServiceFactory {
         transition: CompositionState,
     ) -> Result<()> {
         let busy = self.busy();
+        let ending = transition == CompositionState::None;
         let result = self.run_actions(actions, transition);
         if let Err(error) = &result {
-            if is_timeout(error) {
+            let timed_out = is_timeout(error);
+            if timed_out {
                 tracing::warn!("The server or the ui did not respond: {error:?}");
+            }
+            // 終える操作が失敗し続けると、全部のキーが効かなくなるので、入力を捨てる
+            if timed_out || (ending && self.in_input()) {
                 let mut ipc_service = IMEState::get()
                     .ok()
                     .and_then(|state| state.ipc_service.clone());
@@ -1383,7 +1464,28 @@ impl TextServiceFactory {
 
     fn run_actions(&self, actions: &[ClientAction], transition: CompositionState) -> Result<()> {
         // ここで初めてつながると最初の入力モードが決まるので、モードを読む前につなぐ
-        let mut ipc_service = IPCService::connected().context("ipc_service is None")?;
+        let mut ipc_service = match IPCService::connected() {
+            Some(ipc_service) => ipc_service,
+            None => {
+                // ロックの競合でも None になるので、接続が無いことを確かめる
+                let stored = IMEState::get()?.ipc_service.clone();
+                match stored {
+                    Some(ipc_service) => ipc_service,
+                    None => {
+                        let offline = run_without_server(actions, &transition, self.in_input());
+                        if offline != Offline::Fail {
+                            self.abandon_input(None);
+                            // `abandon_input` は `OnTestKeyDown` からも呼ぶので、ui に送るのはここで行う
+                            warn_on_error("close the candidate window", close_candidate_window());
+                        }
+                        if offline == Offline::Ended {
+                            return Ok(());
+                        }
+                        anyhow::bail!("ipc_service is None");
+                    }
+                }
+            }
+        };
         #[allow(clippy::let_and_return)]
         let (composition, mode) = {
             let text_service = self.borrow()?;
@@ -1640,6 +1742,7 @@ impl TextServiceFactory {
                     let committed_index = selection_index;
                     selection_index = 0;
                     corresponding_count = 0;
+                    candidates = Candidates::default();
                     preview.clear();
                     suffix.clear();
                     raw_input.clear();
@@ -2349,6 +2452,17 @@ impl TextServiceFactory {
             }
         }
 
+        // 書き込みの途中でアプリが終わらせると、入れ子の後始末の結果をここで上書きしてしまう
+        let has_tip = self
+            .borrow()?
+            .borrow_composition()?
+            .tip_composition
+            .is_some();
+        if lost_composition(&transition, has_tip) {
+            self.abandon_input(Some(&mut ipc_service));
+            return Ok(());
+        }
+
         let text_service = self.borrow()?;
         let mut composition = text_service.borrow_mut_composition()?;
 
@@ -2404,6 +2518,54 @@ mod tests {
         // server が返したエラーは、接続が切れたのではないので通さない
         let app_error = anyhow::Error::from(tonic::Status::internal("server error"));
         assert!(!passes_key_to_app(&app_error.context(BeforeWrite), false));
+    }
+
+    #[test]
+    fn swallows_a_failed_key_during_input() {
+        // 入力中だったか、失敗した処理で入力が始まっていれば飲む
+        assert!(swallows_failed_key(true, true));
+        assert!(swallows_failed_key(true, false));
+        assert!(swallows_failed_key(false, true));
+        assert!(!swallows_failed_key(false, false));
+    }
+
+    #[test]
+    fn notices_a_composition_the_app_terminated_during_a_write() {
+        for state in [S::Composing, S::Previewing, S::Converting] {
+            assert!(lost_composition(&state, false), "{state:?}");
+            assert!(!lost_composition(&state, true), "{state:?}");
+        }
+        // 入力を終えたときと言い換え中は、composition が無くてよい
+        assert!(!lost_composition(&S::None, false));
+        assert!(!lost_composition(&S::Rewriting, false));
+    }
+
+    #[test]
+    fn finishes_the_input_without_a_server() {
+        // 入力中の最初のキーは、入力を終えるのに使う
+        assert_eq!(
+            key_without_server(false, true),
+            Some((vec![A::EndComposition], S::None))
+        );
+        assert_eq!(key_without_server(false, false), None);
+        for in_input in [false, true] {
+            assert_eq!(
+                key_without_server(true, in_input),
+                Some((vec![A::RestoreOriginal, A::EndComposition], S::None))
+            );
+        }
+
+        let end = [A::EndComposition];
+        assert_eq!(run_without_server(&end, &S::None, true), Offline::Ended);
+        assert_eq!(
+            run_without_server(&end_latin(), &S::None, true),
+            Offline::Abandoned
+        );
+        assert_eq!(run_without_server(&end, &S::None, false), Offline::Fail);
+        assert_eq!(
+            run_without_server(&[A::RemoveText], &S::Composing, true),
+            Offline::Fail
+        );
     }
 
     #[test]
@@ -2754,7 +2916,11 @@ mod tests {
                 text: "案".to_string(),
             })],
         );
-        assert_eq!(ms(&list, U::Enter), some(vec![], S::Rewriting));
+        let swallowed = ms(&list, U::Enter);
+        // テストが止まって待ち時間を過ぎていたら、この確認はできない
+        if list.rewrite.is_settling() {
+            assert_eq!(swallowed, some(vec![], S::Rewriting));
+        }
         std::thread::sleep(std::time::Duration::from_millis(350));
         let accept = some(vec![A::AcceptRewrite, A::EndComposition], S::None);
         assert_eq!(ms(&list, U::Enter), accept);

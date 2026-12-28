@@ -35,6 +35,8 @@ const STARTUP_RETRY: Duration = Duration::from_secs(60);
 const STATE_FILE: &str = "state.json";
 /// インストーラーを起動してから、結果が出ていなくても実行中とみなす時間。
 const APPLY_GRACE_SECS: u64 = 10 * 60;
+/// 同じ版のインストーラーを適用する回数の上限。超えたら版の失敗にする。
+const MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Startup {
@@ -62,7 +64,7 @@ pub fn startup() -> Startup {
     };
     let display = installed::display_version();
 
-    match at_startup(current, display.as_deref(), auto_update(), &state) {
+    match at_startup(current, display.as_deref(), auto_update(), &state, now()) {
         // 適用を待つものが無いので、残っているインストーラーは要らない（自動アップデートを切っていても消す）。
         // 取得はこのロックを持つ間にしか行われない。
         StartupAction::Nothing => remove_downloads(&dir),
@@ -106,17 +108,9 @@ fn is_installed(pending: &str, current: Version, display_version: Option<&str>) 
     version == Some(current) && display_version.and_then(Version::numeric_prefix) == version
 }
 
-/// 「今すぐ更新」で前の適用の記録が残っていたときに、入ったかどうかを返す。
-/// `None` は、インストーラーを起動した直後で、まだ結果が出ていない。
-fn settle_applying(
-    pending: &Pending,
-    current: Version,
-    display_version: Option<&str>,
-    now: u64,
-) -> Option<bool> {
-    let installed = is_installed(&pending.version, current, display_version);
-    let running = pending.at <= now && now - pending.at < APPLY_GRACE_SECS;
-    (installed || !running).then_some(installed)
+/// インストーラーを起動した直後で、まだ結果が出ていないとみなすか。
+fn is_running(pending: &Pending, now: u64) -> bool {
+    pending.at <= now && now - pending.at < APPLY_GRACE_SECS
 }
 
 fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> Startup {
@@ -126,19 +120,27 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
         return Startup::Continue;
     };
     // このハンドルは、インストーラーを起動し終えるまで閉じない（検証と実行の間に差し替えさせない）。
-    let Ok(mut file) = system::open_protected(&setup) else {
-        // ファイルが無いのは版の不具合ではないので、次の確認で取り直す。
-        state.pending = None;
+    // 開けない・読めないのは版の不具合ではないので、失敗にせず、適用の回数にも数えない（次の確認で取り直す）。
+    let Some((file, hash)) = system::open_protected(&setup).ok().and_then(|mut file| {
+        let hash = hash_file(&mut file).ok()?;
+        Some((file, hash))
+    }) else {
+        remove_downloads(dir);
+        state.pending = Some(Pending {
+            stage: Stage::Ready,
+            ..pending
+        });
         let _ = state.save(&state_path);
         return Startup::Continue;
+    };
+    // 起動する（起動に失敗しても）1 回と数える
+    let retry = Pending {
+        stage: Stage::Ready,
+        at: now(),
+        attempts: pending.attempts.saturating_add(1),
+        ..pending.clone()
     };
 
-    let Ok(hash) = hash_file(&mut file) else {
-        // 一時的な読み取りエラーは版の不具合ではないので、次の確認で取り直す。
-        state.pending = None;
-        let _ = state.save(&state_path);
-        return Startup::Continue;
-    };
     let verified = if hash == pending.sha256 {
         let repair = needs_repair(current, installed::display_version().as_deref());
         trust::verify(&setup, &file, version, current, repair)
@@ -157,8 +159,7 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
 
     state.pending = Some(Pending {
         stage: Stage::Applying,
-        at: now(),
-        ..pending.clone()
+        ..retry.clone()
     });
     // 結果を確かめられないまま何度も起動し直さないように、記録できないときは起動しない。
     if state.save(&state_path).is_err() {
@@ -166,11 +167,10 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
     }
     match system::spawn_installer(&setup, dir) {
         Ok(()) => Startup::Exit,
-        Err(error) => {
+        Err(_) => {
+            // 版の不具合とは限らないので、取得したものを残して、次の起動でもう一度適用する。
             drop(file);
-            state.pending = None;
-            state.record_failure(&pending.version, Reason::Spawn, &error.to_string(), now());
-            remove_downloads(dir);
+            state.pending = Some(retry);
             let _ = state.save(&state_path);
             Startup::Continue
         }
@@ -225,17 +225,18 @@ pub fn update_now() -> Outcome {
         return Outcome::Failed;
     };
     // 前の適用の結果は、管理者の更新タスクが動くまで記録されないことがあるので、ここでも確かめる。
-    // 起動した直後で結果が出ていないうちは、重ねて始めない。
+    // 起動した直後で結果が出ていないうちは、重ねて始めない。入っていなければ、失敗にせず取り直して適用する。
     if let Some(pending) = state
         .pending
         .as_ref()
         .filter(|pending| pending.stage == Stage::Applying)
     {
         let display = installed::display_version();
-        let Some(installed) = settle_applying(pending, current, display.as_deref(), now()) else {
+        if is_installed(&pending.version, current, display.as_deref()) {
+            conclude(&mut state, true);
+        } else if is_running(pending, now()) {
             return Outcome::Busy;
-        };
-        conclude(&mut state, installed);
+        }
     }
     state.last_checked_at = now();
     state.pending = None;
@@ -263,6 +264,7 @@ pub fn update_now() -> Outcome {
         sha256,
         stage: Stage::Ready,
         at: now(),
+        attempts: 0,
     });
     match apply(&dir, &mut state, current, feed.version) {
         Startup::Exit => Outcome::Started,
@@ -300,37 +302,58 @@ fn check(dir: &Path, current: Version, at_startup: bool) -> bool {
     state.last_checked_at = now();
 
     let downloaded = dir.join(feed::setup_file_name(feed.version)).is_file();
-    match after_feed(current, feed.version, &state, downloaded) {
+    let display = installed::display_version();
+    match after_feed(
+        current,
+        feed.version,
+        display.as_deref(),
+        &state,
+        downloaded,
+    ) {
         FeedAction::Keep => {}
         FeedAction::DropPending => {
             state.pending = None;
             remove_downloads(dir);
         }
         FeedAction::Download => {
-            state.pending = None;
             remove_downloads(dir);
-            match download(dir, &base, &feed, current) {
-                Ok(sha256) => {
-                    state.pending = Some(Pending {
-                        version: feed.version.to_string(),
-                        sha256,
-                        stage: Stage::Ready,
-                        at: now(),
-                    });
-                }
-                Err(Some(reason)) => state.record_failure(
-                    &feed.version.to_string(),
-                    reason,
-                    "verification failed after download",
-                    now(),
-                ),
-                // 通信やディスクの失敗は、確認した時刻だけを残して翌日に取り直す。
-                Err(None) => {}
-            }
+            let result = download(dir, &base, &feed, current);
+            record_download(&mut state, feed.version, result);
         }
     }
     let _ = state.save(&state_path);
     true
+}
+
+/// 取得の結果を記録する。取り直せなかったときは、同じ版の取得の記録を残す。
+/// 同じ版を取り直せたときも適用の回数に数える（取得物が毎回消される場合に、繰り返し続けない）。
+fn record_download(state: &mut State, version: Version, result: Result<String, Option<Reason>>) {
+    let version = version.to_string();
+    let previous = state
+        .pending
+        .take()
+        .filter(|pending| pending.version == version);
+    match result {
+        Ok(sha256) => {
+            state.pending = Some(Pending {
+                attempts: previous.map_or(0, |pending| pending.attempts.saturating_add(1)),
+                version,
+                sha256,
+                stage: Stage::Ready,
+                at: now(),
+            });
+        }
+        Err(Some(reason)) => {
+            state.record_failure(
+                &version,
+                reason,
+                "verification failed after download",
+                now(),
+            );
+        }
+        // 通信やディスクの失敗は、確認した時刻だけを残して翌日に取り直す。
+        Err(None) => state.pending = previous,
+    }
 }
 
 /// 取得して検証する。成功すれば SHA-256。版を弾くときは理由、やり直せる失敗は `None`。
@@ -469,18 +492,24 @@ fn is_due(last_checked_at: u64, now: u64) -> bool {
 enum FeedAction {
     /// 何もしない（失敗した版、取得済み、適用の結果待ち）。
     Keep,
-    /// 配信が今の版以下なので、取得済みのものを捨てる。
+    /// 配信が適用できる版でないので、取得済みのものを捨てる。
     DropPending,
     Download,
 }
 
-fn after_feed(current: Version, feed: Version, state: &State, downloaded: bool) -> FeedAction {
+fn after_feed(
+    current: Version,
+    feed: Version,
+    display_version: Option<&str>,
+    state: &State,
+    downloaded: bool,
+) -> FeedAction {
     let pending = state.pending.as_ref();
     // 適用の結果は起動時に確かめるので、それまでは触らない。
     if pending.is_some_and(|pending| pending.stage == Stage::Applying) {
         return FeedAction::Keep;
     }
-    if feed <= current {
+    if !may_install(feed, current, needs_repair(current, display_version)) {
         return FeedAction::DropPending;
     }
     let ready = pending.is_some_and(|pending| pending.version == feed.to_string());
@@ -508,23 +537,34 @@ fn at_startup(
     display_version: Option<&str>,
     auto_update: Option<bool>,
     state: &State,
+    now: u64,
 ) -> StartupAction {
     let Some(pending) = state.pending.as_ref() else {
         return StartupAction::Nothing;
     };
-    let version = Version::parse(&pending.version);
-    match pending.stage {
-        Stage::Applying => StartupAction::Conclude {
-            installed: is_installed(&pending.version, current, display_version),
-        },
-        Stage::Ready => match version {
-            Some(version) if version > current && !state.has_failed(version) => match auto_update {
+    if pending.stage == Stage::Applying {
+        if is_installed(&pending.version, current, display_version) {
+            return StartupAction::Conclude { installed: true };
+        }
+        // 中止したインストーラーもこの更新タスクを起動するので、すぐには適用し直さない
+        if is_running(pending, now) {
+            return StartupAction::Keep;
+        }
+    }
+    if pending.attempts >= MAX_ATTEMPTS {
+        return StartupAction::Conclude { installed: false };
+    }
+    let repair = needs_repair(current, display_version);
+    match Version::parse(&pending.version) {
+        // 途中まで入った版（launcher だけが新しい）は、同じ版でも入れ直す
+        Some(version) if may_install(version, current, repair) && !state.has_failed(version) => {
+            match auto_update {
                 Some(true) => StartupAction::Apply(version),
                 Some(false) => StartupAction::Discard,
                 None => StartupAction::Keep,
-            },
-            _ => StartupAction::Discard,
-        },
+            }
+        }
+        _ => StartupAction::Discard,
     }
 }
 
@@ -542,6 +582,7 @@ mod tests {
                 sha256: String::new(),
                 stage,
                 at: 0,
+                attempts: 0,
             }),
             ..State::default()
         }
@@ -595,8 +636,9 @@ mod tests {
     #[test]
     fn decides_what_to_do_with_the_published_version() {
         let empty = State::default();
-        let decide =
-            |feed, state: &State, downloaded| after_feed(CURRENT_VERSION, feed, state, downloaded);
+        let decide = |feed, state: &State, downloaded| {
+            after_feed(CURRENT_VERSION, feed, Some("0.1.0"), state, downloaded)
+        };
         assert_eq!(
             decide(CURRENT_VERSION, &empty, false),
             FeedAction::DropPending
@@ -625,12 +667,130 @@ mod tests {
 
         let applying = with_pending("0.1.1", Stage::Applying);
         assert_eq!(decide(Version(0, 1, 2), &applying, false), FeedAction::Keep);
+
+        // launcher だけが新しい版になって終わった導入は、同じ版を取り直して入れる
+        let half = |display, state: &State| {
+            after_feed(CURRENT_VERSION, CURRENT_VERSION, display, state, false)
+        };
+        assert_eq!(half(Some("0.0.9"), &empty), FeedAction::Download);
+        assert_eq!(half(Some("0.1.0"), &empty), FeedAction::DropPending);
+        let mut broken = State::default();
+        broken.record_failure("0.1.0", Reason::Install, "", 0);
+        assert_eq!(half(Some("0.0.9"), &broken), FeedAction::Keep);
+    }
+
+    #[test]
+    fn an_unfinished_install_is_retried_up_to_three_times() {
+        let applying = |attempts, at| {
+            let mut state = with_pending("0.1.1", Stage::Applying);
+            let pending = state.pending.as_mut().unwrap();
+            pending.attempts = attempts;
+            pending.at = at;
+            state
+        };
+        let decide = |current, display, auto, state: &State, now| {
+            at_startup(current, Some(display), Some(auto), state, now)
+        };
+        let old = |state: &State, now| decide(CURRENT_VERSION, "0.1.0", true, state, now);
+        let failed = StartupAction::Conclude { installed: false };
+
+        for attempts in 1..=MAX_ATTEMPTS {
+            assert_eq!(
+                old(&applying(attempts, 0), APPLY_GRACE_SECS - 1),
+                StartupAction::Keep
+            );
+        }
+        for attempts in [1, 2] {
+            assert_eq!(
+                old(&applying(attempts, 0), APPLY_GRACE_SECS),
+                StartupAction::Apply(NEXT)
+            );
+        }
+        assert_eq!(old(&applying(MAX_ATTEMPTS, 0), APPLY_GRACE_SECS), failed);
+        // 時計が戻っても、回数の上限で止まる
+        assert_eq!(old(&applying(MAX_ATTEMPTS, 100), 0), failed);
+        assert_eq!(old(&applying(1, 100), 0), StartupAction::Apply(NEXT));
+        // 入っていれば、時刻と回数に関わらず結果を記録する
+        for now in [0, APPLY_GRACE_SECS] {
+            assert_eq!(
+                decide(NEXT, "0.1.1", true, &applying(MAX_ATTEMPTS, 0), now),
+                StartupAction::Conclude { installed: true }
+            );
+        }
+        // launcher だけが新しい版になったときも、入れ直す
+        assert_eq!(
+            decide(NEXT, "0.1.0", true, &applying(1, 0), APPLY_GRACE_SECS),
+            StartupAction::Apply(NEXT)
+        );
+        assert_eq!(
+            decide(
+                CURRENT_VERSION,
+                "0.1.0",
+                false,
+                &applying(1, 0),
+                APPLY_GRACE_SECS
+            ),
+            StartupAction::Discard
+        );
+    }
+
+    /// 取得物が無いまま、起動時の適用を繰り返す。
+    fn apply_without_the_installer(name: &str, state: &mut State, times: u32) {
+        let dir = std::env::temp_dir().join(format!("kuzukey-apply-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for _ in 0..times {
+            let started = apply(&dir, state, CURRENT_VERSION, NEXT);
+            assert_eq!(started, Startup::Continue);
+            *state = State::load(&dir.join(STATE_FILE)).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn next_startup(state: &State) -> StartupAction {
+        at_startup(CURRENT_VERSION, Some("0.1.0"), Some(true), state, now())
+    }
+
+    #[test]
+    fn a_missing_installer_is_not_counted_until_it_is_downloaded_again() {
+        let mut state = with_pending("0.1.1", Stage::Ready);
+        apply_without_the_installer("offline", &mut state, MAX_ATTEMPTS + 2);
+        let pending = state.pending.as_ref().unwrap();
+        assert_eq!((pending.stage, pending.attempts), (Stage::Ready, 0));
+        // 取り直せないあいだも、回数は進まない
+        record_download(&mut state, NEXT, Err(None));
+        assert_eq!(state.pending.as_ref().unwrap().attempts, 0);
+        assert_eq!(next_startup(&state), StartupAction::Apply(NEXT));
+    }
+
+    #[test]
+    fn an_installer_that_disappears_every_time_is_given_up() {
+        let mut state = State::default();
+        record_download(&mut state, NEXT, Ok(String::new()));
+        for attempts in 1..=MAX_ATTEMPTS {
+            apply_without_the_installer("removed", &mut state, 1);
+            assert_eq!(next_startup(&state), StartupAction::Apply(NEXT));
+            record_download(&mut state, NEXT, Ok(String::new()));
+            assert_eq!(state.pending.as_ref().unwrap().attempts, attempts);
+        }
+        assert_eq!(
+            next_startup(&state),
+            StartupAction::Conclude { installed: false }
+        );
+        // 別の版は数え直す
+        record_download(&mut state, Version(0, 1, 2), Ok(String::new()));
+        assert_eq!(state.pending.unwrap().attempts, 0);
     }
 
     #[test]
     fn decides_what_to_do_at_startup() {
         let decide = |display, auto: bool, state: &State| {
-            at_startup(CURRENT_VERSION, display, Some(auto), state)
+            at_startup(
+                CURRENT_VERSION,
+                display,
+                Some(auto),
+                state,
+                APPLY_GRACE_SECS,
+            )
         };
         assert_eq!(
             decide(None, true, &State::default()),
@@ -641,18 +801,21 @@ mod tests {
         assert_eq!(decide(None, true, &ready), StartupAction::Apply(NEXT));
         assert_eq!(decide(None, false, &ready), StartupAction::Discard);
         assert_eq!(
-            at_startup(CURRENT_VERSION, None, None, &ready),
+            at_startup(CURRENT_VERSION, None, None, &ready, 0),
             StartupAction::Keep
         );
         for old in ["0.1.0", "0.0.9", "broken"] {
             let state = with_pending(old, Stage::Ready);
-            assert_eq!(decide(None, true, &state), StartupAction::Discard, "{old}");
+            // 記録も同じ版（そろって入っている）
+            let decided = decide(Some("0.1.0"), true, &state);
+            assert_eq!(decided, StartupAction::Discard, "{old}");
         }
         let mut failed = ready.clone();
         failed.record_failure("0.1.1", Reason::Spawn, "", 0);
         assert_eq!(decide(None, true, &failed), StartupAction::Discard);
 
-        let done = with_pending("0.1.0", Stage::Applying);
+        let mut done = with_pending("0.1.0", Stage::Applying);
+        done.pending.as_mut().unwrap().attempts = MAX_ATTEMPTS;
         let installed = StartupAction::Conclude { installed: true };
         let not_installed = StartupAction::Conclude { installed: false };
         assert_eq!(decide(Some("0.1.0-alpha.1"), true, &done), installed);
@@ -660,7 +823,8 @@ mod tests {
         assert_eq!(decide(Some("0.1.0"), false, &done), installed);
         assert_eq!(decide(Some("0.0.9"), true, &done), not_installed);
         assert_eq!(decide(None, true, &done), not_installed);
-        let unchanged = with_pending("0.1.1", Stage::Applying);
+        let mut unchanged = with_pending("0.1.1", Stage::Applying);
+        unchanged.pending.as_mut().unwrap().attempts = MAX_ATTEMPTS;
         assert_eq!(decide(Some("0.1.1"), true, &unchanged), not_installed);
     }
 }

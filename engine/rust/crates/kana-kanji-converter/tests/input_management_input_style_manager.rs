@@ -24,7 +24,10 @@ fn piece(s: &str) -> InputPiece {
 }
 
 fn temp_file(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("kuzukey_input_management_{name}"))
+    std::env::temp_dir().join(format!(
+        "kuzukey_input_management_{}_{name}",
+        std::process::id()
+    ))
 }
 
 #[test]

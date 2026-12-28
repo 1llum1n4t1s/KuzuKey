@@ -1,4 +1,4 @@
-//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/TemporalLearningMemoryTrieTests.swift` の移植（5 件）。期待値は元のまま。
+//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/TemporalLearningMemoryTrieTests.swift` の移植（5 件のうち、2 回覚える 1 件は回数の確認にまとめた）。期待値は元のまま。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの操作で、失敗したらテストが失敗してよい"
@@ -96,28 +96,6 @@ fn test_memorize_and_match() {
 }
 
 #[test]
-fn test_memorize_twice() {
-    let mut trie = TemporalLearningMemoryTrie::new();
-    let element1 = element("テスト", "テスト", CIDData::一般名詞, -10.0, 0.0);
-    trie.memorize(&element1, &chars(&element1.ruby), DAY);
-
-    let element2 = element("テスト", "テスト", CIDData::一般名詞, -10.0, 1.5);
-    trie.memorize(&element2, &chars(&element2.ruby), DAY);
-
-    let result1 = trie.perfect_match(&chars(&element1.ruby));
-    assert_eq!(result1.len(), 1);
-    assert_eq!(
-        result1.first().map(|d| d.word.as_str()),
-        Some(element1.word.as_str())
-    );
-    assert!(
-        result1
-            .first()
-            .is_some_and(|d| d.metadata.contains(DicdataElementMetadata::IS_LEARNED))
-    );
-}
-
-#[test]
 fn test_memorize_update_count_and_forget() {
     let mut trie = TemporalLearningMemoryTrie::new();
     let element = element("テスター", "テスター", CIDData::一般名詞, -10.0, 0.0);
@@ -133,6 +111,8 @@ fn test_memorize_update_count_and_forget() {
 
     assert!(adjust2 > adjust1);
     assert_eq!(trie.perfect_match(&char_ids).len(), 1);
+    assert_eq!(stored.word, element.word);
+    assert!(stored.metadata.contains(DicdataElementMetadata::IS_LEARNED));
 
     assert!(trie.forget(&stored, &char_ids));
     assert!(trie.perfect_match(&char_ids).is_empty());

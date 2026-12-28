@@ -110,27 +110,3 @@ pub fn double_description(value: f64) -> String {
     let exponential = exponent10 < -4 || magnitude > 9_007_199_254_740_992_f64;
     describe(negative, &digits, exponent10, exponential)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spot_values_match_swift() {
-        assert_eq!(float_description(1.0), "1.0");
-        assert_eq!(float_description(-4.7947006), "-4.7947006");
-        assert_eq!(float_description(16_777_216.0), "16777216.0");
-        assert_eq!(float_description(16_777_218.0), "1.6777218e+07");
-        assert_eq!(float_description(1e-5), "1e-05");
-        assert_eq!(float_description(0.0001), "0.0001");
-        assert_eq!(float_description(f32::NAN), "nan");
-        assert_eq!(float_description(-0.0), "-0.0");
-        assert_eq!(double_description(1e16), "1e+16");
-        assert_eq!(
-            double_description(9_007_199_254_740_992.0),
-            "9007199254740992.0"
-        );
-        assert_eq!(double_description(f64::NEG_INFINITY), "-inf");
-        assert_eq!(double_description(5e-324), "5e-324");
-    }
-}

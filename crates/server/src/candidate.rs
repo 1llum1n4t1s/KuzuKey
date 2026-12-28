@@ -389,30 +389,29 @@ mod tests {
     }
 
     #[test]
-    fn surface_count_over_whole_segments_is_converted_to_keystrokes() {
-        // 「きょう」の 3 文字は 4 打鍵
-        assert_eq!(
-            completed("kyouha", &ComposingCount::SurfaceCount(3)),
-            (4, "は".to_string())
-        );
-    }
-
-    #[test]
-    fn composite_count_is_converted_to_keystrokes() {
-        let count = ComposingCount::Composite(
-            Box::new(ComposingCount::InputCount(4)),
-            Box::new(ComposingCount::SurfaceCount(1)),
-        );
-        assert_eq!(completed("kyouhare", &count), (6, "れ".to_string()));
-    }
-
-    #[test]
-    fn surface_count_inside_a_segment_is_approximate() {
-        // 「きゃ」（kya の 3 打鍵）の途中で切ると、残りの「ゃ」は打鍵ではなくかなになる
-        assert_eq!(
-            completed("kya", &ComposingCount::SurfaceCount(1)),
-            (2, "ゃ".to_string())
-        );
+    fn completions_are_converted_to_keystrokes() {
+        for (input, count, wire, rest) in [
+            // 「きょう」の 3 文字は 4 打鍵
+            ("kyouha", ComposingCount::SurfaceCount(3), 4, "は"),
+            (
+                "kyouhare",
+                ComposingCount::Composite(
+                    Box::new(ComposingCount::InputCount(4)),
+                    Box::new(ComposingCount::SurfaceCount(1)),
+                ),
+                6,
+                "れ",
+            ),
+            // 「きゃ」（kya の 3 打鍵）の途中で切ると、残りの「ゃ」は打鍵ではなくかなになる
+            ("kya", ComposingCount::SurfaceCount(1), 2, "ゃ"),
+        ] {
+            let text = typed(input);
+            assert_eq!(
+                Completions::new(&text).of(&count),
+                (wire, rest.to_string()),
+                "{input}"
+            );
+        }
     }
 
     #[test]

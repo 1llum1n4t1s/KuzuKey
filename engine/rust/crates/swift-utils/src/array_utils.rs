@@ -4,32 +4,6 @@
 
 use std::collections::HashSet;
 use std::hash::Hash;
-use std::iter::Chain;
-
-/// `Sequence.chained(_:)`: 自分の要素のあとに、渡した列の要素を続ける。
-pub fn chained<A, B>(first: A, second: B) -> Chain<A::IntoIter, B::IntoIter>
-where
-    A: IntoIterator,
-    B: IntoIterator<Item = A::Item>,
-{
-    first.into_iter().chain(second)
-}
-
-/// `Collection.mapSet(transform:)`
-///
-/// 元は `set.update(with:)` なので、等しい要素が既にあれば後から来た要素で置き換える。
-pub fn map_set<I, T, F>(items: I, mut transform: F) -> HashSet<T>
-where
-    I: IntoIterator,
-    T: Eq + Hash,
-    F: FnMut(I::Item) -> T,
-{
-    let mut set = HashSet::new();
-    for item in items {
-        set.replace(transform(item));
-    }
-    set
-}
 
 /// `Collection.flatMapSet(transform:)`
 pub fn flat_map_set<I, S, F>(items: I, mut transform: F) -> HashSet<S::Item>
@@ -44,34 +18,6 @@ where
         set.extend(transform(item));
     }
     set
-}
-
-/// `Collection.compactMapSet(transform:)`
-///
-/// `map_set` と同じく、等しい要素は後から来たもので置き換える。
-pub fn compact_map_set<I, T, F>(items: I, mut transform: F) -> HashSet<T>
-where
-    I: IntoIterator,
-    T: Eq + Hash,
-    F: FnMut(I::Item) -> Option<T>,
-{
-    let mut set = HashSet::new();
-    for item in items {
-        if let Some(value) = transform(item) {
-            set.replace(value);
-        }
-    }
-    set
-}
-
-/// `MutableCollection.mutatingForEach(transform:)`: 各要素を `inout` で渡す。
-pub fn mutating_for_each<T, F>(items: &mut [T], mut transform: F)
-where
-    F: FnMut(&mut T),
-{
-    for item in items {
-        transform(item);
-    }
 }
 
 /// `Collection.suffix(while:)`: 末尾から、条件を満たす間だけ続く部分列を返す。
@@ -126,31 +72,6 @@ pub fn common_prefix<T: PartialEq + Clone>(items: &[T], other: &[T]) -> Vec<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 等しいが区別できる要素（比較は先頭の数だけ）。
-    #[derive(Debug)]
-    struct Key(i32, &'static str);
-    impl PartialEq for Key {
-        fn eq(&self, other: &Self) -> bool {
-            self.0 == other.0
-        }
-    }
-    impl Eq for Key {}
-    impl std::hash::Hash for Key {
-        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-            self.0.hash(state);
-        }
-    }
-
-    #[test]
-    fn map_set_replaces_with_later_equal_element() {
-        // `set.update(with:)` は、等しい要素があれば新しい要素で置き換える。
-        let s = map_set([(1, "first"), (1, "second")], |(n, tag)| Key(n, tag));
-        assert_eq!(s.len(), 1);
-        assert_eq!(s.iter().next().map(|k| k.1), Some("second"));
-        let c = compact_map_set([(1, "first"), (1, "second")], |(n, tag)| Some(Key(n, tag)));
-        assert_eq!(c.iter().next().map(|k| k.1), Some("second"));
-    }
 
     #[test]
     fn suffix_while_boundaries() {

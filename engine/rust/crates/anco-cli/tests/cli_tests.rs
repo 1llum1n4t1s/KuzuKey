@@ -55,15 +55,6 @@ fn root_help_lists_the_subcommands_with_crlf() {
 }
 
 #[test]
-fn help_forms_are_the_same_text() {
-    let flag = run(&["run", "--help"]).stdout;
-    assert_eq!(run(&["help", "run"]).stdout, flag);
-    assert_eq!(run(&["run", "-h"]).stdout, flag);
-    assert_eq!(run(&["run", "--help-hidden"]).stdout, flag);
-    assert_eq!(run(&["help"]).stdout, run(&["-h"]).stdout);
-}
-
-#[test]
 fn unknown_option_suggests_the_closest_name() {
     let ran = run(&["run", "--top"]);
     assert_eq!(ran.outcome, Outcome::Exit(160));

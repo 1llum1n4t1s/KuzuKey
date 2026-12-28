@@ -1,4 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { DocumentWords } from "@/components/document-words";
 import { DictionaryTransfer, type Word } from "@/components/dictionary-transfer";
 import { DictionarySync } from "@/components/dictionary-sync";
 import { describeError, enqueue } from "@/lib/config";
+import { focusMain } from "@/lib/utils";
 
 type Dictionary = { entries: Word[] };
 
@@ -80,7 +82,14 @@ const offerUndo = (title: string, description: string, word: Word, duration: num
         description,
         duration,
         classNames: { description: "[overflow-wrap:anywhere]" },
-        action: { label: "元に戻す", onClick: () => restore(word) },
+        action: {
+            label: "元に戻す",
+            onClick: () => {
+                // 通知はボタンごと消える
+                focusMain();
+                restore(word);
+            },
+        },
     });
 
 function restore(word: Word) {
@@ -121,12 +130,19 @@ export const UserDictionary = () => {
     // 保存の応答を待った後に、入力欄の今の内容を確かめる
     const latestForm = useRef(form);
     latestForm.current = form;
+    const latestSelected = useRef(selected);
+    latestSelected.current = selected;
     const [filter, setFilter] = useState("");
     const [shownRows, setShownRows] = useState(PAGE_ROWS);
     // 入力欄の表示を先に更新し、一覧の絞り込みは後から追いかける（語が多いと 1 文字ごとに待たされる）
     const shownFilter = useDeferredValue(filter);
     const undoToasts = useRef<(string | number)[]>([]);
     const tbody = useRef<HTMLTableSectionElement>(null);
+    const readingInput = useRef<HTMLInputElement>(null);
+    // 削除を保存した後の行き先。`row` は Delete キーで消した行の位置
+    const afterRemove = useRef<{ row: number | undefined } | null>(null);
+    // 「破棄して切り替える」で閉じた
+    const switched = useRef(false);
     // 最後に読んだ user_dictionary.json の更新時刻。窓に戻ったときに、変わっていれば読み直す
     const lastModified = useRef<string | null>(null);
 
@@ -165,6 +181,23 @@ export const UserDictionary = () => {
         window.addEventListener("focus", refreshIfChanged);
         return () => window.removeEventListener("focus", refreshIfChanged);
     }, [refreshIfChanged]);
+
+    // 削除の後のフォーカス。一覧の描画が確定してから移す
+    useLayoutEffect(() => {
+        const removed = afterRemove.current;
+        if (!removed) return;
+        afterRemove.current = null;
+        // 移すのは、消えた行や「削除」ボタンと一緒にフォーカスが消えたときだけ。保存を待つ間に
+        // 利用者が別の場所へ移っていたら奪わない（行へ引き戻すと、次の Delete で別の語が消える）
+        if (document.activeElement !== document.body) return;
+        if (removed.row === undefined) {
+            readingInput.current?.focus();
+            return;
+        }
+        const remaining = tbody.current?.querySelectorAll<HTMLElement>("tr[tabindex]");
+        if (remaining?.length) remaining[Math.min(removed.row, remaining.length - 1)].focus();
+        else readingInput.current?.focus();
+    }, [entries]);
 
     // 削除の直後の「元に戻す」は、このページを開いている間だけ出す
     useEffect(() => () => undoToasts.current.forEach((id) => toast.dismiss(id)), []);
@@ -212,13 +245,15 @@ export const UserDictionary = () => {
         );
     }
 
-    // 1 つの操作として保存する。`remove` の語を消し、`add` の語を足す（更新は両方）
-    const persist = async (remove: Word | null, add: Word | null) => {
+    // 1 つの操作として保存する。`remove` の語を消し、`add` の語を足す（更新は両方）。
+    // `onSaved` は一覧の更新と同じ描画にまとめる（先に一覧だけ描くと、消えた語の選択が外されてしまう）
+    const persist = async (remove: Word | null, add: Word | null, onSaved: () => void) => {
         try {
             const saved = await invoke<Dictionary>("edit_user_dictionary", {
                 remove: remove ?? undefined,
                 add: add ?? undefined,
             });
+            onSaved();
             show(saved.entries);
             return true;
         } catch (error) {
@@ -264,27 +299,25 @@ export const UserDictionary = () => {
         enqueue(async () => {
             const word = await checked();
             if (!word) return;
-            if (await persist(target, word)) {
+            await persist(target, word, () => {
                 toast(target ? "更新しました" : "登録しました");
                 // 応答を待つ間に打った内容や選び直した行は消さない（行を選び直すと入力欄も入れ替わる）。
                 // 更新中の行に打ち足していたら、保存した語を選んだままにする
                 if (latestForm.current === sent) reset();
                 else if (target) setSelected((value) => (value === target ? word : value));
-            }
+            });
         });
     };
 
     // `row` は、キーで消したときの表示上の位置。消した後、同じ位置の行にフォーカスを移す
     const remove = (target: Word, row?: number) =>
         enqueue(async () => {
-            if (!(await persist(target, null))) return;
-            setSelected((value) => {
-                if (value && same(value, target)) {
-                    setForm(EMPTY);
-                    return null;
-                }
-                return value;
+            const removed = await persist(target, null, () => {
+                const current = latestSelected.current;
+                if (current && same(current, target)) reset();
+                afterRemove.current = { row };
             });
+            if (!removed) return;
             const word = [...target.word];
             undoToasts.current.push(
                 offerUndo(
@@ -294,12 +327,6 @@ export const UserDictionary = () => {
                     10000,
                 ),
             );
-            if (row !== undefined) {
-                requestAnimationFrame(() => {
-                    const remaining = tbody.current?.querySelectorAll<HTMLElement>("tr[tabindex]");
-                    if (remaining?.length) remaining[Math.min(row, remaining.length - 1)].focus();
-                });
-            }
         });
 
     const field = (label: string, children: React.ReactNode) => (
@@ -328,7 +355,11 @@ export const UserDictionary = () => {
                         <div className="grid grid-cols-2 gap-4">
                             {field(
                                 "読み（ひらがな。中黒「・」も可）",
-                                <Input value={form.reading} onChange={(e) => setForm({ ...form, reading: e.target.value })} />,
+                                <Input
+                                    ref={readingInput}
+                                    value={form.reading}
+                                    onChange={(e) => setForm({ ...form, reading: e.target.value })}
+                                />,
                             )}
                             {field(
                                 "語句",
@@ -355,7 +386,14 @@ export const UserDictionary = () => {
                                     <Button type="button" variant="secondary" onClick={() => remove(selected)}>
                                         削除
                                     </Button>
-                                    <Button type="button" variant="ghost" onClick={reset}>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={() => {
+                                            reset();
+                                            readingInput.current?.focus();
+                                        }}
+                                    >
                                         選択を解除
                                     </Button>
                                 </>
@@ -453,7 +491,12 @@ export const UserDictionary = () => {
                                 type="button"
                                 variant="secondary"
                                 size="sm"
-                                onClick={() => setShownRows((count) => count + PAGE_ROWS)}
+                                onClick={() => {
+                                    const first = visibleRows.length;
+                                    flushSync(() => setShownRows((count) => count + PAGE_ROWS));
+                                    // 新しく出た最初の行へ移る（全部出すと、このボタンは消える）
+                                    tbody.current?.querySelectorAll<HTMLElement>("tr[tabindex]")[first]?.focus();
+                                }}
                             >
                                 さらに {Math.min(PAGE_ROWS, rows.length - visibleRows.length)} 語を表示
                             </Button>
@@ -463,7 +506,15 @@ export const UserDictionary = () => {
             </Section>
             <DictionarySync onSynced={refreshIfChanged} />
             <AlertDialog open={discardTo !== null} onOpenChange={(value) => value || setDiscardTo(null)}>
-                <AlertDialogContent>
+                <AlertDialogContent
+                    // 行を切り替えたら入力欄へ。やめたときは、元の行へ戻る
+                    onCloseAutoFocus={(event) => {
+                        if (!switched.current) return;
+                        switched.current = false;
+                        event.preventDefault();
+                        readingInput.current?.focus();
+                    }}
+                >
                     <AlertDialogHeader>
                         <AlertDialogTitle>入力中の内容を破棄しますか？</AlertDialogTitle>
                         <AlertDialogDescription>
@@ -472,7 +523,13 @@ export const UserDictionary = () => {
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>入力を続ける</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => discardTo !== null && open(discardTo)}>
+                        <AlertDialogAction
+                            onClick={() => {
+                                if (discardTo === null) return;
+                                switched.current = true;
+                                open(discardTo);
+                            }}
+                        >
                             破棄して切り替える
                         </AlertDialogAction>
                     </AlertDialogFooter>

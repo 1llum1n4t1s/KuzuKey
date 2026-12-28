@@ -63,6 +63,7 @@ fn test_must_not_cases() {
     let mut c = ComposingText::default();
     c.insert_str_at_cursor_position("\\n", &InputStyle::Direct);
     let results = converter.request_candidates(&c, &request_options());
+    assert!(!results.main_results.is_empty());
     assert!(!results.main_results.iter().any(|x| x.text == "\n"));
 }
 

@@ -2,7 +2,8 @@
 //!
 //! この DLL は全アプリに読み込まれるので、設定は読むだけで、読めなければ既定値にする
 //! （`shared::AppConfig` は 1 項目でも読めないと全体を捨てるので使わない）。
-//! AppContainer のアプリ（ストアアプリ、Windows の検索など）はこのファイルを読めないので、既定値になる。
+//! AppContainer のアプリ（ストアアプリ、Windows の検索など）はこのファイルを読めないので、server に尋ねる
+//! （`settings.rs`、`docs/agents/settings-flow.md`）。
 
 use shared::KeyConfig;
 

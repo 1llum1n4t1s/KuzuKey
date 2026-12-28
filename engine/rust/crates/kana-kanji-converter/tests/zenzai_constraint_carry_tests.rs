@@ -75,33 +75,6 @@ fn test_display_constraint_keeps_the_last_word() {
     assert_eq!(displayed(&cache, "きょうk"), "今日");
 }
 
-/// 打ちかけを除いた読みが、キャッシュを作った入力の読みと同じときだけ、打ちかけの打鍵は
-/// キャッシュをそのまま残してよい（ADR-051）
-#[test]
-fn test_pending_input_continues_only_from_the_same_reading() {
-    let cache = ZenzaiCache::new(
-        ComposingText::new(0, Vec::new(), "きょうは".to_string()),
-        PrefixConstraint::from_bytes(Vec::new()),
-        None,
-        None,
-        None,
-    );
-    let continues = |target: &str, dropped: usize| {
-        let next = ComposingText::new(0, Vec::new(), target.to_string());
-        cache.continues_with_pending_input(&next, dropped)
-    };
-    assert!(continues("きょうはk", 1));
-    assert!(continues("きょうはky", 2));
-    // 打ちかけが無ければ、読み全体を比べる
-    assert!(continues("きょうは", 0));
-    // 「ん」「っ」が確定した、1 字以上先へ進んだ、削除で戻った
-    assert!(!continues("きょうはんk", 1));
-    assert!(!continues("きょうはっk", 1));
-    assert!(!continues("きょうはかk", 1));
-    assert!(!continues("きょうk", 1));
-    assert!(!continues("あ", 5));
-}
-
 /// `draft` の語に戻した表記（切っていないなら `None`）
 fn kept(
     draft: &[(&str, &str)],

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::{
     engine::{
         composition::{warn_on_error, CompositionState},
-        ipc_service::IPCService,
+        ipc_service::{close_candidate_window, IPCService},
         state::IMEState,
     },
     globals::{
@@ -138,12 +138,16 @@ impl TextServiceFactory_Impl {
         // 候補一覧を閉じる（以下で self を借りる前に）
         self.end_candidate_ui_element();
         if showing_candidates {
-            let ipc_service = IMEState::get()
-                .ok()
-                .and_then(|state| state.ipc_service.clone());
-            if let Some(mut ipc_service) = ipc_service {
-                warn_on_error("hide the candidate window", ipc_service.hide_window());
-                warn_on_error("clear the candidates", ipc_service.clear_candidates());
+            // ロックを取れないときは、接続の有無が分からないので送らない
+            let stored = IMEState::get().map(|state| state.ipc_service.clone());
+            match stored {
+                Ok(Some(mut ipc_service)) => {
+                    warn_on_error("hide the candidate window", ipc_service.hide_window());
+                    warn_on_error("clear the candidates", ipc_service.clear_candidates());
+                }
+                // ui にだけ短くつないで閉じる
+                Ok(None) => warn_on_error("close the candidate window", close_candidate_window()),
+                Err(error) => tracing::warn!("Failed to reach the connection: {error:?}"),
             }
         }
 

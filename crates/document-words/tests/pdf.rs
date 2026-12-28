@@ -48,18 +48,32 @@ fn reads_japanese_lines() {
         (50, 750, "戸主権は残った。"),
         (50, 730, "限定承認を述べる。"),
     ]);
-    let text = pdf::text(&bytes, 1000).unwrap();
+    let pdf = pdf::text(bytes, 1000).unwrap();
     assert_eq!(
-        text.split_whitespace().collect::<Vec<_>>(),
+        pdf.text.split_whitespace().collect::<Vec<_>>(),
         ["戸主権は残った。", "限定承認を述べる。"]
     );
+    assert!(pdf.unread.is_empty());
 }
 
 #[test]
 fn files_without_text_are_errors() {
-    assert!(pdf::text(b"", 10).unwrap_err().contains("読めません"));
-    assert!(pdf::text(b"plain text", 10).is_err());
-    assert!(pdf::text(&pdf_with(&[]), 10)
+    assert!(pdf::text(Vec::new(), 10)
+        .unwrap_err()
+        .contains("読めません"));
+    assert!(pdf::text(b"plain text".to_vec(), 10).is_err());
+    assert!(pdf::text(pdf_with(&[]), 10)
         .unwrap_err()
         .contains("文字がありません"));
+}
+
+#[test]
+fn pages_that_cannot_be_read_are_reported() {
+    // 2 ページ目は、無いオブジェクトを指す
+    let broken = String::from_utf8(pdf_with(&[(50, 750, "戸主権は残った。")]))
+        .unwrap()
+        .replace("/Kids [3 0 R] /Count 1", "/Kids [3 0 R 9 0 R] /Count 2");
+    let pdf = pdf::text(broken.into_bytes(), 1000).unwrap();
+    assert!(pdf.text.contains("戸主権は残った。"));
+    assert_eq!(pdf.unread, [2]);
 }

@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -356,14 +355,84 @@ fn nothing_is_written_after_the_connection_changes() {
     assert!(one.sync_while(&|| false).busy);
     assert!(!one.exists("drive_index.json"));
     assert!(server.files().is_empty());
-    // 送る直前に変わった
-    let calls = Cell::new(0);
-    let outcome = one.sync_while(&|| {
-        calls.set(calls.get() + 1);
-        calls.get() < 5
-    });
+    // 写しに書いた後、送る直前に変わった
+    let mirror = folder::sync_dir(&mirror_dir(&one.paths));
+    let written = || folder::list(&mirror).is_ok_and(|files| !files.is_empty());
+    let outcome = one.sync_while(&|| !written());
     assert!(outcome.busy);
+    assert!(written());
     assert!(server.files().is_empty());
+}
+
+#[test]
+fn an_unsent_copy_survives_the_own_file_leaving_the_list_and_coming_back() {
+    let server = Arc::new(FakeDrive::default());
+    let mut one = Pc::new(&server);
+    one.add("あ", "亜");
+    one.ok();
+    let id = server.files()[0].0.clone();
+    one.add("い", "伊");
+    server.fail_uploads(Some(503));
+    assert_eq!(one.sync().error, Some(ErrorKind::DriveUnavailable));
+    let own = folder::sync_dir(&mirror_dir(&one.paths)).join(format!("{}.json", one.device()));
+    let unsent = std::fs::read(&own).unwrap();
+    server.trash(&id);
+    assert_eq!(one.sync().error, Some(ErrorKind::DriveUnavailable));
+    server.restore(&id);
+    assert_eq!(one.sync().error, Some(ErrorKind::DriveUnavailable));
+    assert_eq!(std::fs::read(&own).unwrap(), unsent);
+    server.fail_uploads(None);
+    one.ok();
+    assert_eq!(server.files().len(), 1);
+    assert_eq!(server.files()[0].2, unsent);
+}
+
+#[test]
+fn an_oversized_file_is_skipped_and_the_own_one_is_sent_again() {
+    let big = vec![b' '; MAX_FILE_BYTES as usize + 1];
+    let server = Arc::new(FakeDrive::default());
+    let (mut one, mut two) = (Pc::new(&server), Pc::new(&server));
+    server.put("big.json", &big);
+    // 待っても直らないので、同期の記録が無い回も止めない
+    one.add("あ", "亜");
+    one.ok();
+    two.ok();
+    let name = format!("{}.json", one.device());
+    let id = server
+        .files()
+        .into_iter()
+        .find(|file| file.1 == name)
+        .unwrap()
+        .0;
+    server.replace(&id, big.clone());
+    // 写しの前の内容は残す
+    let mirrored = folder::sync_dir(&mirror_dir(&two.paths)).join(&name);
+    let before = std::fs::read(&mirrored).unwrap();
+    two.ok();
+    assert_eq!(std::fs::read(&mirrored).unwrap(), before);
+    // 自分のファイルなら、同じファイルに送り直す（索引を忘れた後も）
+    let size = || {
+        let files = server.files();
+        let own = files.iter().find(|file| file.0 == id).unwrap();
+        (files.len(), own.2.len())
+    };
+    one.ok();
+    assert!(size().1 < big.len());
+    server.replace(&id, big.clone());
+    one.connection = "two";
+    one.ok();
+    assert_eq!(size().0, 3);
+    assert!(size().1 < big.len());
+}
+
+#[test]
+fn a_failure_is_logged_once_until_it_changes() {
+    let mut logged = Vec::new();
+    assert!(first_time(&mut logged, Failure::Status(503)));
+    assert!(!first_time(&mut logged, Failure::Status(503)));
+    assert!(first_time(&mut logged, Failure::Status(400)));
+    logged.clear();
+    assert!(first_time(&mut logged, Failure::Status(503)));
 }
 
 #[test]

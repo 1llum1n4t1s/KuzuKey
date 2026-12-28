@@ -597,6 +597,8 @@ impl KanaKanjiConverter {
             return Vec::new();
         }
         self.update_if_required(options);
+        self.reread_startup_files();
+        let _reads = crate::file_system::ConversionReads::begin();
         let (keys, include_exact) = Self::word_prediction_keys(input_data);
         let mut words = Vec::new();
         for key in &keys {
@@ -687,7 +689,10 @@ impl KanaKanjiConverter {
             swift_utils::debug!("LearningManager reset failed", error);
         }
         self.update_if_required(options);
+        self.reread_startup_files();
+        let _reads = crate::file_system::ConversionReads::begin();
         let need_typo_correction = Self::is_classic_typo_correction_enabled(options);
+        let read_failures = crate::file_system::read_failures();
 
         let left_words: &[DicdataElement] = if options.zenzai_mode.enabled {
             &[]
@@ -714,6 +719,10 @@ impl KanaKanjiConverter {
             });
         // ほかの呼び出し（確定後の予測など）には効かせない
         self.converter.dicdata_store.clear_left();
+        // 辞書を読めなかった変換の途中結果は、次の打鍵で使い回さない（ADR-062）
+        if read_failures != crate::file_system::read_failures() {
+            self.discard_cached_conversions();
+        }
         result
     }
 
@@ -750,6 +759,8 @@ impl KanaKanjiConverter {
         left_side_candidate: &Candidate,
         options: &ConvertRequestOptions,
     ) -> Vec<PostCompositionPredictionCandidate> {
+        self.reread_startup_files();
+        let _reads = crate::file_system::ConversionReads::begin();
         // ゼロヒント予測変換に基づく候補を列挙
         let mut zero_hint_results = Self::get_unique_post_composition_prediction_candidate(
             self.converter
