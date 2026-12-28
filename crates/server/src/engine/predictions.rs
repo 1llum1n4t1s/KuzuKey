@@ -174,6 +174,8 @@ impl Engine {
             // 履歴も残し、もう一度忘れられるようにする
             return Err(NotForgotten);
         }
-        Ok(self.history.remove(reading, text))
+        // 選び直した記録も消す（残すと、読みを最後まで打ったときに、また先頭に出る）
+        let chosen = self.choices.forget(reading, &digits::half(text));
+        Ok(self.history.remove(reading, text) || chosen)
     }
 }

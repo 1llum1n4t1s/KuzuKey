@@ -248,6 +248,21 @@ fn a_choice_with_digits_follows_the_typed_width() {
 }
 
 #[test]
+fn forgetting_a_history_item_forgets_the_choice() {
+    let mut engine = engine("chosen-history");
+    // 辞書の 1 語ではない表記
+    let word = "伊東さん";
+    choose_in_clause(&mut engine, "いとうさん", word);
+    engine.save_learning();
+    assert!(saved_choices(&engine).contains(word));
+    engine.set_client(true, false);
+    let index = position(&typed(&mut engine, "いとう"), word);
+    assert!(engine.forget_candidate(index, word).unwrap());
+    engine.save_learning();
+    assert!(!saved_choices(&engine).contains(word));
+}
+
+#[test]
 fn a_date_committed_before_the_rest_is_not_a_correction() {
     let mut engine = engine("dates-clause");
     typed(&mut engine, "きょうとうきょうにいく");

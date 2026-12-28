@@ -97,6 +97,11 @@ impl Choices {
         self.table.forget_reading(reading);
     }
 
+    /// 読み `reading` で選び直した表記 `word` を忘れる。無ければ false。
+    pub fn forget(&mut self, reading: &str, word: &str) -> bool {
+        self.table.forget(Some(reading), word)
+    }
+
     /// 表記 `word` を、読みによらず忘れる。無ければ false。
     pub fn forget_word(&mut self, word: &str) -> bool {
         self.table.forget(None, word)

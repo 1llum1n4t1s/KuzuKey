@@ -16,11 +16,18 @@ pub fn candidates(reading: &str) -> Vec<String> {
 }
 
 /// `text` が、読み `reading` の日付の候補か。一覧を出してから 0 時を過ぎても分かるように、
-/// 今日の日付とは比べない（日付を指す読みの普通の変換は、数字を含まない）。
+/// 今日の日付とは比べず、日付の形だけを見る（ユーザー辞書の「KYO2」のような語とは区別する）。
 pub fn is_date(reading: &str, text: &str) -> bool {
     let reading = &finished(reading);
-    (days(reading).is_some() || years(reading).is_some())
-        && text.chars().any(|c| c.is_ascii_digit())
+    let shapes: &[&str] = if days(reading).is_some() {
+        &["//", "年月日", "令和年月日"]
+    } else if years(reading).is_some() {
+        &["年", "令和年"]
+    } else {
+        return false;
+    };
+    let shape: String = text.chars().filter(|c| !c.is_ascii_digit()).collect();
+    shape.len() < text.len() && shapes.contains(&shape.as_str())
 }
 
 /// 打ちかけの「n」を「ん」にした読み。
@@ -135,6 +142,8 @@ mod tests {
         }
         assert!(is_date("ことし", "令和2年"));
         assert!(!is_date("きょう", "今日"));
+        assert!(!is_date("きょう", "KYO2"));
+        assert!(!is_date("ことし", "年"));
     }
 
     #[test]
