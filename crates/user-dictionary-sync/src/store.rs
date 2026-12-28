@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use shared::user_dictionary::{UserDictionary, UserWord, MAX_ENTRIES};
 
 use crate::format::{is_device_id, ParseError, SyncRecord};
-use crate::model::{AddSummary, EditError, Key};
+use crate::model::{owned, AddSummary, EditError, Key};
 
 /// 書き込みのロックを待つ時間。
 pub const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -428,7 +428,15 @@ pub fn edit(
         .transpose()?;
     let add = add
         .map(|word| word.sanitized().map_err(StoreError::Invalid))
-        .transpose()?;
+        .transpose()?
+        .map(|word| {
+            // コメントだけの変更は、流された語のまま直す
+            if remove.as_ref().map(Key::of) == Some(Key::of(&word)) {
+                word
+            } else {
+                owned(word)
+            }
+        });
     let lock = lock(paths)?;
     let dictionary = lock.read_dictionary()?.unwrap_or_default();
     let Some(mut record) = lock.read_record()? else {
@@ -500,6 +508,7 @@ pub fn add_words(
     let words: Vec<UserWord> = words
         .iter()
         .filter_map(|word| word.sanitized().ok())
+        .map(owned)
         .collect();
     let lock = lock(paths)?;
     let mut dictionary = lock.read_dictionary()?.unwrap_or_default();
@@ -587,6 +596,31 @@ mod tests {
         assert!(try_acquire(&paths.sync_lock()).unwrap().is_none());
         drop(first);
         assert!(try_acquire(&paths.sync_lock()).unwrap().is_some());
+    }
+
+    #[test]
+    fn words_added_or_fixed_on_this_pc_lose_the_imported_mark() {
+        let received = word("さとう", "佐藤", "連絡先から同期");
+        let fixed = word("さとー", "佐藤", "連絡先から同期");
+        for has_record in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let paths = paths(&directory);
+            if has_record {
+                start_sync(&paths, &UserDictionary::default());
+            }
+            let (dictionary, summary) =
+                add_words(&paths, 1, std::slice::from_ref(&received)).unwrap();
+            assert_eq!(summary.added, 1);
+            assert_eq!(dictionary.entries, [word("さとう", "佐藤", "")]);
+            let edited = edit(&paths, 2, Some(&received), Some(&fixed)).unwrap();
+            assert_eq!(edited.entries, [word("さとー", "佐藤", "")]);
+            if !has_record {
+                // 後から同期を始めても残る
+                start_sync(&paths, &edited);
+                let record = lock(&paths).unwrap().read_record().unwrap().unwrap();
+                assert_eq!(record.state.rebuild().entries, edited.entries);
+            }
+        }
     }
 
     #[test]

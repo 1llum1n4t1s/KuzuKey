@@ -342,6 +342,8 @@ impl State {
 
     /// 食い違いの解消と初回合流。`words`（`user_dictionary.json` の語）のうち、状態で生きていない語を、
     /// この PC の追加として新しい刻印で足す。状態にだけある生きた語は残し、削除は推測しない。
+    /// iPhone 版が連絡先などから流した語と同じ語があれば、iPhone 側で流すのをやめても消えないように、
+    /// この PC の語として書き直す。
     /// 足した数を返す。
     pub fn reconcile(
         &mut self,
@@ -353,7 +355,15 @@ impl State {
         let mut added = 0;
         for word in words {
             let key = Key::of(word);
-            if !self.is_live(&key) {
+            let is_own = self.get(&key).is_some_and(|entry| {
+                !entry.deleted
+                    && (!IMPORTED_COMMENTS.contains(&entry.comment.as_str())
+                        || IMPORTED_COMMENTS.contains(&word.comment.as_str()))
+            });
+            // 流された語は、流した iPhone だけが足せる。ここで足すと、取り下げた語が戻る
+            let is_stale =
+                !self.is_live(&key) && IMPORTED_COMMENTS.contains(&word.comment.as_str());
+            if !is_own && !is_stale {
                 self.put(clock, device, now, key, &word.comment);
                 added += 1;
             }
@@ -378,6 +388,18 @@ impl State {
         }
         .sanitized()
     }
+}
+
+/// iPhone 版が、連絡先と iOS のユーザ辞書から流した語に付けるコメント
+/// （iPhone 版の `DictionarySyncSource.comment` と同じ文字列）。
+const IMPORTED_COMMENTS: [&str; 2] = ["連絡先から同期", "iOSのユーザ辞書から同期"];
+
+/// 利用者がこの PC で足した語にする。流された語の印を外し、iPhone 側でやめても消えないようにする。
+pub(crate) fn owned(mut word: UserWord) -> UserWord {
+    if IMPORTED_COMMENTS.contains(&word.comment.as_str()) {
+        word.comment.clear();
+    }
+    word
 }
 
 #[cfg(test)]
@@ -690,6 +712,43 @@ mod tests {
         assert_eq!(entry.stamp.by, B);
         // もう一度やっても変わらない
         assert_eq!(state.reconcile(&mut clock, B, 140, &json), 0);
+    }
+
+    #[test]
+    fn reconcile_takes_over_words_imported_by_an_iphone() {
+        for comment in IMPORTED_COMMENTS {
+            let mut state = State::new();
+            let imported = word("やまだ", "山田", "surname", comment);
+            state.add_words(
+                &mut Clock::default(),
+                B,
+                100,
+                std::slice::from_ref(&imported),
+            );
+            let mut clock = Clock::default();
+            // iPhone から届いただけの語は、そのまま
+            assert_eq!(state.reconcile(&mut clock, A, 110, &[imported]), 0);
+            // この PC で登録していた語は、この PC のものにする
+            let own = word("やまだ", "山田", "surname", "");
+            assert_eq!(
+                state.reconcile(&mut clock, A, 120, std::slice::from_ref(&own)),
+                1
+            );
+            let entry = state.get(&key("やまだ", "山田", "surname")).unwrap();
+            assert_eq!((entry.comment.as_str(), entry.stamp.by.as_str()), ("", A));
+            assert_eq!(state.reconcile(&mut clock, A, 130, &[own]), 0);
+
+            // iPhone が取り下げた語は、辞書に残っていても足し直さない
+            let imported = word("すずき", "鈴木", "surname", comment);
+            let mut withdrawn = State::new();
+            let mut remote_clock = Clock::default();
+            withdrawn.add_words(&mut remote_clock, B, 1, std::slice::from_ref(&imported));
+            withdrawn
+                .edit(&mut remote_clock, B, 2, Some(&imported), None)
+                .unwrap();
+            assert_eq!(withdrawn.reconcile(&mut clock, A, 140, &[imported]), 0);
+            assert_eq!(withdrawn.live_count(), 0);
+        }
     }
 
     #[test]
