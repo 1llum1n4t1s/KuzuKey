@@ -3,7 +3,7 @@ name: Release
 # 版タグ v<主>.<副>.<パッチ> の push で、署名付きのインストーラーを作り、Cloudflare R2 へ配信する。
 # - 署名: Sigilune (https://github.com/1llum1n4t1s/Sigilune) が Certum SimplySign のクラウド鍵で行う。
 #   署名するのは、DLL・exe・ps1（build/。設定アプリを含む）と、Inno のセットアップ本体・アンインストーラー。署名の流れは Makefile.toml（KUZUKEY_SIGN=1）に書いてある。
-# - 秘密情報: Environment "release" の Secrets（SIGILUNE_EMAIL / SIGILUNE_TOTP_URI / CLOUDFLARE_API_TOKEN）だけを使う。
+# - 秘密情報: Environment "release" の Secrets（SIGILUNE_EMAIL / SIGILUNE_TOTP_URI / CLOUDFLARE_API_TOKEN）と、ビルドで埋める KUZUKEY_GOOGLE_CLIENT_SECRET だけを使う。
 #   Environment は版タグだけを許可する。Sigilune は同じ 30 秒の TOTP を並列に送れないので、署名は 1 つの job で行う。
 # - 配信: R2（https://kuzukey.kagayoi.com）が唯一の配布元で、GitHub Release は作らない。
 #   成果物は Actions のアーティファクトにも残す。
@@ -117,12 +117,17 @@ jobs:
           cd frontend
           npm ci
 
-      # 依存 crate の build.rs などは、秘密値を渡す step より前に実行しておく。
-      - name: 秘密値なしで先にビルド
-        # ui.exe の uiAccess マニフェストは KUZUKEY_SIGN=1 で付く。ここで付けないと、秘密値を渡す step で作り直される。
+      # 依存 crate の build.rs などは、署名の秘密値を渡す step より前に実行しておく。
+      - name: 署名の秘密値なしで先にビルド
+        # ui.exe の uiAccess マニフェストは KUZUKEY_SIGN=1 で付く。ここで付けないと、署名の step で作り直される。
         env:
           KUZUKEY_SIGN: '1'
+          # server と設定アプリに埋める値（Google ドライブの同期）。コンパイルはこの step だけなので、ここで渡す
+          KUZUKEY_GOOGLE_CLIENT_SECRET: ${{ secrets.KUZUKEY_GOOGLE_CLIENT_SECRET }}
         run: |
+          if ([string]::IsNullOrEmpty($env:KUZUKEY_GOOGLE_CLIENT_SECRET)) {
+            throw 'GitHub の Secrets の KUZUKEY_GOOGLE_CLIENT_SECRET が空です。登録してから、もう一度実行してください（無いと Google ドライブの同期が使えない版になります）。'
+          }
           # 署名の step と同じタスクを使う（コマンドがずれると、そこで作り直される）。
           foreach ($task in 'build_x64', 'build_x86', 'build_tauri', 'fetch_zenz', 'fetch_fonts', 'fetch_gloss', 'fetch_dictionary') {
             cargo make $task --release

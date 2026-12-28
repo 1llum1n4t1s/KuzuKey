@@ -39,7 +39,7 @@ export type AppConfig = {
     };
     learning: { enable: boolean; threshold: number; record_corrections: boolean };
     update: { auto_update: boolean };
-    dictionary_sync: { enable: boolean; folder: string };
+    dictionary_sync: { enable: boolean; folder: string; drive_account: string; drive_connection: string };
     rewrite: { enable: boolean; selection_button: boolean; translate_to: string };
 };
 

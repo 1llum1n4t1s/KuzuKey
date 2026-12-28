@@ -24,6 +24,12 @@ pub enum ErrorKind {
     DictionaryUnreadable,
     /// 同期の記録が、新しい版の KuzuKey のもの。
     RecordNewer,
+    /// Google ドライブを使う許可が無いか、切れた。
+    SignInRequired,
+    /// Google ドライブにつながらない。
+    DriveUnavailable,
+    /// Google ドライブの空き容量が足りない。
+    StorageFull,
     /// それ以外。
     Other,
 }
@@ -81,5 +87,14 @@ mod tests {
         assert!(json.contains(r#""error":"publish_failed""#));
         std::fs::write(paths.status(), r#"{"checked_at":9}"#).unwrap();
         assert_eq!(read(&paths).unwrap().checked_at, 9);
+        for (name, kind) in [
+            ("folder_missing", ErrorKind::FolderMissing),
+            ("sign_in_required", ErrorKind::SignInRequired),
+            ("drive_unavailable", ErrorKind::DriveUnavailable),
+            ("storage_full", ErrorKind::StorageFull),
+        ] {
+            std::fs::write(paths.status(), format!(r#"{{"error":"{name}"}}"#)).unwrap();
+            assert_eq!(read(&paths).unwrap().error, Some(kind));
+        }
     }
 }

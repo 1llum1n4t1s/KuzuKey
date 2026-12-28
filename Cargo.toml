@@ -12,6 +12,7 @@ members = [
   "crates/dictionary",
   "crates/document-words",
   "crates/user-dictionary-sync",
+  "crates/google-drive",
   "crates/rewrite",
   "frontend/src-tauri"
 ]

@@ -31,6 +31,7 @@ document-words = { path = "../../crates/document-words" }
 shared = { path = "../../crates/shared", features = ["pipe-client"] }
 update-feed = { path = "../../crates/update-feed" }
 user-dictionary-sync = { path = "../../crates/user-dictionary-sync" }
+google-drive = { path = "../../crates/google-drive" }
 tonic = "0.14.10"
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
 tower = "0.5.3"

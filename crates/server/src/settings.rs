@@ -223,6 +223,8 @@ pub struct DictionarySyncSettings {
     pub enable: bool,
     /// 利用者が選んだフォルダー（`KuzuKey\UserDictionary` を付ける前）。
     pub folder: String,
+    /// Google ドライブの接続の番号。空でなければ Google ドライブ、空なら `folder`。
+    pub drive_connection: String,
 }
 
 pub fn dictionary_sync_settings(path: Option<&Path>) -> DictionarySyncSettings {
@@ -240,6 +242,10 @@ fn dictionary_sync_settings_from(bytes: &[u8]) -> DictionarySyncSettings {
     DictionarySyncSettings {
         enable: section["enable"].as_bool().unwrap_or(false),
         folder: section["folder"].as_str().unwrap_or_default().to_string(),
+        drive_connection: section["drive_connection"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
     }
 }
 
@@ -316,7 +322,15 @@ mod tests {
         let on = DictionarySyncSettings {
             enable: true,
             folder: r"D:\Sync".to_string(),
+            drive_connection: String::new(),
         };
+        assert_eq!(
+            dictionary_sync_settings_from(
+                br#"{"dictionary_sync":{"enable":true,"drive_connection":"c"}}"#
+            )
+            .drive_connection,
+            "c"
+        );
         let json = r#"{"dictionary_sync":{"enable":true,"folder":"D:\\Sync"}}"#;
         assert_eq!(dictionary_sync_settings_from(json.as_bytes()), on);
         assert_eq!(

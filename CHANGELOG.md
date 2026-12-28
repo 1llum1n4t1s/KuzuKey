@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- ユーザー辞書を、Google ドライブに直接つないで同期できるようにしました。Google ドライブのアプリを入れなくても使え、同じ Google アカウントを選んだ PC や iPhone・iPad 版の KuzuKey と単語がそろいます。
+
 ## [1.1.2] - 2026-12-28
 
 ### Changed

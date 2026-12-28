@@ -1303,6 +1303,7 @@ dependencies = [
  "base64 0.23.1",
  "document-words",
  "encoding_rs",
+ "google-drive",
  "hyper-util",
  "png",
  "serde",
@@ -1625,6 +1626,21 @@ dependencies = [
  "glib-sys",
  "libc",
  "system-deps 9.0.1",
+]
+
+[[package]]
+name = "google-drive"
+version = "1.1.2"
+dependencies = [
+ "getrandom 0.4.4",
+ "md-5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shared",
+ "tempfile",
+ "user-dictionary-sync",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2317,6 +2333,7 @@ name = "kuzukey-server"
 version = "1.1.2"
 dependencies = [
  "encoding_rs",
+ "google-drive",
  "kana-kanji-converter",
  "kana-kanji-converter-default-dictionary",
  "rewrite",

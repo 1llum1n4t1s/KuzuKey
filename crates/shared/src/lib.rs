@@ -317,6 +317,10 @@ pub struct DictionarySyncConfig {
     /// true なら同期する。止めても、同期フォルダーのファイルと同期の記録は残る。
     pub enable: bool,
     pub folder: String,
+    /// Google ドライブでつないでいるアカウント（画面の表示用）。
+    pub drive_account: String,
+    /// Google ドライブの接続の番号（つなぐたびに変える）。空でなければ Google ドライブ、空なら `folder`。
+    pub drive_connection: String,
 }
 
 /// インストーラーの導入先（`%ProgramFiles%\KuzuKey`。installer/Installer.iss が固定する）。
@@ -531,6 +535,12 @@ mod tests {
         assert_eq!(config.dictionary_sync, DictionarySyncConfig::default());
         assert!(!config.dictionary_sync.enable);
         assert_eq!(config.dictionary_sync.folder, "");
+        // Google ドライブの項目が無い、前の版の設定
+        let old: DictionarySyncConfig =
+            serde_json::from_str(r#"{"enable":true,"folder":"D:\\Sync"}"#).unwrap();
+        assert_eq!(old.folder, r"D:\Sync");
+        assert_eq!(old.drive_account, "");
+        assert_eq!(old.drive_connection, "");
         assert!(!config.rewrite.enable);
         assert!(config.rewrite.selection_button);
         assert_eq!(config.rewrite.translate_to, "english");

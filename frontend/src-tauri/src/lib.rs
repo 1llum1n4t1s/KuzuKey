@@ -103,6 +103,13 @@ fn get_config(state: tauri::State<AppState>) -> Result<AppConfig, String> {
     settings.clone()
 }
 
+/// 画面の設定に、ファイルの同期の設定を引き継ぐ。同期の設定を変えるのは同期のコマンドだけで、
+/// 画面の持つ値は古いことがある（ログインの完了と重なると、接続が前の値に戻る）。
+fn keep_dictionary_sync(mut new_config: AppConfig, current: AppConfig) -> AppConfig {
+    new_config.dictionary_sync = current.dictionary_sync;
+    new_config
+}
+
 /// 設定を保存して、server に読み直させる。書けなかったときは、持っている設定を変えずに理由を返す。
 #[tauri::command]
 async fn update_config(
@@ -112,9 +119,9 @@ async fn update_config(
     {
         let mut settings = state.settings.lock().unwrap();
         // 今のファイルが読めない（壊れている）間は、上書きしない
-        AppConfig::try_read()?;
-        new_config.try_write()?;
-        *settings = Ok(new_config);
+        let config = keep_dictionary_sync(new_config, AppConfig::try_read()?);
+        config.try_write()?;
+        *settings = Ok(config);
     }
     // server の応答を待つ間は、ロックを持たない
     state.notify_server_async().await;
@@ -501,6 +508,7 @@ pub fn run() {
             if let Ok(mut settings) = app.state::<AppState>().settings.lock() {
                 *settings = load_settings();
             }
+            dictionary_sync::forget_unused_google_drive();
             // 起動直後の色。画面の読み込みが済んだら、画面側が改めて指定する
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&format!("KuzuKey v{}", app.package_info().version));
@@ -540,6 +548,11 @@ pub fn run() {
             dictionary_sync::stop_dictionary_sync,
             dictionary_sync::sync_dictionary_now,
             dictionary_sync::get_dictionary_sync_status,
+            dictionary_sync::google_drive_available,
+            dictionary_sync::connect_google_drive,
+            dictionary_sync::google_drive_signing_in,
+            dictionary_sync::cancel_google_drive_sign_in,
+            dictionary_sync::refresh_google_drive_account,
             read_user_dictionary_import,
             find_words_in_documents,
             add_user_dictionary_words,
@@ -565,6 +578,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_the_screen_keeps_the_sync_settings_of_the_file() {
+        let screen = AppConfig::default();
+        let mut file = AppConfig::default();
+        file.dictionary_sync.enable = true;
+        file.dictionary_sync.drive_connection = "connected".to_string();
+        let saved = keep_dictionary_sync(screen, file.clone());
+        assert_eq!(saved.dictionary_sync, file.dictionary_sync);
+    }
 
     // 起動時の書き戻しは、この判定が「同じ」なら省く。違う内容を「同じ」とすると、足した項目が書かれない
     #[test]

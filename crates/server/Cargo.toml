@@ -9,6 +9,7 @@ tokio = { version = "1.54.2", features = ["full"] }
 tonic = "0.14.10"
 shared = { path = "../shared", features = ["pipe-server"] }
 user-dictionary-sync = { path = "../user-dictionary-sync" }
+google-drive = { path = "../google-drive" }
 rewrite = { path = "../rewrite" }
 serde_json = "1"
 sha2 = "0.11"
