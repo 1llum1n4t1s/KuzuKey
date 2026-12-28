@@ -19,7 +19,7 @@ $hash = 'e9eb668fd6aa14b1e26436f429b5550108af0a1dfd443b8cea0bcb3ab3028fca'
 $bench = Join-Path $root 'target/quality/ajimee.json'
 if (-not ((Test-Path -LiteralPath $bench) -and ((Get-FileHash -LiteralPath $bench).Hash -eq $hash))) {
     New-Item -ItemType Directory -Force (Split-Path $bench -Parent) | Out-Null
-    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/azooKey/AJIMEE-Bench/$commit/JWTD_v2/v1/evaluation_items.json" -OutFile "$bench.part"
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/azooKey/AJIMEE-Bench/$commit/JWTD_v2/v1/evaluation_items.json" -OutFile "$bench.part" -MaximumRetryCount 5 -RetryIntervalSec 10
     if ((Get-FileHash -LiteralPath "$bench.part").Hash -ne $hash) {
         Remove-Item -LiteralPath "$bench.part" -Force
         throw 'SHA-256 of the downloaded AJIMEE-Bench does not match'

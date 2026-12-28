@@ -62,7 +62,7 @@ foreach ($file in $files.GetEnumerator()) {
     $path = Join-Path $source $file.Key
     if ((Test-Path -LiteralPath $path) -and ((Get-FileHash -LiteralPath $path).Hash -eq $file.Value)) { continue }
     New-Item -ItemType Directory -Force (Split-Path $path -Parent) | Out-Null
-    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/google/mozc/$commit/$($file.Key)" -OutFile "$path.part"
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/google/mozc/$commit/$($file.Key)" -OutFile "$path.part" -MaximumRetryCount 5 -RetryIntervalSec 10
     if ((Get-FileHash -LiteralPath "$path.part").Hash -ne $file.Value) {
         Remove-Item -LiteralPath "$path.part" -Force
         throw "SHA-256 of the downloaded $($file.Key) does not match"

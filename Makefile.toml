@@ -94,7 +94,7 @@ $sha = "29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673"
 $url = "https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf"
 if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $sha)) { exit 0 }
 New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest -Uri $url -OutFile "$file.part"
+Invoke-WebRequest -Uri $url -OutFile "$file.part" -MaximumRetryCount 5 -RetryIntervalSec 10
 if ((Get-FileHash "$file.part").Hash -ne $sha) {
     Remove-Item "$file.part" -Force
     Write-Error "SHA-256 of the downloaded Zenz model does not match"
@@ -124,7 +124,7 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 foreach ($f in $files) {
     $file = "$dir/$($f[0])"
     if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $f[2])) { continue }
-    Invoke-WebRequest -Uri "$base/$($f[1])" -OutFile "$file.part"
+    Invoke-WebRequest -Uri "$base/$($f[1])" -OutFile "$file.part" -MaximumRetryCount 5 -RetryIntervalSec 10
     if ((Get-FileHash "$file.part").Hash -ne $f[2]) {
         Remove-Item "$file.part" -Force
         Write-Error "SHA-256 of the downloaded font $($f[0]) does not match"
@@ -165,7 +165,7 @@ New-Item -ItemType Directory -Force $dumpDir | Out-Null
 foreach ($d in $downloads) {
     $file = $d[0]
     if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $d[2])) { continue }
-    Invoke-WebRequest -Uri $d[1] -OutFile "$file.part"
+    Invoke-WebRequest -Uri $d[1] -OutFile "$file.part" -MaximumRetryCount 5 -RetryIntervalSec 10
     if ((Get-FileHash "$file.part").Hash -ne $d[2]) {
         Remove-Item "$file.part" -Force
         Write-Error "SHA-256 of the downloaded $file does not match"

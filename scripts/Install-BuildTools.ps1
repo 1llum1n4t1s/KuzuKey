@@ -22,7 +22,7 @@ $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue)?.Source ?? (Join-Path
 function Get-Verified([string]$Url, [string]$Sha256) {
     $file = Join-Path $downloads ([Uri]$Url).Segments[-1]
     if (-not (Test-Path $file) -or (Get-FileHash $file).Hash -ne $Sha256) {
-        Invoke-WebRequest -Uri $Url -OutFile $file
+        Invoke-WebRequest -Uri $Url -OutFile $file -MaximumRetryCount 5 -RetryIntervalSec 10
         if ((Get-FileHash $file).Hash -ne $Sha256) { throw "SHA-256 が一致しません: $Url" }
     }
     $file
