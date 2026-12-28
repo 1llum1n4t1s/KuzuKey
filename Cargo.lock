@@ -1315,9 +1315,11 @@ name = "frontend"
 version = "1.1.1"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "document-words",
  "encoding_rs",
  "hyper-util",
+ "png",
  "serde",
  "serde_json",
  "shared",

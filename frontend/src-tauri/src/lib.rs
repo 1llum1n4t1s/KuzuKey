@@ -1,3 +1,4 @@
+mod apps;
 mod dictionary_sync;
 mod dictionary_transfer;
 mod document_import;
@@ -374,6 +375,38 @@ async fn list_fonts() -> Result<Vec<String>, String> {
     fonts::system_font_families()
 }
 
+/// 入力モードを指定できるアプリ（開いているアプリと、スタートメニューのアプリ）。
+#[tauri::command]
+async fn list_apps() -> Result<Vec<apps::AppEntry>, String> {
+    tauri::async_runtime::spawn_blocking(apps::list)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// アプリの exe をファイルから選ぶ。取り消したら `None`。
+#[tauri::command]
+async fn choose_app(window: tauri::WebviewWindow) -> Result<Option<apps::AppEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .add_filter("アプリ", &["exe"]);
+        if let Some(folder) = std::env::var_os("ProgramFiles") {
+            dialog = dialog.set_directory(folder);
+        }
+        let Some(picked) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let (path, name) = chosen(picked)?;
+        apps::from_file(&path)
+            .map(Some)
+            .ok_or_else(|| format!("{name} はアプリ（.exe）ではありません"))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 // 同梱フォントのバイト列。設定アプリのプレビューで、同梱フォントを `FontFace` として読み込むのに使う。
 #[tauri::command]
 async fn bundled_font(name: String) -> Result<tauri::ipc::Response, String> {
@@ -509,6 +542,8 @@ pub fn run() {
             reset_learning,
             zenzai_available,
             rewrite_status,
+            list_apps,
+            choose_app,
             list_fonts,
             bundled_font,
             update::check_update,
