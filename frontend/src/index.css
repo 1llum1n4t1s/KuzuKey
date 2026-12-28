@@ -279,16 +279,19 @@
   flex-direction: column;
   justify-content: center;
   gap: 4px;
-  width: 86px;
+  width: auto;
+  min-width: 64px;
   height: 60px;
-  padding: 4px;
+  padding: 4px 6px;
   border: 1px solid transparent;
   font-size: 12px;
 }
-/* 狭い窓では名前を隠すので、上のツールバーの 6 個が 1 列に入る幅にする */
+/* 狭い窓では名前を隠すので、上のツールバーの 8 個が 1 列に入る幅にする */
 @media (width < 40rem) {
   :root[data-theme="xp"] [data-slot="sidebar-menu-button"] {
-    width: 48px;
+    width: 40px;
+    min-width: 0;
+    padding: 4px;
   }
 }
 :root[data-theme="xp"] [data-slot="sidebar-menu-button"] svg {
@@ -310,12 +313,18 @@
   color: #1C6FC9;
 }
 :root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(3) svg {
-  color: #4D5796;
+  color: #B03A48;
 }
 :root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(4) svg {
-  color: #8540B5;
+  color: #0F7C85;
 }
 :root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(5) svg {
+  color: #4D5796;
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(6) svg {
+  color: #8540B5;
+}
+:root[data-theme="xp"] [data-slot="sidebar-content"] [data-slot="sidebar-menu-item"]:nth-child(7) svg {
   color: #C25E12;
 }
 :root[data-theme="xp"] [data-slot="sidebar-footer"] [data-slot="sidebar-menu-item"]:nth-child(1) svg {

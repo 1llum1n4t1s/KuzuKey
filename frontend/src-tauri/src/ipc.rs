@@ -8,7 +8,7 @@ use tower::service_fn;
 
 const SERVER_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// 画面に渡す、言い換えのモデルの状態（`components/rewrite-settings.tsx` の型と同じ）。
+/// 画面に渡す、言い換えのモデルの状態（`pages/rewrite.tsx` の型と同じ）。
 #[derive(Debug, serde::Serialize)]
 pub struct RewriteStatus {
     state: &'static str,

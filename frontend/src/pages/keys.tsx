@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { SlidersHorizontal, SquareStack, WandSparkles } from "lucide-react";
+import { SlidersHorizontal, SquareStack } from "lucide-react";
 import { OptionSelect } from "@/components/option-select";
 import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
 import { useConfig } from "@/lib/config";
@@ -26,12 +26,6 @@ const ON_OFF = [
     { value: "ime-toggle", label: "IME-オン/オフ" },
     { value: "ime-on", label: "IME-オン" },
     { value: "ime-off", label: "IME-オフ" },
-    { value: "none", label: "なし" },
-];
-
-const REWRITE_KEYS = [
-    { value: "ctrl-henkan", label: "Ctrl + 変換" },
-    { value: "ctrl-shift-space", label: "Ctrl + Shift + Space" },
     { value: "none", label: "なし" },
 ];
 
@@ -162,21 +156,6 @@ export const Keys = () => {
                                 />
                             </SubRow>
                         ))}
-                    <SettingRow
-                        icon={<WandSparkles />}
-                        title="文章の言い換え"
-                        description="選択した文章の言い換えと翻訳を始めるキーです。言い換えは「変換」でオンにします。変換キーの無いキーボードでは Ctrl + Shift + Space を選びます"
-                    >
-                        {(label) => (
-                            <OptionSelect
-                                {...label}
-                                className="w-56"
-                                value={keys.rewrite}
-                                options={REWRITE_KEYS}
-                                onValueChange={(rewrite) => change("keys", { rewrite })}
-                            />
-                        )}
-                    </SettingRow>
                 </SettingCard>
             </Section>
         </Page>

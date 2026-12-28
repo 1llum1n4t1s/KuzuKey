@@ -3,7 +3,7 @@
 ## 画面と配色
 
 - 画面は `components/page.tsx`（`Page`・`Section`・`Card`・`SettingRow`・`SwitchRow`・`SubRow`・`LoadState`）と `components/option-select.tsx` の部品で組み、面や選択欄のクラスを直書きしない。行を並べる面は `SettingCard`（区切り線を引く）を使う。ページの見出しとアイコン（lucide。行のアイコンと重ねない）は `lib/menu.ts` から取る。
-- 項目の置き場所: 打ち方と出る文字は「入力」、候補・学習・Zenzai は「変換」、キーの割り当ては「キー設定」、見た目は「外観」、版・更新（自動と手動）・問い合わせ・ライセンスは「バージョン」。同じ情報を 2 つのページに出さない。`/`（指定なしの既定）・`/dictionary`・`/about?updated` は Rust 側が開くので、パスを変えない。
+- 項目の置き場所: 打ち方・文字の幅・入力モードは「入力」、Zenzai・補正・候補は「変換」、学習と記録は「学習」、言い換え・翻訳は始めるキーも含めて「言い換え・翻訳」、キーの割り当ては「キー設定」、見た目は「外観」、版・更新（自動と手動）・問い合わせ・ライセンスは「バージョン」。同じ情報を 2 つのページに出さない。`/`（指定なしの既定）・`/dictionary`・`/about?updated` は Rust 側が開くので、パスを変えない。
 - 左のメニューはページ移動の唯一の手段なので、窓が狭くても隠さない（Windows の文字の拡大で CSS 上の幅が縮むため）。640px 未満ではアイコンだけにし、名前は読み上げと `title` に残す。
 - 設定ファイルは `get_config` のたびに読む（外で書き換えた内容を次の保存で戻さないため）。無い項目を補う書き戻しは、起動時だけ行う。
 - 配色は `src/index.css` が正本。配色の名前を足すときは、`crates/shared` の `THEMES`・`crates/ui/src/palette.css`・`crates/client/src/engine/rewrite_theme.rs`（選択の上の「言い換え・翻訳」ボタン）・`components/theme-provider.tsx`・`window_colors`・`window_scheme`・`index.html` の明暗の判定も合わせる（明るい配色でも、`window_scheme` に無いと自動として扱われ、`index.html` に無いと Windows がダークのとき起動直後に暗く表示される。`pastel-` で始まる名前は `index.html` が明るい配色とみなす）。タイトルバーの色（`src-tauri/src/lib.rs` の `window_colors`）は `--background`・`--foreground` と同じ値にそろえる（タイトルバーを窓の色に溶け込ませるため。`xp` だけは XP の青いタイトルバーにする）。
@@ -11,9 +11,9 @@
 
 ## 文章の言い換え
 
-- `components/rewrite-settings.tsx` は、表示している間だけ `rewrite_status`（`src-tauri/src/ipc.rs`）を 1 秒ごとに呼ぶ。更新前の server（`Unimplemented`）とつながらない server も、状態として画面に出す。
+- `pages/rewrite.tsx` は、表示している間だけ `rewrite_status`（`src-tauri/src/ipc.rs`）を 1 秒ごとに呼ぶ。更新前の server（`Unimplemented`）とつながらない server も、状態として画面に出す。
 - スイッチはオンをすぐ保存し、取得に失敗しても戻さない（画面を閉じても server が取得を続けるため）。使えるかどうかは server の `GetClientConfig.rewrite` が決める。モデルの取得は server が行い、設定アプリは行わない。
-- 「選択した文章の上にボタンを出す」（`rewrite.selection_button`）と「翻訳先の言語」（`rewrite.translate_to`）は、言い換えがオフの間は切り替えられない（Zenzai の変換プロファイルと同じく、項目は出したまま無効にする）。
+- 「選択した文章の上にボタンを出す」（`rewrite.selection_button`）と「始めるキー」（`keys.rewrite`）と「翻訳先の言語」（`rewrite.translate_to`）は、言い換えがオフの間は切り替えられない（Zenzai の変換プロファイルと同じく、項目は出したまま無効にする）。
 
 ## ファイルとダイアログ
 

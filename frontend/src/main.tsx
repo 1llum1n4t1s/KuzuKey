@@ -12,6 +12,8 @@ import { InputSettings } from "@/pages/input"
 import { Appearance } from "@/pages/appearance"
 import { Keys } from "@/pages/keys"
 import { Conversion } from "@/pages/conversion"
+import { Learning } from "@/pages/learning"
+import { Rewrite } from "@/pages/rewrite"
 import { UserDictionary } from "@/pages/dictionary"
 import { About } from "@/pages/about"
 import { Toaster } from "@/components/ui/sonner"
@@ -37,6 +39,8 @@ function render() {
                 <Routes>
                   <Route path="/" element={<InputSettings />} />
                   <Route path="/conversion" element={<Conversion />} />
+                  <Route path="/learning" element={<Learning />} />
+                  <Route path="/rewrite" element={<Rewrite />} />
                   <Route path="/dictionary" element={<UserDictionary />} />
                   <Route path="/keys" element={<Keys />} />
                   <Route path="/appearance" element={<Appearance />} />

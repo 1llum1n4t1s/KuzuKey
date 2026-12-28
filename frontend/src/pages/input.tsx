@@ -1,4 +1,4 @@
-import { Hash, Highlighter, RotateCcw, Space, SpellCheck, Zap } from "lucide-react";
+import { Hash, RotateCcw, Space, Zap } from "lucide-react";
 import { OptionSelect } from "@/components/option-select";
 import { AppModes } from "@/components/app-modes";
 import { LoadState, Page, Section, SettingCard, SettingRow, SwitchRow } from "@/components/page";
@@ -22,7 +22,7 @@ export const InputSettings = () => {
 
     return (
         <Page>
-            <Section title="入力中の変換">
+            <Section title="入力中の動作">
                 <SettingCard>
                     <SwitchRow
                         icon={<Zap />}
@@ -37,20 +37,6 @@ export const InputSettings = () => {
                         description="「w」を続けて打っても「っ」にせず、「www」と入力します。オフにすると「っっw」になります"
                         checked={config.input.roman_recovery}
                         onCheckedChange={(value) => change("input", { roman_recovery: value })}
-                    />
-                    <SwitchRow
-                        icon={<SpellCheck />}
-                        title="打ち間違いの補正"
-                        description="ローマ字の打ち間違い（arigatpu・arigatoi など）を直した読みの変換を、候補に出します。確かなときは先頭に出します"
-                        checked={config.input.typo_correction}
-                        onCheckedChange={(value) => change("input", { typo_correction: value })}
-                    />
-                    <SwitchRow
-                        icon={<Highlighter />}
-                        title="校正支援"
-                        description="ら抜き・れ足す・さ入れ言葉、二重敬語、助詞の重なりを見つけたとき、直した候補を 2 番目に出します。打ったとおりの候補は変えません"
-                        checked={config.input.proofreading}
-                        onCheckedChange={(value) => change("input", { proofreading: value })}
                     />
                 </SettingCard>
             </Section>

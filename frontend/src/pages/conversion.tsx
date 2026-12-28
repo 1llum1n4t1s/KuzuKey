@@ -1,29 +1,9 @@
-import { invoke } from "@tauri-apps/api/core";
-import { toast } from "sonner";
-import { CaseSensitive, Check, Hash, History, ListFilter, NotebookPen, Repeat, Sparkles } from "lucide-react";
-import { Button, buttonVariants } from "@/components/ui/button";
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { CaseSensitive, Check, Hash, Highlighter, ListFilter, Sparkles, SpellCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/option-select";
-import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
-import { RewriteSettings } from "@/components/rewrite-settings";
+import { LoadState, Page, Section, SettingCard, SettingRow, SwitchRow } from "@/components/page";
 import { ZenzaiSettings } from "@/components/zenzai-settings";
-import { describeError, useConfig } from "@/lib/config";
-
-// 設定ファイルには 1〜10 を書ける。一覧に無い値は、足して表示する
-const thresholdOptions = (current: number) =>
-    [...new Set([1, 2, 3, 5, current])]
-        .sort((a, b) => a - b)
-        .map((count) => ({ value: String(count), label: count === 1 ? "1 回目（すぐ覚える）" : `${count} 回目` }));
+import { useConfig } from "@/lib/config";
 
 const KINDS = [
     { key: "hiragana", label: "ひらがな" },
@@ -49,15 +29,6 @@ const NUMBER_WIDTHS = [
 export const Conversion = () => {
     const { config, error, reload, save, change } = useConfig();
 
-    const clearHistory = async () => {
-        try {
-            await invoke("reset_learning");
-            toast("入力履歴を消去しました");
-        } catch (error) {
-            toast("入力履歴を消去できませんでした", { description: describeError(error) });
-        }
-    };
-
     if (!config) {
         return (
             <Page>
@@ -69,7 +40,24 @@ export const Conversion = () => {
     return (
         <Page>
             <ZenzaiSettings config={config} save={save} />
-            <RewriteSettings config={config} save={save} />
+            <Section title="入力の補正">
+                <SettingCard>
+                    <SwitchRow
+                        icon={<SpellCheck />}
+                        title="打ち間違いの補正"
+                        description="ローマ字の打ち間違い（arigatpu・arigatoi など）を直した読みの変換を、候補に出します。確かなときは先頭に出します"
+                        checked={config.input.typo_correction}
+                        onCheckedChange={(value) => change("input", { typo_correction: value })}
+                    />
+                    <SwitchRow
+                        icon={<Highlighter />}
+                        title="校正支援"
+                        description="ら抜き・れ足す・さ入れ言葉、二重敬語、助詞の重なりを見つけたとき、直した候補を 2 番目に出します。打ったとおりの候補は変えません"
+                        checked={config.input.proofreading}
+                        onCheckedChange={(value) => change("input", { proofreading: value })}
+                    />
+                </SettingCard>
+            </Section>
             <Section title="変換候補">
                 <SettingCard>
                     <SettingRow
@@ -141,66 +129,6 @@ export const Conversion = () => {
                             />
                         )}
                     </SettingRow>
-                </SettingCard>
-            </Section>
-            <Section title="学習">
-                <SettingCard>
-                    <SwitchRow
-                        icon={<History />}
-                        title="入力履歴の学習"
-                        description="入力の精度を高めるために、入力履歴を使用します"
-                        checked={config.learning.enable}
-                        onCheckedChange={(value) => change("learning", { enable: value })}
-                    />
-                    <SettingRow
-                        icon={<Repeat />}
-                        title="覚えるまでの回数"
-                        description="同じ読みで同じ語を、この回数だけ確定したら覚えます。間違えて確定した語を覚えにくくするには、2 回目以降にします"
-                    >
-                        {(label) => (
-                            <OptionSelect
-                                {...label}
-                                className="w-56"
-                                disabled={!config.learning.enable}
-                                value={String(config.learning.threshold)}
-                                options={thresholdOptions(config.learning.threshold)}
-                                onValueChange={(value) =>
-                                    change("learning", { threshold: Number(value) })
-                                }
-                            />
-                        )}
-                    </SettingRow>
-                    <SwitchRow
-                        icon={<NotebookPen />}
-                        title="訂正の記録"
-                        description="最初に出た変換と違うものを確定したとき、読みと両方の表記、すぐ前後の文章（それぞれ 30 文字まで）をこの PC に残します。誤変換を調べるためのもので、変換には使いません"
-                        checked={config.learning.record_corrections}
-                        onCheckedChange={(value) => change("learning", { record_corrections: value })}
-                    />
-                    <SubRow>
-                        <AlertDialog>
-                            <AlertDialogTrigger className={buttonVariants({ variant: "secondary" })}>
-                                入力履歴の消去
-                            </AlertDialogTrigger>
-                            <AlertDialogContent>
-                                <AlertDialogHeader>
-                                    <AlertDialogTitle>入力履歴を消去しますか？</AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                        覚えた変換と訂正の記録がすべて消え、元に戻せません。ユーザー辞書は消えません。
-                                    </AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                    <AlertDialogCancel>キャンセル</AlertDialogCancel>
-                                    <AlertDialogAction
-                                        className={buttonVariants({ variant: "destructive" })}
-                                        onClick={clearHistory}
-                                    >
-                                        消去する
-                                    </AlertDialogAction>
-                                </AlertDialogFooter>
-                            </AlertDialogContent>
-                        </AlertDialog>
-                    </SubRow>
                 </SettingCard>
             </Section>
         </Page>
