@@ -33,7 +33,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 - 配布版のログは `shared::log`（`%APPDATA%\KuzuKey\logs`）に残す。残すエラーは `shared::log_error!`（client は `tracing::warn!`・`error!`）で書く。IME なので、入力した文字や変換候補を本文に引用符なしで入れない（引用符の中は伏せ、panic は場所だけを書く）。昇格しているプロセスでは書かない。
 - このリポジトリのリリースの X 告知は日本語で書く。
 - 取り込み元のライセンス表示（`LICENSE`、`NOTICE.md`）は残す。名前は KuzuKey に改めてあり（azooKey の作者の許諾により azooKey の名前は使わない）、識別子・パス・CLSID・パイプ名を変えると既存インストールの登録と設定が引き継がれないので、変えるときは影響をまとめて扱う。
-- 動作確認で IME を `regsvr32` 登録するのは仮想マシンなど専用環境で行う。
+- 動作確認で IME の `regsvr32` 登録や server の起動をするのは、仮想マシンなど専用環境で行う（常用 PC では導入済みの KuzuKey とパイプ・設定が重なるため）。
 
 ## engine/
 
