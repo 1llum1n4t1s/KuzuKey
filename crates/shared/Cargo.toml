@@ -21,8 +21,7 @@ windows-sys = { version = "0.101", features = [
 
 tokio = { version = "1.54.2", features = ["net"], optional = true }
 hyper-util = { version = "0.1.22", features = ["tokio"], optional = true }
-async-stream = { version = "0.3.6", optional = true }
-futures-core = { version = "0.3.34", optional = true }
+futures-util = { version = "0.3.34", default-features = false, optional = true }
 
 [dependencies.windows]
 version = "0.101.0"
@@ -36,7 +35,7 @@ features = [
 [features]
 default = []
 # server と ui が自分のパイプを受け付ける部品（TonicNamedPipeServer）。client からは使わない（x64 の全体ビルドでは feature が統合されて入る）。
-pipe-server = ["dep:tokio", "tokio/io-util", "tokio/time", "dep:async-stream","dep:futures-core", "dep:windows"]
+pipe-server = ["dep:tokio", "tokio/io-util", "tokio/time", "dep:futures-util", "dep:windows"]
 # このセッションのパイプへ接続する部品（shared::pipe::connect）。server に接続する側（client・設定アプリ・ui）が使う。
 pipe-client = ["dep:tokio", "tokio/time", "dep:hyper-util"]
 

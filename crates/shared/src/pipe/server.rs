@@ -1,7 +1,6 @@
 //! server と ui が、自分のパイプで tonic を受け付ける部品（feature `pipe-server`）。
 
-use async_stream::stream;
-use futures_core::stream::Stream;
+use futures_util::stream::{self, Stream};
 use std::{ffi::c_void, pin::Pin, ptr::addr_of_mut, time::Duration};
 use tokio::{
     io::{self, AsyncRead, AsyncWrite},
@@ -129,14 +128,33 @@ impl Listener for Instances {
 /// 次のインスタンスを作れないときと接続待ちに失敗したときに、やり直すまで待つ時間
 const RETRY_DELAY: Duration = Duration::from_millis(150);
 
+/// 受け付けの状態。最初に stream を進めるまで、パイプは作らない。
+enum Accepting<L: Listener> {
+    Setup(io::Result<L>),
+    Listening {
+        listener: L,
+        instance: L::Instance,
+        /// 失敗が続いている間は、理由を 1 回だけ出す
+        failing: bool,
+    },
+}
+
 /// 接続を受け付け続ける。tonic は stream のエラーを捨てて serve を正常終了させるので、
 /// エラーで終えるのは、用意の失敗と最初のインスタンスを作れないときだけにする。
 fn accept<L: Listener>(setup: io::Result<L>) -> impl Stream<Item = io::Result<L::Client>> {
-    stream! {
-        let mut listener = setup.inspect_err(report)?;
-        let mut instance = listener.create(true).inspect_err(report)?;
-        // 失敗が続いている間は、理由を 1 回だけ出す
-        let mut failing = false;
+    stream::try_unfold(Accepting::Setup(setup), |state| async move {
+        let (mut listener, mut instance, mut failing) = match state {
+            Accepting::Setup(setup) => {
+                let mut listener = setup.inspect_err(report)?;
+                let instance = listener.create(true).inspect_err(report)?;
+                (listener, instance, false)
+            }
+            Accepting::Listening {
+                listener,
+                instance,
+                failing,
+            } => (listener, instance, failing),
+        };
 
         loop {
             let connected = listener.connect(&instance).await;
@@ -156,13 +174,17 @@ fn accept<L: Listener>(setup: io::Result<L>) -> impl Stream<Item = io::Result<L:
 
             let current = std::mem::replace(&mut instance, next);
             if connected.is_ok() {
-                yield Ok(L::client(current));
-            } else {
-                // 失敗が続いても、CPU を使い続けない
-                tokio::time::sleep(RETRY_DELAY).await;
+                let state = Accepting::Listening {
+                    listener,
+                    instance,
+                    failing,
+                };
+                return Ok(Some((L::client(current), state)));
             }
+            // 失敗が続いても、CPU を使い続けない
+            tokio::time::sleep(RETRY_DELAY).await;
         }
-    }
+    })
 }
 
 fn report_once(failing: &mut bool, error: &io::Error) {
