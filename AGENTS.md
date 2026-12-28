@@ -12,7 +12,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 - `crates/dictionary`: 配布する変換辞書（`Dictionary`）を Mozc・azooKey の辞書と `data` の表から作る。`scripts/Build-Dictionary.ps1` が `target/dictionary` に出力する（同梱の `Dictionary\LICENSE.txt` も作る）。`data` にはスクリプトで作り直すので手で直さない表があるため、語を足す前と、品詞の対応・点数・表を変える前に `crates/dictionary/data/README.md` を読む。
 - `crates/document-words`: 設定アプリの「文書から追加」が使う、文書からの言葉の拾い出しと読み付け。特定の語を名指しした表は持たない。テストは `scripts/Build-Dictionary.ps1` が作る辞書を使う。
 - `crates/user-dictionary-sync`: 他の PC とのユーザー辞書の同期（形式・合成・`user_dictionary.json` の読み書き・同期フォルダーの入出力）。server と設定アプリが使う。このクレートや `user_dictionary.json` の読み書きを変える前に [docs/agents/dictionary-sync.md](docs/agents/dictionary-sync.md) を読む。
-- `crates/google-drive`: Google ドライブに直接つなぐ同期（ログイン・許可の保存・API・手元の写しの受け取りと送信）。server と設定アプリが使う。client からは依存しない。変える前に [docs/agents/dictionary-sync.md](docs/agents/dictionary-sync.md) を読む。
+- `crates/google-drive`: Google ドライブに直接つなぐ同期（ログイン・許可の保存・API・手元の写しの受け取りと送信）。server と設定アプリが使う。client からは依存しない。変える前に [docs/agents/dictionary-sync.md](docs/agents/dictionary-sync.md) と [docs/agents/google-drive-sync.md](docs/agents/google-drive-sync.md) を読む。
 - `crates/launcher`: 引数なしはログオンタスク「KuzuKey Startup」（昇格しない）が起動し、server と ui を起動する。`--update` は昇格タスクが起動する自動アップデート専用。`--update-now` は設定アプリの「今すぐ更新」が UAC で起動する。変える前に [docs/agents/auto-update.md](docs/agents/auto-update.md) を読む（R2 配信の形もここ）。
 - `crates/update-feed`: 配信元の最新版の取得と解析、適用してよい版の判定。launcher の自動アップデートと、設定アプリの「アップデート確認」「今すぐ更新」が使う。client からは依存しない。
 - `crates/shared`: gRPC 定義（`service.proto`、`window.proto`）と設定 `AppConfig`。

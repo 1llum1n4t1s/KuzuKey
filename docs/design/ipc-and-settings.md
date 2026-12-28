@@ -16,4 +16,4 @@ ui から client へ戻る道は、言い換えの一覧と「置き換える」
 
 ## ユーザー辞書
 
-ユーザー辞書（`user_dictionary.json`）は設定アプリと server（他の PC との同期。[dictionary-sync.md](../agents/dictionary-sync.md)）が書き、server が読んで変換に使います。server は読んだ語を LOUDS にして `%APPDATA%\KuzuKey\user_dictionary_cache` に内容ごとのフォルダーで保存し、作れなければ動的辞書で引きます（ADR-033）。
+ユーザー辞書（`user_dictionary.json`）は設定アプリと server（同期フォルダーか Google ドライブを介した他の端末との同期。[dictionary-sync.md](../agents/dictionary-sync.md)）が書き、server が読んで変換に使います。server は読んだ語を LOUDS にして `%APPDATA%\KuzuKey\user_dictionary_cache` に内容ごとのフォルダーで保存し、作れなければ動的辞書で引きます（ADR-033）。
