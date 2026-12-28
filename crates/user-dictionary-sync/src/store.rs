@@ -316,6 +316,33 @@ impl WriteLock<'_> {
         Ok(())
     }
 
+    /// 辞書、続いて記録を書く。記録を書けなければ、辞書を元に戻す（失敗と知らせた編集を残さない。
+    /// 他の PC から取り込んだ語を、次の同期がこの PC の追加とみなして、消した語を戻すのも防ぐ）。
+    pub fn write_both(
+        &self,
+        dictionary: &UserDictionary,
+        record: &SyncRecord,
+    ) -> Result<(), StoreError> {
+        let path = self.paths.dictionary();
+        let before = match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(StoreError::Io(error)),
+        };
+        self.write_dictionary(dictionary)?;
+        let written = self.write_record(record);
+        if written.is_err() {
+            let restored = match before {
+                Some(bytes) => write_replacing(&path, &bytes),
+                None => std::fs::remove_file(&path),
+            };
+            if let Err(error) = restored {
+                shared::log_error!("Failed to restore the user dictionary: {:?}", error.kind());
+            }
+        }
+        written
+    }
+
     /// この PC の端末 ID。まだ無ければ、ここで 1 度だけ作る。
     pub fn device_id(&self) -> Result<String, StoreError> {
         match std::fs::read_to_string(self.paths.device_id()) {
@@ -422,8 +449,7 @@ pub fn edit(
         bump(&mut record, true);
     }
     let rebuilt = record.state.rebuild();
-    lock.write_dictionary(&rebuilt)?;
-    lock.write_record(&record)?;
+    lock.write_both(&rebuilt, &record)?;
     Ok(rebuilt)
 }
 
@@ -505,8 +531,7 @@ pub fn add_words(
         bump(&mut record, true);
     }
     let rebuilt = record.state.rebuild();
-    lock.write_dictionary(&rebuilt)?;
-    lock.write_record(&record)?;
+    lock.write_both(&rebuilt, &record)?;
     Ok((rebuilt, summary))
 }
 
@@ -678,6 +703,39 @@ mod tests {
         drop(guard);
         assert!(edit(&paths, 400, Some(&word("う", "宇", "")), None).is_err());
         assert_eq!(std::fs::read(paths.sync_record()).unwrap(), before);
+    }
+
+    #[test]
+    fn an_edit_whose_record_cannot_be_written_leaves_the_dictionary() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let paths = paths(&directory);
+        let (a, b) = (word("あ", "亜", ""), word("い", "伊", ""));
+        let dictionary = edit(&paths, 1, None, Some(&a)).unwrap();
+        start_sync(&paths, &dictionary);
+        // 読めるが、置き換えられない
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(paths.sync_record())
+            .unwrap();
+        let fails = || {
+            assert!(edit(&paths, 2, None, Some(&b)).is_err());
+            assert!(edit(&paths, 2, Some(&a), None).is_err());
+            assert!(edit(&paths, 2, Some(&a), Some(&b)).is_err());
+            assert!(add_words(&paths, 2, std::slice::from_ref(&b)).is_err());
+        };
+        let before = std::fs::read(paths.dictionary()).unwrap();
+        fails();
+        assert_eq!(std::fs::read(paths.dictionary()).unwrap(), before);
+        // 辞書のファイルが無かったときは、作らない
+        std::fs::remove_file(paths.dictionary()).unwrap();
+        assert!(add_words(&paths, 2, std::slice::from_ref(&b)).is_err());
+        assert!(!paths.dictionary().exists());
+        drop(held);
+        std::fs::write(paths.dictionary(), &before).unwrap();
+        assert_eq!(edit(&paths, 3, None, Some(&b)).unwrap().entries.len(), 2);
     }
 
     #[test]

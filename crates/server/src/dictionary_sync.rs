@@ -99,6 +99,8 @@ fn worker(settings_file: Option<&Path>, reload: &dyn Fn(), waker: &Waker) {
             continue;
         }
         active = true;
+        // 設定アプリは、頼んだ後に始まった同期だけを待ち終わりとみなすので、始めた時刻を残す
+        let started = store::now_millis();
         let outcome = run_guarded(&settings, &paths, &forbidden, &computer, &mut memory);
         if outcome.dictionary_changed {
             reload();
@@ -111,16 +113,15 @@ fn worker(settings_file: Option<&Path>, reload: &dyn Fn(), waker: &Waker) {
             continue;
         }
         busy_runs = 0;
-        let now = store::now_millis();
         let succeeded = outcome.error.is_none();
         if succeeded {
-            last_success = now;
+            last_success = started;
         }
         report(&outcome);
         let written = status::write(
             &paths,
             &Status {
-                checked_at: now,
+                checked_at: started,
                 last_success_at: last_success,
                 devices: outcome.devices,
                 error: outcome.error,

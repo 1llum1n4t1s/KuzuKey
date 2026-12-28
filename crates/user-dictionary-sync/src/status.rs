@@ -31,9 +31,9 @@ pub enum ErrorKind {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Status {
-    /// 最後に確かめた時刻（UNIX 時刻のミリ秒）。成功も失敗も。
+    /// 最後の同期を始めた時刻（UNIX 時刻のミリ秒）。成功も失敗も。
     pub checked_at: u64,
-    /// 最後に成功した時刻。0 はまだ無い。
+    /// 最後に成功した同期を始めた時刻。0 はまだ無い。
     pub last_success_at: u64,
     /// 同期フォルダーで見つけた PC の数（この PC を含む）。
     pub devices: u32,

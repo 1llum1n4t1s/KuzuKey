@@ -332,11 +332,13 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
         ..Outcome::default()
     };
     // 書く順は、user_dictionary.json、続いて同期の記録
-    if dictionary_changed && lock.write_dictionary(&rebuilt).is_err() {
-        outcome.error = Some(ErrorKind::Other);
-        return outcome;
-    }
-    if dirty && lock.write_record(&record).is_err() {
+    let written = match (dictionary_changed, dirty) {
+        (true, true) => lock.write_both(&rebuilt, &record),
+        (true, false) => lock.write_dictionary(&rebuilt),
+        (false, true) => lock.write_record(&record),
+        (false, false) => Ok(()),
+    };
+    if written.is_err() {
         outcome.error = Some(ErrorKind::Other);
         return outcome;
     }
@@ -863,6 +865,31 @@ mod tests {
         assert_eq!(first.words(), second.words());
         // 見つかった PC は 2 台
         assert_eq!(outcome.devices, 2);
+    }
+
+    #[test]
+    fn a_word_taken_in_without_its_record_does_not_undo_a_later_delete() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let base = folder();
+        let (mut first, mut second) = (Pc::new(), Pc::new());
+        first.sync(base.path(), 1000);
+        second.sync(base.path(), 1100);
+        first.add(2000, "あ", "亜", "");
+        first.sync(base.path(), 2100);
+        // 読めるが、置き換えられない
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(second.paths.sync_record())
+            .unwrap();
+        assert!(second.sync(base.path(), 2200).error.is_some());
+        drop(held);
+        first.remove(3000, "あ", "亜");
+        first.sync(base.path(), 3100);
+        second.sync(base.path(), 3200);
+        first.sync(base.path(), 3300);
+        assert!(second.words().is_empty() && first.words().is_empty());
     }
 
     #[test]
