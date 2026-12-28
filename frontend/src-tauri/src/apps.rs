@@ -14,6 +14,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, FILE_FLAGS_AND_ATTRIBUTES,
 };
+use windows::Win32::System::ApplicationInstallationAndServicing::{
+    MsiGetComponentPathW, MsiGetShortcutTargetW, INSTALLSTATE_LOCAL,
+};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED, STGM_READ,
@@ -296,8 +299,37 @@ fn read_link(path: &Path) -> Option<(String, String)> {
         link.GetPath(&mut target, std::ptr::null_mut(), 0).ok()?;
         let mut arguments = [0u16; 1024];
         link.GetArguments(&mut arguments).ok()?;
-        Some((from_wide(&target), from_wide(&arguments)))
+        let target = installed_target(path).unwrap_or_else(|| from_wide(&target));
+        Some((target, from_wide(&arguments)))
     }
+}
+
+/// Windows Installer のショートカットが指す本体。そのようなショートカットは、対象にアイコン用のファイルを返す。
+/// 普通のショートカットと、本体が入っていないときは `None`（導入は始めない）。
+fn installed_target(link: &Path) -> Option<String> {
+    let mut product = [0u16; 39];
+    let mut feature = [0u16; 39];
+    let mut component = [0u16; 39];
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    let state = unsafe {
+        let found = MsiGetShortcutTargetW(
+            &HSTRING::from(link),
+            Some(PWSTR(product.as_mut_ptr())),
+            Some(PWSTR(feature.as_mut_ptr())),
+            Some(PWSTR(component.as_mut_ptr())),
+        );
+        if found != 0 {
+            return None;
+        }
+        MsiGetComponentPathW(
+            PCWSTR(product.as_ptr()),
+            PCWSTR(component.as_ptr()),
+            Some(PWSTR(path.as_mut_ptr())),
+            Some(&mut length),
+        )
+    };
+    (state == INSTALLSTATE_LOCAL).then(|| from_wide(&path))
 }
 
 /// ショートカットで動くアプリの exe。引数つき（文書やウェブアプリを開くものなど）は、別のアプリの名前で

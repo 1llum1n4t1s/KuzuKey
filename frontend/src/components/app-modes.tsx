@@ -238,7 +238,7 @@ export function AppModes({
                             onValueChange={(value) =>
                                 change((current) => ({
                                     app_modes: current.app_modes.map((other) =>
-                                        other.app === rule.app ? { ...other, mode: value } : other,
+                                        sameApp(other.app, rule.app) ? { ...other, mode: value } : other,
                                     ),
                                 }))
                             }

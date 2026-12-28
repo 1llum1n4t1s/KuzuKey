@@ -19,7 +19,8 @@ type Check =
     | { state: "idle" }
     | { state: "checking" }
     | { state: "latest" }
-    | { state: "newer"; version: string }
+    /** `reason` は、直前の更新が始まらなかった理由 */
+    | { state: "newer"; version: string; reason?: string }
     | { state: "updating"; version: string }
     | { state: "started" }
     | { state: "failed"; reason: string };
@@ -67,7 +68,8 @@ function Version() {
             await invoke("update_now");
             setCheck({ state: "started" });
         } catch (error) {
-            setCheck({ state: "failed", reason: String(error) });
+            // 取り消しや一時的な失敗なら、確認し直さずにもう一度押せるようにする
+            setCheck({ state: "newer", version: newer, reason: String(error) });
         }
     };
 
@@ -104,6 +106,9 @@ function Version() {
                                 ? "前の更新が最後まで終わっていません。"
                                 : `新しい版 ${check.version} があります。`}
                         </p>
+                        {check.state === "newer" && check.reason && (
+                            <p className="text-destructive">{check.reason}</p>
+                        )}
                         <p className="text-xs text-muted-foreground">
                             {check.state === "updating"
                                 ? "インストーラーを取得して確かめています。準備ができると、この画面は閉じます。"

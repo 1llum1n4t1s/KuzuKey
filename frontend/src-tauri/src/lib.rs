@@ -45,7 +45,8 @@ fn file_holds(path: &std::path::Path, config: &AppConfig) -> bool {
 impl AppState {
     fn new() -> Self {
         AppState {
-            settings: Mutex::new(load_settings()),
+            // 書き戻しは、2 つ目の起動でないと分かってから行う（`run` の `setup`）
+            settings: Mutex::new(AppConfig::try_read()),
             // server には呼び出しのときに接続するので、動いていなくても失敗しない
             ipc: ipc::IPCService::new().expect("failed to create the IPC runtime"),
         }
@@ -496,6 +497,10 @@ pub fn run() {
         .manage(app_state)
         .manage(support::Support::default())
         .setup(|app| {
+            // 2 つ目の起動はここに来ない。1 つ目の保存を、先に読んだ古い内容で上書きしない
+            if let Ok(mut settings) = app.state::<AppState>().settings.lock() {
+                *settings = load_settings();
+            }
             // 起動直後の色。画面の読み込みが済んだら、画面側が改めて指定する
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&format!("KuzuKey v{}", app.package_info().version));
