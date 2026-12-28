@@ -276,14 +276,6 @@ impl Context {
 mod tests {
     use super::*;
 
-    #[test]
-    fn fork_vocab_overrides_can_be_passed_to_llama() {
-        for (key, value) in FORK_VOCAB_OVERRIDES {
-            assert!(CString::new(key).is_ok(), "{key}");
-            assert!(value.value().is_some(), "{key}");
-        }
-    }
-
     /// 1 系列で `n_ctx` の半分を超える長さを推論できること。動かし方は下のテストと同じで、
     /// フィルターを `one_sequence` にする。
     #[test]

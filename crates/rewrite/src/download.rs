@@ -27,7 +27,6 @@ pub enum FetchError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
-    /// 取得したバイト数
     /// この長さの続きを要求する（まだ何も受け取っていない）
     Resuming(u64),
     /// 受け取って、この長さになった
