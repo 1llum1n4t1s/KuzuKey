@@ -202,6 +202,15 @@ impl BarWindow {
         unsafe { RegisterClassExW(&class) };
 
         let selection = anchor.selection;
+        let mut monitor = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let handle = unsafe { MonitorFromRect(&selection, MONITOR_DEFAULTTONEAREST) };
+        anyhow::ensure!(
+            unsafe { GetMonitorInfoW(handle, &mut monitor) }.as_bool(),
+            "Failed to get the work area"
+        );
         let title = HSTRING::from(LABEL);
         let create = |style: WINDOW_EX_STYLE, owner: Option<HWND>| unsafe {
             CreateWindowExW(
@@ -209,8 +218,9 @@ impl BarWindow {
                 CLASS_NAME,
                 &title,
                 WS_POPUP,
-                selection.left,
-                selection.top,
+                // 出すモニターの DPI を取るために、そのモニターの中に作る（選択の左上は、別のモニターのことがある）
+                monitor.rcWork.left,
+                monitor.rcWork.top,
                 0,
                 0,
                 owner,
@@ -255,15 +265,6 @@ impl BarWindow {
         // 32 ビットでは引数の型が `i32` になる
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, data as _) };
         let size = (button.right - button.left, button.bottom - button.top);
-        let mut monitor = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let handle = unsafe { MonitorFromRect(&selection, MONITOR_DEFAULTTONEAREST) };
-        anyhow::ensure!(
-            unsafe { GetMonitorInfoW(handle, &mut monitor) }.as_bool(),
-            "Failed to get the work area"
-        );
         let mut app = RECT::default();
         // アプリの窓が分からなければ、作業領域だけで決める
         if anchor.owner.0.is_null() || unsafe { GetWindowRect(anchor.owner, &mut app) }.is_err() {

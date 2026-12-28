@@ -206,6 +206,8 @@ const PAGE: &str = r##"                <style>
                         flex-direction: column;
                         contain: none;
                         width: calc(var(--kz-size) * 30);
+                        /* 大きな文字でも、窓の側を決めるときに見込む高さ（ABOVE_RESERVED_HEIGHT）を超えない */
+                        min-height: min(calc(var(--kz-size) * 9), 284px);
                         max-height: 284px;
                         overflow: hidden;
                     }

@@ -145,6 +145,7 @@ fn post_choice(message: u32, choice: Choice, index: i32) {
 }
 
 /// 候補ウィンドウの状態。
+#[derive(Default)]
 struct CandidateState {
     /// client から Show が来て、まだ Hide が来ていない。
     show_requested: bool,
@@ -219,18 +220,35 @@ impl CandidateState {
         }
     }
 
+    /// 窓の大きさが、出している最新の内容に合っている。
+    fn settled(&self) -> bool {
+        self.show_requested && self.count > 0 && self.applied_seq >= self.sent_seq
+    }
+
+    /// 上に出す一覧の側（上なら true）。覚えて動かさなくするのは、大きさが内容に合ってから
+    /// （前の内容や空の一覧の高さで決めると、入らない側に出したままになる）。
+    fn side(&mut self, work: &RECT, caret: &RECT, scale: f64) -> Option<bool> {
+        if !self.above || self.side.is_some() {
+            return self.side;
+        }
+        let reserved = self.size.height.max(ABOVE_RESERVED_HEIGHT);
+        let height = (reserved * self.text_scale * scale).round() as i32;
+        let side = Some(opens_above(work, caret, height));
+        if self.settled() {
+            self.side = side;
+        }
+        side
+    }
+
     /// 入力位置と大きさから、位置と大きさを適用する。
     fn place(&mut self, window: &Window) {
         let window_size = window_size(self.size, self.text_scale);
-        if let Some(caret) = &self.caret {
+        if let Some(caret) = self.caret {
+            let caret = &caret;
             let scale = scale_factor_at(window, caret);
             let size = window_size.to_physical::<i32>(scale);
-            if self.above && self.side.is_none() {
-                let reserved = self.size.height.max(ABOVE_RESERVED_HEIGHT);
-                let height = (reserved * self.text_scale * scale).round() as i32;
-                self.side = Some(opens_above(&work_area(caret), caret, height));
-            }
-            let (x, y) = get_candidate_window_position(caret, size, self.side);
+            let side = self.side(&work_area(caret), caret, scale);
+            let (x, y) = get_candidate_window_position(caret, size, side);
             window.set_outer_position(PhysicalPosition::new(x, y));
         }
         // 別の拡大率のモニターへ移したあとで適用するため、位置の後に大きさを設定する
@@ -312,10 +330,12 @@ fn build_indicator_webview(
     Ok(webview)
 }
 
-/// `caret` のあるモニターの拡大率。
+/// `caret` のあるモニターの拡大率。位置を決めるモニター（`work_area`）と必ず同じにする
+/// （モニターの境目では、`caret` の角の点が別のモニターに入ることがある）。
 fn scale_factor_at(window: &Window, caret: &RECT) -> f64 {
+    let work = work_area(caret);
     window
-        .monitor_from_point(caret.left as f64, caret.bottom as f64)
+        .monitor_from_point(f64::from(work.left), f64::from(work.top))
         .map(|monitor| monitor.scale_factor())
         .unwrap_or_else(|| window.scale_factor())
 }
@@ -541,8 +561,9 @@ async fn run() -> anyhow::Result<()> {
                     state.applied_seq = seq;
                     // 幅の下限は 225（CSS px）、上限はモニターの作業領域
                     let size = LogicalSize::new(width.min(state.max_width).max(225.0), height);
-                    // 大きさが変わらなければ、窓を動かさない（選択を動かすたびに置き直さない）
-                    if size != state.size {
+                    // 大きさが変わらなければ、窓を動かさない（選択を動かすたびに置き直さない）。
+                    // 上に出す一覧の側は、大きさが同じでもここで決まる
+                    if size != state.size || (state.above && state.side.is_none()) {
                         state.size = size;
                         state.place(&candidate_window);
                     }
@@ -827,6 +848,40 @@ async fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_side_of_a_list_is_kept_only_after_its_size_is_known() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1000,
+        };
+        let caret = RECT {
+            left: 100,
+            top: 320,
+            right: 200,
+            bottom: 340,
+        };
+        let mut state = CandidateState {
+            above: true,
+            text_scale: 1.0,
+            sent_seq: 1,
+            ..CandidateState::default()
+        };
+        // 一覧が届く前は 300 で見込むので、上に入る
+        assert_eq!(state.side(&work, &caret, 1.0), Some(true));
+        // 大きな文字の一覧は上に入らないので、下にする
+        state.show_requested = true;
+        state.count = 5;
+        state.applied_seq = 1;
+        state.size.height = 336.0;
+        assert_eq!(state.side(&work, &caret, 1.0), Some(false));
+        // 決めた後は、箱が出て高さが変わっても動かさない
+        state.sent_seq = 2;
+        state.size.height = 200.0;
+        assert_eq!(state.side(&work, &caret, 1.0), Some(false));
+    }
 
     #[test]
     fn text_scale_applies_to_the_window_and_the_width_limit() {
