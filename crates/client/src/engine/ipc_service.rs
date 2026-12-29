@@ -118,6 +118,31 @@ impl Candidates {
         }
     }
 
+    /// `index` 番目を外す。
+    pub fn remove(&mut self, index: usize) {
+        fn drop_at<T>(items: &mut Vec<T>, index: usize) {
+            if index < items.len() {
+                items.remove(index);
+            }
+        }
+        drop_at(&mut self.texts, index);
+        drop_at(&mut self.sub_texts, index);
+        drop_at(&mut self.corresponding_count, index);
+        drop_at(&mut self.learned, index);
+        drop_at(&mut self.readings, index);
+        drop_at(&mut self.notes, index);
+        if index < self.prediction_count {
+            self.prediction_count -= 1;
+        }
+    }
+
+    /// 一覧の内容を表す番号。ui が知らせる×が、今の一覧のものかを確かめる。
+    pub fn list_id(&self) -> u32 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&self.texts, &mut hasher);
+        std::hash::Hasher::finish(&hasher) as u32
+    }
+
     /// 文節変換の応答の候補へ詰め替える（先頭の候補以外に続きは無い）。
     pub fn set_clause_candidates(
         &mut self,
@@ -438,17 +463,24 @@ impl IPCService {
         )
     }
 
-    /// 候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。覚えたまま残ったら false。
+    /// 候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。
     #[tracing::instrument]
-    pub fn forget_candidate(&mut self, index: i32, text: String) -> anyhow::Result<bool> {
-        let request = tonic::Request::new(shared::proto::ForgetCandidateRequest { index, text });
-        let response = within(
+    pub fn forget_candidate(
+        &mut self,
+        index: i32,
+        text: String,
+    ) -> anyhow::Result<shared::proto::ForgetCandidateResponse> {
+        let request = tonic::Request::new(shared::proto::ForgetCandidateRequest {
+            index,
+            text,
+            remove: true,
+        });
+        within(
             &self.runtime,
             &self.server_stuck,
             Limit::Marking(SERVER_TIMEOUT),
             self.kuzukey_client.forget_candidate(request),
-        )?;
-        Ok(!response.failed)
+        )
     }
 
     #[tracing::instrument]
@@ -575,8 +607,13 @@ impl IPCService {
         Ok(())
     }
 
-    pub fn set_candidates(&mut self, candidates: &Candidates) -> anyhow::Result<()> {
-        self.set_choosable_candidates(candidates, None, None)
+    /// `forget` は、×を押したことを知らせてもらう先。
+    pub fn set_candidates(
+        &mut self,
+        candidates: &Candidates,
+        forget: Option<shared::proto::CandidateChoice>,
+    ) -> anyhow::Result<()> {
+        self.send_candidates(candidates, None, None, forget)
     }
 
     /// `choice` があれば、候補をクリックで選べる一覧にする（言い換え）。`detail` は一覧の横の箱。
@@ -588,6 +625,16 @@ impl IPCService {
         choice: Option<shared::proto::CandidateChoice>,
         detail: Option<shared::proto::CandidateDetail>,
     ) -> anyhow::Result<()> {
+        self.send_candidates(candidates, choice, detail, None)
+    }
+
+    fn send_candidates(
+        &mut self,
+        candidates: &Candidates,
+        choice: Option<shared::proto::CandidateChoice>,
+        detail: Option<shared::proto::CandidateDetail>,
+        forget: Option<shared::proto::CandidateChoice>,
+    ) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetCandidateRequest {
             candidates: candidates.texts.clone(),
             learned: candidates.learned.clone(),
@@ -595,6 +642,7 @@ impl IPCService {
             notes: candidates.notes.clone(),
             choice,
             detail,
+            forget,
         });
         within(
             &self.runtime,
@@ -607,7 +655,7 @@ impl IPCService {
     }
 
     pub fn clear_candidates(&mut self) -> anyhow::Result<()> {
-        self.set_candidates(&Candidates::default())
+        self.set_candidates(&Candidates::default(), None)
     }
 
     pub fn set_selection(&mut self, index: i32) -> anyhow::Result<()> {

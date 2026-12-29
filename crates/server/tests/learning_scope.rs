@@ -461,3 +461,167 @@ fn a_registered_word_keeps_its_learning() {
     choose(&mut engine, reading, "出ないように");
     assert!(stored(&mut engine, &home, word));
 }
+
+/// 助詞の「に」が「2」のまま確定されても、どの確定のしかたでも覚えず、ほかの文の「に」を変えない。
+#[test]
+fn a_particle_committed_as_a_number_is_not_learned() {
+    let home = Home::new("learning-stray-number", SETTINGS);
+    let mut engine = home.engine();
+    let sentences = ["ぷりずむにせっていしているのに", "がめんにせっていする"];
+    let before = sentences.map(|sentence| top(&mut engine, sentence, true));
+    assert_eq!(before[0], "プリズムに設定しているのに");
+    for way in ["list", "clause", "commit first", "typing on"] {
+        engine.reset_learning().unwrap();
+        // 「2」だけを覚えていると、句の候補にも「2」が出る
+        for _ in 0..2 {
+            choose(&mut engine, "に", "2");
+        }
+        engine.save_learning();
+        let reading = "ぷりずむにせってい";
+        if way == "list" {
+            choose(&mut engine, reading, "プリズム2設定");
+        } else if way == "typing on" {
+            candidates(&mut engine, reading, false);
+            for word in ["プリズム", "2"] {
+                let suggestions = engine.append_text("").suggestions;
+                let index = suggestions.iter().position(|s| s.text == word).unwrap();
+                let offset = suggestions[index].corresponding_count;
+                engine.shrink_text(offset, word, i32::try_from(index).unwrap());
+            }
+            let rest = engine.append_text("").suggestions;
+            engine.commit_text(&rest[0].text, 0);
+        } else {
+            candidates(&mut engine, reading, false);
+            let started = engine.edit_clauses(Action::Start, 0);
+            let index = started
+                .candidates
+                .iter()
+                .position(|c| c == "プリズム2")
+                .unwrap();
+            let mut response = engine.edit_clauses(Action::Select, i32::try_from(index).unwrap());
+            let text = |response: &shared::proto::EditClausesResponse| -> String {
+                response.clauses.iter().map(|c| c.text.as_str()).collect()
+            };
+            assert_eq!(text(&response), "プリズム2設定");
+            while way == "commit first" && response.clauses.len() > 1 {
+                response = engine.edit_clauses(Action::CommitFirst, 0);
+            }
+            engine.commit_text(&text(&response), 0);
+        }
+        engine.save_learning();
+        for word in ["プリズム2", "2設定"] {
+            assert!(!stored(&mut engine, &home, word), "{way}: {word}");
+        }
+        let history = std::fs::read_to_string(home.path().join("history.json")).unwrap_or_default();
+        assert!(!history.contains("プリズム2"), "{way}: {history}");
+        for (sentence, before) in sentences.iter().zip(&before) {
+            assert_eq!(top(&mut engine, sentence, true), *before, "{way}");
+        }
+    }
+}
+
+/// 数で始まる句を覚えていても、ほかの語の後の「に」には使わず、かなに直して確定すると忘れる。
+#[test]
+fn a_learned_phrase_starting_with_a_number_does_not_replace_a_particle() {
+    let home = Home::new("learning-leading-number", SETTINGS);
+    let mut engine = home.engine();
+    for _ in 0..2 {
+        choose(&mut engine, "に", "2");
+    }
+    engine.save_learning();
+    for _ in 0..3 {
+        choose(&mut engine, "にせってい", "2設定");
+    }
+    assert!(stored(&mut engine, &home, "2設定"));
+    let sentence = top(&mut engine, "ぷりずむにせってい", true);
+    assert_eq!(sentence, "プリズムに設定");
+    assert_eq!(top(&mut engine, "にせってい", false), "2設定");
+    choose(&mut engine, "にせってい", "に設定");
+    assert!(!stored(&mut engine, &home, "2設定"));
+    // 文章の続きでは、左の語が分からなくても覚えない
+    engine.clear_text();
+    engine.forget_left();
+    engine.set_context("プリズム", "");
+    let found = engine.append_text("にせってい").suggestions;
+    let index = found.iter().position(|s| s.text == "2設定").unwrap();
+    engine.commit_text("2設定", i32::try_from(index).unwrap());
+    assert!(!stored(&mut engine, &home, "2設定"));
+}
+
+/// 数を覚えるかは、入力のすぐ左の文章で決める。行の始めと「第」「約」の後の数は覚え、語の後の「に」は覚えない。
+#[test]
+fn a_number_is_learned_by_the_text_just_before_it() {
+    let home = Home::new("learning-number-context", SETTINGS);
+    let mut engine = home.engine();
+    // 左の文章、この server で先に確定した文字列（空文字列は文字列が分からない確定）、覚えるか
+    for (left, committed, learned) in [
+        ("", None, true),
+        ("設定\r\n", None, true),
+        ("設定", None, false),
+        ("第", None, true),
+        ("これは約", None, true),
+        ("予約", None, false),
+        ("落第", None, false),
+        ("終わり。", None, true),
+        ("終わり。", Some("プリズム"), false),
+        ("終わり。", Some(""), false),
+        ("設定", Some("。"), true),
+    ] {
+        engine.reset_learning().unwrap();
+        choose(&mut engine, "に", "2");
+        engine.commit_text("", 0);
+        engine.set_context(left, "");
+        match committed {
+            Some("") => engine.forget_left(),
+            Some(text) => engine.commit_text(text, 0),
+            None => {}
+        }
+        let found = engine.append_text("にせってい").suggestions;
+        let index = found.iter().position(|s| s.text == "2設定").unwrap();
+        engine.commit_text("2設定", i32::try_from(index).unwrap());
+        assert_eq!(
+            stored(&mut engine, &home, "2設定"),
+            learned,
+            "{left:?} {committed:?}"
+        );
+    }
+}
+
+/// 数える語の付く数、それだけで選んだ数、辞書に 1 語である語は、保存した後も使う。
+#[test]
+fn a_number_with_a_counter_is_still_learned() {
+    let home = Home::new("learning-counted-number", SETTINGS);
+    let mut engine = home.engine();
+    let mut failures = Vec::new();
+    for (reading, word) in [
+        ("に", "2"),
+        ("にかい", "2回"),
+        ("にかいめ", "2回目"),
+        ("ごにん", "5人"),
+        ("くじ", "9時"),
+        ("にふん", "2分"),
+        ("さんこ", "3個"),
+        ("にぺーじ", "2ページ"),
+        ("しがつ", "4月"),
+        ("にばん", "2番"),
+        ("さんきろ", "3キロ"),
+        ("ごねんまえ", "5年前"),
+        ("ちゅうさん", "中3"),
+        ("たんさん", "単3"),
+    ] {
+        engine.reset_learning().unwrap();
+        choose(&mut engine, reading, word);
+        engine.save_learning();
+        engine.clear_text();
+        engine.forget_left();
+        // 同じ読みの選び直しは学習とは別に残るので、続きのある読みで確かめる
+        let suggestions = engine.append_text(&format!("{reading}の")).suggestions;
+        if !suggestions
+            .iter()
+            .any(|s| s.text == format!("{word}の") && s.learned)
+        {
+            failures.push(format!("{reading}: {word}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

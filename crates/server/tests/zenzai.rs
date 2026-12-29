@@ -71,7 +71,11 @@ fn zenzai_changes_conversion_with_the_real_model() {
         ("ranntaimu", "ランタイム"),
         ("ranntaimufuyoudesu", "ランタイム不要です"),
         ("rannkeーburuwotunagu", "LANケーブルをつなぐ"),
-        ("eーthiーemudeokanewoorosu", "ATMでお金を下ろす"),
+        // 「下ろす」と「おろす」は僅差で、並んで動くテストとモデルを共有すると入れ替わる。ここで見るのは「ATM」
+        (
+            "eーthiーemudeokanewoorosu",
+            "ATMでお金を下ろす|ATMでお金をおろす",
+        ),
         ("uxinndoー", "ウィンドー"),
         // 「かみ」の同音の選び分けはモデル次第で、ここで見るのは「ランタイム」
         (
@@ -120,6 +124,47 @@ fn a_clause_just_chosen_comes_first() {
         }
         assert_eq!(typed[0].text, chosen);
     }
+}
+
+/// 辞書が片仮名を上に置く読みは、モデルが英字を選んでも片仮名を先頭にする。英字は次に残り、選べば次から
+/// 先頭に出る。
+#[test]
+#[ignore = "Zenzai のモデルが要る"]
+fn katakana_comes_before_the_same_word_in_english() {
+    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"},"learning":{"enable":true,"threshold":1}}"#;
+    let mut engine = common::Home::new("zenzai-test-katakana", json).into_engine(&zenz);
+    engine.load_config();
+    let typed = |engine: &mut common::TempEngine, keys: &str| {
+        engine.clear_text();
+        engine.forget_left();
+        let mut typed = Vec::new();
+        for key in keys.chars() {
+            typed = engine.append_text(&key.to_string()).suggestions;
+        }
+        typed.into_iter().map(|s| s.text).collect::<Vec<_>>()
+    };
+    assert_eq!(typed(&mut engine, "bokkusu")[..2], ["ボックス", "BOX"]);
+    for keep_shown in [0, 1] {
+        typed(&mut engine, "bokkusu");
+        assert_eq!(
+            engine.edit_clauses(Action::Start, keep_shown).clauses[0].text,
+            "ボックス"
+        );
+    }
+    for (keys, expected) in [
+        ("atarasiibokkusu", "新しいボックス"),
+        ("siーemu", "CM"),
+        ("siーdhiー", "CD"),
+    ] {
+        assert_eq!(typed(&mut engine, keys)[0], expected);
+    }
+    let index = typed(&mut engine, "bokkusu")
+        .iter()
+        .position(|text| text == "BOX")
+        .unwrap();
+    engine.commit_text("BOX", i32::try_from(index).unwrap());
+    assert_eq!(typed(&mut engine, "bokkusu")[0], "BOX");
 }
 
 /// ローマ字の打ちかけが残る打鍵は、打ちかけを除いた読みが前に推論した打鍵の読みと同じなら、推論せず
@@ -256,4 +301,56 @@ fn keeps_a_dictionary_word_the_model_only_split() {
             "{context:?}"
         );
     }
+}
+
+/// 人名などや助詞まで含む 1 語で区切った、辞書の点数で大きく劣る表記を先頭にしない。
+#[test]
+#[ignore = "Zenzai のモデルが要る"]
+fn an_unlikely_split_is_not_first() {
+    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let mut engine = engine(&zenz, true);
+    for (keys, expected) in [
+        ("igaiga", "以外が"),
+        ("syoude", "章で"),
+        ("soutenkennsite", "総点検して"),
+    ] {
+        engine.clear_text();
+        let (texts, _) = top(&mut engine, keys);
+        assert_eq!(texts.first().map(String::as_str), Some(expected));
+    }
+}
+
+/// 番号の後の文でも、打っている途中で助詞の「に」を「2」にしない。数える語が付く数は残す。
+#[test]
+#[ignore = "Zenzai のモデルが要る"]
+fn a_particle_after_a_number_in_the_context_stays_kana() {
+    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let mut engine = engine(&zenz, true);
+    let mut failures = Vec::new();
+    for (left, keys, expected) in [
+        (
+            "プリズム1から",
+            "purizumunisetteisiteirunoni",
+            "プリズムに設定しているのに",
+        ),
+        ("設定1から", "gamennnisetteisuru", "画面に設定する"),
+        ("1回目から", "nikaimenosettei", "2回目の設定"),
+    ] {
+        engine.clear_text();
+        engine.forget_left();
+        engine.set_context(left, "");
+        let mut last = String::new();
+        for key in keys.chars() {
+            last = engine.append_text(&key.to_string()).suggestions[0]
+                .text
+                .clone();
+            if !expected.contains('2') && last.contains('2') {
+                failures.push(format!("{left}|{keys}: {last}"));
+            }
+        }
+        if last != expected {
+            failures.push(format!("{left}|{keys}: {last} != {expected}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

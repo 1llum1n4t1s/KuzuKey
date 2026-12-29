@@ -309,6 +309,18 @@ fn live_selection(candidates: &Candidates) -> (i32, i32) {
     )
 }
 
+/// 一覧から `removed` の範囲を外した後の、選んでいる位置。選んでいたものを外したら、同じ位置に来た候補。
+/// `count` は、外した後の件数。
+fn selection_after_removal(selection: i32, removed: std::ops::Range<i32>, count: usize) -> i32 {
+    let last = i32::try_from(count).unwrap_or(i32::MAX).saturating_sub(1);
+    let moved = if selection >= removed.end {
+        selection - (removed.end - removed.start)
+    } else {
+        selection.min(removed.start)
+    };
+    moved.min(last).max(0)
+}
+
 /// 遷移の判断に要る、キーの状態。
 struct KeyContext {
     template: Template,
@@ -958,6 +970,14 @@ fn decide(
                     CompositionState::Converting,
                     vec![ClientAction::ForgetCandidate],
                 ),
+                // 最初の Space の直後は、表示している候補を選んで一覧を開き、その記憶を消す
+                UserAction::Delete if !composition.unfocused && !composition.text_overridden => (
+                    CompositionState::Converting,
+                    vec![
+                        ClientAction::EditClauses(ClauseEdit::Page(composition.selection_index)),
+                        ClientAction::ForgetCandidate,
+                    ],
+                ),
                 // アプリに渡すと、入力中の文字列が壊れる
                 UserAction::Delete => (CompositionState::Converting, vec![]),
                 _ => {
@@ -1294,6 +1314,14 @@ impl TextServiceFactory {
         }
     }
 
+    /// ×を押したことを、ui から知らせてもらう先。覚えた候補が無ければ None。
+    fn forget_target(&self, candidates: &Candidates) -> Option<shared::proto::CandidateChoice> {
+        if !candidates.learned.contains(&true) {
+            return None;
+        }
+        self.click_target(candidates.list_id())
+    }
+
     /// 候補が変わった後の候補ウィンドウの更新
     fn refresh_candidates(
         &self,
@@ -1305,7 +1333,7 @@ impl TextServiceFactory {
         warn_on_error(
             "show the candidates",
             ipc_service
-                .set_candidates(candidates)
+                .set_candidates(candidates, self.forget_target(candidates))
                 .and_then(|()| ipc_service.set_selection(-1)),
         );
         self.candidate_ui_update(&candidates.texts, selection_index);
@@ -1700,7 +1728,7 @@ impl TextServiceFactory {
                     warn_on_error(
                         "show the candidates",
                         ipc_service
-                            .set_candidates(&candidates)
+                            .set_candidates(&candidates, self.forget_target(&candidates))
                             .and_then(|()| ipc_service.set_selection(-1)),
                     );
                     self.candidate_ui_update(&candidates.texts, 0);
@@ -2065,7 +2093,7 @@ impl TextServiceFactory {
                     warn_on_error(
                         "show the candidates",
                         ipc_service
-                            .set_candidates(&candidates)
+                            .set_candidates(&candidates, self.forget_target(&candidates))
                             .and_then(|()| ipc_service.set_selection_view(selected, expanded)),
                     );
                     self.candidate_ui_update(&candidates.texts, selection_index);
@@ -2228,24 +2256,120 @@ impl TextServiceFactory {
                     clause_list_open = false;
                     warn_on_error("clear the selection", ipc_service.set_selection(-1));
                 }
-                ClientAction::ForgetCandidate => {
-                    let Some(index) = usize::try_from(selection_index)
+                ClientAction::ForgetCandidate | ClientAction::ForgetRow(_) => {
+                    let row = match &action {
+                        ClientAction::ForgetRow(row) => *row,
+                        _ => selection_index,
+                    };
+                    let Some((index, text)) = usize::try_from(row)
                         .ok()
-                        .filter(|&index| candidates.learned.get(index) == Some(&true))
+                        .and_then(|index| Some((index, candidates.texts.get(index)?.clone())))
                     else {
                         continue;
                     };
-                    let text = candidates.texts.get(index).cloned().unwrap_or_default();
-                    if ipc_service.forget_candidate(selection_index, text)? {
-                        if let Some(learned) = candidates.learned.get_mut(index) {
-                            *learned = false;
+                    // ×は指したときだけ出るので、キーで消した結果は行の説明で知らせる
+                    // 説明のある、学習していない行はそのままにする
+                    if candidates.learned.get(index) != Some(&true)
+                        && candidates.notes.get(index).is_some_and(|n| !n.is_empty())
+                    {
+                        continue;
+                    }
+                    // 学習していない行でも聞く（×で先に消した行の印を、応答でそろえる）
+                    let response = match ipc_service.forget_candidate(row, text.clone()) {
+                        Ok(response) => response,
+                        Err(error) if is_timeout(&error) => return Err(error),
+                        // 消せなかったことを行に出す（ページは押した×を消しているので、戻す）
+                        Err(error) => {
+                            tracing::warn!("Failed to forget the candidate: {error:?}");
+                            shared::proto::ForgetCandidateResponse {
+                                failed: true,
+                                ..Default::default()
+                            }
                         }
-                        warn_on_error(
-                            "show the candidates",
-                            ipc_service.set_candidates(&candidates).and_then(|()| {
-                                ipc_service.set_selection_view(selection_index, expanded)
-                            }),
+                    };
+                    let removed = response.removed.max(0);
+                    // 入力中の表示が、これから外す候補か
+                    let shown = usize::try_from(removed).is_ok_and(|removed| {
+                        candidates
+                            .texts
+                            .iter()
+                            .skip(index)
+                            .take(removed)
+                            .any(|t| *t == preview)
+                    });
+                    for _ in 0..removed {
+                        candidates.remove(index);
+                    }
+                    if response.learned.len() == candidates.texts.len() {
+                        candidates.learned.clone_from(&response.learned);
+                    } else if let Some(learned) =
+                        candidates.learned.get_mut(index).filter(|_| removed == 0)
+                    {
+                        *learned &= response.failed;
+                    }
+                    let mut reselect = None;
+                    if removed > 0 {
+                        let chosen = (row..row + removed).contains(&selection_index);
+                        selection_index = selection_after_removal(
+                            selection_index,
+                            row..row + removed,
+                            candidates.texts.len(),
                         );
+                        // 表示していた候補が消えたら、同じ位置に来た候補を表示する
+                        if chosen && !overridden {
+                            match composition.state {
+                                CompositionState::Converting => {
+                                    queue.push_front(ClientAction::EditClauses(ClauseEdit::Page(
+                                        selection_index,
+                                    )));
+                                    continue;
+                                }
+                                CompositionState::Previewing => {
+                                    reselect = Some(ClientAction::SetSelection(
+                                        SetSelectionType::Number(selection_index),
+                                    ));
+                                }
+                                _ => {
+                                    (selection_index, corresponding_count) =
+                                        live_selection(&candidates);
+                                    // 読みを表示しているときは、そのままにする
+                                    if shown {
+                                        (preview, suffix) = self.show_input(
+                                            &mut ipc_service,
+                                            &candidates,
+                                            manual,
+                                            false,
+                                        )?;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        candidates
+                            .notes
+                            .resize(candidates.texts.len(), String::new());
+                        if let Some(shown) = candidates.notes.get_mut(index) {
+                            *shown = response.note().to_string();
+                        }
+                    }
+                    // 一覧を開いていない間は、ui に選択と番号を出させない（×は開く前にも押せる）
+                    let open = match composition.state {
+                        CompositionState::Previewing => !overridden,
+                        CompositionState::Converting => clause_list_open,
+                        _ => false,
+                    };
+                    expanded = open && expanded && expands_at(selection_index);
+                    let selected = if open { selection_index } else { -1 };
+                    warn_on_error(
+                        "show the candidates",
+                        ipc_service
+                            .set_candidates(&candidates, self.forget_target(&candidates))
+                            .and_then(|()| ipc_service.set_selection_view(selected, expanded)),
+                    );
+                    self.candidate_ui_update(&candidates.texts, selection_index);
+                    if let Some(action) = reselect {
+                        queue.push_front(action);
                     }
                 }
                 ClientAction::CommitChar { last } => {
@@ -2518,6 +2642,57 @@ mod tests {
         // server が返したエラーは、接続が切れたのではないので通さない
         let app_error = anyhow::Error::from(tonic::Status::internal("server error"));
         assert!(!passes_key_to_app(&app_error.context(BeforeWrite), false));
+    }
+
+    #[test]
+    fn keeps_the_selection_after_a_removal() {
+        // 前の行が消えたら同じ候補、選んでいた行が消えたら次の候補、末尾なら前の候補
+        for (selection, removed, count, expected) in [
+            (3, 1..2, 4, 2),
+            (1, 3..4, 4, 1),
+            (2, 2..3, 4, 2),
+            (4, 4..5, 4, 3),
+            (0, 0..1, 1, 0),
+            // 先頭と、それを直した候補
+            (3, 0..2, 4, 1),
+            (1, 0..2, 4, 0),
+        ] {
+            let moved = selection_after_removal(selection, removed.clone(), count);
+            assert_eq!(moved, expected, "{selection} {removed:?}");
+        }
+    }
+
+    #[test]
+    fn accepts_only_a_forget_of_the_current_list() {
+        use super::super::rewrite::accepted_forget;
+
+        let mut composition = Composition {
+            state: S::Previewing,
+            candidates: Candidates {
+                texts: vec!["一".into(), "二".into(), "三".into()],
+                learned: vec![true, false, true],
+                notes: Vec::new(),
+                prediction_count: 1,
+                ..Candidates::default()
+            },
+            ..Composition::default()
+        };
+        let id = composition.candidates.list_id();
+        assert_eq!(accepted_forget(false, &composition, id, 0), Some(0));
+        assert_eq!(accepted_forget(true, &composition, id, 0), None);
+        for index in [-1, 1, 3] {
+            assert_eq!(accepted_forget(false, &composition, id, index), None);
+        }
+        composition.candidates.remove(0);
+        assert_eq!(composition.candidates.texts, ["二", "三"]);
+        assert_eq!(composition.candidates.learned, [false, true]);
+        assert_eq!(composition.candidates.prediction_count, 0);
+        // 前の一覧の×は捨てる
+        assert_eq!(accepted_forget(false, &composition, id, 1), None);
+        let id = composition.candidates.list_id();
+        assert_eq!(accepted_forget(false, &composition, id, 1), Some(1));
+        composition.state = S::Rewriting;
+        assert_eq!(accepted_forget(false, &composition, id, 1), None);
     }
 
     #[test]
@@ -3615,7 +3790,23 @@ mod tests {
             ms(&c, UserAction::ToggleInputMode),
             some(end_latin(), S::None)
         );
-        assert_eq!(ms(&c, UserAction::Delete), some(vec![], S::Converting));
+        assert_eq!(
+            ms(&c, UserAction::Delete),
+            some(
+                vec![
+                    A::EditClauses(ClauseEdit::Page(c.selection_index)),
+                    A::ForgetCandidate
+                ],
+                S::Converting
+            )
+        );
+        for change in [(|c| c.unfocused = true) as fn(&mut Composition), |c| {
+            c.text_overridden = true
+        }] {
+            let mut closed = composition(S::Converting);
+            change(&mut closed);
+            assert_eq!(ms(&closed, UserAction::Delete), some(vec![], S::Converting));
+        }
         let mut open = composition(S::Converting);
         open.clause_list_open = true;
         open.candidates.texts = vec!["愛".to_string(), "哀".to_string()];

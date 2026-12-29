@@ -27,7 +27,7 @@ use swift_utils::{character_count, characters, Character};
 
 use crate::candidate::{
     candidate_reading, construct_candidate_string, fitting_count, shrink_count, with_capitalized,
-    with_english_after_katakana, Completions,
+    with_english_after_katakana, Completions, RegisteredEnglish,
 };
 use crate::choices::Choices;
 use crate::clauses::{
@@ -51,6 +51,7 @@ mod chosen;
 mod clause_edit;
 mod correction;
 mod correction_records;
+mod dictionary_spelling;
 mod dictionary_words;
 mod kinds;
 mod learning;
@@ -104,6 +105,8 @@ pub struct Engine {
     right_context: String,
     /// 入力中の読みのすぐ左に確定した単語（新しいものほど後ろ）。左の文章と合わなくなったら捨てる
     left: Vec<DicdataElement>,
+    /// 入力のすぐ左にある文章の終わり（`word_before`）。改行も残し、この server で確定した分も続ける
+    left_end: String,
     settings: ZenzaiSettings,
     /// 最後に設定ファイルを読もうとして、読めなかった（無い場合は含めない）
     settings_unread: bool,
@@ -151,6 +154,8 @@ pub struct Engine {
     converted_first: Option<String>,
     /// エンジンに渡すユーザー辞書の LOUDS のフォルダー。LOUDS にできないときは `./test`（何も無い場所）
     user_dictionary_url: PathBuf,
+    /// ユーザー辞書の英単語。先頭を大文字にした候補を足さない
+    registered_english: RegisteredEnglish,
     /// client が予測の付いた一覧に対応している
     client_predictions: bool,
     /// パスワードの欄など、入力を覚えない欄
@@ -218,6 +223,7 @@ impl Engine {
             context: String::new(),
             right_context: String::new(),
             left: Vec::new(),
+            left_end: String::new(),
             settings: ZenzaiSettings::default(),
             settings_unread: false,
             settings_loaded: false,
@@ -245,6 +251,7 @@ impl Engine {
             choices: Choices::default(),
             converted_first: None,
             user_dictionary_url: PathBuf::from(NO_USER_DICTIONARY),
+            registered_english: RegisteredEnglish::new(),
             client_predictions: false,
             private_input: false,
             client_fresh: false,
@@ -426,7 +433,11 @@ impl Engine {
                 if !clauses.units.iter().all(Unit::is_candidate) {
                     self.unit.invalidate();
                 }
-                clauses.words()
+                let words = clauses.words();
+                if digits::has_stray(self.word_before(), &words) {
+                    self.unit.invalidate();
+                }
+                words
             }
             None => match self.learn(committed_text, None, index) {
                 // 日付を選んだのは変換の訂正ではなく、後の日には古くなるので、履歴にも残さない
@@ -450,6 +461,10 @@ impl Engine {
                         index,
                     );
                     self.push_unit(predicted.as_deref().unwrap_or(&reading), committed_text);
+                    // 誤変換かもしれない数は、履歴にも残さない
+                    if digits::has_stray(self.word_before(), &words) {
+                        self.unit.invalidate();
+                    }
                     words
                 }
                 None => {
@@ -503,6 +518,7 @@ impl Engine {
         if words.is_empty() {
             self.stop_composition();
         }
+        let stray = digits::has_stray(self.word_before(), &words);
         self.extend_left(committed_text, words.clone());
         let count = shrink_count(
             self.last_candidates
@@ -539,7 +555,7 @@ impl Engine {
             Some(reading) => self.push_unit(&reading, committed_text),
             None => self.unit.invalidate(),
         }
-        if dated {
+        if dated || stray {
             self.unit.invalidate();
         }
         // 全体を使う確定（予測を選んで打ち続けたときなど）は、ここで 1 回の入力が終わる
@@ -563,6 +579,7 @@ impl Engine {
             .unwrap_or_default()
             .to_string();
         left::keep_matching(&mut self.left, context);
+        self.left_end = left::end_of(context);
     }
 
     pub fn load_config(&mut self) {
@@ -582,6 +599,7 @@ impl Engine {
         if self.uses_zenzai() != used_zenzai {
             self.context.clear();
             self.right_context.clear();
+            self.left_end.clear();
         }
     }
 
@@ -688,6 +706,12 @@ impl Engine {
             }
         };
         let (words, shortcuts) = crate::user_words::elements(&dictionary);
+        self.registered_english = words
+            .iter()
+            .chain(&shortcuts)
+            .filter(|element| element.word.starts_with(|c: char| c.is_ascii_lowercase()))
+            .map(|element| (element.ruby.clone(), element.word.clone()))
+            .collect();
         // 文字表を読めていない間に分けると全部の語が「書けない語」になり、キャッシュを消してしまう
         let cached = if self.converter.retry_unread_files() {
             let (louds_words, dynamic_words) =
@@ -876,10 +900,10 @@ impl Engine {
             .request_candidates(&self.composing_text, &options)
             .main_results;
         let first = result.first().map(|candidate| candidate.text.clone());
-        let result = with_capitalized(with_english_after_katakana(
-            self.usable(result),
-            &hiragana.to_katakana(),
-        ));
+        let result = with_capitalized(
+            with_english_after_katakana(self.usable(result), &hiragana.to_katakana()),
+            &self.registered_english,
+        );
         // 先頭の候補が、使えない文字のために消えたか
         let first_dropped = first.as_ref() != result.first().map(|candidate| &candidate.text);
 
@@ -925,6 +949,7 @@ impl Engine {
         if first_dropped {
             self.lead_with_a_sentence(&hiragana, &mut suggestions);
         }
+        self.prefer_dictionary_spelling(&hiragana, &mut suggestions);
         if self.settings.typo_correction {
             self.add_correction(&input, &hiragana, &mut suggestions);
         }

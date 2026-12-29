@@ -6,7 +6,9 @@ use kuzukey_server::engine::Engine;
 use kuzukey_server::service::MyKuzukeyService;
 use shared::proto::edit_clauses_request::Action;
 use shared::proto::kuzukey_service_server::KuzukeyService;
-use shared::proto::{AppendTextRequest, ComposingText, SetContextRequest, Suggestion};
+use shared::proto::{
+    AppendTextRequest, ComposingText, ForgetCandidateRequest, SetContextRequest, Suggestion,
+};
 use tonic::Request;
 
 mod common;
@@ -379,7 +381,7 @@ fn forgetting_a_history_item_also_forgets_the_learned_sentence() {
 }
 
 #[test]
-fn forgetting_a_single_word_keeps_its_learning() {
+fn forgetting_a_single_word_also_forgets_its_learning() {
     let home = Home::new("forget-word", "{}");
     let mut engine = home.engine();
     assert_eq!(type_and_commit(&mut engine, "gennin", false), "原因");
@@ -387,11 +389,232 @@ fn forgetting_a_single_word_keeps_its_learning() {
     let response = start(&mut engine, "ge", false);
     assert_eq!(response.suggestions[0].text, "原因");
     assert!(engine.forget_candidate(0, "原因").unwrap());
-    let response = start(&mut engine, "gennin", false);
-    assert!(response
-        .suggestions
+    for keys in ["ge", "gennin"] {
+        let response = start(&mut engine, keys, false);
+        assert!(
+            !response
+                .suggestions
+                .iter()
+                .any(|s| s.text == "原因" && s.learned),
+            "{keys}: {:?}",
+            texts(&response.suggestions)
+        );
+    }
+}
+
+/// 文節の一覧（Space の後の Delete）で忘れた語は、入力の履歴からも消える。
+#[test]
+fn forgetting_in_a_clause_also_forgets_the_history() {
+    let home = Home::new("forget-clause", "{}");
+    let mut engine = home.engine();
+    assert_eq!(type_and_commit(&mut engine, "gennin", false), "原因");
+    assert_eq!(remembered(&mut engine, "ge"), ["原因"]);
+
+    start(&mut engine, "gennin", false);
+    let response = engine.edit_clauses(Action::Start, 1);
+    let index = response
+        .candidates
         .iter()
-        .any(|s| s.text == "原因" && s.learned));
+        .position(|text| text == "原因")
+        .unwrap();
+    let index = i32::try_from(index).unwrap();
+    engine.edit_clauses(Action::Select, index);
+    assert!(engine.forget_candidate(index, "原因").unwrap());
+    let marks = engine.learned_marks(index, "原因");
+    assert_eq!(marks.len(), response.candidates.len());
+    assert!(!marks[usize::try_from(index).unwrap()]);
+    assert!(engine.learned_marks(index, "別の語").is_empty());
+    assert_eq!(remembered(&mut engine, "ge"), [""; 0]);
+}
+
+/// 全角で打った数字を含む履歴を忘れると、半角で覚えた学習も消える。
+#[test]
+fn forgetting_a_history_item_with_wide_digits_forgets_the_learning() {
+    let home = Home::new("forget-digits", "{}");
+    let mut engine = home.engine();
+    let word = type_and_commit(&mut engine, "３gatu", false);
+    assert!(word.starts_with('３'), "{word}");
+    let response = start(&mut engine, "３ga", false);
+    let index = predictions(&response)
+        .iter()
+        .position(|s| s.text == word)
+        .unwrap();
+    assert!(engine
+        .forget_candidate(i32::try_from(index).unwrap(), &word)
+        .unwrap());
+    for keys in ["３ga", "３gatu"] {
+        let response = start(&mut engine, keys, false);
+        assert!(
+            !response
+                .suggestions
+                .iter()
+                .any(|s| s.learned && [word.clone(), word.replace('３', "3")].contains(&s.text)),
+            "{keys}: {:?}",
+            texts(&response.suggestions)
+        );
+    }
+}
+
+/// `text` の行を忘れて、変換し直しても出ないものだけが一覧から外れることを確かめる。返すのは外れたか。
+fn forget_and_remove(engine: &mut Engine, keys: &str, text: &str) -> bool {
+    let response = start(engine, keys, false);
+    let shown = texts(&response.suggestions);
+    let index = shown.iter().position(|shown| *shown == text).unwrap();
+    let predicted = index < usize::try_from(response.prediction_count).unwrap();
+    let at = i32::try_from(index).unwrap();
+    assert!(engine.forget_candidate(at, text).unwrap());
+    let rest = engine.remove_forgotten(at, text);
+    if let Some((marks, removed)) = &rest {
+        assert_eq!(*removed, 1);
+        assert_eq!(marks.len(), shown.len() - 1);
+        // 一覧の位置は、外した後のものと合う
+        for (at, text) in shown.iter().filter(|shown| **shown != text).enumerate() {
+            let at = i32::try_from(at).unwrap();
+            assert_eq!(engine.learned_marks(at, text), *marks, "{at}");
+        }
+    } else {
+        assert_eq!(engine.learned_marks(at, text).len(), shown.len());
+    }
+    let again = start(engine, keys, false);
+    let again = if predicted {
+        texts(predictions(&again))
+    } else {
+        texts(&again.suggestions)
+    };
+    assert_eq!(rest.is_none(), again.contains(&text), "{keys}: {again:?}");
+    rest.is_some()
+}
+
+#[test]
+fn removes_a_forgotten_candidate_that_only_the_memory_offered() {
+    let home = Home::new("remove-memory", "{}");
+    let mut engine = home.engine();
+    type_and_commit(&mut engine, SENTENCE_KEYS, false);
+    assert!(forget_and_remove(&mut engine, "ge", SENTENCE));
+}
+
+#[test]
+fn keeps_a_forgotten_candidate_of_the_dictionary() {
+    let home = Home::new("keep-dictionary", "{}");
+    let mut engine = home.engine();
+    assert_eq!(type_and_commit(&mut engine, "gennin", false), "原因");
+    assert!(!forget_and_remove(&mut engine, "gennin", "原因"));
+}
+
+/// 記憶だけの先頭を外すと、それを直した校正の候補も外れ、残った先頭のまま文節に分けられる。
+#[test]
+fn removes_the_correction_of_a_forgotten_first_candidate() {
+    let home = Home::new("remove-first", "{}");
+    let mut engine = home.engine();
+    let keys = "eigawomirete";
+    start(&mut engine, keys, false);
+    let shown = engine.edit_clauses(Action::Start, 1);
+    let index = shown
+        .candidates
+        .iter()
+        .position(|t| t.starts_with("栄花"))
+        .unwrap();
+    engine.edit_clauses(Action::Select, i32::try_from(index).unwrap());
+    engine.commit_text("栄花を見れて", -1);
+
+    let response = start(&mut engine, keys, false);
+    let at = usize::try_from(response.prediction_count).unwrap();
+    let shown = texts(&response.suggestions);
+    assert_eq!(shown[at..at + 2], ["栄花を見れて", "栄花を見られて"]);
+    let first = i32::try_from(at).unwrap();
+    assert!(engine.forget_candidate(first, "栄花を見れて").unwrap());
+    let (marks, removed) = engine.remove_forgotten(first, "栄花を見れて").unwrap();
+    assert_eq!((marks.len(), removed), (shown.len() - 2, 2));
+    let clauses = engine.edit_clauses(Action::Start, 1).clauses;
+    let text: String = clauses.iter().map(|clause| clause.text.as_str()).collect();
+    assert_eq!(text, shown[at + 2]);
+}
+
+/// 文節の一覧でも、辞書から出る語は残り、記憶だけから出ていた語は外れる。
+#[test]
+fn removes_a_forgotten_choice_of_a_clause() {
+    let home = Home::new("remove-choice", "{}");
+    let mut engine = home.engine();
+    type_and_commit(&mut engine, "gennin", false);
+    start(&mut engine, "gennin", false);
+    let shown = engine.edit_clauses(Action::Start, 1);
+    let index = shown.candidates.iter().position(|t| t == "原因").unwrap();
+    let index = i32::try_from(index).unwrap();
+    assert!(engine.forget_candidate(index, "原因").unwrap());
+    assert!(engine.remove_forgotten(index, "原因").is_none());
+    // 並べ直しても出ない語（F6〜F10 で指定した文字列と同じ置き方で足す）
+    let literal = engine.set_clause_text("ｹﾞﾝｲﾝﾃｽﾄ");
+    let count = literal.candidates.len();
+    let (marks, _) = engine
+        .remove_forgotten(literal.selection, "ｹﾞﾝｲﾝﾃｽﾄ")
+        .unwrap();
+    assert_eq!(marks.len(), count - 1);
+    let after = engine.edit_clauses(Action::Focus, 0);
+    assert_eq!(after.candidates.len(), count - 1);
+    assert!(!after.candidates.contains(&"ｹﾞﾝｲﾝﾃｽﾄ".to_string()));
+    assert!(usize::try_from(after.selection).unwrap() < count - 1);
+}
+
+/// 一覧を外せない古い client と ui には、外さずに返す。
+#[tokio::test]
+async fn the_service_removes_only_when_asked() {
+    for remove in [false, true] {
+        let home = Home::new(&format!("service-remove-{remove}"), "{}");
+        let mut engine = home.engine();
+        type_and_commit(&mut engine, SENTENCE_KEYS, false);
+        let shown = start(&mut engine, "ge", false).suggestions;
+        let service = MyKuzukeyService::new(engine);
+        let response = service
+            .forget_candidate(Request::new(ForgetCandidateRequest {
+                index: 0,
+                text: SENTENCE.to_string(),
+                remove,
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(response.forgotten);
+        assert_eq!(response.removed, i32::from(remove));
+        assert_eq!(response.learned.len(), shown.len() - usize::from(remove));
+    }
+}
+
+/// 履歴の 1 件を忘れても、読みの違う同じ表記の学習は残る。
+#[test]
+fn forgetting_a_history_item_keeps_other_readings() {
+    let home = Home::new("forget-reading", "{}");
+    let mut engine = home.engine();
+    for keys in ["ninnki", "hitoke"] {
+        let response = start(&mut engine, keys, false);
+        let index = response
+            .suggestions
+            .iter()
+            .position(|s| s.text == "人気")
+            .unwrap();
+        commit(&mut engine, &response, index);
+    }
+    engine.save_learning();
+    let response = start(&mut engine, "ni", false);
+    let index = predictions(&response)
+        .iter()
+        .position(|s| s.text == "人気")
+        .unwrap();
+    assert!(engine
+        .forget_candidate(i32::try_from(index).unwrap(), "人気")
+        .unwrap());
+    // 同じ行をもう一度消しても、読みの違う履歴は残る
+    assert!(!engine
+        .forget_candidate(i32::try_from(index).unwrap(), "人気")
+        .unwrap());
+    assert_eq!(remembered(&mut engine, "hi"), ["人気"]);
+    for (keys, kept) in [("ninnki", false), ("hitoke", true)] {
+        let response = start(&mut engine, keys, false);
+        let learned = response
+            .suggestions
+            .iter()
+            .any(|s| s.text == "人気" && s.learned);
+        assert_eq!(learned, kept, "{keys}");
+    }
 }
 
 #[tokio::test]

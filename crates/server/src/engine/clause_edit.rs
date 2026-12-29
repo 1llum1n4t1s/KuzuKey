@@ -377,20 +377,25 @@ impl Engine {
         }
         let length = character_count(&first.reading);
         let text = first.chosen().map_or(&first.reading, |choice| &choice.text);
-        self.extend_left(text, first.words());
+        let before = self.word_before();
+        let after = clauses.units.get(1).map(Unit::words);
+        let after = after.as_ref().and_then(|words| words.first());
+        let words = first.words();
+        let stray = digits::strays(before, &words, after).contains(&true);
+        self.extend_left(text, words);
         self.push_unit(&first.reading, text);
         if let Some(origin) = &mut clauses.origin {
             origin.committed_reading.push_str(&first.reading);
             origin.committed_text.push_str(text);
             origin.dated |= dates::is_date(&first.reading, text);
         }
-        if !first.is_candidate() {
+        if stray || !first.is_candidate() {
             self.unit.invalidate();
         }
         if let Some(candidate) = first.chosen().and_then(|choice| choice.candidate.as_ref()) {
             if self.learning_enabled() {
                 self.stop_composition();
-                self.memorize(candidate, counted);
+                self.memorize(candidate, before, after, counted);
             }
         }
         self.composing_text
@@ -413,7 +418,17 @@ impl Engine {
             && self.composing_text.is_at_end_index())
         .then(|| self.last_candidates.first())
         .flatten()
-        .map(|(_, _, candidate)| candidate.clone());
+        .cloned();
+        let typed = i32::try_from(self.composing_text.input().len()).unwrap_or(i32::MAX);
+        // 校正支援が足した候補は語を持たないので、区切れない。記憶だけの先頭を外すと先頭に来る。
+        // 打った全体の候補なら表示のまま 1 文節にし、そうでなければ変換し直す
+        let wordless = shown
+            .as_ref()
+            .filter(|(_, wire, candidate)| candidate.data.is_empty() && *wire >= typed)
+            .map(|(text, _, _)| text.clone());
+        let shown = shown
+            .map(|(_, _, candidate)| candidate)
+            .filter(|candidate| !candidate.data.is_empty());
         self.composing_text
             .move_cursor_from_cursor_position(isize::MAX);
         let reading = corrected.unwrap_or_else(|| self.composing_text.convert_target().to_string());
@@ -441,7 +456,19 @@ impl Engine {
             self.usable(candidates)
                 .into_iter()
                 .find(|candidate| reads_as(candidate, &reading))
+                .map(|candidate| {
+                    // 辞書だけの変換が同じ読みのものでなければ、比べられない
+                    let comparable = self
+                        .dictionary_top
+                        .as_ref()
+                        .is_some_and(|top| reads_as(top, &reading));
+                    comparable
+                        .then(|| self.in_dictionary_spelling(&candidate))
+                        .flatten()
+                        .unwrap_or(candidate)
+                })
         });
+        let whole = reading.clone();
         let reading = characters(&reading);
         let mut units = self.divide_reading(&reading, found.as_ref(), &self.left_words());
         // 学習の記憶を使わない区切りが表示と違う文字列になるなら、表示している候補で区切る
@@ -451,7 +478,16 @@ impl Engine {
                 units = kept;
             }
         }
-        self.join_katakana_word(&mut units);
+        self.join_dictionary_spelling_word(&mut units);
+        if let Some(text) = wordless {
+            let choice = Choice {
+                text,
+                candidate: None,
+                literal: false,
+                note: "",
+            };
+            units = vec![Unit::new(whole, Some(choice))];
+        }
         let mut clauses = ClauseConversion {
             units,
             focus: 0,
@@ -464,7 +500,7 @@ impl Engine {
     /// カタカナの続く文節（「ウォー」+「ドッグスを」）の読みが、合わせて辞書の 1 語（`うぉーどっぐす`）なら、
     /// 1 つの文節にする。Zenzai は辞書の 1 語も短い語をつないで作るので、分けたままではその語を選べない。
     /// 表示する文字列は変えない。
-    fn join_katakana_word(&mut self, units: &mut Vec<Unit>) {
+    fn join_dictionary_spelling_word(&mut self, units: &mut Vec<Unit>) {
         let mut start = 0;
         while start + 1 < units.len() {
             let runs = katakana_runs(units.get(start..).unwrap_or_default());
@@ -696,10 +732,10 @@ impl Engine {
         options.require_japanese_prediction = PredictionMode::Disabled;
         options.n_best = CLAUSE_CANDIDATE_COUNT;
         let candidates = self.convert_apart(reading, &options);
-        with_capitalized(with_english_after_katakana(
-            candidates,
-            &reading.to_katakana(),
-        ))
+        with_capitalized(
+            with_english_after_katakana(candidates, &reading.to_katakana()),
+            &self.registered_english,
+        )
     }
 
     /// 読み `reading` を、入力中の変換とは別のセッションで変換する。
@@ -733,7 +769,7 @@ impl Engine {
 }
 
 /// `units` の先頭から続くカタカナの語のうち、2 つ以上の文節にまたがるもの。返すのは (文節の数, 読み)。
-/// 最後の文節は、後ろに助詞などが付いていてもよい。
+/// 最後の文節は、先頭の 1 語がひらがなでもよく、後ろに助詞などが付いていてもよい。
 fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {
     let mut runs = Vec::new();
     let mut reading = String::new();
@@ -746,6 +782,14 @@ fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {
             .count();
         if katakana > 0 && index > 0 {
             runs.push((index + 1, reading.clone()));
+        } else if katakana == 0 && !reading.is_empty() {
+            // 語の終わりだけがひらがなの別の語になったもの（「ウォードッグ」+「す」）
+            if let Some(tail) = words
+                .first()
+                .filter(|word| word.word == word.ruby.to_hiragana())
+            {
+                runs.push((index + 1, format!("{reading}{}", tail.word)));
+            }
         }
         if katakana == 0 || katakana < words.len() {
             break;

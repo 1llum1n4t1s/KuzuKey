@@ -4,12 +4,23 @@
 //! 返すときに全角に戻す。全角で打ったことは、打鍵の種類（`InputPiece::Key`。かなへの変換は `Character` と同じ）で覚える。
 
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 
-use kana_kanji_converter::dictionary_management::entry::DicdataElement;
+use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
+use kana_kanji_converter::dictionary_management::entry::{CIDData, DicdataElement};
 use kana_kanji_converter::input_management::composing_text::ComposingText;
 use kana_kanji_converter::input_management::input_piece::InputPiece;
 use kana_kanji_converter::input_management::{InputElement, InputStyle};
 use swift_utils::characters;
+
+/// 接頭詞の品詞 ID（「第」「約」など）
+const PREFIXES: RangeInclusive<i64> = 557..=560;
+/// 直後に助詞が来ない、文の始まりと記号（括弧開・句点・空白・読点）の品詞 ID
+const BREAKS: [i64; 5] = [0, 6, 8, 9, 10];
+/// 数と、数をつなぐ語（「対」など）の品詞 ID
+const NUMBERS: RangeInclusive<i64> = 1295..=1296;
+/// 数と、接尾の名詞（「回」「目」「さん」など）の品詞 ID
+const NUMBERS_AND_SUFFIXES: RangeInclusive<i64> = 1295..=1305;
 
 const OFFSET: u32 = '０' as u32 - '0' as u32;
 
@@ -49,6 +60,11 @@ pub(crate) fn half(text: &str) -> String {
     text.chars().map(|c| to_half(c).unwrap_or(c)).collect()
 }
 
+/// `text` の数字を全角にしたもの。
+pub(crate) fn wide(text: &str) -> String {
+    text.chars().map(|c| to_wide(c).unwrap_or(c)).collect()
+}
+
 /// `text` にある数字の数。
 pub(crate) fn count(text: &str) -> usize {
     text.chars().filter(|&c| to_half(c).is_some()).count()
@@ -64,6 +80,40 @@ pub(crate) fn other_width(text: &str) -> Option<String> {
     } else {
         Some(half)
     }
+}
+
+/// `data` の各語が、助詞などと同じ読みの 1 桁の数（「に」→「2」）で、助詞などの誤変換と見分けられないか。
+/// 覚えると、ほかの文の「に」まで「2」になる。`before` は前の語の右の品詞（`base` の後）、
+/// `after` は次の語。
+/// 「2回」「第2」「12」のように前後の語で数と分かるものと、前に語が無いもの（助詞にならない）は含めない。
+pub(crate) fn strays(
+    before: Option<i64>,
+    data: &[DicdataElement],
+    after: Option<&DicdataElement>,
+) -> Vec<bool> {
+    data.iter()
+        .enumerate()
+        .map(|(index, element)| {
+            let before = index
+                .checked_sub(1)
+                .and_then(|index| data.get(index))
+                .map(|before| CIDData::base(before.rcid))
+                .or(before);
+            let follows_a_word = before.is_some_and(|cid| {
+                !(BREAKS.contains(&cid) || PREFIXES.contains(&cid) || NUMBERS.contains(&cid))
+            });
+            let counted = data
+                .get(index + 1)
+                .or(after)
+                .is_some_and(|after| NUMBERS_AND_SUFFIXES.contains(&CIDData::base(after.lcid)));
+            follows_a_word && !counted && DicdataStore::is_ambiguous_number(element)
+        })
+        .collect()
+}
+
+/// `data` に、覚えない 1 桁の数があるか。
+pub(crate) fn has_stray(before: Option<i64>, data: &[DicdataElement]) -> bool {
+    strays(before, data, None).contains(&true)
 }
 
 /// 打った数字の幅。打った順で、全角なら true。
@@ -206,6 +256,53 @@ mod tests {
         assert_eq!(other_width("12"), Some("１２".to_string()));
         assert_eq!(other_width("１２"), Some("12".to_string()));
         assert_eq!(other_width("1こ"), None);
+    }
+
+    #[test]
+    fn a_digit_read_from_kana_is_stray_without_a_counter() {
+        let element = |word: &str, ruby: &str, cid: i64| {
+            DicdataElement::new(
+                word,
+                ruby,
+                cid,
+                cid,
+                0,
+                0.0,
+                0.0,
+                DicdataElementMetadata::EMPTY,
+            )
+        };
+        let two = || element("2", "ニ", 1295);
+        let noun = || element("設定", "セッテイ", 1283);
+        assert_eq!(
+            strays(None, &[noun(), two(), noun()], None),
+            [false, true, false]
+        );
+        assert!(has_stray(None, &[noun(), two()]));
+        assert!(has_stray(None, &[noun(), element("」", "」", 7), two()]));
+        // 1 語ずつ確定しても、前後の語で見分ける
+        assert!(has_stray(Some(1285), &[two()]));
+        let counter = || element("回", "カイ", 1300);
+        assert_eq!(strays(Some(1285), &[two()], Some(&counter())), [false]);
+        // 数える語・接頭詞・ほかの数・句読点が付くもの、助詞などと違う読み、文の始まり
+        for data in [
+            vec![noun(), two(), counter()],
+            vec![element("第", "ダイ", 560), two()],
+            vec![
+                noun(),
+                element("3", "サン", 1295),
+                element("対", "タイ", 1296),
+                two(),
+            ],
+            vec![element("、", "、", 10), two()],
+            vec![noun(), element("2", "2", 1295)],
+            vec![noun(), element("12", "ジュウニ", 1295)],
+            vec![noun(), element("6", "ロク", 1295)],
+            vec![two(), noun()],
+            vec![two()],
+        ] {
+            assert!(!has_stray(None, &data), "{data:?}");
+        }
     }
 
     #[test]

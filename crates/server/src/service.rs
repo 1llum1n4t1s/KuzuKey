@@ -413,12 +413,24 @@ impl KuzukeyService for MyKuzukeyService {
         request: Request<ForgetCandidateRequest>,
     ) -> Result<Response<ForgetCandidateResponse>, Status> {
         let request = request.into_inner();
-        let forgotten = self
-            .run_and_save(move |engine| engine.forget_candidate(request.index, &request.text))
+        let (forgotten, learned, removed) = self
+            .run_and_save(move |engine| {
+                let (index, text) = (request.index, request.text.as_str());
+                let forgotten = engine.forget_candidate(index, text);
+                let learned = engine.learned_marks(index, text);
+                if request.remove && matches!(forgotten, Ok(true)) {
+                    if let Some((rest, removed)) = engine.remove_forgotten(index, text) {
+                        return (forgotten, rest, removed);
+                    }
+                }
+                (forgotten, learned, 0)
+            })
             .await?;
         Ok(Response::new(ForgetCandidateResponse {
             forgotten: matches!(forgotten, Ok(true)),
             failed: forgotten.is_err(),
+            learned,
+            removed,
         }))
     }
 

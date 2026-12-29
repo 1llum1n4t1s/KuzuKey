@@ -1191,7 +1191,10 @@ impl DicdataStore {
 
         // MARK: 検索によって得たindicesから辞書データを実際に取り出していく
         for (identifier, value) in indices {
-            let items = self.get_dicdata_from_loudstxt3(&identifier, &value, state);
+            let mut items = self.get_dicdata_from_loudstxt3(&identifier, &value, state);
+            if identifier == "memory" {
+                items = self.drop_stray_numbers(items, state);
+            }
             for element in items {
                 let Some((ruby_count, info)) = look_up_ruby(&element.ruby) else {
                     continue;
@@ -1423,6 +1426,7 @@ impl DicdataStore {
                 &unique_in_order(&memory_dict_indices),
                 state,
             );
+            memory = self.drop_stray_numbers(memory, state);
             memory.extend(
                 state
                     .learning_memory_manager
@@ -1579,6 +1583,7 @@ impl DicdataStore {
             let indices =
                 self.word_prediction_indices("memory", &char_ids, max_depth, include_exact, state);
             let mut memory = self.get_dicdata_from_loudstxt3("memory", &indices, state);
+            memory = self.drop_stray_numbers(memory, state);
             memory.extend(
                 state
                     .learning_memory_manager
@@ -2199,6 +2204,99 @@ impl DicdataStore {
             .any(|table| table.contains(&rcid))
     }
 
+    /// 助詞・接尾辞の「に」「さん」「し」「ご」「く」と読みが同じ数
+    const AMBIGUOUS_NUMBERS: [(char, &str); 5] = [
+        ('2', "ニ"),
+        ('3', "サン"),
+        ('4', "シ"),
+        ('5', "ゴ"),
+        ('9', "ク"),
+    ];
+
+    /// 数字（全角も）の、助詞などと同じ読み
+    fn ambiguous_reading(digit: char) -> Option<&'static str> {
+        Self::AMBIGUOUS_NUMBERS
+            .iter()
+            .find(|(half, _)| digit == *half || u32::from(digit) == u32::from(*half) + 0xFEE0)
+            .map(|(_, reading)| *reading)
+    }
+
+    /// 助詞などと同じ読みの、1 桁の数だけの語か（「に」→「2」）
+    #[must_use]
+    pub fn is_ambiguous_number(data: &DicdataElement) -> bool {
+        let mut word = data.word.chars();
+        let reading = word.next().and_then(Self::ambiguous_reading);
+        reading.is_some_and(|reading| data.ruby == reading) && word.next().is_none()
+    }
+
+    /// 助詞などと読みが同じ数をかなに戻した表記（「プリズム2設定」→「プリズムに設定」）。無ければ None
+    #[must_use]
+    pub fn number_as_kana(data: &DicdataElement) -> Option<String> {
+        let mut found = false;
+        let mut word = String::new();
+        for c in data.word.chars() {
+            match Self::ambiguous_reading(c).filter(|reading| data.ruby.contains(reading)) {
+                Some(reading) => {
+                    found = true;
+                    word.push_str(&reading.to_hiragana());
+                }
+                None => word.push(c),
+            }
+        }
+        found.then_some(word)
+    }
+
+    /// 学習した句の端に、助詞などの誤変換と見分けられない 1 桁の数があるか（「プリズム2」「2設定」）。
+    /// 数える語や接頭詞が付くものと、打った数字は含めない（ADR-064）。
+    #[must_use]
+    pub fn has_stray_number(data: &DicdataElement) -> bool {
+        let digit = |c: char| c.is_ascii_digit() || ('０'..='９').contains(&c);
+        let mut from_end = data.word.chars().rev();
+        let ends = from_end
+            .next()
+            .and_then(Self::ambiguous_reading)
+            .is_some_and(|reading| data.ruby.ends_with(reading))
+            && from_end.next().is_some_and(|c| !digit(c) && c != '第')
+            && !(557..=560).contains(&CIDData::base(data.lcid));
+        let mut from_start = data.word.chars();
+        // 文節の境目でつないだ句は、前の文節の品詞を持つ。「2回」のような数える語なら、右の品詞が数にならない
+        let starts = from_start
+            .next()
+            .and_then(Self::ambiguous_reading)
+            .is_some_and(|reading| data.ruby.starts_with(reading))
+            && from_start
+                .next()
+                .is_some_and(|c| !digit(c) && !"十百千万億兆".contains(c))
+            && CIDData::base(data.lcid) == CIDData::数.cid()
+            && CIDData::base(data.rcid) == CIDData::数.cid();
+        ends || starts
+    }
+
+    /// 長期記憶から引いた句のうち、助詞などの誤変換と見分けられない数を含むものを除く（ADR-064）。
+    /// 辞書とユーザー辞書にある語（「中3」）と、英字に続く数（「PS5」。型番かもしれない）は残す。
+    fn drop_stray_numbers(
+        &mut self,
+        mut memory: Vec<DicdataElement>,
+        state: &mut DicdataStoreState,
+    ) -> Vec<DicdataElement> {
+        memory.retain(|data| {
+            let model = data
+                .word
+                .chars()
+                .rev()
+                .nth(1)
+                .is_some_and(|c| c.is_ascii_alphabetic());
+            model
+                || !Self::has_stray_number(data)
+                || self
+                    .standard_words(&data.ruby, state)
+                    .iter()
+                    .chain(&self.user_words(&data.ruby, state))
+                    .any(|word| word.word == data.word)
+        });
+        memory
+    }
+
     /// 学習を有効にする語彙を決める。
     #[must_use]
     pub fn need_w_value_memory(data: &DicdataElement) -> bool {
@@ -2252,4 +2350,41 @@ fn unique_in_order(indices: &[usize]) -> Vec<usize> {
         .copied()
         .filter(|index| seen.insert(*index))
         .collect()
+}
+
+#[cfg(test)]
+mod stray_number_tests {
+    use super::*;
+
+    #[test]
+    fn a_phrase_with_a_number_read_like_a_particle_is_stray() {
+        let number = CIDData::数.cid();
+        let noun = CIDData::一般名詞.cid();
+        let element = |word: &str, ruby: &str, lcid: i64, rcid: i64| {
+            let metadata = DicdataElementMetadata::IS_LEARNED;
+            DicdataElement::new(word, ruby, lcid, rcid, 0, 0.0, 0.0, metadata)
+        };
+        for data in [
+            element("プリズム2", "プリズムニ", noun, noun),
+            element("プリズム２", "プリズムニ", noun, number),
+            element("2設定", "ニセッテイ", number, number),
+            element("田中3", "タナカサン", noun, number),
+        ] {
+            assert!(DicdataStore::has_stray_number(&data), "{}", data.word);
+        }
+        for data in [
+            element("2", "ニ", number, number),
+            element("12", "ジュウニ", number, number),
+            element("第2", "ダイニ", noun, number),
+            element("2回", "ニカイ", number, 1300),
+            element("約5", "ヤクゴ", 560, number),
+            element("5万", "ゴマン", number, number),
+            element("レベル6", "レベルロク", noun, number),
+            element("プリズム2", "プリズム2", noun, number),
+            element("レベル7", "レベルナナ", noun, number),
+            element("プリズムに", "プリズムニ", noun, 150),
+        ] {
+            assert!(!DicdataStore::has_stray_number(&data), "{}", data.word);
+        }
+    }
 }

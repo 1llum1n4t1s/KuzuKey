@@ -902,6 +902,7 @@ async fn forgets_a_learned_candidate() {
         service.forget_candidate(Request::new(ForgetCandidateRequest {
             index: index as i32,
             text: text.to_string(),
+            remove: false,
         }))
     };
     // 違う文字列（一覧が変わった）・覚えていない候補は何もしない
@@ -960,6 +961,7 @@ async fn forgotten_words_do_not_come_back() {
             .forget_candidate(Request::new(ForgetCandidateRequest {
                 index: index as i32,
                 text: word.to_string(),
+                remove: false,
             }))
             .await
             .unwrap()

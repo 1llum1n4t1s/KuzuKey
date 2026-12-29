@@ -50,6 +50,8 @@ pub enum WindowAction {
         choice: Option<Choice>,
         /// 一覧の右に、語釈の代わりに出す箱（言い換えの結果）。
         detail: Option<Detail>,
+        /// ×を押したことを知らせる先。
+        forget: Option<Choice>,
     },
     SetInputMode(String),
 }
@@ -63,7 +65,7 @@ pub struct Detail {
     pub acceptable: bool,
 }
 
-/// 候補をクリックで選んだことを知らせる先（`window.proto` の `CandidateChoice`）。
+/// 候補をクリックで選んだことと、×を押したことを知らせる先（`window.proto` の `CandidateChoice`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Choice {
     /// client の窓の HWND の下位 32bit。
@@ -139,6 +141,10 @@ impl WindowServiceProto for WindowService {
                     title: detail.title,
                     text: detail.text,
                     acceptable: detail.acceptable,
+                }),
+                forget: request.forget.map(|forget| Choice {
+                    window: forget.window,
+                    generation: forget.generation,
                 }),
             })
             .await?;

@@ -57,10 +57,22 @@ pub enum UserEvent {
     /// パイプの待ち受けが終わった。
     PipeClosed,
     WindowAction(WindowAction),
-    /// ×を押した候補の記憶を消せなかった。
-    ForgetFailed {
+    /// ×を押した。
+    Forget {
         index: i32,
         text: String,
+    },
+    /// ×を知らせてから `FORGET_TIMEOUT` が過ぎた。
+    ForgetUnanswered {
+        number: u32,
+        index: i32,
+        text: String,
+    },
+    /// ×を押した候補の記憶を消し終えた（消せなかったときも）。
+    ForgetFinished {
+        index: i32,
+        text: String,
+        response: shared::proto::ForgetCandidateResponse,
     },
     /// WebView2 のプロセスが落ちた。
     WebViewFailed(recovery::Page),
@@ -80,6 +92,9 @@ enum PageMessage {
     Resize { width: f64, height: f64, seq: u64 },
     Choose { choice: u64, index: i32 },
 }
+
+/// ×を知らせてから、一覧の送り直しを待つ時間。client が server を待つ 3 秒より長くする。
+const FORGET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// 上に出す側を決めるときに見込む、一覧の高さ（CSS px。案の箱の高さの上限）。箱が出て伸びても、
 /// 決めた側を変えないため。
@@ -124,9 +139,10 @@ impl ChoiceState {
 }
 
 /// 候補をクリックしたことを、client の窓へ知らせる。`message` が 0（登録の失敗）なら何もしない。
-fn post_choice(message: u32, choice: Choice, index: i32) {
+/// 返すのは、知らせたか。
+fn post_choice(message: u32, choice: Choice, index: i32) -> bool {
     if message == 0 {
-        return;
+        return false;
     }
     // 窓ハンドルは下位 32bit だけが有効で、符号を拡張して戻せる
     let window = HWND(choice.window as i32 as isize as *mut std::ffi::c_void);
@@ -143,7 +159,9 @@ fn post_choice(message: u32, choice: Choice, index: i32) {
             "Failed to post the chosen candidate: {:#010x}",
             error.code().0
         );
+        return false;
     }
+    true
 }
 
 /// 入力モード表示を出したり隠したりした世代。隠す予約は、そのあと世代が進んでいれば無効。
@@ -196,6 +214,12 @@ struct CandidateState {
     side: Option<bool>,
     /// クリックで選べる一覧の状態。
     choice: ChoiceState,
+    /// ×を押したことを知らせる先。無ければ、server に直接頼む。
+    forget: Option<Choice>,
+    /// ×を知らせた回数。
+    forgets: u32,
+    /// ×を知らせて、一覧の送り直しを待っている間は、その番号。同じ一覧が届いても描き直す（ページは押した×を消している）。
+    awaiting: Option<u32>,
     /// 一覧の右に出す箱（JSON。無ければ null）。
     detail: String,
     /// 内容の大きさ（CSS px）。
@@ -210,6 +234,15 @@ impl CandidateState {
     fn next_seq(&mut self) -> u64 {
         self.sent_seq += 1;
         self.sent_seq
+    }
+
+    /// 最新の一覧の `index` 番目が `text` か。
+    fn lists(&self, index: i32, text: &str) -> bool {
+        let candidates: Vec<String> = serde_json::from_str(&self.candidates).unwrap_or_default();
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| candidates.get(index))
+            .is_some_and(|shown| shown == text)
     }
 
     /// 最新の内容をページへ送り直すスクリプト。
@@ -304,15 +337,9 @@ fn build_candidate_webview(
             };
             match message {
                 PageMessage::Ready => page_proxy.send_event(UserEvent::Ready).unwrap(),
-                // ×を押した候補の記憶を、server に消してもらう
                 PageMessage::Forget { index, text } => {
                     let index = i32::try_from(index).unwrap_or(-1);
-                    let proxy = page_proxy.clone();
-                    tokio::spawn(async move {
-                        if !forget::forget(index, text.clone()).await {
-                            let _ = proxy.send_event(UserEvent::ForgetFailed { index, text });
-                        }
-                    });
+                    let _ = page_proxy.send_event(UserEvent::Forget { index, text });
                 }
                 PageMessage::Resize { width, height, seq } => page_proxy
                     .send_event(UserEvent::Resize { width, height, seq })
@@ -470,6 +497,9 @@ async fn run() -> anyhow::Result<()> {
         above: false,
         side: None,
         choice: ChoiceState::default(),
+        forget: None,
+        forgets: 0,
+        awaiting: None,
         detail: "null".to_string(),
         size: candidate_window
             .inner_size()
@@ -529,11 +559,71 @@ async fn run() -> anyhow::Result<()> {
                         ),
                     );
                 }
-                UserEvent::ForgetFailed { index, text } => {
+                UserEvent::Forget { index, text } => {
+                    // ページが前の一覧のものを送ったときは、何もしない
+                    if !state.lists(index, &text) {
+                        return;
+                    }
+                    // client に頼むと、消えた候補を一覧と入力中の表示から外せる
+                    if state
+                        .forget
+                        .is_some_and(|target| post_choice(choose_message, target, index))
+                    {
+                        state.forgets = state.forgets.wrapping_add(1);
+                        let number = state.forgets;
+                        state.awaiting = Some(number);
+                        // client が受け付けなかったときは、消せなかったことを出して×を戻す
+                        let proxy = event_loop_proxy.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(FORGET_TIMEOUT).await;
+                            let _ = proxy.send_event(UserEvent::ForgetUnanswered {
+                                number,
+                                index,
+                                text,
+                            });
+                        });
+                        return;
+                    }
+                    let proxy = event_loop_proxy.clone();
+                    tokio::spawn(async move {
+                        let response = forget::forget(index, text.clone()).await;
+                        let _ = proxy.send_event(UserEvent::ForgetFinished {
+                            index,
+                            text,
+                            response,
+                        });
+                    });
+                }
+                UserEvent::ForgetUnanswered {
+                    number,
+                    index,
+                    text,
+                } => {
+                    if state.awaiting == Some(number) {
+                        let _ = event_loop_proxy.send_event(UserEvent::ForgetFinished {
+                            index,
+                            text,
+                            response: shared::proto::ForgetCandidateResponse {
+                                failed: true,
+                                ..Default::default()
+                            },
+                        });
+                    }
+                }
+                UserEvent::ForgetFinished {
+                    index,
+                    text,
+                    response,
+                } => {
                     let text = serde_json::Value::from(text);
                     let _ = evaluate(
                         &candidate_webview,
-                        &format!("restoreForget({index},{text})"),
+                        &format!(
+                            "finishForget({index},{text},{},{},{})",
+                            serde_json::Value::from(response.note()),
+                            response.failed,
+                            serde_json::Value::from(response.learned)
+                        ),
                     );
                 }
                 UserEvent::Choose { choice, index } => {
@@ -715,7 +805,9 @@ async fn run() -> anyhow::Result<()> {
                             notes,
                             choice,
                             detail,
+                            forget,
                         } => {
+                            state.forget = forget;
                             // 同じ一覧でも知らせる先は変わり得る（同じ文をもう一度言い換えたとき）ので、
                             // 同じ一覧を飛ばす前に送る
                             if let Some(script) = state.choice.set(choice) {
@@ -753,7 +845,8 @@ async fn run() -> anyhow::Result<()> {
                                 .unwrap();
                             // 文節変換では Space のたびに同じ一覧が届く。描き直すと選択の無い
                             // 1 ページ目が一瞬出てちらつくので、同じ一覧なら選択の更新だけを待つ
-                            let same_list = serialized == state.candidates
+                            let same_list = state.awaiting.take().is_none()
+                                && serialized == state.candidates
                                 && learned == state.learned
                                 && notes == state.notes;
                             let show_gloss = applied_appearance.show_gloss && !choosable;

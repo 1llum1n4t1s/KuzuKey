@@ -16,7 +16,7 @@ message SetPositionRequest {
   bool above = 2; // 位置の上に出す（入らなければ下）。言い換えの一覧で使う
 }
 
-// 候補をクリックで選んだときに、client へ知らせる先。ui は、RegisterWindowMessageW("KuzuKeyChooseCandidate") の
+// 候補をクリックで選んだときと、×を押したときに、client へ知らせる先。ui は、RegisterWindowMessageW("KuzuKeyChooseCandidate") の
 // メッセージを window へ PostMessage する（WPARAM = generation、LPARAM = 候補の添字。箱の「置き換える」は -1 から行の添字を引いた値）。
 message CandidateChoice {
   uint32 window = 1; // HWND の下位 32bit
@@ -38,6 +38,7 @@ message SetCandidateRequest {
   repeated string notes = 4; // candidates と同じ順。校正支援が足した候補の説明（「ら抜きの訂正」など）。無ければ空
   optional CandidateChoice choice = 5; // クリックで選べる一覧（言い換え）のときだけ
   optional CandidateDetail detail = 6; // 無ければ、設定に従って語釈を出す
+  optional CandidateChoice forget = 7; // ×を押したことを知らせる先。無ければ（古い client）、ui が server に直接頼む
 }
 
 // 変換候補を選択するメッセージ

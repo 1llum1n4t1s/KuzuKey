@@ -1,6 +1,6 @@
 //! 変換候補の表示用の文字列と、確定する文字数の変換。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kana_kanji_converter::converter_api::Candidate;
 use kana_kanji_converter::dictionary_management::entry::DicdataElementMetadata;
@@ -26,12 +26,24 @@ pub fn construct_candidate_string(candidate: &Candidate, reading: &[Character]) 
     result
 }
 
+/// ユーザー辞書にある、小文字の英字で始まる語の（読み, 表記）。読みは片仮名。
+pub type RegisteredEnglish = HashSet<(String, String)>;
+
 /// 小文字で始まる英単語の候補（`support`）のすぐ後ろに、先頭を大文字にした候補（`Support`）を足す。
 /// 同じ文字列の候補がすでにあれば足さない。足した候補は、選ぶと大文字の語として学習する。
-pub fn with_capitalized(candidates: Vec<Candidate>) -> Vec<Candidate> {
+/// ユーザー辞書の語（`registered`）は、登録したとおりの表記だけを出す。
+pub fn with_capitalized(
+    candidates: Vec<Candidate>,
+    registered: &RegisteredEnglish,
+) -> Vec<Candidate> {
     let capitalized: Vec<Option<Candidate>> = candidates
         .iter()
         .map(|candidate| {
+            if candidate.data.first().is_some_and(|element| {
+                registered.contains(&(element.ruby.clone(), element.word.clone()))
+            }) {
+                return None;
+            }
             capitalize(candidate).filter(|upper| candidates.iter().all(|c| c.text != upper.text))
         })
         .collect();
@@ -103,9 +115,12 @@ fn is_english(candidate: &Candidate) -> bool {
 }
 
 /// かなの読みで引いた、小文字で始まる英単語の候補なら、先頭を大文字にしたもの。
+/// メールアドレスや URL など、単語に使わない文字を含むものは対象にしない。
 fn capitalize(candidate: &Candidate) -> Option<Candidate> {
     let first = candidate.text.chars().next()?;
-    if !first.is_ascii_lowercase() || !is_english(candidate) {
+    let is_word = |c: char| c.is_ascii_alphabetic() || matches!(c, ' ' | '-' | '\'');
+    if !first.is_ascii_lowercase() || !candidate.text.chars().all(is_word) || !is_english(candidate)
+    {
         return None;
     }
     let upper = |text: &str| {
@@ -297,12 +312,15 @@ mod tests {
     fn capitalized_english_follows_the_lowercase_word() {
         let mut learned = word("support", "サポート");
         learned.data[0].metadata = DicdataElementMetadata::IS_LEARNED;
-        let result = with_capitalized(vec![
-            word("サポート", "サポート"),
-            learned,
-            word("online support", "オンラインサポート"),
-            word("差ポート", "サポート"),
-        ]);
+        let result = with_capitalized(
+            vec![
+                word("サポート", "サポート"),
+                learned,
+                word("online support", "オンラインサポート"),
+                word("差ポート", "サポート"),
+            ],
+            &RegisteredEnglish::new(),
+        );
         assert_eq!(
             texts(&result),
             [
@@ -321,16 +339,51 @@ mod tests {
 
     #[test]
     fn capitalized_english_is_not_added_twice_or_for_other_words() {
-        let result = with_capitalized(vec![
-            word("support", "サポート"),
-            word("Support", "サポート"),
-            word("Caterium", "カテリウム"),
-            word("ok", "ok"),
-            word("support", "サポート"),
-        ]);
+        let result = with_capitalized(
+            vec![
+                word("support", "サポート"),
+                word("Support", "サポート"),
+                word("Caterium", "カテリウム"),
+                word("ok", "ok"),
+                word("support", "サポート"),
+            ],
+            &RegisteredEnglish::new(),
+        );
         assert_eq!(
             texts(&result),
             ["support", "Support", "Caterium", "ok", "support"]
+        );
+    }
+
+    #[test]
+    fn registered_words_and_addresses_are_not_capitalized() {
+        let registered = RegisteredEnglish::from([("サポ".into(), "support".into())]);
+        let result = with_capitalized(
+            vec![
+                word("support", "サポ"),
+                word("taro@example.com", "タロ"),
+                word("example.com/a", "サイト"),
+                word("don't", "ドント"),
+            ],
+            &registered,
+        );
+        assert_eq!(
+            texts(&result),
+            [
+                "support",
+                "taro@example.com",
+                "example.com/a",
+                "don't",
+                "Don't"
+            ]
+        );
+        // 同じ表記でも、別の読みで引いた辞書の語には足す
+        assert_eq!(
+            texts(&with_capitalized(
+                vec![word("support", "サポート")],
+                &registered
+            )),
+            ["support", "Support"]
         );
     }
 

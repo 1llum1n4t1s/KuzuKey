@@ -646,10 +646,12 @@ const PAGE: &str = r##"                <style>
                         return button;
                     }
 
-                    // 記憶を消せなかった候補に、×を戻す
-                    function restoreForget(index, text) {
+                    // 記憶を消した結果を行に添える。消せなかった候補には、×を戻す
+                    function finishForget(index, text, note, failed, marks) {
                         if (candidates[index] === text) {
-                            learned[index] = true;
+                            if (marks.length === candidates.length) learned = marks;
+                            else learned[index] = failed;
+                            notes[index] = note;
                             render();
                         }
                     }

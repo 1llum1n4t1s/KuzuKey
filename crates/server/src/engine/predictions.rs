@@ -134,29 +134,23 @@ impl Engine {
             .request_word_predictions(&composing_text, &options, 1);
     }
 
-    /// 入力の履歴の 1 件を忘れる。学習の記憶にある同じ文も忘れる（辞書の 1 語なら、その学習は残す）。
+    /// 入力の履歴の 1 件を忘れる。学習の記憶にある同じ文や語も忘れる（残すと、同じ表記がまた予測の先頭に出る）。
     pub(super) fn forget_history(
         &mut self,
         reading: &str,
         text: &str,
     ) -> Result<bool, NotForgotten> {
-        let katakana = reading.to_katakana();
-        if self
-            .converter
-            .standard_words(&katakana)
-            .iter()
-            .any(|element| element.word == text)
-        {
-            return Ok(self.history.remove(reading, text));
-        }
+        // 履歴は打った幅のまま、学習の記憶は半角の数字で残っている
+        let word = digits::half(text);
+        let katakana = digits::half(&reading.to_katakana());
         let sentence = Candidate::new(
-            text,
+            word.clone(),
             0.0,
             ComposingCount::InputCount(0),
             MIDData::Bos.mid(),
             vec![DicdataElement::new(
-                text.to_string(),
-                katakana,
+                word.clone(),
+                katakana.clone(),
                 0,
                 0,
                 0,
@@ -167,15 +161,22 @@ impl Engine {
             false,
             false,
         );
-        let done = self.forget_memory(&sentence);
+        // 選んだのはこの読みの 1 件なので、読みの違う同じ表記は残す
+        let result = self.converter.forget_memory_of_reading(&sentence);
+        let done = self.memory_rewritten(result);
         self.stop_composition();
         self.correction = None;
+        self.selections.forget(&katakana, &word);
         if !done {
             // 履歴も残し、もう一度忘れられるようにする
             return Err(NotForgotten);
         }
         // 選び直した記録も消す（残すと、読みを最後まで打ったときに、また先頭に出る）
-        let chosen = self.choices.forget(reading, &digits::half(text));
+        let chosen = self.choices.forget(reading, &word);
+        self.unmark(&sentence.data);
+        for prediction in &mut self.predictions {
+            prediction.history &= prediction.reading != reading || prediction.text != text;
+        }
         Ok(self.history.remove(reading, text) || chosen)
     }
 }

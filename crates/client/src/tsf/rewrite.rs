@@ -33,7 +33,7 @@ use crate::engine::{
     composition::{warn_on_error, CompositionState, Reconversion},
     ipc_service::{close_candidate_window, Candidates, IPCService},
     keymap,
-    rewrite::{self, Click, Job, Session, Target},
+    rewrite::{self, accepted_forget, Click, Job, Session, Target},
     rewrite_bar::{Change, Delayed, Selected, Watched, DEFER_MILLIS, DELAY_MILLIS, WATCH_MILLIS},
     settings,
     state::IMEState,
@@ -476,6 +476,70 @@ impl TextServiceFactory {
         })
     }
 
+    /// 候補ウィンドウの操作を、通知の窓で受けるための宛先。
+    pub(crate) fn click_target(&self, generation: u32) -> Option<CandidateChoice> {
+        choose_message()?;
+        let window = self
+            .ensure_rewrite_window()
+            .inspect_err(|error| tracing::warn!("Failed to prepare the window: {error:?}"))
+            .ok()?;
+        Some(CandidateChoice {
+            // 窓の handle は下位 32 ビットだけが有効
+            window: window.0 as isize as u32,
+            generation,
+        })
+    }
+
+    /// ui からの知らせ。言い換えの一覧ではクリック、変換の一覧では×。
+    pub fn on_candidate_click(&self, generation: u32, index: isize) {
+        if self.is_rewriting() {
+            self.click_rewrite(generation, index);
+        } else if self.checked_forget(generation, index).is_some() {
+            warn_on_error(
+                "forget the candidate",
+                self.request_forget(generation, index),
+            );
+        }
+    }
+
+    /// ×を受け付けるなら、その行と今の状態。
+    fn checked_forget(&self, generation: u32, index: isize) -> Option<(i32, CompositionState)> {
+        let busy = self.is_busy();
+        let text_service = self.borrow().ok()?;
+        let composition = text_service.borrow_composition().ok()?;
+        let row = accepted_forget(busy, &composition, generation, index)?;
+        Some((row, composition.state.clone()))
+    }
+
+    /// 選んでいる候補が消えると入力中の表示も変わるので、`request_accept` と同じく、session の中で行う。
+    fn request_forget(&self, generation: u32, index: isize) -> anyhow::Result<()> {
+        let (tid, this, composition) = {
+            let text_service = self.borrow()?;
+            let composition = text_service.borrow_composition()?.tip_composition.clone();
+            (
+                text_service.tid,
+                text_service.this::<ITfTextInputProcessor>()?,
+                composition.ok_or_else(|| anyhow::anyhow!("no composition"))?,
+            )
+        };
+        let context = unsafe { composition.GetRange()?.GetContext() }?;
+        edit_session(
+            tid,
+            context.clone(),
+            TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+            Rc::new(move |_cookie| {
+                let factory = this.cast_object::<TextServiceFactory>()?;
+                // 後で実行されることがあるので、もう一度確かめる
+                if let Some((row, state)) = factory.checked_forget(generation, index) {
+                    factory.borrow_mut()?.context = Some(context.clone());
+                    factory.run_click(&[ClientAction::ForgetRow(row)], state);
+                }
+                Ok(())
+            }),
+        )?;
+        Ok(())
+    }
+
     /// 一覧の行のクリックで言い換えを頼み、箱の「置き換える」で確定する。古い一覧のものは捨てる。
     pub fn click_rewrite(&self, generation: u32, index: isize) {
         match self.checked_click(generation, index) {
@@ -515,7 +579,7 @@ impl TextServiceFactory {
     fn run_click(&self, actions: &[ClientAction], state: CompositionState) {
         let result = self.handle_action(actions, state);
         warn_on_error(
-            "handle the click on the rewrite",
+            "handle the click on the candidates",
             self.settle_action(result, true, actions).map(drop),
         );
     }

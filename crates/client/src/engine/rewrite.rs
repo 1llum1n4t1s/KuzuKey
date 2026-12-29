@@ -336,6 +336,27 @@ pub enum Click {
     Accept,
 }
 
+/// 変換の候補の×を受け付けるなら、その行。取り込み中・古い一覧・覚えていない候補は捨てる。
+pub fn accepted_forget(
+    busy: bool,
+    composition: &Composition,
+    generation: u32,
+    index: isize,
+) -> Option<i32> {
+    let converting = matches!(
+        composition.state,
+        CompositionState::Composing | CompositionState::Previewing | CompositionState::Converting
+    );
+    let candidates = &composition.candidates;
+    if busy || !converting || candidates.list_id() != generation {
+        return None;
+    }
+    let learned = usize::try_from(index)
+        .ok()
+        .and_then(|index| candidates.learned.get(index));
+    (learned == Some(&true)).then(|| i32::try_from(index).ok())?
+}
+
 /// 一覧のクリックを受け付けるなら、押されたもの。取り込み中・言い換え中でない・古い一覧・範囲外は捨てる。
 pub fn accepted_click(
     busy: bool,

@@ -68,3 +68,44 @@ fn offers_capitalized_english_next_to_the_word() {
         "{texts:?}"
     );
 }
+
+/// ユーザー辞書の語は、登録したとおりの表記だけを出す（選んで覚えた後も）。
+#[test]
+fn registered_words_are_not_capitalized() {
+    let home = common::Home::new(
+        "registered-english",
+        r#"{"learning":{"enable":true,"threshold":1},"candidates":{"prediction":false}}"#,
+    );
+    std::fs::write(
+        home.path().join("user_dictionary.json"),
+        r#"{"entries":[
+            {"reading":"ぬるぽが","word":"taro.123@example.com","pos":"proper-noun"},
+            {"reading":"ほほえみぽ","word":"nurupo","pos":"noun"},
+            {"reading":"ふるいたぽ","word":"gatto","pos":"short-reading"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut engine = home.engine();
+    for (reading, word) in [
+        ("ぬるぽが", "taro.123@example.com"),
+        ("ほほえみぽ", "nurupo"),
+        ("ふるいたぽ", "gatto"),
+    ] {
+        for chosen in [false, true] {
+            engine.clear_text();
+            let texts: Vec<String> = engine
+                .append_text(reading)
+                .suggestions
+                .into_iter()
+                .map(|suggestion| suggestion.text)
+                .collect();
+            let same: Vec<&String> = texts
+                .iter()
+                .filter(|text| text.eq_ignore_ascii_case(word))
+                .collect();
+            assert_eq!(same, [word], "chosen={chosen}: {texts:?}");
+            let index = texts.iter().position(|text| text == word).unwrap();
+            engine.commit_text(word, i32::try_from(index).unwrap());
+        }
+    }
+}

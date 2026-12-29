@@ -199,7 +199,7 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
             TIMER_REWRITE => factory.on_rewrite_watch(hwnd),
             _ => {}
         },
-        _ => factory.click_rewrite(generation, lparam.0),
+        _ => factory.on_candidate_click(generation, lparam.0),
     }
     true
 }

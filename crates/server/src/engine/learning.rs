@@ -1,5 +1,8 @@
 //! 学習・忘却・保存。
 
+use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
+use kana_kanji_converter::dictionary_management::entry::CIDData;
+
 use super::*;
 
 /// 1 回の「忘れる」で、同じ表記の別の区切りを探し直す回数の上限。
@@ -83,15 +86,18 @@ impl Engine {
                     .map(|p| (Some(p.reading.clone()), p.candidate.clone()))
             });
         let (reading, candidate) = found?;
-        self.memorize(&candidate, &mut Vec::new());
+        let before = self.word_before();
+        self.memorize(&candidate, before, None, &mut Vec::new());
         Some((reading, candidate.data))
     }
 
     /// 確定した語を覚える。回数は語（読みと表記）ごとに数え、覚える回数に届いた語だけを覚える。
-    /// `counted` は今回の確定で数えた語。同じ語が何度出ても、1 回と数える。
+    /// `before` は `word_before`、`after` は次の語（分かるとき）。`counted` は今回の確定で数えた語。同じ語が何度出ても、1 回と数える。
     pub(super) fn memorize(
         &mut self,
         candidate: &Candidate,
+        before: Option<i64>,
+        after: Option<&DicdataElement>,
         counted: &mut Vec<(String, String, bool)>,
     ) {
         // 打った読みに収まる語が無い候補（予測）と、覚えない入力
@@ -100,7 +106,12 @@ impl Engine {
         }
         let threshold = self.settings.learning_threshold;
         let mut reached = Vec::with_capacity(candidate.data.len());
-        for element in &candidate.data {
+        let strays = digits::strays(before, &candidate.data, after);
+        for (element, stray) in candidate.data.iter().zip(strays) {
+            if stray {
+                reached.push(false);
+                continue;
+            }
             let (ruby, word) = (element.ruby.as_str(), element.word.as_str());
             let known = counted.iter().find(|(r, w, _)| r == ruby && w == word);
             let result = match known {
@@ -148,10 +159,15 @@ impl Engine {
     /// # Errors
     /// 長期記憶を書き直せなかったとき。一覧の印は残るので、もう一度忘れられる。
     pub fn forget_candidate(&mut self, index: i32, text: &str) -> Result<bool, NotForgotten> {
+        let marks = self.learned_marks(index, text);
         let Ok(index) = usize::try_from(index) else {
             return Ok(false);
         };
-        // 通常の候補を忘れるときは、同じ表記の入力の履歴も忘れる
+        // 印の無い行（×で消した行の Delete など）では、読みの違う同じ表記の履歴まで消さない
+        if marks.get(index) != Some(&true) {
+            return Ok(false);
+        }
+        // どの一覧から忘れるときも、同じ表記の入力の履歴も忘れる（残すと、また予測の先頭に出る）
         let mut removed = false;
         let candidate = match &self.clauses {
             Some(clauses) => {
@@ -162,6 +178,7 @@ impl Engine {
                     .flatten()
                     .and_then(|unit| unit.choices.get(index))
                     .and_then(|choice| choice.candidate.clone())
+                    .inspect(|_| removed = self.forget_shown_history(text))
             }
             // 一覧の先頭は予測で、その後ろが `last_candidates`
             None => match index.checked_sub(self.predictions.len()) {
@@ -171,7 +188,7 @@ impl Engine {
                         .get(index)
                         .filter(|(shown, _, _)| shown == text)
                         .map(|(_, _, candidate)| candidate.clone());
-                    removed = found.is_some() && self.history.remove_text(text);
+                    removed = found.is_some() && self.forget_shown_history(text);
                     found
                 }
                 None => match self.predictions.get(index).filter(|p| p.text == text) {
@@ -179,7 +196,11 @@ impl Engine {
                         let reading = p.reading.clone();
                         return self.forget_history(&reading, text);
                     }
-                    found => found.map(|p| p.candidate.clone()),
+                    found => {
+                        let found = found.map(|p| p.candidate.clone());
+                        removed = found.is_some() && self.forget_shown_history(text);
+                        found
+                    }
                 },
             },
         };
@@ -249,10 +270,208 @@ impl Engine {
         if !done {
             return Err(NotForgotten);
         }
-        // 一覧の印も外す（同じ一覧のまま、もう一度忘れようとしても何もしない）
+        self.unmark(&candidate.data);
+        Ok(true)
+    }
+
+    /// 表記が `text` の入力の履歴を、読みと数字の幅によらず忘れる。履歴は打ったときの幅で残っている。
+    fn forget_shown_history(&mut self, text: &str) -> bool {
+        let mut removed = false;
+        for text in [digits::half(text), digits::wide(text), text.to_string()] {
+            removed |= self.history.remove_text(&text);
+        }
+        for prediction in &mut self.predictions {
+            prediction.history &= digits::half(&prediction.text) != digits::half(text);
+        }
+        removed
+    }
+
+    /// いま出している一覧の各候補が、覚えた語を含むか。`index` 番目が `text` でなければ（一覧が変わった）空。
+    pub fn learned_marks(&mut self, index: i32, text: &str) -> Vec<bool> {
+        let marks: Vec<(String, bool)> =
+            if let Some(clauses) = &self.clauses {
+                let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
+                let shown = clauses.response(&widths);
+                shown.candidates.into_iter().zip(shown.learned).collect()
+            } else {
+                // 選び直した表記は、エンジンの記憶に無くても印が付く
+                let chosen = self.choices.get(
+                    self.composing_text.convert_target(),
+                    self.settings.learning_threshold,
+                );
+                self.predictions
+                    .iter()
+                    .map(|p| (p.text.clone(), p.history || learned(&p.candidate)))
+                    .chain(self.last_candidates.iter().enumerate().map(
+                        |(at, (text, _, candidate))| {
+                            let chosen =
+                                at == 0 && chosen.as_deref() == Some(digits::half(text).as_str());
+                            (text.clone(), chosen || learned(candidate))
+                        },
+                    ))
+                    .collect()
+            };
+        let same = usize::try_from(index)
+            .ok()
+            .and_then(|index| marks.get(index))
+            .is_some_and(|(shown, _)| shown == text);
+        if same {
+            marks.into_iter().map(|(_, learned)| learned).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// 忘れた候補が、いま変換し直しても出ないもの（記憶だけから出ていたもの）なら、一覧から外す。
+    /// 先頭を外すときは、それを直しただけの校正の候補（すぐ後ろ）も外す。
+    /// 返すのは、外した後の一覧の印（`learned_marks`）と外した件数。外さなければ None。
+    pub fn remove_forgotten(&mut self, index: i32, text: &str) -> Option<(Vec<bool>, i32)> {
+        let mut marks = self.learned_marks(index, text);
+        let index = usize::try_from(index).ok()?;
+        if index >= marks.len() {
+            return None;
+        }
+        let mut removed = 1;
+        if let Some(mut clauses) = self.clauses.take() {
+            removed = self.remove_forgotten_choice(&mut clauses, index, text);
+            self.clauses = Some(clauses);
+            if removed == 0 {
+                return None;
+            }
+        } else {
+            let listed = index.checked_sub(self.predictions.len());
+            // 予測でない候補は、必ず 1 件は残す
+            if listed.is_some() && self.last_candidates.len() < 2 || self.comes_back(listed, text) {
+                return None;
+            }
+            match listed {
+                None => {
+                    self.predictions.remove(index);
+                }
+                Some(at) => {
+                    self.last_candidates.remove(at);
+                    if at == 0 {
+                        let fix = self
+                            .last_candidates
+                            .first()
+                            .filter(|(_, _, candidate)| candidate.data.is_empty())
+                            .map(|(text, _, _)| text.clone())
+                            .filter(|_| self.last_candidates.len() > 1);
+                        if fix.is_some_and(|fix| !self.comes_back(Some(0), &fix)) {
+                            self.last_candidates.remove(0);
+                            removed = 2;
+                        }
+                        // どれも、外した先頭の候補についての状態
+                        self.corrected_reading = self.leading_correction();
+                        self.reordered = false;
+                        self.converted_first = None;
+                    }
+                }
+            }
+        }
+        marks.drain(index..index + removed);
+        Some((marks, i32::try_from(removed).unwrap_or(i32::MAX)))
+    }
+
+    /// 先頭が打ち間違いを直した候補なら、直した読み。
+    fn leading_correction(&self) -> Option<String> {
+        let (text, _, candidate) = self.last_candidates.first()?;
+        let (_, found) = self.correction.as_ref()?;
+        found
+            .as_ref()
+            .filter(|found| found.text == *text && reads_as(candidate, &found.reading))
+            .map(|found| found.reading.clone())
+    }
+
+    /// 入力中の読みを変換し直すと、`text` がまた出るか。`listed` が None なら、予測に出るか。
+    fn comes_back(&mut self, listed: Option<usize>, text: &str) -> bool {
+        let response = self.converted_again();
+        let count = match listed {
+            Some(_) => response.suggestions.len(),
+            None => usize::try_from(response.prediction_count).unwrap_or(0),
+        };
+        let word = digits::half(text);
+        response
+            .suggestions
+            .iter()
+            .take(count)
+            .any(|suggestion| digits::half(&suggestion.text) == word)
+    }
+
+    /// 入力中の読みを変換し直した一覧。出している一覧は変えない。
+    fn converted_again(&mut self) -> proto::ComposingText {
+        let last_candidates = std::mem::take(&mut self.last_candidates);
+        let predictions = std::mem::take(&mut self.predictions);
+        let corrected_reading = self.corrected_reading.take();
+        let converted_first = self.converted_first.take();
+        let reordered = self.reordered;
+
+        let response = self.convert();
+        let response = self.with_predictions(response);
+
+        self.last_candidates = last_candidates;
+        self.predictions = predictions;
+        self.corrected_reading = corrected_reading;
+        self.converted_first = converted_first;
+        self.reordered = reordered;
+        response
+    }
+
+    /// 注目文節の `index` 番目（表示が `text`）が、並べ直しても出ない候補なら外す。返すのは外した件数。
+    fn remove_forgotten_choice(
+        &mut self,
+        clauses: &mut ClauseConversion,
+        index: usize,
+        text: &str,
+    ) -> usize {
+        let Some(unit) = clauses.units.get_mut(clauses.focus) else {
+            return 0;
+        };
+        if unit.choices.len() < 2 || index >= unit.choices.len() {
+            return 0;
+        }
+        let word = digits::half(text);
+        let mut fresh = Unit::new(unit.reading.clone(), None);
+        self.list_choices(&mut fresh);
+        if fresh
+            .choices
+            .iter()
+            .any(|choice| digits::half(&choice.text) == word)
+        {
+            return 0;
+        }
+        // 0 番目は入力全体の変換を区切ったものなので、変換し直した文に含まれるなら残す
+        if index == 0
+            && self
+                .converted_again()
+                .suggestions
+                .iter()
+                .any(|suggestion| digits::half(&suggestion.text).contains(&word))
+        {
+            return 0;
+        }
+        // 0 番目を直した校正の候補は、0 番目と一緒に外す
+        let fixed = index == 0
+            && unit.choices.len() > 2
+            && unit.choices.get(1).is_some_and(|fix| {
+                !fix.note.is_empty() && fresh.choices.iter().all(|choice| choice.text != fix.text)
+            });
+        let removed = 1 + usize::from(fixed);
+        unit.choices.drain(index..index + removed);
+        if unit.selected >= index + removed {
+            unit.selected -= removed;
+        } else {
+            unit.selected = unit.selected.min(index);
+        }
+        unit.selected = unit.selected.min(unit.choices.len() - 1);
+        removed
+    }
+
+    /// 一覧の印を外す（同じ一覧のまま、もう一度忘れようとしても何もしない）。
+    pub(super) fn unmark(&mut self, words: &[DicdataElement]) {
         let forget = |data: &mut Vec<DicdataElement>| {
             for element in data.iter_mut().filter(|element| {
-                candidate.data.iter().any(|forgotten| {
+                words.iter().any(|forgotten| {
                     forgotten.ruby == element.ruby && forgotten.word == element.word
                 })
             }) {
@@ -274,7 +493,6 @@ impl Engine {
                 }
             }
         }
-        Ok(true)
     }
 
     /// 一覧の先頭が読み全体の変換で、利用者が別の候補 `committed_text` を確定したとき、先頭を退けたとみなす。
@@ -302,20 +520,28 @@ impl Engine {
     /// 先頭に出した変換 `first` を利用者が `committed` に直して確定したとき、`first` に使った、誤って
     /// 覚えた句を忘れる。エンジンは確定した語をつないだもの（「で内容にしてください」）も覚えるので、一度
     /// 誤変換のまま確定すると、正しい表記を覚えた後も同じ点で残り、直しても先頭に戻る。
-    /// 忘れるのは、標準の辞書にもユーザー辞書にも無く、漢字とひらがなが混ざるものだけ。漢字の部分だけが違うもの
+    /// 忘れるのは、標準の辞書にもユーザー辞書にも無く、漢字とひらがなが混ざるものか、助詞などと
+    /// 見分けられない数が付くもの（「プリズム2」）だけ。漢字の部分だけが違うもの
     /// （「伊藤さん」と「伊東さん」）は、文脈で使い分けるので残す。忘れた語があれば true。
     pub(super) fn forget_rejected(&mut self, first: &Candidate, committed: &str) -> bool {
         if !self.records_learning() {
             return false;
         }
-        let committed = without_kanji(&digits::half(committed));
+        let shown = digits::half(committed);
+        let committed = without_kanji(&shown);
+        // 「プリズム2設定」を「プリズムに設定」に直したように、数をかなに直したか
+        let respelled = |element: &DicdataElement| {
+            DicdataStore::number_as_kana(element).is_some_and(|word| shown.contains(&word))
+        };
         let mut rejected = first.clone();
         rejected.data.retain(|element| {
             element
                 .metadata
                 .contains(DicdataElementMetadata::IS_LEARNED)
-                && element.word.chars().any(is_kanji)
-                && element.word.chars().any(|c| matches!(c, 'ぁ'..='ゖ'))
+                && (element.word.chars().any(is_kanji)
+                    && element.word.chars().any(|c| matches!(c, 'ぁ'..='ゖ'))
+                    || DicdataStore::has_stray_number(element)
+                    || respelled(element))
                 && !committed.contains(&without_kanji(&digits::half(&element.word)))
                 && self
                     .converter
@@ -345,7 +571,7 @@ impl Engine {
     }
 
     /// 忘れた後の始末をする。`result` が失敗なら、ログに残して false を返す。
-    fn memory_rewritten(&mut self, result: Result<(), LearningMemoryError>) -> bool {
+    pub(super) fn memory_rewritten(&mut self, result: Result<(), LearningMemoryError>) -> bool {
         // 打ち間違いの補正が覚えた変換と判断は、忘れる前の学習の点を持っている
         self.scored_readings.clear();
         self.typo_searched.clear();
@@ -379,15 +605,19 @@ impl Engine {
             return;
         }
         let mut counted = Vec::new();
-        for candidate in clauses
-            .units
-            .iter()
-            .filter_map(|unit| unit.chosen()?.candidate.as_ref())
-        {
+        let mut before = self.word_before();
+        for (index, unit) in clauses.units.iter().enumerate() {
+            let Some(candidate) = unit.chosen().and_then(|choice| choice.candidate.as_ref()) else {
+                before = Some(CIDData::一般名詞.cid());
+                continue;
+            };
+            let after = clauses.units.get(index + 1).map(Unit::words);
+            let after = after.as_ref().and_then(|words| words.first());
             // 前の文節を覚えたままだと、エンジンは 2 つの文節をつないだ語も学習し、
             // 次の文節変換で 1 文節にまとまってしまうので、文節ごとに切り離す
             self.stop_composition();
-            self.memorize(candidate, &mut counted);
+            self.memorize(candidate, before, after, &mut counted);
+            before = candidate.data.last().map(|word| CIDData::base(word.rcid));
         }
     }
 

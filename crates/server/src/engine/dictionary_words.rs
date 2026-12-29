@@ -1,5 +1,7 @@
 //! 辞書が 1 語としている読みを、Zenzai が 2 語以上に分けた表記を先頭にしない（ADR-048）。
 //! 「みしてい」は「未指定」で「見四手井」にせず、文の中の「ふたいほ」も「不逮捕」にする。
+//! 辞書の点数で大きく劣る区切り方のうち、人名などや、助詞まで 1 語にしたものも、辞書の区切りに戻す（ADR-065）。
+//! 「ばんの」は「版の」で「番野」に、「ですくとっぷ」は「デスクトップ」で「でスクトップ」にしない。
 
 use kana_kanji_converter::converter_api::candidate::Candidate;
 use kana_kanji_converter::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
@@ -8,6 +10,9 @@ use super::*;
 
 /// これより短い読みは、助詞などの分け方を Zenzai に任せる。
 const MIN_READING: usize = 3;
+
+/// 語の点数の和が、辞書の区切りよりこれだけ低い区切りは、Zenzai が選んでも使わない（ADR-065）。
+const UNLIKELY_SPLIT: f32 = 5.0;
 
 impl Engine {
     /// 先頭の候補のうち、辞書だけの変換（`dictionary`。`reading` の先頭からの読み）が 1 語にしている
@@ -76,7 +81,7 @@ impl Engine {
 }
 
 /// 読みの切れ目がそろう区間ごとに比べ、`dictionary` が漢字を含む 1 語（`is_word`）で `top` が 2 語以上の
-/// 区間をその語に置き換える。`dictionary` が `top` の途中までなら、後ろは `top` のまま。置き換える区間が
+/// 区間と、`top` の区切りが不自然な（`is_unlikely`）区間を、`dictionary` の語に置き換える。`dictionary` が `top` の途中までなら、後ろは `top` のまま。置き換える区間が
 /// 無ければ None。
 fn splice(
     top: &Candidate,
@@ -107,14 +112,14 @@ fn splice(
             }
         }
         let (span, rest) = ours.split_at(mine);
-        replaced_end = its == 1
-            && mine >= 2
-            && a >= MIN_READING
-            && their.word.chars().any(is_kanji)
-            && span.iter().map(|e| e.word.as_str()).collect::<String>() != their.word
-            && is_word(their);
+        let words = theirs.get(..its)?;
+        let whole_word =
+            its == 1 && mine >= 2 && a >= MIN_READING && their.word.chars().any(is_kanji);
+        replaced_end = (whole_word || is_unlikely(span, words, rest.first()))
+            && spelling(span) != spelling(words)
+            && words.iter().all(&mut is_word);
         if replaced_end {
-            data.push(their.clone());
+            data.extend_from_slice(words);
             replaced = true;
         } else {
             data.extend_from_slice(span);
@@ -134,6 +139,78 @@ fn splice(
         spliced.last_mid = dictionary.last_mid;
     }
     Some(spliced)
+}
+
+fn spelling(words: &[DicdataElement]) -> String {
+    words.iter().map(|e| e.word.as_str()).collect()
+}
+
+/// `span` の区切りが、同じ読みの辞書の区切り `words` より点数で大きく劣り、次のどれかに当たるか。
+/// `next` は `span` のすぐ後の語。
+/// - 辞書が普通の語にしている所を、人名などにしている（「総点検して」の「総点検志手」）
+/// - 名詞と助詞を、助詞まで含む 1 語にしている（「以外が」の「イガイガ」）
+/// - 片仮名の 1 語を分けている（「デスクトップ」の「でスクトップ」）
+fn is_unlikely(
+    span: &[DicdataElement],
+    words: &[DicdataElement],
+    next: Option<&DicdataElement>,
+) -> bool {
+    let chosen = |element: &DicdataElement| {
+        element
+            .metadata
+            .contains(DicdataElementMetadata::IS_LEARNED)
+            || element
+                .metadata
+                .contains(DicdataElementMetadata::IS_FROM_USER_DICTIONARY)
+    };
+    let score = |words: &[DicdataElement]| words.iter().map(DicdataElement::value).sum::<f32>();
+    if (span.len() == 1 && words.len() == 1)
+        || span.iter().any(chosen)
+        // 英字のつづり（「ATM」と「atm」）の選び分けは、ここでは変えない
+        || words.iter().any(|w| w.word.contains(|c: char| c.is_ascii_alphabetic()))
+        || score(words) - score(span) <= UNLIKELY_SPLIT
+    {
+        return false;
+    }
+    let katakana = match words {
+        [word] => is_katakana(&word.word),
+        _ => false,
+    };
+    if katakana {
+        return words.iter().all(|w| w.ruby.chars().count() >= MIN_READING);
+    }
+    let has_name = span.iter().any(is_name);
+    // 「志手さん」のような、敬称の前の人名は残す
+    if has_name && next.is_some_and(|next| next.lcid == NAME_SUFFIX) {
+        return false;
+    }
+    let named = has_name && !words.iter().any(is_name);
+    let swallowed = match (span, words) {
+        ([word], [_, .., last]) => is_case_particle(last) && !word.word.ends_with(&last.word),
+        _ => false,
+    };
+    named || swallowed
+}
+
+/// 固有名詞のうち、人名・地名・組織名などの品詞 ID か。
+fn is_name(element: &DicdataElement) -> bool {
+    (1288..=1293).contains(&element.lcid)
+}
+
+/// 「さん」など、人名に付く接尾の品詞 ID。
+const NAME_SUFFIX: i64 = 1302;
+
+/// 名詞に付く助詞（「が」「の」「は」など）か。
+fn is_case_particle(element: &DicdataElement) -> bool {
+    (147..=380).contains(&element.lcid)
+        && matches!(
+            element.word.as_str(),
+            "が" | "を" | "に" | "で" | "の" | "は" | "も" | "と" | "へ" | "から" | "まで"
+        )
+}
+
+fn is_katakana(word: &str) -> bool {
+    word.chars().all(|c| matches!(c, 'ァ'..='ヶ' | 'ー'))
 }
 
 pub(super) fn is_kanji(c: char) -> bool {
@@ -220,6 +297,90 @@ mod tests {
         assert_eq!(spliced(&top, &[("わかった", "ワカッタ")]), None);
         let top = [("未", "ミ"), ("指定", "シテイ")];
         assert_eq!(spliced(&top, &[("未指定", "ミシテイ")]), None);
+    }
+
+    /// (表記, 読み, 左の品詞 ID, 点数) の並びの候補。
+    fn scored(words: &[(&str, &str, i64, f32)], metadata: DicdataElementMetadata) -> Candidate {
+        let mut scored = candidate(1, &[]);
+        scored.data = words
+            .iter()
+            .map(|&(word, ruby, id, value)| {
+                DicdataElement::new(
+                    word.to_string(),
+                    ruby.to_string(),
+                    id,
+                    id,
+                    0,
+                    value,
+                    0.0,
+                    metadata,
+                )
+            })
+            .collect();
+        scored
+    }
+
+    #[test]
+    fn an_unlikely_split_returns_to_the_dictionary() {
+        const NONE: DicdataElementMetadata = DicdataElementMetadata::EMPTY;
+        const LEARNED: DicdataElementMetadata = DicdataElementMetadata::IS_LEARNED;
+        let edition = [("版", "バン", 1298, -5.0), ("の", "ノ", 368, -0.3)];
+        let except = [("以外", "イガイ", 1285, -6.6), ("が", "ガ", 148, -0.3)];
+        let desktop = [("デスクトップ", "デスクトップ", 1285, -10.3)];
+        let name = ("番野", "バンノ", 1290, -15.1);
+        for (top, metadata, dictionary, expected) in [
+            // 人名と、助詞まで含む 1 語と、分けた片仮名の語は、辞書の区切りにする
+            (vec![name], NONE, &edition[..], Some("版の")),
+            (
+                vec![("イガイガ", "イガイガ", 1283, -12.5)],
+                NONE,
+                &except[..],
+                Some("以外が"),
+            ),
+            (
+                vec![
+                    ("で", "デ", 458, -0.3),
+                    ("スク", "スク", 1285, -12.3),
+                    ("トップ", "トップ", 1285, -7.9),
+                ],
+                NONE,
+                &desktop[..],
+                Some("デスクトップ"),
+            ),
+            // 敬称の前の人名、覚えた語、点数の差が小さい語、同じ助詞で終わる 1 語は変えない
+            (
+                vec![name, ("さん", "サン", NAME_SUFFIX, -1.0)],
+                NONE,
+                &edition[..],
+                None,
+            ),
+            (vec![name], LEARNED, &edition[..], None),
+            (
+                vec![
+                    ("AT", "エーティー", 1288, -12.2),
+                    ("M", "エム", 1288, -16.0),
+                ],
+                NONE,
+                &[("atm", "エーティーエム", 1285, -16.7)][..],
+                None,
+            ),
+            (
+                vec![("番野", "バンノ", 1290, -10.0)],
+                NONE,
+                &edition[..],
+                None,
+            ),
+            (
+                vec![("意外が", "イガイガ", 1285, -12.5)],
+                NONE,
+                &except[..],
+                None,
+            ),
+        ] {
+            let result = splice(&scored(&top, metadata), &scored(dictionary, NONE), |_| true)
+                .map(|c| c.text);
+            assert_eq!(result.as_deref(), expected, "{top:?}");
+        }
     }
 
     #[test]

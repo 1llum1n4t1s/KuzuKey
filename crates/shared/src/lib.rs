@@ -7,6 +7,7 @@ pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/window.rs"));
 }
 
+pub mod forget_note;
 pub mod instance;
 pub mod log;
 pub mod pipe;

@@ -55,6 +55,8 @@ pub enum ClientAction {
     CloseList,
     /// 選んでいる候補の、学習で覚えた語を忘れる（候補一覧で Delete）
     ForgetCandidate,
+    /// 一覧のこの行の、学習で覚えた語を忘れる（候補ウィンドウの×）
+    ForgetRow(i32),
 
     MoveCursor(i32),
     EditClauses(ClauseEdit),
@@ -71,6 +73,7 @@ impl ClientAction {
             self,
             ClientAction::SetSelection(_)
                 | ClientAction::ForgetCandidate
+                | ClientAction::ForgetRow(_)
                 | ClientAction::EditClauses(
                     ClauseEdit::Next | ClauseEdit::Previous | ClauseEdit::Page(_)
                 )
@@ -135,6 +138,7 @@ impl ClientAction {
             | ClientAction::CommitChar { .. }
             | ClientAction::CloseList
             | ClientAction::ForgetCandidate
+            | ClientAction::ForgetRow(_)
             | ClientAction::SetSelection(_)
             | ClientAction::SetIMEMode(_) => false,
         }

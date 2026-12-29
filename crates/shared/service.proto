@@ -189,11 +189,18 @@ message EditClausesResponse {
 message ForgetCandidateRequest {
   int32 index = 1;
   string text = 2;
+  // 忘れた後の変換に出ない候補を、一覧からも外す。外れたことを自分の一覧に反映できる client だけが送る
+  bool remove = 3;
 }
 message ForgetCandidateResponse {
   bool forgotten = 1;
   // 覚えた語はあるが、長期記憶を書き直せずに残った（もう一度忘れられる）
   bool failed = 2;
+  // 忘れた後の（外したなら、外した後の）一覧の各候補が覚えた語を含むか。一覧が変わっていれば空（古い server も空）
+  repeated bool learned = 3;
+  // 一覧から外した件数（`remove` のときだけ）。`index` 番目から続けて外す。
+  // 先頭を外すと、それを直した校正の候補も外すので 2 になることがある
+  int32 removed = 4;
 }
 
 // 確定済みの文字列（アプリで選択していた表記そのもの）を文節変換し直す。前後の文章は先に SetContext で送る。
