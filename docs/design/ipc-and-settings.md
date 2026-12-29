@@ -8,7 +8,7 @@ client が応答を待つ時間には上限があります（応答しない ser
 
 言い換え（`Rewrite`）は server streaming で、打鍵の変換を待たせないよう、engine を使う要求の順番には入れません。client が受信をやめると取り消しになります（[rewrite.md](rewrite.md)）。
 
-ui から client へ戻る道は、言い換えの一覧と「置き換える」のクリックだけです。gRPC ではなく、client が `SetCandidateRequest.choice` で渡した窓へのウィンドウメッセージです（[rewrite.md](rewrite.md)）。
+ui から client へ戻る道は、言い換えの一覧と「置き換える」のクリック、変換候補の×だけです。gRPC ではなく、client が `SetCandidateRequest.choice`（×は `forget`）で渡した窓へのウィンドウメッセージです（[rewrite.md](rewrite.md)、[候補ウィンドウ](../agents/candidate-window.md)）。
 
 ## 設定
 

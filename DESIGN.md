@@ -17,7 +17,7 @@ server と ui は、ほかのアプリが CPU を使い切っていても入力�
 3. client は未確定文字列を描画し、候補の表示位置・内容・読みを ui へ送る（`window.proto`）。ui は表記と読みで語釈を引き、選んでいる候補の分を横に出す。
 4. 確定時に client がアプリへ文字列を書き込み、確定した候補を `ShrinkText`・`ClearText` で server に伝える。server はそれを入力履歴として学習する（保存は確定の 5 秒後にまとめ、`%APPDATA%\KuzuKey\learning` に置く）。利用者が「訂正の記録」をオンにしたとき（既定はオフ）は、最初の変換と違う確定を、誤変換を調べるために `%LOCALAPPDATA%\KuzuKey\corrections.jsonl` にも残す（変換には使わない）。
 
-入力中の応答には、前に確定した文と辞書の言葉から作る予測候補も付けます。確定済みの文字列を選んで変換し直す再変換では、client が選択した文字列を送り（`Reconvert`）、server が読みを推定して文節変換を始めます。どちらも [docs/design/prediction-and-reconversion.md](docs/design/prediction-and-reconversion.md) にあります。選択した文章の言い換え（`Rewrite`）は、engine の入力中の状態に触れず、選んだ言い換え方の案を 1 つ返します（[docs/design/rewrite.md](docs/design/rewrite.md)）。選択の上の「言い換え・翻訳」ボタンだけは、ui ではなく client の DLL が自分の窓で描きます。言い換え方の一覧と「置き換える」のクリックは、ui から client へウィンドウメッセージで戻します。
+入力中の応答には、前に確定した文と辞書の言葉から作る予測候補も付けます。確定済みの文字列を選んで変換し直す再変換では、client が選択した文字列を送り（`Reconvert`）、server が読みを推定して文節変換を始めます。どちらも [docs/design/prediction-and-reconversion.md](docs/design/prediction-and-reconversion.md) にあります。選択した文章の言い換え（`Rewrite`）は、engine の入力中の状態に触れず、選んだ言い換え方の案を 1 つ返します（[docs/design/rewrite.md](docs/design/rewrite.md)）。選択の上の「言い換え・翻訳」ボタンだけは、ui ではなく client の DLL が自分の窓で描きます。言い換え方の一覧と「置き換える」のクリック、変換候補の×は、ui から client へウィンドウメッセージで戻します。
 
 3 プロセスは名前付きパイプ上の gRPC（tonic）で通信します。client はつながらない間、キーをアプリに通します（IME がアプリを止めないため。入力中に接続が無くなったときだけ、最初の 1 キーは入力を終えるのに使います）。パイプの分け方、設定とユーザー辞書の読み書きの分担は [docs/design/ipc-and-settings.md](docs/design/ipc-and-settings.md) にあります。
 
