@@ -382,6 +382,7 @@ impl Engine {
         let after = after.as_ref().and_then(|words| words.first());
         let words = first.words();
         let stray = digits::strays(before, &words, after).contains(&true);
+        self.commits_forgotten = self.was_forgotten(text);
         self.extend_left(text, words);
         self.push_unit(&first.reading, text);
         if let Some(origin) = &mut clauses.origin {
@@ -395,9 +396,11 @@ impl Engine {
         if let Some(candidate) = first.chosen().and_then(|choice| choice.candidate.as_ref()) {
             if self.learning_enabled() {
                 self.stop_composition();
+                self.commits_forgotten = self.was_forgotten_within(text);
                 self.memorize(candidate, before, after, counted);
             }
         }
+        self.commits_forgotten = false;
         self.composing_text
             .prefix_complete(&completed_count(&self.composing_text, length));
         self.discard_candidates();

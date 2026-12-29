@@ -427,6 +427,127 @@ fn forgetting_in_a_clause_also_forgets_the_history() {
     assert_eq!(remembered(&mut engine, "ge"), [""; 0]);
 }
 
+/// 更新前から開いているアプリは、記憶を消した候補を一覧から外せず、そのまま確定する。
+#[test]
+fn a_forgotten_candidate_committed_in_the_same_input_is_not_remembered() {
+    let home = Home::new("forget-commit", "{}");
+    let mut engine = home.engine();
+    let remember = |engine: &mut Engine| {
+        type_and_commit(engine, SENTENCE_KEYS, false);
+        let response = start(engine, "ge", false);
+        assert_eq!(response.suggestions[0].text, SENTENCE);
+        assert!(engine.forget_candidate(0, SENTENCE).unwrap());
+        response
+    };
+
+    // 全体の確定
+    let response = remember(&mut engine);
+    commit(&mut engine, &response, 0);
+    assert!(!texts(&start(&mut engine, "ge", false).suggestions).contains(&SENTENCE));
+
+    // 候補を選んだまま打ち続けたときの確定
+    let response = remember(&mut engine);
+    let count = response.suggestions[0].corresponding_count;
+    engine.shrink_text(count, SENTENCE, 0);
+    assert!(!texts(&start(&mut engine, "ge", false).suggestions).contains(&SENTENCE));
+
+    // 文節や一覧で分けて確定したとき
+    remember(&mut engine);
+    start(&mut engine, SENTENCE_KEYS, false);
+    let index = start(&mut engine, SENTENCE_KEYS, false)
+        .suggestions
+        .iter()
+        .position(|s| s.text == SENTENCE)
+        .unwrap();
+    type_and_commit(&mut engine, SENTENCE_KEYS, false);
+    start(&mut engine, SENTENCE_KEYS, false);
+    assert!(engine
+        .forget_candidate(i32::try_from(index).unwrap(), SENTENCE)
+        .unwrap());
+    let clauses = engine.edit_clauses(Action::Start, 0).clauses;
+    let mut text = String::new();
+    for clause in &clauses[..clauses.len() - 1] {
+        text.push_str(&clause.text);
+        engine.edit_clauses(Action::CommitFirst, 0);
+    }
+    let last = clauses.last().unwrap().text.clone();
+    engine.commit_text(&last, 0);
+    assert_eq!(text + &last, SENTENCE);
+    assert!(!texts(&start(&mut engine, "ge", false).suggestions).contains(&SENTENCE));
+
+    // 全体を使う部分確定で入力は終わるので、続けて打った次の入力は覚える
+    type_and_commit(&mut engine, "gennin", false);
+    let response = start(&mut engine, "gennin", false);
+    let index = response
+        .suggestions
+        .iter()
+        .position(|s| s.text == "原因" && s.learned)
+        .unwrap();
+    let index = i32::try_from(index).unwrap();
+    assert!(engine.forget_candidate(index, "原因").unwrap());
+    engine.shrink_text(6, "原因", index);
+    let response = type_keys(&mut engine, "gennin");
+    let index = response
+        .suggestions
+        .iter()
+        .position(|s| s.text == "原因")
+        .unwrap();
+    engine.commit_text("原因", i32::try_from(index).unwrap());
+    assert!(remembered(&mut engine, "ge").contains(&"原因".to_string()));
+}
+
+#[test]
+fn a_forgotten_clause_committed_in_the_same_input_is_not_remembered() {
+    let home = Home::new("forget-commit-clause", "{}");
+    let mut engine = home.engine();
+    type_and_commit(&mut engine, "gennin", false);
+    start(&mut engine, "gennin", false);
+    let clauses = engine.edit_clauses(Action::Start, 1);
+    let index = clauses.candidates.iter().position(|t| t == "原因").unwrap();
+    let index = i32::try_from(index).unwrap();
+    engine.edit_clauses(Action::Select, index);
+    assert!(engine.forget_candidate(index, "原因").unwrap());
+    engine.commit_text("原因", index);
+    assert_eq!(remembered(&mut engine, "ge"), [""; 0]);
+}
+
+/// 消した文を文節に分けて確定しても、中の語を覚え直さない。
+#[test]
+fn the_words_of_a_forgotten_sentence_are_not_remembered_by_clauses() {
+    for whole in [true, false] {
+        let home = Home::new(&format!("forget-commit-words-{whole}"), "{}");
+        let mut engine = home.engine();
+        type_and_commit(&mut engine, SENTENCE_KEYS, false);
+        let response = start(&mut engine, SENTENCE_KEYS, false);
+        let index = response
+            .suggestions
+            .iter()
+            .position(|s| s.text == SENTENCE && s.learned)
+            .unwrap();
+        assert!(engine
+            .forget_candidate(i32::try_from(index).unwrap(), SENTENCE)
+            .unwrap());
+        let clauses = engine.edit_clauses(Action::Start, 0).clauses;
+        assert!(clauses.len() > 1);
+        if whole {
+            engine.commit_text(SENTENCE, 0);
+        } else {
+            for _ in 1..clauses.len() {
+                engine.edit_clauses(Action::CommitFirst, 0);
+            }
+            engine.commit_text(&clauses.last().unwrap().text, 0);
+        }
+        let response = start(&mut engine, SENTENCE_KEYS, false);
+        assert!(
+            !response
+                .suggestions
+                .iter()
+                .any(|s| s.text == SENTENCE && s.learned),
+            "{whole}"
+        );
+    }
+}
+
 /// 全角で打った数字を含む履歴を忘れると、半角で覚えた学習も消える。
 #[test]
 fn forgetting_a_history_item_with_wide_digits_forgets_the_learning() {

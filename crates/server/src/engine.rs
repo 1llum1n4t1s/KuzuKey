@@ -160,6 +160,10 @@ pub struct Engine {
     client_predictions: bool,
     /// パスワードの欄など、入力を覚えない欄
     private_input: bool,
+    /// この入力の間に記憶を消した候補（数字は半角）。同じ入力で確定しても、覚え直さない
+    forgotten: Vec<String>,
+    /// いま確定しているのは、この入力の間に記憶を消した候補か
+    commits_forgotten: bool,
     /// 上の 2 つを受け取った後、入力の始まりの `ClearText` がまだ来ていない
     client_fresh: bool,
     /// 直前の一覧の先頭に出した予測
@@ -254,6 +258,8 @@ impl Engine {
             registered_english: RegisteredEnglish::new(),
             client_predictions: false,
             private_input: false,
+            forgotten: Vec::new(),
+            commits_forgotten: false,
             client_fresh: false,
             predictions: Vec::new(),
             history: History::default(),
@@ -307,7 +313,7 @@ impl Engine {
 
     /// 入力した内容を覚えるか。
     fn records_learning(&self) -> bool {
-        self.learning_enabled() && !self.private_input
+        self.learning_enabled() && !self.private_input && !self.commits_forgotten
     }
 
     /// 確定した分を、途中の入力に足す。覚えない欄の分が混ざる入力は、後で欄が変わっても覚えない。
@@ -321,7 +327,8 @@ impl Engine {
     /// 途中の入力を、1 件の履歴にする。
     fn record_unit(&mut self) {
         if let Some((reading, text)) = self.unit.take() {
-            if self.records_learning() {
+            // 分けて確定しても、つなぐと記憶を消した文になるものは残さない
+            if self.records_learning() && !self.was_forgotten(&text) {
                 self.history.record(reading, text);
             }
         }
@@ -379,6 +386,8 @@ impl Engine {
         self.composing_text = ComposingText::default();
         self.discard_candidates();
         self.drop_clauses();
+        self.forgotten.clear();
+        self.commits_forgotten = false;
     }
 
     /// 入力が変わったので、前の変換から得た派生状態（候補・打ち間違いの補正）を捨てる。
@@ -405,6 +414,14 @@ impl Engine {
         if !same {
             self.drop_clauses();
         }
+        self.commits_forgotten = self.was_forgotten(committed_text)
+            || self.clauses.as_ref().is_some_and(|clauses| {
+                clauses
+                    .units
+                    .iter()
+                    .filter_map(Unit::chosen)
+                    .any(|choice| self.was_forgotten(&choice.text))
+            });
         let words = match self.clauses.take() {
             Some(clauses) => {
                 self.learn_clauses(&clauses);
@@ -509,13 +526,14 @@ impl Engine {
         if committed_text.is_empty() {
             self.forget_left();
         }
+        self.commits_forgotten = self.was_forgotten(committed_text);
         let learned = self.learn(committed_text, Some(offset), index);
         let (predicted, words) = match learned {
             Some((predicted, words)) => (Some(predicted), words),
             None => (None, Vec::new()),
         };
         // 覚える候補が無い文字列を挟んで、前後の語をつなげて覚えないようにする
-        if words.is_empty() {
+        if words.is_empty() || self.commits_forgotten {
             self.stop_composition();
         }
         let stray = digits::has_stray(self.word_before(), &words);
@@ -561,7 +579,9 @@ impl Engine {
         // 全体を使う確定（予測を選んで打ち続けたときなど）は、ここで 1 回の入力が終わる
         if self.composing_text.convert_target().is_empty() {
             self.record_unit();
+            self.forgotten.clear();
         }
+        self.commits_forgotten = false;
         let response = self.convert();
         self.with_predictions(response)
     }

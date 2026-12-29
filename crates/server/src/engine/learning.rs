@@ -159,6 +159,29 @@ impl Engine {
     /// # Errors
     /// 長期記憶を書き直せなかったとき。一覧の印は残るので、もう一度忘れられる。
     pub fn forget_candidate(&mut self, index: i32, text: &str) -> Result<bool, NotForgotten> {
+        let result = self.forget_listed(index, text);
+        // 消した候補を一覧から外せない client（更新前から開いているアプリ）では、そのまま確定されやすい
+        if matches!(result, Ok(true)) {
+            self.forgotten.push(digits::half(text));
+        }
+        result
+    }
+
+    /// `text` は、この入力の間に記憶を消した候補か。
+    pub(super) fn was_forgotten(&self, text: &str) -> bool {
+        !self.forgotten.is_empty() && self.forgotten.contains(&digits::half(text))
+    }
+
+    /// `text` は、この入力の間に記憶を消した候補か、その一部の文節か。候補を消すと中の語もまとめて忘れるので、
+    /// 文節に分けて確定しても、その語を覚え直さない。
+    pub(super) fn was_forgotten_within(&self, text: &str) -> bool {
+        let text = digits::half(text);
+        self.forgotten
+            .iter()
+            .any(|forgotten| forgotten.contains(&text))
+    }
+
+    fn forget_listed(&mut self, index: i32, text: &str) -> Result<bool, NotForgotten> {
         let marks = self.learned_marks(index, text);
         let Ok(index) = usize::try_from(index) else {
             return Ok(false);
@@ -524,7 +547,7 @@ impl Engine {
     /// 見分けられない数が付くもの（「プリズム2」）だけ。漢字の部分だけが違うもの
     /// （「伊藤さん」と「伊東さん」）は、文脈で使い分けるので残す。忘れた語があれば true。
     pub(super) fn forget_rejected(&mut self, first: &Candidate, committed: &str) -> bool {
-        if !self.records_learning() {
+        if !self.learning_enabled() || self.private_input {
             return false;
         }
         let shown = digits::half(committed);
@@ -606,6 +629,7 @@ impl Engine {
         }
         let mut counted = Vec::new();
         let mut before = self.word_before();
+        let commits_forgotten = self.commits_forgotten;
         for (index, unit) in clauses.units.iter().enumerate() {
             let Some(candidate) = unit.chosen().and_then(|choice| choice.candidate.as_ref()) else {
                 before = Some(CIDData::一般名詞.cid());
@@ -616,9 +640,14 @@ impl Engine {
             // 前の文節を覚えたままだと、エンジンは 2 つの文節をつないだ語も学習し、
             // 次の文節変換で 1 文節にまとまってしまうので、文節ごとに切り離す
             self.stop_composition();
+            // 覚え直さないのは、記憶を消した候補の文節だけ
+            self.commits_forgotten = unit
+                .chosen()
+                .is_some_and(|choice| self.was_forgotten_within(&choice.text));
             self.memorize(candidate, before, after, &mut counted);
             before = candidate.data.last().map(|word| CIDData::base(word.rcid));
         }
+        self.commits_forgotten = commits_forgotten;
     }
 
     /// 学習の保存を予約する必要があるか。true を返したら、呼び出し側が後で `save_learning` を呼ぶ。
