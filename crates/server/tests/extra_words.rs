@@ -14,6 +14,9 @@ fn extra_words_are_converted_first() {
         "whoーdoggusu",
         "aーkureidaーsuwoasobu",
         "whoーdoggusugatanosii",
+        "saidopeinnwohiraku",
+        "mikomittonohenkou",
+        "fukadounohi",
     ] {
         engine.clear_text();
         let last = keys
@@ -37,7 +40,10 @@ fn extra_words_are_converted_first() {
             "ARC Raiders",
             "WARDOGS",
             "ARC Raidersを遊ぶ",
-            "WARDOGSが楽しい"
+            "WARDOGSが楽しい",
+            "サイドペインを開く",
+            "未コミットの変更",
+            "不稼働の日"
         ]
     );
 }
