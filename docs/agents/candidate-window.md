@@ -11,6 +11,7 @@
 
 - WebView2 はモニターの拡大率に Windows の「テキストのサイズ」も掛けて描くので、ui は窓の大きさ・位置・幅の上限にも同じ倍率を掛ける（入力モード表示の窓は変えない）。
 - ui は物理 px で窓を置く。拡大率に対応していないアプリは拡大前の座標を返すので、client が `text_rect`（`crates/client/src/tsf/edit_session.rs`）で物理 px に直してから `SetWindowPosition` で渡す。`GetTextExt` の値をそのまま送ると、候補ウィンドウが左上にずれて文字に重なる。
+- 語釈の面は候補によって出入りするので、左端と上下の側は面が出たときの大きさで決め、選択を動かしても一覧が動かないようにする。ページが `Resize` で増える分（`extraWidth`・`extraHeight`）を送り、`utils.rs` の `position_in` が `reserved` として使う。
 
 - 言い換えの一覧（`SetPositionRequest.above`）は、選択した文章の上に出し、入らなければ下に出す。箱が出て伸びても側が入れ替わらないよう、最初に「今の高さと 案の箱の高さの上限（`ABOVE_RESERVED_HEIGHT`）の大きいほう」で側を決め（`utils.rs` の `opens_above`）、窓を隠すまで保つ。側を固定するのは、一覧の高さが届いてから（`CandidateState::settled`）。入力モード表示の位置は変えない。
 
