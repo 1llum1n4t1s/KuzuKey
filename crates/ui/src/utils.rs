@@ -70,13 +70,15 @@ pub fn work_area(rect: &RECT) -> RECT {
 
 /// 入力位置 `caret` に出す、大きさ `size` の候補ウィンドウの左上（物理 px）。
 /// 大きさは、これから適用する値を渡す（窓の今の大きさは、反映前のことがある）。
+/// `reserved` は、語釈の面が出たときの大きさ。面が出入りしても一覧を動かさないよう、左端と上下の側はこれで決める。
 /// `above` は、上に出すと決めた側（`opens_above`）。`None` なら下に出し、入りきらないときだけ上にする。
 pub fn get_candidate_window_position(
     caret: &RECT,
     size: PhysicalSize<i32>,
+    reserved: PhysicalSize<i32>,
     above: Option<bool>,
 ) -> (f64, f64) {
-    position_in(&work_area(caret), caret, size, above)
+    position_in(&work_area(caret), caret, size, reserved, above)
 }
 
 /// 上に出したい一覧を、`caret` の上に出すか。`height` は、増える分も見込んだ高さ（物理 px）。
@@ -111,6 +113,7 @@ fn position_in(
     work: &RECT,
     caret: &RECT,
     size: PhysicalSize<i32>,
+    reserved: PhysicalSize<i32>,
     above: Option<bool>,
 ) -> (f64, f64) {
     let mut x = caret.left - 15;
@@ -120,15 +123,15 @@ fn position_in(
     let y = match above {
         Some(true) => caret.top - size.height,
         Some(false) => caret.bottom.min(work.bottom - size.height),
-        None if caret.bottom + size.height > work.bottom => caret.top - size.height,
+        None if caret.bottom + reserved.height > work.bottom => caret.top - size.height,
         None => caret.bottom,
     };
     // 上にも入りきらないときは、上端に寄せる
     let y = y.max(work.top);
 
     // If the right of the candidate window is hidden, show it to the left
-    x = if x + size.width > work.right {
-        work.right - size.width
+    x = if x + reserved.width > work.right {
+        work.right - reserved.width
     } else {
         x
     };
@@ -153,7 +156,7 @@ mod tests {
         };
         let work = rect(0, 0, 1000, 800);
         let size = PhysicalSize::new(300, 200);
-        let at = |caret| position_in(&work, &caret, size, None);
+        let at = |caret| position_in(&work, &caret, size, size, None);
 
         // 入力位置の下に、少し左へずらして出す
         assert_eq!(at(rect(100, 80, 101, 100)), (85.0, 100.0));
@@ -164,9 +167,14 @@ mod tests {
         // 上にも下にも入りきらないときは上端に寄せる
         let tall = PhysicalSize::new(300, 700);
         assert_eq!(
-            position_in(&work, &rect(100, 400, 101, 420), tall, None),
+            position_in(&work, &rect(100, 400, 101, 420), tall, tall, None),
             (85.0, 0.0)
         );
+        // 語釈の面が出入りしても、左端と上下の側は変わらない
+        let wide = PhysicalSize::new(600, 250);
+        let caret = rect(700, 560, 701, 580);
+        assert_eq!(position_in(&work, &caret, size, wide, None), (400.0, 360.0));
+        assert_eq!(position_in(&work, &caret, wide, wide, None), (400.0, 310.0));
     }
 
     #[test]

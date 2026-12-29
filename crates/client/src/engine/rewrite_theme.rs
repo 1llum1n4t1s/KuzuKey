@@ -65,8 +65,8 @@ pub fn palette(theme: &str, dark: impl FnOnce() -> bool) -> Palette {
         ),
         "pastel-aurora" => Palette {
             gradient: Some(Gradient {
-                surface: [0xF1FAFE, 0xFAF8FF, 0xFFF3F8],
-                accent: [0xBDE5F5, 0xD6D0F3, 0xF7C5DA],
+                surface: [0xF1FAFE, 0xFFFFFF, 0xFFF3F8],
+                accent: [0xBDE5F5, 0xFFFFFF, 0xF7C5DA],
             }),
             ..flat(
                 [0xFFFFFF, 0x34324A, 0xD0CBEC, 0xD6D0F3, 0x2C2544],

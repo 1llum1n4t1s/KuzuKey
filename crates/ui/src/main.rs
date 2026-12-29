@@ -46,6 +46,8 @@ pub enum UserEvent {
     Resize {
         width: f64,
         height: f64,
+        /// 語釈の面を出したときに増える分。位置を決めるときだけ見込む。
+        extra: LogicalSize<f64>,
         seq: u64,
     },
     /// 候補ページの読み込みが終わった。
@@ -88,9 +90,22 @@ pub enum UserEvent {
 #[serde(tag = "type", rename_all = "lowercase")]
 enum PageMessage {
     Ready,
-    Forget { index: i64, text: String },
-    Resize { width: f64, height: f64, seq: u64 },
-    Choose { choice: u64, index: i32 },
+    Forget {
+        index: i64,
+        text: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Resize {
+        width: f64,
+        height: f64,
+        extra_width: f64,
+        extra_height: f64,
+        seq: u64,
+    },
+    Choose {
+        choice: u64,
+        index: i32,
+    },
 }
 
 /// ×を知らせてから、一覧の送り直しを待つ時間。client が server を待つ 3 秒より長くする。
@@ -224,6 +239,8 @@ struct CandidateState {
     detail: String,
     /// 内容の大きさ（CSS px）。
     size: LogicalSize<f64>,
+    /// 位置を決めるときに、大きさに足して見込む分。
+    extra: LogicalSize<f64>,
     /// 入力位置のモニターの作業領域の幅（CSS px）。
     max_width: f64,
     /// Windows の「テキストのサイズ」の倍率。WebView2 はモニターの拡大率にこれを掛けて描く。
@@ -298,7 +315,12 @@ impl CandidateState {
             let scale = scale_factor_at(window, caret);
             let size = window_size.to_physical::<i32>(scale);
             let side = self.side(&work_area(caret), caret, scale);
-            let (x, y) = get_candidate_window_position(caret, size, side);
+            let reserved = LogicalSize::new(
+                (self.size.width + self.extra.width).min(self.max_width),
+                self.size.height + self.extra.height,
+            );
+            let reserved = self::window_size(reserved, self.text_scale).to_physical::<i32>(scale);
+            let (x, y) = get_candidate_window_position(caret, size, reserved, side);
             window.set_outer_position(PhysicalPosition::new(x, y));
         }
         // 別の拡大率のモニターへ移したあとで適用するため、位置の後に大きさを設定する
@@ -341,8 +363,19 @@ fn build_candidate_webview(
                     let index = i32::try_from(index).unwrap_or(-1);
                     let _ = page_proxy.send_event(UserEvent::Forget { index, text });
                 }
-                PageMessage::Resize { width, height, seq } => page_proxy
-                    .send_event(UserEvent::Resize { width, height, seq })
+                PageMessage::Resize {
+                    width,
+                    height,
+                    extra_width,
+                    extra_height,
+                    seq,
+                } => page_proxy
+                    .send_event(UserEvent::Resize {
+                        width,
+                        height,
+                        extra: LogicalSize::new(extra_width, extra_height),
+                        seq,
+                    })
                     .unwrap(),
                 PageMessage::Choose { choice, index } => page_proxy
                     .send_event(UserEvent::Choose { choice, index })
@@ -504,6 +537,7 @@ async fn run() -> anyhow::Result<()> {
         size: candidate_window
             .inner_size()
             .to_logical(candidate_window.scale_factor()),
+        extra: LogicalSize::new(0.0, 0.0),
         max_width: f64::MAX,
         text_scale: 1.0,
     };
@@ -664,14 +698,23 @@ async fn run() -> anyhow::Result<()> {
                     }
                 }
                 UserEvent::PipeClosed => *control_flow = ControlFlow::ExitWithCode(1),
-                UserEvent::Resize { width, height, seq } => {
+                UserEvent::Resize {
+                    width,
+                    height,
+                    extra,
+                    seq,
+                } => {
                     state.applied_seq = seq;
                     // 幅の下限は 225（CSS px）、上限はモニターの作業領域
                     let size = LogicalSize::new(width.min(state.max_width).max(225.0), height);
                     // 大きさが変わらなければ、窓を動かさない（選択を動かすたびに置き直さない）。
                     // 上に出す一覧の側は、大きさが同じでもここで決まる
-                    if size != state.size || (state.above && state.side.is_none()) {
+                    if size != state.size
+                        || extra != state.extra
+                        || (state.above && state.side.is_none())
+                    {
                         state.size = size;
+                        state.extra = extra;
                         state.place(&candidate_window);
                     }
                     state.sync_visibility(&candidate_window);

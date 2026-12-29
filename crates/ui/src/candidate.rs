@@ -66,6 +66,7 @@ const PAGE: &str = r##"                <style>
                         user-select: none;
                     }
                     li {
+                        overflow: clip;
                         padding: 0.5rem 0.625rem;
                         font-size: var(--kz-size);
                         line-height: 1.3;
@@ -104,11 +105,13 @@ const PAGE: &str = r##"                <style>
                     li[data-selected] span.note {
                         color: var(--kz-on-accent);
                     }
-                    /* 覚えた候補の記憶を消すボタン。指したときだけ出す */
+                    /* 覚えた候補の記憶を消すボタン。指したときだけ出す。幅は常に取り、出したときに窓から右端がはみ出さないようにする */
                     li button.forget {
-                        display: none;
+                        display: inline-flex;
+                        visibility: hidden;
+                        position: relative;
                         flex: none;
-                        margin: -0.25rem -0.375rem -0.25rem 0.5rem;
+                        margin: -0.5rem -0.375rem -0.5rem 0.5rem;
                         padding: 0;
                         width: 1.5em;
                         height: 1.5em;
@@ -117,7 +120,6 @@ const PAGE: &str = r##"                <style>
                         background: transparent;
                         color: inherit;
                         font: inherit;
-                        font-size: calc(var(--kz-size) * 0.83);
                         line-height: 1;
                         cursor: pointer;
                         align-items: center;
@@ -126,8 +128,18 @@ const PAGE: &str = r##"                <style>
                     li:not(:has(span.width, span.note)) button.forget {
                         margin-left: auto;
                     }
+                    /* ×のある行と無い行で、説明と幅の表示の右端をそろえる（×の幅と左右の余白の分） */
+                    ol:has(button.forget) li:not(:has(button.forget)) span:is(.width, .note):last-child {
+                        margin-right: calc(var(--kz-size) * 1.5 + 0.125rem);
+                    }
+                    /* 押し損ねないよう、見た目より広く、行の上下と右の端まで押せるようにする（はみ出した分は、下の行に掛からないよう li で切る） */
+                    li button.forget::after {
+                        content: "";
+                        position: absolute;
+                        inset: -1rem -0.25rem -1rem -1rem;
+                    }
                     li:hover button.forget {
-                        display: inline-flex;
+                        visibility: visible;
                     }
                     li button.forget:hover {
                         background-color: var(--kz-separator);
@@ -158,6 +170,7 @@ const PAGE: &str = r##"                <style>
                     li[data-selected] {
                         background-color: var(--kz-accent);
                         background-image: var(--kz-accent-image);
+                        box-shadow: var(--kz-accent-outline);
                         color: var(--kz-on-accent);
                     }
                     li[data-selected]::before {
@@ -170,8 +183,8 @@ const PAGE: &str = r##"                <style>
                     #candidate-list[data-choosable] li[data-index]:not([data-selected]):hover {
                         background-color: var(--kz-separator);
                     }
-                    /* 選んでいる候補の語釈。一覧の右に別の面として出す。載っている候補がある一覧では、選んでいる間は
-                       出し続ける（候補を動かしても窓の大きさが変わらない）。高さは一覧に合わせ、語釈の長さで窓を伸ばさない */
+                    /* 選んでいる候補の語釈。一覧の右に別の面として出す。載っていない候補を選んでいる間は出さない。
+                       高さは一覧に合わせ、語釈の長さで窓を伸ばさない */
                     #gloss {
                         display: none;
                         /* 幅が足りないときは、一覧より先に縮める */
@@ -236,6 +249,7 @@ const PAGE: &str = r##"                <style>
                         border-radius: var(--kz-item-radius);
                         background-color: var(--kz-accent);
                         background-image: var(--kz-accent-image);
+                        box-shadow: var(--kz-accent-outline);
                         color: var(--kz-on-accent);
                         font: inherit;
                         font-weight: 700;
@@ -244,8 +258,19 @@ const PAGE: &str = r##"                <style>
                     #gloss button.accept:hover {
                         filter: brightness(0.95);
                     }
-                    #gloss[data-clipped] {
-                        mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent);
+                    /* 続きがある印。面の枠まで消えないよう、中身の下端にだけ重ねる。高さは余白で打ち消し、送れる量を変えない */
+                    #gloss[data-clipped]::after {
+                        content: "";
+                        display: block;
+                        position: sticky;
+                        /* 面の下と左右の余白まで覆う */
+                        bottom: -10px;
+                        height: 2.4em;
+                        margin: -2.4em -12px 0;
+                        background-color: var(--kz-surface);
+                        background-image: var(--kz-fade-image);
+                        mask-image: linear-gradient(to bottom, transparent, #000 85%);
+                        pointer-events: none;
                     }
                     #gloss .head {
                         font-weight: 700;
@@ -303,9 +328,6 @@ const PAGE: &str = r##"                <style>
                         border-top: 1px solid var(--kz-separator);
                         font-size: 0.93em;
                         white-space: pre-line;
-                    }
-                    #gloss .none {
-                        color: var(--kz-secondary);
                     }
                     footer {
                         display: flex;
@@ -444,14 +466,8 @@ const PAGE: &str = r##"                <style>
                             box.replaceChildren(...detailParts());
                             return;
                         }
-                        const visible = glossEnabled && selecting && glosses.some(Boolean);
-                        document.getElementById('frame').toggleAttribute('data-gloss', visible);
                         box.removeAttribute('data-clipped');
-                        if (!visible) {
-                            box.replaceChildren();
-                            return;
-                        }
-                        const lines = String(glosses[selection] || '').split('\n').filter(Boolean);
+                        const lines = String((glossEnabled && selecting && glosses[selection]) || '').split('\n').filter(Boolean);
                         // 先頭の `@言う` は、活用した形から戻した見出しの形
                         const lemma = lines.length && lines[0].startsWith('@') ? lines.shift().slice(1) : '';
                         const head = document.createElement('div');
@@ -484,12 +500,12 @@ const PAGE: &str = r##"                <style>
                                 senses[senses.length - 1][pos === '~例' ? 'examples' : 'subs'].push(text);
                             }
                         }
-                        // 語義も類義語も語源も無い（補足の行だけ・空の）ときは、見出しだけにせず「語釈なし」
-                        if (!senses.length && !synonyms.length && !origins.length) {
-                            const none = document.createElement('div');
-                            none.className = 'none';
-                            none.textContent = '語釈なし';
-                            parts.push(none);
+                        // 語義も類義語も語源も無い（載っていない・補足の行だけの）候補では、右の面を出さない
+                        const visible = senses.length + synonyms.length + origins.length > 0;
+                        document.getElementById('frame').toggleAttribute('data-gloss', visible);
+                        if (!visible) {
+                            box.replaceChildren();
+                            return;
                         }
                         senses.forEach(({ pos, text, examples, subs }, index) => {
                             const sense = document.createElement('div');
@@ -572,7 +588,7 @@ const PAGE: &str = r##"                <style>
                     // 下にまだ続きがあるときだけ、下端をぼかす
                     function updateGlossClip() {
                         const box = document.getElementById('gloss');
-                        box.toggleAttribute('data-clipped', box.scrollTop + box.clientHeight < box.scrollHeight - 1);
+                        box.toggleAttribute('data-clipped', !detail && box.scrollTop + box.clientHeight < box.scrollHeight - 1);
                     }
 
                     window.addEventListener('DOMContentLoaded', () => {
@@ -658,12 +674,27 @@ const PAGE: &str = r##"                <style>
 
                     // 中身の大きさ（body の余白込み）を返し、窓を合わせてもらう
                     function postSize() {
-                        const rect = document.getElementById('frame').getBoundingClientRect();
+                        // 幅の上限やフォントが変わると、語釈の行数も変わる
+                        updateGlossClip();
+                        const frame = document.getElementById('frame');
+                        const rect = frame.getBoundingClientRect();
                         const body = window.getComputedStyle(document.body);
+                        // 語釈の面が出入りする一覧では、出したときの大きさで位置を決めてもらう（画面の端で、
+                        // 候補を動かすたびに一覧の位置が動かないように）。測る間だけ出すので、描かれない
+                        let reserved = rect;
+                        if (glossEnabled && !detail && selection >= 0 && glosses.some(Boolean) && !frame.hasAttribute('data-gloss')) {
+                            frame.setAttribute('data-gloss', '');
+                            reserved = frame.getBoundingClientRect();
+                            frame.removeAttribute('data-gloss');
+                        }
+                        const outerWidth = (box) => Math.ceil(box.width + parseFloat(body.paddingLeft) + parseFloat(body.paddingRight));
+                        const outerHeight = (box) => Math.ceil(box.height + parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
                         window.ipc.postMessage(JSON.stringify({
                             type: 'resize',
-                            width: Math.ceil(rect.width + parseFloat(body.paddingLeft) + parseFloat(body.paddingRight)),
-                            height: Math.ceil(rect.height + parseFloat(body.paddingTop) + parseFloat(body.paddingBottom)),
+                            width: outerWidth(rect),
+                            height: outerHeight(rect),
+                            extraWidth: Math.max(0, outerWidth(reserved) - outerWidth(rect)),
+                            extraHeight: Math.max(0, outerHeight(reserved) - outerHeight(rect)),
                             seq: seq
                         }));
                     }

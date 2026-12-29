@@ -13,6 +13,10 @@
     --kz-note: light-dark(#0071E3, #4D94FF);
     --kz-surface-image: none;
     --kz-accent-image: none;
+    /* 選択中の行とボタンの縁取り。色の途中が面と同じ白になる配色で、形が分かるようにする */
+    --kz-accent-outline: none;
+    /* 語釈の続きをぼかす帯の模様。面に模様がある配色で、帯だけ浮かないようにする */
+    --kz-fade-image: none;
     /* 枠の太さと角、下段の形。WindowsXP 風だけ替える */
     --kz-frame: 1px;
     --kz-radius: 12px;
@@ -73,8 +77,11 @@
     --kz-on-accent: #2C2544;
     --kz-shadow: rgba(100, 80, 150, 0.18);
     --kz-note: #6A4FA3;
-    --kz-surface-image: linear-gradient(100deg, #F1FAFE, #FAF8FF 50%, #FFF3F8);
-    --kz-accent-image: linear-gradient(90deg, #BDE5F5, #D6D0F3 50%, #F7C5DA);
+    --kz-surface-image: linear-gradient(100deg, #F1FAFE, #FFFFFF 50%, #FFF3F8);
+    /* 水色と桃色をじかに混ぜると濁るので、間を白にする */
+    --kz-accent-image: linear-gradient(90deg, #BDE5F5, #FFFFFF 50%, #F7C5DA);
+    --kz-accent-outline: inset 0 0 0 1px var(--kz-hairline);
+    --kz-fade-image: linear-gradient(90deg, #F4FBFE, #FFFFFF 50%, #FFF5F9);
 }
 :root[data-theme="xp"],
 .kz-preview[data-theme="xp"] {
