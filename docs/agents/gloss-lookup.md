@@ -10,4 +10,5 @@
 - 形式 `KZGLOSS2` はキーを値と分けて先に並べ、`Gloss::open` は索引とキーまでだけを読む。そのため、値を長くしても、常駐メモリも最初の候補の遅れも一時のメモリも増えない（読むのは索引とキーの約 13MB）。拾う範囲を広げるときも、`gloss.bin` の大きさ（インストーラーの大きさに響く）を確かめる。
 - データは CC BY-SA 4.0（日本語 WordNet の部分は NICT のライセンス）なので、`NOTICE.md` の表示と、同梱する `LICENSE.txt`（ビルドでは `Gloss`、導入先では `Gloss-<版>`。`gloss-build.rs` の `license`）を残す。拾う範囲や上限を変えたら、この 2 つの「変更」の記述も合わせる。
 - ファイルの形式は `crates/gloss/src/lib.rs` の冒頭が正本。形式を変えるときは `gloss-build`（feature `build`）と読み込みを同時に合わせる。
+- `gloss-build` は feature `build` を付けないとコンパイルされないので、テストは `cargo test -p gloss --features build --bin gloss-build`。
 - データの取得・変換（`cargo make fetch_gloss`）とダンプの更新は [build-and-release.md](build-and-release.md) を読む。
