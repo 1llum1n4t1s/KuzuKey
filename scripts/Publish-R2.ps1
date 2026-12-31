@@ -32,24 +32,17 @@ latest.json の形式（パスは BaseUrl からの相対）:
 #>
 [CmdletBinding()]
 param(
-    # 配信する版（例 0.1.1）。版タグと一致していること（呼び出し側で保証する）。
     [Parameter(Mandatory)][string]$Version,
-    # 署名・検証済みのインストーラー。隣に <exe>.sha256 があること。
     [Parameter(Mandatory)][string]$SetupPath,
     [string]$Bucket = 'kuzukey-updates',
     [string]$BaseUrl = 'https://kuzukey.kagayoi.com',
-    # Cloudflare アカウント ID（秘密ではない。他アプリと同じアカウント）。
     [string]$AccountId = '10901bfadbf1005164774a7350082985',
-    # 入力検査と latest.json の生成だけを行い、ネットワークへは一切接続しない（ローカル検証用）。
     [switch]$ValidateOnly
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# 清掃で消してよいキーを選ぶ（純粋関数）。版付きの配置 <ver>/kuzukey-setup-<ver>.exe(.sha256) だけを対象にし、
-# その版のうち新しい方から $KeepCount 個を残す。保護キー（フィードが参照するもの）と、版付きでないキーは必ず残す。
-# 今回の版が残す版に入らない（R2 に今回より新しい版が複数ある等）ときは、何かがおかしいので消さずに例外にする。
 function Get-R2PruneKeys {
     param([string[]]$Keys, [string]$CurrentVersion, [string[]]$ProtectedKeys, [int]$KeepCount = 2)
     if (@($ProtectedKeys).Count -eq 0) { throw 'prune stopped: no protected keys' }
@@ -73,7 +66,6 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "version must look like 1.2.3:
 $BaseUrl = $BaseUrl.TrimEnd('/')
 if ($BaseUrl -notmatch '^https://') { throw "BaseUrl must be https: $BaseUrl" }
 
-# --- 入力検査 ------------------------------------------------------------------------------------
 $setupFile = Get-Item -LiteralPath $SetupPath -ErrorAction Stop
 $sumFile = Get-Item -LiteralPath "$($setupFile.FullName).sha256" -ErrorAction Stop
 $setupName = "kuzukey-setup-$Version.exe"
@@ -81,7 +73,6 @@ if ($setupFile.Name -cne $setupName) { throw "setup must be named $setupName (go
 
 $setupHash = (Get-FileHash -LiteralPath $setupFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $sumText = (Get-Content -LiteralPath $sumFile.FullName -Raw).Trim()
-# 形式は `<hash>  <ファイル名>`（sha256sum 互換）。
 if ($sumText -cne "$setupHash  $setupName") { throw "$($sumFile.Name) does not match the setup (expected '$setupHash  $setupName')" }
 
 $setupKey = "$Version/$setupName"
@@ -106,23 +97,18 @@ try {
     $api = 'https://api.cloudflare.com/client/v4'
     $headers = @{ Authorization = "Bearer $($env:CLOUDFLARE_API_TOKEN)" }
 
-    # --- 書く前の権限確認（途中まで公開された状態を防ぐ） -----------------------------------------
     $bucketResponse = Invoke-RestMethod -Uri "$api/accounts/$AccountId/r2/buckets/$([uri]::EscapeDataString($Bucket))" `
         -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
     if (-not $bucketResponse.success -or $bucketResponse.result.name -cne $Bucket) { throw "R2 bucket '$Bucket' was not found" }
-    # <sub>.kagayoi.com -> kagayoi.com（apex）。キャッシュ purge に zone ID が要る。
     $zoneName = ([uri]$BaseUrl).Host -replace '^[^.]+\.', ''
     $zoneResponse = Invoke-RestMethod -Uri "$api/zones?name=$zoneName" -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
     if (-not $zoneResponse.success -or @($zoneResponse.result).Count -eq 0) { throw "Cloudflare zone '$zoneName' was not found" }
     $zoneId = $zoneResponse.result[0].id
 
-    # --- 後退防止の判定材料: いま公開されている latest.json の版 ----------------------------------
-    # 固定名は no-cache で配っているため、公開 URL から読む。無い（404）なら初回配信。
     $remote = Invoke-WebRequest -Uri "$BaseUrl/latest.json" -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 30
     $remoteVersion = $null
     if ($remote.StatusCode -eq 200) {
         $remoteFeed = $remote.Content | ConvertFrom-Json
-        # 壊れたフィードを黙って上書きしない（原因を確かめてから）。
         if (-not ($remoteFeed.PSObject.Properties.Name -contains 'version') -or "$($remoteFeed.version)" -notmatch '^\d+\.\d+\.\d+$') {
             throw "the published latest.json has no valid version; check $BaseUrl/latest.json"
         }
@@ -131,8 +117,6 @@ try {
         throw "could not read $BaseUrl/latest.json (HTTP $($remote.StatusCode))"
     }
 
-    # --- 版付き（不変）ファイルを先に置く ----------------------------------------------------------
-    # Immutable: 既存と同一なら成功（Changed=false）、既存と内容が違えば照合で失敗し上書きしない。
     $immutableCache = 'public, max-age=31536000, immutable'
     foreach ($item in @(
             @{ File = $setupFile.FullName; Key = $setupKey; Type = 'application/vnd.microsoft.portable-executable' },
@@ -142,7 +126,6 @@ try {
         Write-Host ("  {0}  {1}" -f $(if ($result.Changed) { 'uploaded ' } else { 'unchanged' }), $item.Key)
     }
 
-    # --- 公開 URL から取り直して照合（フィードを進める前の最終確認） --------------------------------
     $publicSum = (Invoke-WebRequest -Uri "$BaseUrl/$sumKey" -MaximumRedirection 0 -TimeoutSec 60).Content
     if ($publicSum -is [byte[]]) { $publicSum = [Text.Encoding]::UTF8.GetString($publicSum) }
     if ($publicSum.Trim() -cne "$setupHash  $setupName") { throw "$BaseUrl/$sumKey does not serve the uploaded checksum" }
@@ -153,18 +136,14 @@ try {
     }
     Write-Host "public URL verified: $BaseUrl/$setupKey"
 
-    # --- フィード（最後） ---------------------------------------------------------------------------
     if ($remoteVersion -and $remoteVersion -gt [version]$Version) {
-        # 古い版の再実行などで latest を後退させない。版付きファイルは置いたので配信自体は成功。
         Write-Warning "published latest.json is already $remoteVersion (newer than $Version); latest.json was left unchanged."
         return
     }
-    # 固定名は毎回再検証させる。Publish-R2Object は既存の ETag を If-Match に使い、同時更新を検出する。
     $null = Publish-R2Object -AccountId $AccountId -Bucket $Bucket -FilePath $feedFile -Key 'latest.json' `
         -ApiToken $env:CLOUDFLARE_API_TOKEN -ContentType 'application/json' -CacheControl 'no-cache, must-revalidate'
     Write-Host '  uploaded   latest.json'
 
-    # --- 固定名だけ purge（版付きは URL が一意なので不要）。失敗は警告にとどめる -------------------
     try {
         $body = @{ files = @("$BaseUrl/latest.json") } | ConvertTo-Json -Compress
         $purge = Invoke-RestMethod -Method Post -Uri "$api/zones/$zoneId/purge_cache" -Headers $headers `
@@ -176,9 +155,7 @@ try {
     }
     Write-Host "published KuzuKey $Version to $BaseUrl"
 
-    # --- 旧版清掃（今回の版と直前の 1 版だけ残す）。配信は完了済みなので、失敗は警告にとどめる ------------
     try {
-        # 公開フィードを取り直し、今回の版を指していることを確かめてから消す（取得不可・不正なら何も消さない）。
         $live = Invoke-WebRequest -Uri "$BaseUrl/latest.json?prune=$([guid]::NewGuid().ToString('N'))" -SkipHttpErrorCheck `
             -MaximumRedirection 0 -TimeoutSec 30
         if ($live.StatusCode -ne 200) { throw "could not read $BaseUrl/latest.json (HTTP $($live.StatusCode))" }
@@ -199,7 +176,6 @@ try {
                 -Headers $headers -TimeoutSec 30 -MaximumRedirection 0
             if (-not $page.success) { throw 'listing the bucket failed' }
             foreach ($object in @($page.result)) { $allKeys.Add([string]$object.key) }
-            # 全件が 1 ページに収まると result_info が省略される（StrictMode 下の直接参照は例外になる）。
             $info = $page.PSObject.Properties['result_info']
             if (-not $info -or -not $info.Value) { break }
             $truncated = $info.Value.PSObject.Properties['is_truncated']

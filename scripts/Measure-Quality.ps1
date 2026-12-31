@@ -1,10 +1,3 @@
-# 変換の品質を測る（crates/server/tests/quality.rs）。結果は target/quality に出る。
-#
-#   pwsh scripts/Measure-Quality.ps1 [-Name 名前] [-Base 比べる名前] [-Zenzai off]
-#
-# 公開ベンチマーク AJIMEE-Bench（https://github.com/azooKey/AJIMEE-Bench）はリポジトリに入れず、
-# コミットと SHA-256 を固定して取得する。先に scripts/Build-Dictionary.ps1 を実行し、Zenzai の
-# モデル（target/zenz/zenz.gguf。全体ビルドが取得する）を用意する。
 param(
     [string]$Name = 'current',
     [string]$Base = '',

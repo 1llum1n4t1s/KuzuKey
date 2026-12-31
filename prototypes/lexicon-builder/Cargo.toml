@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# ルートや engine/rust の workspace に属さない独立パッケージ
 [workspace]
 
 [dependencies]
@@ -15,7 +14,6 @@ serde_json = "1"
 toml = "1.2"
 unicode-normalization = "0.1"
 windows-sys = { version = "0.101", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
-# 効果の測定だけで使う（読み取り専用）
 kana-kanji-converter = { path = "../../engine/rust/crates/kana-kanji-converter" }
 kana-kanji-converter-default-dictionary = { path = "../../engine/rust/crates/kana-kanji-converter-default-dictionary" }
 

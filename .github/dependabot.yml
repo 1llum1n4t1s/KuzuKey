@@ -8,7 +8,6 @@ updates:
       time: "09:00"
       timezone: "Asia/Tokyo"
     groups:
-      # npm と Cargo の Tauri は major.minor がそろわないとビルドできないため、他の更新と分ける
       tauri:
         patterns: ["@tauri-apps/*"]
       npm-minor-patch:
@@ -16,13 +15,10 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: "cargo"
-    # engine/rust と engine/rust/app は本家に無い Rust 移植で、ルートとは別の workspace
-    # （engine/・prototypes/・crates/dictionary/scripts/ に触れる PR は自動マージせず、手で取り込む）
     directories:
       - "/"
       - "/engine/rust"
       - "/engine/rust/app"
-      # 辞書づくりの補助ツール。それぞれ独立した Cargo.lock を持つ
       - "/prototypes/lexicon-builder"
       - "/crates/dictionary/scripts/english-readings"
     schedule:
@@ -30,7 +26,6 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Asia/Tokyo"
-    # third_party/llama-cpp-sys-2 は llama.cpp に zenz-v3.5 を移植した写し。版は移植し直すときに手で上げる
     ignore:
       - dependency-name: "llama-cpp-2"
       - dependency-name: "llama-cpp-sys-2"
@@ -41,9 +36,16 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # 変換エンジンの辞書（.gitmodules）。engine/ に触れる PR は自動マージせず、変換の品質を測ってから手で取り込む
   - package-ecosystem: "gitsubmodule"
     directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+
+  - package-ecosystem: "swift"
+    directory: "/engine/rust/tools/swift-golden"
     schedule:
       interval: "weekly"
       day: "monday"

@@ -14,10 +14,7 @@ tmp = []
 for row in table_elements:
     cells = row.find_all('td')
     if len(cells) == 3:
-        # print(cells[0].text, cells[1].text, cells[2].text)
-        # output) FF01  ！  Fullwidth Exclamation Mark
 
-        # get next line
         tmp = ['', cells[1].text.replace(u'\xa0', '')]
     elif len(cells) == 4 and cells[2].text == '≈':
         tmp[0] = cells[3].text[-1]

@@ -56,7 +56,6 @@ pub fn load(dumps: &Path) -> io::Result<Wiki> {
         }
     })?;
     let mut categories: HashMap<String, Category> = HashMap::new();
-    // 欄の順: cl_from, sortkey, timestamp, sortkey_prefix, cl_type, collation_id, cl_target_id
     sql::for_each_row(&dump(dumps, "categorylinks.sql.gz"), "categorylinks", |f| {
         let Some(target) = targets.get(&sql::number(&f[6])) else {
             return;

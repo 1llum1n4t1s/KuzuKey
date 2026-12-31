@@ -292,7 +292,6 @@ pub fn run(dictionary: &Path, emoji: &Path, out: &Path, louds: &Path) -> io::Res
             sample(remaining, 20).join("\n"),
         )?;
 
-        // LOUDS を書き出して大きさを測る（全件を 1 つの辞書にする）
         let target = louds.join(&name);
         fs::create_dir_all(&target)?;
         let elements: Vec<_> = entries.iter().map(|e| element(e, VALUE)).collect();

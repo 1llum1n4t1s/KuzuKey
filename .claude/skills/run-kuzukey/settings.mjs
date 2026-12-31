@@ -1,6 +1,3 @@
-// 設定アプリの frontend を vite の開発表示で起動し、headless Chrome で設定を 1 つ切り替えて撮影する。
-// Tauri の IPC はページ内で模擬するので、実際の設定ファイルと常駐中の server には触れない。
-// 使い方（リポジトリ直下）: bun --no-env-file .claude/skills/run-kuzukey/settings.mjs [出力先フォルダー]
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +11,6 @@ const PORT = 14231;
 const outDir = path.resolve(process.argv[2] ?? path.join(os.tmpdir(), "run-kuzukey"));
 fs.mkdirSync(outDir, { recursive: true });
 
-// ページより先に入れる IPC の模擬。保存された設定はページ内の変数に持つ
 function mockTauri() {
   let config = {
     version: "0.1.0",
@@ -63,7 +59,6 @@ async function until(label, check) {
   throw new Error(`時間切れ: ${label}`);
 }
 
-// Windows アカウントのロック防止: 起動前に Local State を書く（省かない）
 const profile = fs.mkdtempSync(path.join(outDir, "profile-"));
 fs.writeFileSync(path.join(profile, "Local State"), JSON.stringify({
   password_manager: { os_password_blank: false, os_password_last_changed: "9223372036854775000" },
@@ -73,7 +68,6 @@ let vite, chrome, socket, send;
 const errors = [];
 try {
   let viteLog = "";
-  // PATH の node は中継役のことがあり、止めても子が残る。自分と同じ bun で直接動かす
   vite = spawn(process.execPath, ["--no-env-file", "node_modules/vite/bin/vite.js","--port", String(PORT), "--host", "127.0.0.1"],
     { cwd: FRONTEND, windowsHide: true });
   vite.stdout.on("data", (d) => { viteLog += d; });
@@ -133,7 +127,6 @@ try {
   if (errors.length) throw new Error(`コンソールエラー:\n${errors.join("\n")}`);
   console.log("OK");
 } finally {
-  // この driver が起動した Chrome と vite だけを終了する
   if (chrome) {
     const exited = new Promise((r) => chrome.once("exit", r));
     await Promise.race([send?.("Browser.close").catch(() => {}), sleep(3000)]);

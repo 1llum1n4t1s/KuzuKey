@@ -1,8 +1,3 @@
-# 配布する変換辞書を target/dictionary/Dictionary に作る。
-#
-# Mozc の辞書（コミットと SHA-256 で固定）に azooKey の辞書（サブモジュール）を混ぜ、文章から数えた単語と
-# 相性の点数を足す（engine/rust/DECISIONS.md の ADR-035〜ADR-037）。作る元が前回と同じなら何もしない。
-# 全体ビルド（Makefile.toml の fetch_dictionary）、CI の test job、手元の server のテストの前に使う。
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -34,7 +29,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $azookey 'Dictionary/louds/charID.ch
     throw 'azooKey の辞書がありません。git submodule update --init で取得してください。'
 }
 
-# 辞書の中身を決めるもの全部のハッシュ。辞書のファイルは多いので、名前と大きさも含めて順に足す
 $management = Join-Path $root 'engine/rust/crates/kana-kanji-converter/src/dictionary_management'
 $inputs = @(
     $PSCommandPath
@@ -70,7 +64,6 @@ foreach ($file in $files.GetEnumerator()) {
     Move-Item -Force -LiteralPath "$path.part" -Destination $path
 }
 
-# 作りかけの辞書を使わないように、別の場所で作ってから置き換える
 $work = Join-Path $root 'target/dictionary.new'
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Force $work | Out-Null

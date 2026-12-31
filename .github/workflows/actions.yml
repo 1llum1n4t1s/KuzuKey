@@ -1,7 +1,6 @@
 name: Rust
 
 on:
-  # プッシュでは動かさない（版タグのプッシュは release.yml がビルドする）
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
@@ -9,33 +8,27 @@ on:
 permissions:
   contents: read
 
-# 同じ PR の古い run は打ち切る。手動の run は run ごとに別の group にする。
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
-# ビルドとテストは、待ち時間を短くするため別の job で並列に動かす。
-# キャッシュは main の run だけが保存する（PR の分で容量を使い切らない。release.yml は build の分を復元する）。
 jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 90
 
-    # この job が保存したキャッシュは署名つきの配信に使うので、action は release.yml と同じく SHA で固定する。
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         submodules: recursive
         persist-credentials: false
 
-    # path 依存の llama.cpp は、更新時刻が新しいとキャッシュがあっても作り直される。中身の違いはキャッシュの key で分ける。
     - name: Fix llama.cpp timestamps
       shell: pwsh
       run: |
         $old = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
         @(Get-Item -LiteralPath third_party) + @(Get-ChildItem -LiteralPath third_party -Recurse -Force) | ForEach-Object { $_.LastWriteTimeUtc = $old }
 
-    # rust-cache は workspace の中にある path 依存（llama.cpp）の成果物を保存しないので、target をそのまま保存する。
     - name: Rust version
       id: rust
       shell: pwsh
@@ -112,21 +105,18 @@ jobs:
         cache-bin: false
         save-if: ${{ github.ref == 'refs/heads/main' }}
 
-    # テストは llama.cpp を含まないので、build job の道具（cmake・libclang・Inno Setup など）は要らない。
     - name: Set up Node.js
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: lts/*
         check-latest: true
 
-    # 設定アプリの crate は frontend の成果物が要る
     - name: Build frontend
       run: |
         cd frontend
         npm ci
         npm run build
 
-    # server のテストは、配布するものと同じ変換辞書を使う
     - name: Build dictionary
       shell: pwsh
       run: ./scripts/Build-Dictionary.ps1
@@ -134,11 +124,9 @@ jobs:
     - name: Test
       run: cargo test --locked
 
-    # gloss-build は feature を付けないとコンパイルされない
     - name: Test gloss-build
       run: cargo test --locked -p gloss --features build --bin gloss-build
 
-    # 辞書を使う golden テストは、最適化なしだと実行に6分かかる。overflow-checks は profile の指定のまま残る。
     - name: Test engine
       working-directory: engine/rust
       env:

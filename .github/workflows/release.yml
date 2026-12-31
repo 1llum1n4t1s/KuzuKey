@@ -1,16 +1,5 @@
 name: Release
 
-# 版タグ v<主>.<副>.<パッチ> の push で、署名付きのインストーラーを作り、Cloudflare R2 へ配信する。
-# - 署名: Sigilune (https://github.com/1llum1n4t1s/Sigilune) が Certum SimplySign のクラウド鍵で行う。
-#   署名するのは、DLL・exe・ps1（build/。設定アプリを含む）と、Inno のセットアップ本体・アンインストーラー。署名の流れは Makefile.toml（KUZUKEY_SIGN=1）に書いてある。
-# - 秘密情報: Environment "release" の Secrets（SIGILUNE_EMAIL / SIGILUNE_TOTP_URI / CLOUDFLARE_API_TOKEN）と、ビルドで埋める KUZUKEY_GOOGLE_CLIENT_SECRET だけを使う。
-#   Environment は版タグだけを許可する。Sigilune は同じ 30 秒の TOTP を並列に送れないので、署名は 1 つの job で行う。
-# - 配信: R2（https://kuzukey.kagayoi.com）が唯一の配布元で、GitHub Release は作らない。
-#   成果物は Actions のアーティファクトにも残す。
-# - 配信だけ失敗したときは「失敗した job の再実行」を使う（署名済みの同じ成果物を配信する）。
-# - workflow_dispatch は、同じタグを --ref に指定した再実行にだけ使う（タグ以外は guard が拒否する）。
-#   ビルドと署名からやり直すので、版付きファイルを R2 に置いた後の版には使えない。
-#   skip_upload を付けると、ビルド・署名・検証だけ行い R2 へ配信しない。
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -29,7 +18,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # タグの形と commit を、Environment も Secrets も無い job で先に確かめる。
   guard:
     name: タグ検査
     runs-on: ubuntu-latest
@@ -68,26 +56,21 @@ jobs:
         shell: pwsh
     steps:
       - name: リポジトリをチェックアウト
-        # actions/checkout@v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           submodules: recursive
           persist-credentials: false
 
-      # path 依存の llama.cpp は、更新時刻が新しいとキャッシュがあっても作り直される。中身の違いはキャッシュの key で分ける。
       - name: llama.cpp の更新時刻を固定
         run: |
           $old = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
           @(Get-Item -LiteralPath third_party) + @(Get-ChildItem -LiteralPath third_party -Recurse -Force) | ForEach-Object { $_.LastWriteTimeUtc = $old }
 
-      # 復元だけ行う。版タグの run が読めるのは main の run が作ったキャッシュで、作るのは actions.yml の build job。
-      # リリース前 7 日以内に main で actions.yml を動かしていないと、ここは空振りして llama.cpp からビルドする。
       - name: Rust の版を調べる
         id: rust
         run: '"version=$((rustc --version) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
 
       - name: ビルドのキャッシュを復元
-        # actions/cache@v6.1.0
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -98,12 +81,10 @@ jobs:
           key: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
           restore-keys: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-
 
-      # 以降の step の pwsh・cmake・libclang・ISCC・cargo-make をここで固定版にする（秘密値は渡さない）。
       - name: ビルドツールを用意
         run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools')
 
       - name: Node.js を用意
-        # actions/setup-node@v7.2.0
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: lts/*
@@ -117,12 +98,9 @@ jobs:
           cd frontend
           npm ci
 
-      # 依存 crate の build.rs などは、署名の秘密値を渡す step より前に実行しておく。
       - name: 署名の秘密値なしで先にビルド
-        # ui.exe の uiAccess マニフェストは KUZUKEY_SIGN=1 で付く。ここで付けないと、署名の step で作り直される。
         env:
           KUZUKEY_SIGN: '1'
-          # server と設定アプリに埋める値（Google ドライブの同期）。コンパイルはこの step だけなので、ここで渡す
           KUZUKEY_GOOGLE_CLIENT_SECRET: ${{ secrets.KUZUKEY_GOOGLE_CLIENT_SECRET }}
         run: |
           if ([string]::IsNullOrEmpty($env:KUZUKEY_GOOGLE_CLIENT_SECRET)) {
@@ -155,7 +133,6 @@ jobs:
           }
 
       - name: 署名を検証
-        # 署名したファイルが、有効・署名者あり・タイムスタンプありであることを、署名の step とは別に確かめる。
         run: |
           $files = @(Get-ChildItem build -Recurse -File -Include *.exe, *.dll, *.ps1 | ForEach-Object { $_.FullName })
           if (-not ($files -like '*kuzukey-settings.exe')) { throw '設定アプリが build/ にありません' }
@@ -169,13 +146,11 @@ jobs:
           if ($bad.Count -gt 0) { throw "署名の検証に失敗しました:`n$($bad -join "`n")" }
 
       - name: ui.exe のマニフェストを検証
-        # uiAccess が無いと、候補ウィンドウがスタートメニューなどの前に出ない。
         run: |
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes('build/ui.exe'))
           if ($text -cnotmatch "level=['""]asInvoker['""] uiAccess=['""]true['""]") { throw 'ui.exe に uiAccess のマニフェストがありません' }
 
       - name: インストーラーの版情報を検証
-        # 自動更新は製品名と製品版を照合する。ずれたまま配信すると、利用者の PC がその版を失敗扱いにし続ける。
         run: |
           $info = (Get-Item -LiteralPath build/kuzukey-setup.exe).VersionInfo
           $version = $env:GITHUB_REF_NAME.Substring(1)
@@ -198,7 +173,6 @@ jobs:
           "setup=$setup" >> $env:GITHUB_OUTPUT
 
       - name: 成果物をアップロード
-        # actions/upload-artifact@v7.0.2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: kuzukey-setup
@@ -208,8 +182,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # 配信は別の job にする。版付きファイルは上書きしないので、途中で失敗したときの再実行は、
-  # 署名し直さず（バイト列が変わる）同じ成果物を使う必要がある。
   publish:
     name: R2 へ配信
     needs: release
@@ -222,20 +194,17 @@ jobs:
         shell: pwsh
     steps:
       - name: リポジトリをチェックアウト
-        # actions/checkout@v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
       - name: 成果物をダウンロード
-        # actions/download-artifact@v8.0.2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: kuzukey-setup
           path: ${{ runner.temp }}/dist
 
       - name: R2 へ配信
-        # 版付きの不変ファイルを先に置き、公開 URL で照合してから latest.json を更新する（詳細は scripts/Publish-R2.ps1）。
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |

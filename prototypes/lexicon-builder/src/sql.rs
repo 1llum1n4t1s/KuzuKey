@@ -18,7 +18,6 @@ pub fn for_each_row(path: &Path, table: &str, mut visit: impl FnMut(&[Vec<u8>]))
         if reader.read_until(b'\n', &mut line)? == 0 {
             return Ok(());
         }
-        // 新しい MariaDB のダンプは `VALUES` のあと改行し、1 行に 1 行分を書く
         let values = match line.strip_prefix(prefix.as_bytes()) {
             Some(values) => values,
             None if line.starts_with(b"(") => &line,

@@ -1,6 +1,4 @@
 #requires -Version 7.4
-# 変換エンジンを CLI（anco）で単体実行する driver。IME の登録や常駐中の server には触れない。
-# 使い方: pwsh -NoProfile -File driver.ps1 [-Text <かな> | -Roman <ローマ字>] [-Top 3]
 param(
     [string]$Text,
     [string]$Roman,

@@ -1,7 +1,3 @@
-# 分野の定義。分野を増やすには [[domain]] と [[domain.group]] を足す。
-# カテゴリ名は実在するもの（`lexicon-builder tree` で確かめる）。
-# 同じ記事は、先に書いた group だけに数える。
-
 [[domain]]
 name = "architecture"
 
