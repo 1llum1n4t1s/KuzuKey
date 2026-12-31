@@ -144,7 +144,6 @@ fn two_pcs_exchange_additions_changes_and_removals() {
     assert_eq!(server.files().len(), 2);
     assert_eq!(two.ok().devices, 2);
 
-    // 変化がない回は、一覧の 1 回だけ
     one.ok();
     server.take_requests();
     assert!(one.ok().unchanged);
@@ -161,7 +160,6 @@ fn a_failed_upload_is_sent_again_and_never_overwritten_by_receiving() {
     server.fail_uploads(Some(503));
     let outcome = one.sync();
     assert_eq!(outcome.error, Some(ErrorKind::DriveUnavailable));
-    // 写しには新しい内容があり、次の受け取りで前の内容に戻さない
     let own = folder::sync_dir(&mirror_dir(&one.paths)).join(format!("{}.json", one.device()));
     let unsent = std::fs::read(&own).unwrap();
     assert_eq!(one.sync().error, Some(ErrorKind::DriveUnavailable));
@@ -185,7 +183,6 @@ fn a_lost_index_entry_after_sending_is_not_a_collision() {
     let before = std::fs::read(index_path(&one.paths)).unwrap();
     one.add("い", "伊");
     one.ok();
-    // 送った直後に、索引の保存の前に止まった
     std::fs::write(index_path(&one.paths), before).unwrap();
     let device = one.device();
     one.ok();
@@ -227,7 +224,6 @@ fn an_unreadable_file_stops_the_first_join_only() {
     server.unreadable(&id, false);
     two.ok();
 
-    // 始めた後は、読めたものだけで続ける
     one.add("う", "宇");
     one.ok();
     let id = server.files().last().unwrap().0.clone();
@@ -249,12 +245,10 @@ fn trashed_and_removed_files_are_followed() {
     two.ok();
     assert_eq!(two.names().len(), 2);
     let first = server.files()[0].0.clone();
-    // 消えた端末のファイルは写しからも消す。取り込んだ語は残る
     server.remove(&first);
     two.ok();
     assert_eq!(two.names(), [format!("{}.json", two.device())]);
     assert_eq!(two.words(), pairs(&[("亜", "")]));
-    // 自分のファイルは作り直す
     one.ok();
     let again = server
         .files()
@@ -301,7 +295,6 @@ fn files_with_the_same_or_dangerous_names() {
         "{newer} {names:?}"
     );
     assert!(names.iter().any(|name| name.starts_with("same (id")));
-    // 2 つと、自分のファイル
     assert_eq!(names.len(), 3);
     assert!(!one.exists("evil.json"));
     assert!(!one.exists(r"drive\KuzuKey\evil.json"));
@@ -318,7 +311,6 @@ fn reconnecting_rebuilds_the_mirror_and_the_index() {
     one.ok();
     let stray = folder::sync_dir(&mirror_dir(&one.paths)).join("stray.json");
     std::fs::write(&stray, "{}").unwrap();
-    // 別のアカウントにつなぐ
     let other = Arc::new(FakeDrive::default());
     one.drive = Drive::new(other.clone(), "secret", "refresh");
     one.connection = "two";
@@ -355,7 +347,6 @@ fn nothing_is_written_after_the_connection_changes() {
     assert!(one.sync_while(&|| false).busy);
     assert!(!one.exists("drive_index.json"));
     assert!(server.files().is_empty());
-    // 写しに書いた後、送る直前に変わった
     let mirror = folder::sync_dir(&mirror_dir(&one.paths));
     let written = || folder::list(&mirror).is_ok_and(|files| !files.is_empty());
     let outcome = one.sync_while(&|| !written());
@@ -393,7 +384,6 @@ fn an_oversized_file_is_skipped_and_the_own_one_is_sent_again() {
     let server = Arc::new(FakeDrive::default());
     let (mut one, mut two) = (Pc::new(&server), Pc::new(&server));
     server.put("big.json", &big);
-    // 待っても直らないので、同期の記録が無い回も止めない
     one.add("あ", "亜");
     one.ok();
     two.ok();
@@ -405,12 +395,10 @@ fn an_oversized_file_is_skipped_and_the_own_one_is_sent_again() {
         .unwrap()
         .0;
     server.replace(&id, big.clone());
-    // 写しの前の内容は残す
     let mirrored = folder::sync_dir(&mirror_dir(&two.paths)).join(&name);
     let before = std::fs::read(&mirrored).unwrap();
     two.ok();
     assert_eq!(std::fs::read(&mirrored).unwrap(), before);
-    // 自分のファイルなら、同じファイルに送り直す（索引を忘れた後も）
     let size = || {
         let files = server.files();
         let own = files.iter().find(|file| file.0 == id).unwrap();
@@ -458,7 +446,6 @@ fn a_failed_removal_does_not_stop_the_others() {
     let mut one = Pc::new(&server);
     one.ok();
     crate::token::save(&one.paths, "refresh").unwrap();
-    // 索引の場所がフォルダーだと、ファイルとしては消せない
     let index = index_path(&one.paths);
     std::fs::remove_file(&index).unwrap();
     std::fs::create_dir(&index).unwrap();

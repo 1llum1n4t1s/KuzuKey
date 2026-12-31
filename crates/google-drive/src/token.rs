@@ -88,7 +88,7 @@ pub fn save_with<E>(
             None => remove_if_exists(&file),
         };
         if restored.is_err() {
-            eprintln!("Failed to restore the previous Google Drive token");
+            shared::log_error!("Failed to restore the previous Google Drive token");
         }
     }
     Ok(committed)

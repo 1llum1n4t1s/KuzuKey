@@ -388,7 +388,6 @@ impl State {
                     && (!IMPORTED_COMMENTS.contains(&entry.comment.as_str())
                         || IMPORTED_COMMENTS.contains(&word.comment.as_str()))
             });
-            // 流された語は、流した iPhone だけが足せる。ここで足すと、取り下げた語が戻る
             let is_stale =
                 !self.is_live(&key) && IMPORTED_COMMENTS.contains(&word.comment.as_str());
             if !is_own && !is_stale {
@@ -538,17 +537,14 @@ mod tests {
         for order in [[&a, &b, &c], [&c, &b, &a], [&b, &a, &c], [&c, &a, &b]] {
             assert_eq!(merged(&order), expected);
         }
-        // 冪等
         let mut again = expected.clone();
         assert!(!again.merge(&a));
         assert!(!again.merge(&expected));
         assert_eq!(again, expected);
-        // 結合的: (a+b)+c と a+(b+c)
         assert_eq!(
             merged(&[&merged(&[&a, &b]), &c]),
             merged(&[&a, &merged(&[&b, &c])])
         );
-        // 競合したコメントは、刻印の大きい（同じ時刻なら端末 ID の大きい）C が勝つ。削除は更新より新しい
         let state = expected;
         assert_eq!(state.get(&key("あ", "亜", "noun")).unwrap().comment, "c");
         assert!(!state.is_live(&key("い", "伊", "noun")));
@@ -558,16 +554,13 @@ mod tests {
     #[test]
     fn larger_stamp_wins_and_ties_are_decided_by_content() {
         let k = key("あ", "亜", "noun");
-        // 刻印の比べ方: 時刻、連番、端末の順
         assert!(stamp(2, 0, A) > stamp(1, 9, C));
         assert!(stamp(1, 1, A) > stamp(1, 0, C));
         assert!(stamp(1, 0, B) > stamp(1, 0, A));
         let mut state = State::new();
         assert!(state.merge_record(k.clone(), live("x", stamp(5, 0, A))));
-        // 古い刻印は負ける
         assert!(!state.merge_record(k.clone(), live("old", stamp(4, 9, C))));
         assert_eq!(state.get(&k).unwrap().comment, "x");
-        // 同じ刻印で中身が違うときも、どちらから取り込んでも同じになる（墓石、コメントの大きいほうが勝つ）
         let mut one = State::new();
         one.merge_record(k.clone(), live("p", stamp(5, 0, A)));
         one.merge_record(k.clone(), live("q", stamp(5, 0, A)));
@@ -578,7 +571,6 @@ mod tests {
         two.merge_record(k.clone(), live("p", stamp(5, 0, A)));
         assert_eq!(one, two);
         assert!(!one.is_live(&k));
-        // 墓石のコメントは空
         assert_eq!(one.get(&k).unwrap().comment, "");
     }
 
@@ -587,7 +579,6 @@ mod tests {
         let mut base = State::new();
         let mut clock = Clock::default();
         base.add_words(&mut clock, A, 100, &[word("あ", "亜", "noun", "")]);
-        // 甲: 品詞を変える（古いキーの墓石と新しいキーの追加）
         let mut left = base.clone();
         let mut left_clock = clock;
         left.edit(
@@ -598,7 +589,6 @@ mod tests {
             Some(&word("あ", "亜", "proper-noun", "")),
         )
         .unwrap();
-        // 乙: 同じ語のコメントだけを変える
         for comment_time in [150, 250] {
             let mut right = base.clone();
             let mut right_clock = clock;
@@ -674,11 +664,9 @@ mod tests {
         let entry = state.get(&target).unwrap();
         assert!(entry.deleted);
         assert_eq!(entry.stamp, stamp(far, 4, A));
-        // 足し直し（put）も同じ
         state.add_words(&mut clock, A, 100, std::slice::from_ref(&remove));
         assert!(state.is_live(&target));
         assert_eq!(state.get(&target).unwrap().stamp, stamp(far, 5, A));
-        // 受理できる上限の刻印は、超える刻印では上書きしない
         let top = live("上限", stamp(MAX_STAMP_AT, MAX_STAMP_SEQ, B));
         let mut state = State::new();
         state.merge_record(target.clone(), top.clone());
@@ -693,23 +681,18 @@ mod tests {
         let same_millisecond = clock.next(1000, A);
         assert_eq!((first.at, first.seq), (1000, 0));
         assert_eq!((same_millisecond.at, same_millisecond.seq), (1000, 1));
-        // PC の時計が戻っても、前の刻印より大きい
         let rolled_back = clock.next(500, A);
         assert!(rolled_back > same_millisecond);
         assert_eq!((rolled_back.at, rolled_back.seq), (1000, 2));
-        // 時計が進めば、連番は 0 に戻る
         let later = clock.next(2000, A);
         assert_eq!((later.at, later.seq), (2000, 0));
-        // 他の端末の未来の刻印を見たら、そこから先の刻印になる（捨てない）
         let future = stamp(5_000_000_000_000, 4, B);
         clock.observe(&future);
         let after_future = clock.next(3000, A);
         assert!(after_future > future);
         assert_eq!((after_future.at, after_future.seq), (5_000_000_000_000, 5));
-        // 古い刻印を見ても戻らない
         clock.observe(&stamp(1, 0, C));
         assert_eq!(clock.at, 5_000_000_000_000);
-        // 未来の刻印を取り込んだ語も、状態に残る
         let mut state = State::new();
         state.merge_record(key("あ", "亜", "noun"), live("", future.clone()));
         assert_eq!(state.max_stamp(), Some(&future));
@@ -721,7 +704,6 @@ mod tests {
         state.merge_record(key("い", "伊", "noun"), live("い", stamp(1, 0, A)));
         state.merge_record(key("あ", "亜", "noun"), live("", stamp(1, 1, A)));
         state.merge_record(key("う", "宇", "noun"), dead(stamp(1, 2, A)));
-        // 使えない語（読みがひらがなでない）は辞書に出ない
         state.merge_record(key("abc", "x", "noun"), live("", stamp(1, 3, A)));
         let dictionary = state.rebuild();
         let readings: Vec<_> = dictionary
@@ -756,8 +738,6 @@ mod tests {
                 None,
             )
             .unwrap();
-        // user_dictionary.json: 「あ」は同じ語（コメントは状態が正）、「う」は JSON にだけある語、
-        // 「い」は状態では削除済みの語（JSON を手で書き戻した）、「え」は状態にだけある生きた語
         state.add_words(&mut clock, A, 120, &[word("え", "衣", "noun", "")]);
         let json = [
             word("あ", "亜", "noun", "JSON"),
@@ -778,10 +758,8 @@ mod tests {
             found("え").is_some(),
             "状態にだけある生きた語は残す。削除は推測しない"
         );
-        // 足した語の刻印は、この PC のもの
         let entry = state.get(&key("う", "宇", "noun")).unwrap();
         assert_eq!(entry.stamp.by, B);
-        // もう一度やっても変わらない
         assert_eq!(state.reconcile(&mut clock, B, 140, &json), 0);
     }
 
@@ -797,9 +775,7 @@ mod tests {
                 std::slice::from_ref(&imported),
             );
             let mut clock = Clock::default();
-            // iPhone から届いただけの語は、そのまま
             assert_eq!(state.reconcile(&mut clock, A, 110, &[imported]), 0);
-            // この PC で登録していた語は、この PC のものにする
             let own = word("やまだ", "山田", "surname", "");
             assert_eq!(
                 state.reconcile(&mut clock, A, 120, std::slice::from_ref(&own)),
@@ -809,7 +785,6 @@ mod tests {
             assert_eq!((entry.comment.as_str(), entry.stamp.by.as_str()), ("", A));
             assert_eq!(state.reconcile(&mut clock, A, 130, &[own]), 0);
 
-            // iPhone が取り下げた語は、辞書に残っていても足し直さない
             let imported = word("すずき", "鈴木", "surname", comment);
             let mut withdrawn = State::new();
             let mut remote_clock = Clock::default();
@@ -824,7 +799,6 @@ mod tests {
 
     #[test]
     fn initial_join_starts_from_the_other_pcs_records() {
-        // 他の PC の記録 R
         let mut remote = State::new();
         let mut remote_clock = Clock::default();
         remote.add_words(
@@ -846,7 +820,6 @@ mod tests {
                 None,
             )
             .unwrap();
-        // この PC の語: R と同じ語（コメントが違う）・R に無い語・R で墓石の語
         let local = [
             word("あ", "亜", "noun", "この PC のコメント"),
             word("う", "宇", "noun", "新しい"),
@@ -864,19 +837,14 @@ mod tests {
                 .find(|w| w.reading == reading)
                 .map(|w| w.comment.clone())
         };
-        // R に同じ語が生きていれば R のまま
         assert_eq!(comment("あ").as_deref(), Some("R のコメント"));
-        // R に無い語は追加
         assert_eq!(comment("う").as_deref(), Some("新しい"));
-        // R で墓石の語は、この PC の語として新しい刻印で追加（PC の時計が古くても、墓石より後になる）
         assert_eq!(comment("い").as_deref(), Some(""));
         assert!(
             state.get(&key("い", "伊", "noun")).unwrap().stamp
                 > remote.get(&key("い", "伊", "noun")).unwrap().stamp
         );
-        // R だけにある語も辞書に入る
         assert_eq!(comment("え").as_deref(), Some(""));
-        // この PC に語が無ければ、R の生きた語だけになる
         let mut empty = remote.clone();
         empty.reconcile(&mut Clock::default(), A, 1, &[]);
         assert_eq!(empty, remote);
@@ -909,7 +877,6 @@ mod tests {
             ),
             Err(EditError::NotRegistered)
         );
-        // 更新で、別の語と同じキーにはできない
         assert_eq!(
             state.edit(
                 &mut clock,
@@ -925,12 +892,10 @@ mod tests {
             EditError::AlreadyRegistered.to_string(),
             "すでに登録されています"
         );
-        // 同じ内容への更新は何も変えない
         assert_eq!(
             state.edit(&mut clock, A, 200, Some(&existing), Some(&existing)),
             Ok(false)
         );
-        // コメントだけの更新は、同じキーの新しい記録
         state
             .edit(
                 &mut clock,
@@ -941,7 +906,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(state.get(&key("い", "伊", "noun")).unwrap().comment, "メモ");
-        // 別のキーへの更新は、古い語が消えて新しい語が入る
         state
             .edit(
                 &mut clock,
@@ -953,7 +917,6 @@ mod tests {
             .unwrap();
         assert!(!state.is_live(&key("あ", "亜", "noun")));
         assert!(state.is_live(&key("あ", "阿", "noun")));
-        // 墓石の語は、もう一度足せる
         state
             .edit(
                 &mut clock,
@@ -1003,7 +966,6 @@ mod tests {
         state.merge_record(key("い", "生", "noun"), live("", stamp(1, 0, A)));
         assert_eq!(state.prune_tombstones(10), 0);
         assert_eq!(state.prune_tombstones(3), 2);
-        // 古い 2 つ（語0・語1）が落ちて、生きた語は残る
         assert!(state.get(&key("あ", "語0", "noun")).is_none());
         assert!(state.get(&key("あ", "語1", "noun")).is_none());
         assert!(state.get(&key("あ", "語2", "noun")).is_some());

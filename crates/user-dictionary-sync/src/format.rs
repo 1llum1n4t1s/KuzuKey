@@ -116,7 +116,6 @@ enum MaybeRecord {
 }
 
 fn too_long(text: &str, max_chars: usize) -> bool {
-    // 数える前に、明らかに長いものを弾く（1 字は 4 バイトまで）
     text.len() > max_chars * 4 || text.chars().count() > max_chars
 }
 
@@ -493,7 +492,6 @@ impl SyncRecord {
         let raw: RawSyncRecord = serde_json::from_slice(bytes).map_err(|_| ParseError::Invalid)?;
         let (state, _) = collect(raw.records, Limits::STATE)?;
         let mut clock = raw.clock;
-        // 旧版は、壊れた時刻の刻印にも時計を合わせて保存した。そのままだと編集の刻印が使えない値になる
         if clock.at > MAX_OBSERVED_AT {
             clock = Clock::default();
             for (_, entry) in state.iter() {
@@ -581,7 +579,6 @@ mod tests {
         assert!(lines[0].starts_with(&format!(
             r#"{{"format":"{DEVICE_FORMAT}","version":1,"device":"{A}","computer":"PC","app_version":"1.0.7","written_at":1234,"records":["#
         )));
-        // 見出し 1 行 + 記録 3 行 + 閉じ
         assert_eq!(lines.len(), 5);
         assert!(lines[1].starts_with(
             r#"{"reading":"あ","word":"亜","pos":"noun","comment":"メモ","at":10,"seq":0,"by":"#
@@ -643,7 +640,6 @@ mod tests {
             write_device_file(A, "PC", "1", 1, &forward, &BTreeMap::new()),
             write_device_file(A, "PC", "1", 1, &backward, &BTreeMap::new())
         );
-        // 見出し（書いた時刻など）は指紋に入らない。端末と記録が変われば変わる
         assert_eq!(
             digest(A, &forward),
             digest(
@@ -676,7 +672,6 @@ mod tests {
         let mut with_bom = b"\xEF\xBB\xBF".to_vec();
         with_bom.extend(&body);
         assert!(parse_device_file(&with_bom).is_ok());
-        // 途中で切れた JSON
         let text = write_device_file(A, "PC", "1", 1, &sample_state(), &BTreeMap::new());
         assert_eq!(
             parse_device_file(&text[..text.len() / 2]),
@@ -685,7 +680,6 @@ mod tests {
         assert_eq!(parse_device_file(b""), Err(ParseError::NotJson));
         assert_eq!(parse_device_file(b"nope"), Err(ParseError::NotJson));
         assert_eq!(parse_device_file(b"[1,2]"), Err(ParseError::WrongFormat));
-        // 別の形式、新しい版、版が不正
         assert_eq!(
             parse_device_file(br#"{"format":"other","version":1}"#),
             Err(ParseError::WrongFormat)
@@ -701,7 +695,6 @@ mod tests {
             parse_device_file(bad_version.as_bytes()),
             Err(ParseError::Invalid)
         );
-        // 端末 ID が不正なファイルは使わない
         let bad_device =
             format!(r#"{{"format":"{DEVICE_FORMAT}","version":1,"device":"../x","records":[]}}"#);
         assert_eq!(
@@ -731,7 +724,6 @@ mod tests {
             comment = "コ".repeat(1025),
         );
         let parsed = parse_device_file(&file_text(&body)).unwrap();
-        // 残るのは、あ・い（品詞は名詞に直る）・き（墓石）
         let keys: Vec<_> = parsed
             .state
             .iter()
@@ -785,7 +777,6 @@ mod tests {
         assert!(String::from_utf8(rewritten)
             .unwrap()
             .contains(r#""future":{"a":[1,2]}"#));
-        // 既知の名前は、extra に入っていても二重に出さない
         let mut extra = BTreeMap::new();
         extra.insert("device".to_string(), Value::from("x"));
         extra.insert("records".to_string(), Value::from(1));
@@ -809,7 +800,6 @@ mod tests {
             line(1, limit.1 + 1).replace("亜", "絵")
         );
         let file = parse_device_file(&file_text(&body)).unwrap();
-        // 上限ちょうどの 2 行は使い、超える 2 行は落とす
         assert_eq!(file.dropped, 2);
         assert_eq!(file.state.len(), 2);
         assert_eq!(file.state.max_stamp().unwrap().at, MAX_STAMP_AT);
@@ -862,11 +852,9 @@ mod tests {
         let mut with_bom = b"\xEF\xBB\xBF".to_vec();
         with_bom.extend(&bytes);
         assert_eq!(SyncRecord::parse(&with_bom).unwrap(), original);
-        // 端末ファイルは、同期の記録としては読めない
         let device = write_device_file(A, "PC", "1", 1, &sample_state(), &BTreeMap::new());
         assert_eq!(SyncRecord::parse(&device), Err(ParseError::WrongFormat));
         assert_eq!(SyncRecord::parse(&bytes[..10]), Err(ParseError::NotJson));
-        // 項目が足りない記録も、既定値で読める
         let minimal = format!(r#"{{"format":"{STATE_FORMAT}","version":1}}"#);
         assert_eq!(
             SyncRecord::parse(minimal.as_bytes()).unwrap(),

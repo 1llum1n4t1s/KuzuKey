@@ -103,7 +103,6 @@ impl Transport for WinHttp {
         let (host, path) = split(request.url).ok_or_else(|| io::Error::other("bad URL"))?;
         let mut headers = String::new();
         for (name, value) in &request.headers {
-            // 応答から得た値を、別のヘッダーに割り込ませない
             if value.chars().any(char::is_control) {
                 return Err(io::Error::other("invalid header value"));
             }
@@ -131,7 +130,6 @@ impl Transport for WinHttp {
             check(WinHttpSetTimeouts(
                 session.0, 10_000, 10_000, 30_000, 30_000,
             ))?;
-            // TLS 1.3 を知らない Windows では指定そのものが失敗するので、そのときは 1.2 だけにする。
             set_u32(
                 &session,
                 WINHTTP_OPTION_SECURE_PROTOCOLS,

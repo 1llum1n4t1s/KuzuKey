@@ -105,7 +105,6 @@ pub fn check_location(base: &Path, forbidden: &[PathBuf]) -> Result<(), FolderEr
     }
     let target = sync_dir(base);
     let real_target = std::fs::canonicalize(base).ok().map(|real| sync_dir(&real));
-    // base より下（`KuzuKey\UserDictionary`）がリンクのこともあるので、実在するいちばん深い所もたどる
     let real_deepest = target.ancestors().find_map(|ancestor| {
         let rest = target.strip_prefix(ancestor).ok()?;
         Some(std::fs::canonicalize(ancestor).ok()?.join(rest))
@@ -212,7 +211,6 @@ pub fn read(directory: &Path, listed: &Listed) -> io::Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     let file = std::fs::File::open(directory.join(&listed.name))?;
-    // 調べた後に大きくなっても、上限より先は読まない
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes))
@@ -243,7 +241,6 @@ mod tests {
             dir(r"C:\Users\x\AppData\Local\KuzuKey"),
             dir(r"C:\Program Files\KuzuKey"),
         ];
-        // 末尾が KuzuKey\UserDictionary なら上に直す
         assert_eq!(
             normalize_choice(&dir(r"D:\OneDrive\KuzuKey\UserDictionary"), &forbidden),
             Ok(dir(r"D:\OneDrive"))
@@ -256,7 +253,6 @@ mod tests {
             normalize_choice(&dir(r"D:\OneDrive"), &forbidden),
             Ok(dir(r"D:\OneDrive"))
         );
-        // 絶対パスでない
         assert_eq!(
             normalize_choice(&dir("sync"), &forbidden),
             Err(FolderError::NotAbsolute)
@@ -265,7 +261,6 @@ mod tests {
             normalize_choice(&dir(r"D:\a\..\b"), &forbidden),
             Err(FolderError::NotAbsolute)
         );
-        // KuzuKey の置き場の中、その親（置き場を含む）、導入先
         for place in [
             r"C:\Users\x\AppData\Roaming\KuzuKey",
             r"C:\Users\x\AppData\Roaming\KuzuKey\Sub",
@@ -279,7 +274,6 @@ mod tests {
                 "{place}"
             );
         }
-        // 兄弟のフォルダーは選べる
         assert!(
             normalize_choice(&dir(r"C:\Users\x\AppData\Roaming\KuzuKeyOther"), &forbidden).is_ok()
         );
@@ -292,15 +286,12 @@ mod tests {
         let shared = root.path().join("shared");
         let kuzukey = shared.join("kuzuKey");
         std::fs::create_dir_all(&kuzukey).unwrap();
-        // 中に UserDictionary が無ければ、選んだとおり
         assert_eq!(normalize_choice(&kuzukey, &[]), Ok(kuzukey.clone()));
         std::fs::write(kuzukey.join("UserDictionary"), "x").unwrap();
         assert_eq!(normalize_choice(&kuzukey, &[]), Ok(kuzukey.clone()));
         std::fs::remove_file(kuzukey.join("UserDictionary")).unwrap();
-        // 別の PC が作った置き場があれば、その上を元にする
         std::fs::create_dir(kuzukey.join("UserDictionary")).unwrap();
         assert_eq!(normalize_choice(&kuzukey, &[]), Ok(shared.clone()));
-        // 上に直した場所も確かめる
         assert_eq!(
             normalize_choice(&kuzukey, std::slice::from_ref(&shared)),
             Err(FolderError::Forbidden)
@@ -322,12 +313,10 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success());
-        // UserDictionary がまだ無くても、あっても、リンクの先で確かめる
         let forbidden = std::slice::from_ref(&data);
         let missing = check_location(&base, forbidden);
         std::fs::create_dir(data.join("UserDictionary")).unwrap();
         let existing = check_location(&base, forbidden);
-        // 先にリンク自体だけを外す
         std::fs::remove_dir(&link).unwrap();
         assert_eq!(
             (missing, existing),
@@ -349,11 +338,9 @@ mod tests {
             0,
             "試し書きを残さない"
         );
-        // フォルダー自体が無ければ作らない
         let missing = root.path().join("none").join("deep");
         assert_eq!(prepare(&missing), Err(FolderError::Missing));
         assert!(!root.path().join("none").exists());
-        // 置き場の場所がファイルなら、作れない
         let blocked = tempfile::tempdir().unwrap();
         std::fs::write(blocked.path().join("KuzuKey"), "x").unwrap();
         assert_eq!(prepare(blocked.path()), Err(FolderError::Unwritable));
@@ -392,11 +379,9 @@ mod tests {
                 "aaaa.json"
             ]
         );
-        // 置き場が無ければ空
         assert!(list(&root.path().join("nothing")).unwrap().is_empty());
         let listed = list(&directory).unwrap();
         assert_eq!(read(&directory, &listed[0]).unwrap().unwrap(), b"{}");
-        // 上限を超えるファイルは読まない
         let huge = Listed {
             len: MAX_FILE_BYTES + 1,
             ..listed[0].clone()

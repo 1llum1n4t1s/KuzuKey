@@ -20,6 +20,11 @@ const PROPERTY: &str = "kuzukey";
 const FILE_MARK: &str = "user-dictionary";
 const FOLDER_MARK: &str = "user-dictionary-folder";
 const ROOT_MARK: &str = "root-folder";
+/// フォルダー方式が作る `KuzuKey` と重ならない名前にする（`drive.file` では、パソコンの Google ドライブのアプリが
+/// 置いたフォルダーが見えず、同じ名前だと `KuzuKey (1)` ができる）。iPhone 版と同じ。
+const ROOT_NAME: &str = "KuzuKey Sync";
+/// 1.1.5 までの名前。
+const OLD_ROOT_NAME: &str = "KuzuKey";
 const JSON_TYPE: &str = "application/json; charset=UTF-8";
 const MAX_PAGES: usize = 100;
 
@@ -139,13 +144,31 @@ impl Drive {
         data: &[u8],
         id: Option<&str>,
     ) -> Result<String, Failure> {
+        let id = self.write(name, data, id)?;
+        let _ = self.rename_old_root();
+        Ok(id)
+    }
+
+    /// 前の版が作ったフォルダーを、今の名前に変える。利用者が付けた名前は変えない。
+    fn rename_old_root(&mut self) -> Result<(), Failure> {
+        for root in self.items(ROOT_MARK)? {
+            if root.name == OLD_ROOT_NAME && is_id(&root.id) {
+                self.perform(
+                    "PATCH",
+                    &format!("{API}/files/{}?fields=id", root.id),
+                    vec![("Content-Type", JSON_TYPE.to_string())],
+                    json!({ "name": ROOT_NAME }).to_string().as_bytes(),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, name: &str, data: &[u8], id: Option<&str>) -> Result<String, Failure> {
         if let Some(id) = id.filter(|id| is_id(id)) {
-            // 利用者が名前を変えると、ほかの端末が見分けられなくなるので、書くたびに戻す
             let metadata = json!({ "name": name });
             match self.upload("PATCH", &format!("{UPLOAD}/{id}"), &metadata, data) {
-                // ゴミ箱のファイルにも書けてしまうが、ほかの端末からは見えない
                 Ok(item) if !item.trashed => return Ok(item.id),
-                // 利用者が消したので、作り直す
                 Ok(_) | Err(Failure::Status(404)) => {}
                 Err(error) => return Err(error),
             }
@@ -192,7 +215,7 @@ impl Drive {
         }
         let root = match self.items(ROOT_MARK)?.into_iter().next() {
             Some(root) => root.id,
-            None => self.make_folder("KuzuKey", None, ROOT_MARK)?,
+            None => self.make_folder(ROOT_NAME, None, ROOT_MARK)?,
         };
         self.make_folder("UserDictionary", Some(&root), FOLDER_MARK)
     }
@@ -356,7 +379,30 @@ mod tests {
         assert_ne!(third, second);
         assert_eq!(drive.read(&third).unwrap().as_deref(), Some(&b"4"[..]));
         assert_eq!(drive.read(&second).unwrap(), None);
-        // 置き場のフォルダーは 1 組だけ
+        assert_eq!(server.folders(), 2);
+    }
+
+    #[test]
+    fn the_folder_made_by_an_older_version_is_renamed() {
+        let server = Arc::new(FakeDrive::default());
+        let mut drive = drive(server.clone());
+        let id = drive.publish("a.json", b"1", None).unwrap();
+        let (root, name) = server.root();
+        assert_eq!(name, ROOT_NAME);
+
+        server.rename(&root, OLD_ROOT_NAME);
+        assert_eq!(drive.publish("a.json", b"2", Some(&id)).unwrap(), id);
+        assert_eq!(server.root(), (root.clone(), ROOT_NAME.to_string()));
+
+        server.rename(&root, OLD_ROOT_NAME);
+        server.fail_renames(true);
+        assert_eq!(drive.publish("a.json", b"3", Some(&id)).unwrap(), id);
+        assert_eq!(drive.read(&id).unwrap().as_deref(), Some(&b"3"[..]));
+        server.fail_renames(false);
+
+        server.rename(&root, "辞書");
+        drive.publish("a.json", b"4", Some(&id)).unwrap();
+        assert_eq!(server.root(), (root, "辞書".to_string()));
         assert_eq!(server.folders(), 2);
     }
 
@@ -368,7 +414,6 @@ mod tests {
         server.rename(&id, "memo.json");
         assert_eq!(drive.publish("a.json", b"2", Some(&id)).unwrap(), id);
         assert_eq!(server.files(), [(id, "a.json".to_string(), b"2".to_vec())]);
-        // 応答に `trashed` が無ければ、ゴミ箱にないとみなす
         assert!(!parse::<Item>(br#"{"id":"x"}"#).unwrap().trashed);
     }
 

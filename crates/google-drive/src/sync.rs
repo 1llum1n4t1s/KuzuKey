@@ -213,7 +213,6 @@ impl Cycle<'_> {
             return Ok(index);
         }
         clear_mirror(self.paths)?;
-        // 前の置き場で見た記録と公開した記録は、ここでは使えない
         store::forget_folder(self.paths)?;
         memory.reset();
         std::fs::create_dir_all(directory)?;
@@ -244,8 +243,6 @@ impl Cycle<'_> {
                 .as_deref()
                 .and_then(|size| size.parse::<u64>().ok());
             present.insert(name.clone());
-            // 大きすぎるファイルは待っても直らないので、読まずに飛ばす（写しの前の内容は残す）。
-            // 自分のファイルは、同じファイルに送り直す
             if size.is_some_and(|size| size > MAX_FILE_BYTES) {
                 if name == own_name {
                     let entry = index.files.entry(name.clone()).or_default();
@@ -266,7 +263,6 @@ impl Cycle<'_> {
             }
             let data = match drive.read(&item.id) {
                 Ok(Some(data)) => data,
-                // 一覧を得た後に消えた
                 Ok(None) => {
                     present.remove(name);
                     continue;
@@ -279,7 +275,6 @@ impl Cycle<'_> {
                 }
             };
             let md5 = md5_hex(&data);
-            // 一覧が古いだけで、中身は知っているもののこともある。まだ送っていない手元の内容を消さない
             if !same(&md5) {
                 let _lock = self.lock()?;
                 store::write_replacing(&path, &data)?;
@@ -304,7 +299,6 @@ impl Cycle<'_> {
             if present.contains(name) {
                 return true;
             }
-            // 自分のファイルは番号を覚えて送り直す（検索にまだ出ないだけなら、同じファイルを書き直せる）
             entry.missing = true;
             name == own_name
         });
@@ -330,7 +324,6 @@ impl Cycle<'_> {
         if known.is_some_and(|entry| entry.md5 == md5 && !entry.missing) {
             return Ok(());
         }
-        // 送る直前に、接続が変わっていないことを確かめる
         if !(self.connected)() {
             return Err(Stop::Busy);
         }
@@ -349,12 +342,10 @@ impl Cycle<'_> {
         let mut index = self.open(memory)?;
         let own_name = self.own_name()?;
         let unread = self.receive(drive, &mut index, &own_name)?;
-        // 自分のファイルを読まずに始めると、記録を忘れた後（つなぎ直し）は、次の回で端末 ID の衝突とみなされる
         if unread.contains(&own_name) {
             return Err(Stop::Failed(ErrorKind::DriveUnavailable));
         }
         if !unread.is_empty() {
-            // 読まずに始めると（記録を作り直すときも）、他の端末で消した語が戻る
             let state = store::lock(self.paths)?.read_record_state()?;
             if !matches!(state, RecordState::Found(_)) {
                 return Err(Stop::Failed(ErrorKind::DriveUnavailable));
@@ -375,9 +366,7 @@ impl Cycle<'_> {
         if outcome.busy || outcome.error.is_some() {
             return Ok(outcome);
         }
-        // 端末 ID が衝突すると、`run_once` が作り直している
         let sent = self.own_name().and_then(|own_name| {
-            // 読めなかった自分の名前のファイルは、別の端末の内容かもしれないので、上書きしない
             if unread.contains(&own_name) {
                 return Ok(());
             }
@@ -386,7 +375,6 @@ impl Cycle<'_> {
         match sent {
             Ok(()) => {}
             Err(Stop::Busy) => outcome.busy = true,
-            // 辞書が変わったことは、呼び出し側に伝える
             Err(Stop::Failed(kind)) => outcome.error = Some(kind),
         }
         if !unread.is_empty() {

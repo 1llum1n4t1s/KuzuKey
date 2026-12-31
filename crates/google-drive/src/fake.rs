@@ -68,6 +68,7 @@ struct State {
     location: Option<String>,
     unreadable: HashSet<String>,
     fail_uploads: Option<u32>,
+    fail_renames: bool,
     offline: bool,
 }
 
@@ -147,6 +148,19 @@ impl FakeDrive {
             .iter()
             .filter(|file| file.mark != "user-dictionary")
             .count()
+    }
+
+    /// いちばん上のフォルダーの（番号、名前）。
+    pub fn root(&self) -> (String, String) {
+        let state = self.state();
+        let mut roots = state.files.iter().filter(|file| file.mark == "root-folder");
+        let root = roots.next().unwrap();
+        assert!(roots.next().is_none());
+        (root.id.clone(), root.name.clone())
+    }
+
+    pub fn fail_renames(&self, fail: bool) {
+        self.state().fail_renames = fail;
     }
 
     pub fn reject_access(&self, count: u32) {
@@ -286,7 +300,6 @@ impl Transport for FakeDrive {
                     data: Vec::new(),
                 };
                 if path.starts_with("/upload") {
-                    // 中身が届くまでは、まだ無い
                     state
                         .sessions
                         .push(serde_json::to_string(&(&file.id, &file.name)).unwrap());
@@ -295,6 +308,20 @@ impl Transport for FakeDrive {
                     let body = json!({ "id": file.id }).to_string();
                     state.files.push(file);
                     respond(200, body)
+                }
+            }
+            ("PATCH", path) if path.starts_with("/drive/") => {
+                if state.fail_renames {
+                    return Ok(respond(503, ""));
+                }
+                let id = path.trim_start_matches("/drive/v3/files/");
+                let metadata: Value = serde_json::from_slice(request.body).unwrap();
+                match state.files.iter_mut().find(|file| file.id == id) {
+                    Some(file) => {
+                        file.name = metadata["name"].as_str().unwrap().to_string();
+                        respond(200, json!({ "id": id }).to_string())
+                    }
+                    None => respond(404, ""),
                 }
             }
             ("PATCH", path) => {

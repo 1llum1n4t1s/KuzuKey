@@ -268,7 +268,6 @@ impl WriteLock<'_> {
             }
             Err(error) => return Err(StoreError::Io(error)),
         };
-        // 直せない間は繰り返し読むので、ログは壊れた状態の続きにつき 1 回
         static REPORTED: AtomicBool = AtomicBool::new(false);
         match SyncRecord::parse(&bytes) {
             Ok(record) => {
@@ -353,7 +352,6 @@ impl WriteLock<'_> {
                     error.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::InvalidData
                 ) => {}
-            // 一時的に読めないだけなら、ID を変えない（別の PC が増えたことになる）
             Err(error) => return Err(StoreError::Io(error)),
         }
         self.replace_device_id()
@@ -373,19 +371,18 @@ pub fn read_dictionary(paths: &Paths) -> Result<UserDictionary, StoreError> {
     Ok(lock(paths)?.read_dictionary()?.unwrap_or_default())
 }
 
-/// `user_dictionary.json` の更新時刻（UNIX 時刻のナノ秒）。ファイルが無ければ 0。
-pub fn dictionary_modified(paths: &Paths) -> u64 {
-    std::fs::metadata(paths.dictionary())
-        .ok()
-        .and_then(|metadata| modified_nanos(&metadata))
-        .unwrap_or(0)
+/// 更新時刻（UNIX 時刻のナノ秒）と大きさ。時刻の刻みが粗く、続けて書くと時刻が同じになることがあるので、大きさも比べる。
+pub type Stamp = (u64, u64);
+
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((modified_nanos(&metadata)?, metadata.len()))
 }
 
 /// 同期フォルダーを変えるとき、見た記録と公開した記録を空にする（新しいフォルダーで、全部を読み直して公開し直す）。
 /// 同期の記録が無ければ何もしない。
 pub fn forget_folder(paths: &Paths) -> Result<(), StoreError> {
     let lock = lock(paths)?;
-    // 壊れた記録は、同期が直すときに、新しいフォルダーを見る（ここでは何もしない）
     if let RecordState::Found(mut record) = lock.read_record_state()? {
         record.seen.clear();
         record.published = None;
@@ -430,7 +427,6 @@ pub fn edit(
         .map(|word| word.sanitized().map_err(StoreError::Invalid))
         .transpose()?
         .map(|word| {
-            // コメントだけの変更は、流された語のまま直す
             if remove.as_ref().map(Key::of) == Some(Key::of(&word)) {
                 word
             } else {
@@ -584,13 +580,11 @@ mod tests {
         let error = lock_within(&paths, Duration::from_millis(200)).unwrap_err();
         assert!(matches!(error, StoreError::LockTimeout));
         assert!(started.elapsed() >= Duration::from_millis(200));
-        // 持っている側が放せば、待っていた側が取れる
         let path = paths.write_lock();
         let waiter = std::thread::spawn(move || acquire(&path, Duration::from_secs(5)).is_ok());
         std::thread::sleep(Duration::from_millis(150));
         drop(held);
         assert!(waiter.join().unwrap());
-        // 同期のロックは待たずに諦める
         let first = try_acquire(&paths.sync_lock()).unwrap();
         assert!(first.is_some());
         assert!(try_acquire(&paths.sync_lock()).unwrap().is_none());
@@ -615,7 +609,6 @@ mod tests {
             let edited = edit(&paths, 2, Some(&received), Some(&fixed)).unwrap();
             assert_eq!(edited.entries, [word("さとー", "佐藤", "")]);
             if !has_record {
-                // 後から同期を始めても残る
                 start_sync(&paths, &edited);
                 let record = lock(&paths).unwrap().read_record().unwrap().unwrap();
                 assert_eq!(record.state.rebuild().entries, edited.entries);
@@ -631,14 +624,11 @@ mod tests {
         let two = word("あ", "亜", "");
         edit(&paths, 1, None, Some(&one)).unwrap();
         edit(&paths, 2, None, Some(&two)).unwrap();
-        // 後ろに足され、順は変わらない
         let entries = read_dictionary(&paths).unwrap().entries;
         assert_eq!(entries, [one.clone(), two.clone()]);
-        // 更新はその場で置き換える
         let updated = word("い", "伊", "メモ");
         let result = edit(&paths, 3, Some(&one), Some(&updated)).unwrap();
         assert_eq!(result.entries, [updated.clone(), two.clone()]);
-        // 重複・存在しない語・上限外の入力
         assert!(matches!(
             edit(&paths, 4, None, Some(&two)),
             Err(StoreError::Edit(EditError::AlreadyRegistered))
@@ -651,16 +641,13 @@ mod tests {
             edit(&paths, 4, None, Some(&word("abc", "x", ""))),
             Err(StoreError::Invalid(_))
         ));
-        // 同じキーへの更新（コメントだけ）と、別の語へのキー変更
         let renamed = word("あ", "阿", "");
         let result = edit(&paths, 5, Some(&two), Some(&renamed)).unwrap();
         assert_eq!(result.entries, [updated.clone(), renamed.clone()]);
         edit(&paths, 6, Some(&updated), None).unwrap();
         assert_eq!(read_dictionary(&paths).unwrap().entries, [renamed]);
-        // 記録は作らない
         assert!(!paths.sync_record().exists());
         assert!(!paths.device_id().exists());
-        // 足した語がなければ書かない
         let (_, summary) = add_words(&paths, 7, &[word("あ", "阿", "")]).unwrap();
         assert_eq!(summary.already_registered, 1);
         let (dictionary, summary) = add_words(
@@ -698,13 +685,11 @@ mod tests {
     fn with_a_sync_record_edits_go_through_the_record_and_both_files_are_written() {
         let directory = tempfile::tempdir().unwrap();
         let paths = paths(&directory);
-        // 同期を始める前から、辞書に 1 語ある
         let existing = UserDictionary {
             entries: vec![word("い", "伊", "元からある")],
         };
         lock(&paths).unwrap().write_dictionary(&existing).unwrap();
         start_sync(&paths, &UserDictionary::default());
-        // 記録にまだ無い語（JSON にだけある語）も、編集のときに記録へ入る
         let result = edit(&paths, 100, None, Some(&word("あ", "亜", ""))).unwrap();
         let readings: Vec<_> = result.entries.iter().map(|w| w.reading.as_str()).collect();
         assert_eq!(readings, ["あ", "い"]);
@@ -714,7 +699,6 @@ mod tests {
         assert!(record.local_revision >= 2);
         assert_eq!(guard.read_dictionary().unwrap().unwrap(), result);
         drop(guard);
-        // 削除は墓石になり、JSON から消える。コメントだけの更新は、同じキーの新しい記録
         let result = edit(&paths, 200, Some(&word("い", "伊", "")), None).unwrap();
         assert_eq!(result.entries.len(), 1);
         edit(
@@ -732,7 +716,6 @@ mod tests {
             guard.read_dictionary().unwrap().unwrap().entries[0].comment,
             "メモ"
         );
-        // 失敗した編集は、何も書かない
         let before = std::fs::read(paths.sync_record()).unwrap();
         drop(guard);
         assert!(edit(&paths, 400, Some(&word("う", "宇", "")), None).is_err());
@@ -748,7 +731,6 @@ mod tests {
         let (a, b) = (word("あ", "亜", ""), word("い", "伊", ""));
         let dictionary = edit(&paths, 1, None, Some(&a)).unwrap();
         start_sync(&paths, &dictionary);
-        // 読めるが、置き換えられない
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(1)
@@ -763,7 +745,6 @@ mod tests {
         let before = std::fs::read(paths.dictionary()).unwrap();
         fails();
         assert_eq!(std::fs::read(paths.dictionary()).unwrap(), before);
-        // 辞書のファイルが無かったときは、作らない
         std::fs::remove_file(paths.dictionary()).unwrap();
         assert!(add_words(&paths, 2, std::slice::from_ref(&b)).is_err());
         assert!(!paths.dictionary().exists());
@@ -783,7 +764,6 @@ mod tests {
         assert!(is_device_id(&replaced));
         assert_ne!(replaced, first);
         assert_eq!(lock(&paths).unwrap().device_id().unwrap(), replaced);
-        // 壊れた ID のファイルは作り直す
         std::fs::write(paths.device_id(), "broken").unwrap();
         assert!(is_device_id(&lock(&paths).unwrap().device_id().unwrap()));
     }
@@ -794,7 +774,6 @@ mod tests {
         let paths = paths(&directory);
         edit(&paths, 1, None, Some(&word("あ", "亜", ""))).unwrap();
         std::fs::write(paths.sync_record(), "{broken").unwrap();
-        // 記録なしとは区別する（記録なしで編集すると、墓石が失われて、消した語が戻る）
         assert!(matches!(
             lock(&paths).unwrap().read_record_state().unwrap(),
             RecordState::Broken
@@ -804,7 +783,6 @@ mod tests {
             edit(&paths, 2, None, Some(&word("い", "伊", ""))),
             Err(StoreError::RecordBroken)
         ));
-        // 同期を止めているときの直し方も案内する
         assert!(StoreError::RecordBroken
             .to_string()
             .contains("同期を再開するか始めると直ります"));
@@ -812,19 +790,16 @@ mod tests {
             add_words(&paths, 2, &[word("い", "伊", "")]),
             Err(StoreError::RecordBroken)
         ));
-        // 辞書も記録も、書き換えない
         assert_eq!(std::fs::read(paths.dictionary()).unwrap(), before);
         assert_eq!(
             std::fs::read_to_string(paths.sync_record()).unwrap(),
             "{broken"
         );
-        // フォルダーの変更は、壊れた記録に触れない
         forget_folder(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.sync_record()).unwrap(),
             "{broken"
         );
-        // 退避は 1 世代だけ（前のものを置き換える）。元のファイルは動かさない
         lock(&paths).unwrap().quarantine_record().unwrap();
         assert!(paths.sync_record().exists());
         assert_eq!(
@@ -858,7 +833,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let paths = paths(&directory);
         let id = lock(&paths).unwrap().device_id().unwrap();
-        // 削除と改名だけを許して開く（読めないが、置き換えはできる）
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(4)
@@ -877,7 +851,6 @@ mod tests {
         write_replacing(&target, b"two").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"two");
         assert!(!directory.path().join("~x.json.tmp").exists());
-        // 置き換えられない（行き先がフォルダー）ときは、エラーを返して一時ファイルを残さない
         let blocked = directory.path().join("blocked");
         std::fs::create_dir_all(blocked.join("child")).unwrap();
         assert!(write_replacing(&blocked, b"x").is_err());

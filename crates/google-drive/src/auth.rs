@@ -159,7 +159,6 @@ impl Attempt {
                 ("code_challenge", &challenge),
                 ("code_challenge_method", "S256"),
                 ("state", &self.state),
-                // 端末ごとに使うアカウントを選べるようにする
                 ("prompt", "select_account consent"),
             ])
         )
@@ -190,7 +189,6 @@ impl Attempt {
 
     fn answer(&self, mut stream: TcpStream) -> Option<Result<Option<String>, Failure>> {
         stream.set_nonblocking(false).ok()?;
-        // ブラウザーが先に開いて何も送らない接続で、長く止まらない
         stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
         let mut request = Vec::new();
         let mut buffer = [0_u8; 1024];

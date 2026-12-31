@@ -99,7 +99,6 @@ mod tests {
             std::fs::write(paths.status(), format!(r#"{{"error":"{name}"}}"#)).unwrap();
             assert_eq!(read(&paths).unwrap().error, Some(kind));
         }
-        // 知らない種別（新しい版が書いた状態）は、状態が無いものとして扱う
         std::fs::write(paths.status(), r#"{"error":"from_the_future"}"#).unwrap();
         assert!(read(&paths).is_none());
     }
