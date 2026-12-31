@@ -46,10 +46,35 @@ jobs:
           [[ "$tauri" == "$version" ]] || { echo "::error::tauri.conf.json の版 $tauri とタグ $version が違う"; exit 1; }
           [[ "$inno" == "$version" || "$inno" == "$version"-* ]] || { echo "::error::Installer.iss の版 $inno とタグ $version が違う"; exit 1; }
 
-  release:
+  part:
+    name: ビルド (${{ matrix.part }})
     needs: guard
+    strategy:
+      matrix:
+        part: [server, client, settings, data]
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: ${{ matrix.part == 'data' }}
+          persist-credentials: false
+
+      - name: ビルド
+        uses: ./.github/actions/build-part
+        env:
+          KUZUKEY_SIGN: '1'
+          KUZUKEY_GOOGLE_CLIENT_SECRET: ${{ (matrix.part == 'server' || matrix.part == 'settings') && secrets.KUZUKEY_GOOGLE_CLIENT_SECRET || '' }}
+        with:
+          part: ${{ matrix.part }}
+
+  release:
+    name: 署名とインストーラー
+    needs: part
+    runs-on: windows-latest
+    timeout-minutes: 30
     environment: release
     defaults:
       run:
@@ -58,71 +83,31 @@ jobs:
       - name: リポジトリをチェックアウト
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          submodules: recursive
           persist-credentials: false
 
-      - name: llama.cpp の更新時刻を固定
-        run: |
-          $old = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-          @(Get-Item -LiteralPath third_party) + @(Get-ChildItem -LiteralPath third_party -Recurse -Force) | ForEach-Object { $_.LastWriteTimeUtc = $old }
+      - name: 絵文字の辞書を取得
+        run: git submodule update --init --depth 1 -- engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_emoji_dictionary_storage
 
-      - name: Rust の版を調べる
-        id: rust
-        run: '"version=$((rustc --version) -replace ''[^\w.]+'', ''-'')" >> $env:GITHUB_OUTPUT'
-
-      - name: ビルドのキャッシュを復元
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - name: ビルドした部品をダウンロード
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
-          restore-keys: cargo-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') }}-
+          pattern: part-*
+          merge-multiple: true
 
       - name: ビルドツールを用意
-        run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools')
-
-      - name: Node.js を用意
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: lts/*
-          check-latest: true
-
-      - name: Add x86 target
-        run: rustup target add i686-pc-windows-msvc
-
-      - name: Install node dependencies
-        run: |
-          cd frontend
-          npm ci
-
-      - name: 署名の秘密値なしで先にビルド
-        env:
-          KUZUKEY_SIGN: '1'
-          KUZUKEY_GOOGLE_CLIENT_SECRET: ${{ secrets.KUZUKEY_GOOGLE_CLIENT_SECRET }}
-        run: |
-          if ([string]::IsNullOrEmpty($env:KUZUKEY_GOOGLE_CLIENT_SECRET)) {
-            throw 'GitHub の Secrets の KUZUKEY_GOOGLE_CLIENT_SECRET が空です。登録してから、もう一度実行してください（無いと Google ドライブの同期が使えない版になります）。'
-          }
-          # 署名の step と同じタスクを使う（コマンドがずれると、そこで作り直される）。
-          foreach ($task in 'build_x64', 'build_x86', 'build_tauri', 'fetch_zenz', 'fetch_fonts', 'fetch_gloss', 'fetch_dictionary') {
-            cargo make $task --release
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+        run: ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools') -Tools inno, cargo-make
 
       - name: Sigilune を導入
         uses: 1llum1n4t1s/Sigilune@v1
 
-      - name: ビルドと署名
+      - name: 署名とインストーラーの作成
         env:
           KUZUKEY_SIGN: '1'
           SIGILUNE_EMAIL: ${{ secrets.SIGILUNE_EMAIL }}
           SIGILUNE_TOTP_URI: ${{ secrets.SIGILUNE_TOTP_URI }}
         run: |
           try {
-            # コンパイルは先の step で済んでいる。Makefile.toml の build の後半（集約・署名・インストーラー）だけを行う。
+            # コンパイルは part の job で済んでいる。Makefile.toml の build の後半（集約・署名・インストーラー）だけを行う。
             foreach ($task in 'post_build', 'sign_binaries', 'build_installer') {
               cargo make $task --release
               if ($LASTEXITCODE -ne 0) { throw "cargo make $task が失敗しました (exit $LASTEXITCODE)" }

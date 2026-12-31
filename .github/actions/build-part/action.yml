@@ -1,0 +1,124 @@
+name: 配布物の一部をビルド
+description: 配布物を server・client・settings・data に分け、1 つをビルドして build/ と同じ相対パスの成果物を上げる
+
+inputs:
+  part:
+    description: server（変換サーバー）・client（IME の DLL・launcher・ui）・settings（設定アプリ）・data（辞書・語釈・モデル・フォント）
+    required: true
+  save-cache:
+    description: "'true' ならキャッシュを保存する（main の run だけで使う。版タグの run は main のキャッシュしか読めない）"
+    default: 'false'
+  upload:
+    description: "'false' なら成果物を上げない"
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: llama.cpp の更新時刻を固定
+      if: inputs.part == 'server'
+      shell: pwsh
+      run: |
+        $old = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        @(Get-Item -LiteralPath third_party) + @(Get-ChildItem -LiteralPath third_party -Recurse -Force) | ForEach-Object { $_.LastWriteTimeUtc = $old }
+
+    - name: Rust の版を調べる
+      id: rust
+      shell: pwsh
+      run: |
+        "version=$((rustc --version) -replace '[^\w.]+', '-')" >> $env:GITHUB_OUTPUT
+        $paths = @('~/.cargo/registry/index', '~/.cargo/registry/cache', '~/.cargo/git/db', 'target')
+        "paths<<END`n$($paths -join "`n")`nEND" >> $env:GITHUB_OUTPUT
+
+    - name: ビルドのキャッシュを復元
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.rust.outputs.paths }}
+        key: part-v1-${{ inputs.part }}-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ inputs.part == 'server' && hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') || 'none' }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'Makefile.toml') }}
+        restore-keys: part-v1-${{ inputs.part }}-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ inputs.part == 'server' && hashFiles('third_party/**', 'scripts/Install-BuildTools.ps1') || 'none' }}-
+
+    - name: ビルドツールを用意
+      shell: pwsh
+      run: |
+        $tools = @('cargo-make')
+        if ($env:PART -eq 'server') { $tools += 'cmake', 'llvm' }
+        ./scripts/Install-BuildTools.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'build-tools') -Tools $tools
+      env:
+        PART: ${{ inputs.part }}
+
+    - name: Node.js を用意
+      if: inputs.part == 'settings'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: lts/*
+        check-latest: true
+
+    - name: npm の依存を導入
+      if: inputs.part == 'settings'
+      shell: pwsh
+      working-directory: frontend
+      run: npm ci
+
+    - name: x86 のターゲットを追加
+      if: inputs.part == 'client'
+      shell: pwsh
+      run: rustup target add i686-pc-windows-msvc
+
+    - name: ビルド
+      shell: pwsh
+      env:
+        PART: ${{ inputs.part }}
+      run: |
+        $tasks = @{
+          server   = @('build_server')
+          client   = @('build_client', 'build_x86')
+          settings = @('build_tauri')
+          data     = @('fetch_zenz', 'fetch_fonts', 'fetch_gloss', 'fetch_dictionary')
+        }[$env:PART]
+        if (-not $tasks) { throw "知らない part です: $env:PART" }
+        # 署名する版で空のままビルドすると、Google ドライブの同期が使えない版になる。
+        if ($env:KUZUKEY_SIGN -eq '1' -and $env:PART -in 'server', 'settings' -and [string]::IsNullOrEmpty($env:KUZUKEY_GOOGLE_CLIENT_SECRET)) {
+          throw 'GitHub の Environment release の Secrets にある KUZUKEY_GOOGLE_CLIENT_SECRET が空です。登録してから、もう一度実行してください。'
+        }
+        foreach ($task in $tasks) {
+          cargo make $task --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+
+    - name: 成果物を集める
+      if: inputs.upload == 'true'
+      shell: pwsh
+      env:
+        PART: ${{ inputs.part }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        # post_build が読む場所のまま置く。
+        $files = @{
+          server   = @('target/release/kuzukey-server.exe')
+          client   = @('target/release/kuzukey_windows.dll', 'target/release/launcher.exe', 'target/release/ui.exe', 'target/i686-pc-windows-msvc/release/kuzukey_windows.dll')
+          settings = @('target/release/frontend.exe')
+          data     = @('target/zenz/zenz.gguf', 'target/fonts', 'target/gloss', 'target/dictionary')
+        }[$env:PART]
+        foreach ($file in $files) {
+          $destination = Join-Path $env:RUNNER_TEMP "part/$file"
+          New-Item -ItemType Directory -Force (Split-Path $destination -Parent) | Out-Null
+          Copy-Item -LiteralPath $file -Destination $destination -Recurse
+        }
+
+    - name: 成果物をアップロード
+      if: inputs.upload == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: part-${{ inputs.part }}
+        path: ${{ runner.temp }}/part
+        if-no-files-found: error
+        retention-days: 1
+        compression-level: 1
+
+    - name: キャッシュを保存
+      if: inputs.save-cache == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.rust.outputs.paths }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}

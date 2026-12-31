@@ -5,9 +5,13 @@ default_to_workspace = false
 command = "cargo"
 args = ["fmt"]
 
-[tasks.build_x64]
+[tasks.build_server]
 command = "cargo"
-args = ["build", "--workspace", "--exclude", "frontend", "--features", "kuzukey-server/zenzai-cpu", "${@}"]
+args = ["build", "-p", "kuzukey-server", "--features", "zenzai-cpu", "${@}"]
+
+[tasks.build_client]
+command = "cargo"
+args = ["build", "-p", "kuzukey-windows", "-p", "launcher", "-p", "ui", "${@}"]
 
 [tasks.build_x86]
 command = "cargo"
@@ -21,6 +25,9 @@ script_extension = "ps1"
 script = """
 $ErrorActionPreference = "Stop"
 Set-Location frontend
+# LTO だけで CI の時間の大半を占めるので、速さの要らない設定アプリでは外す（約 3MB 大きくなる）
+$env:CARGO_PROFILE_RELEASE_LTO = "off"
+$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16"
 # No bundle: the Inno setup installs the exe itself (see post_build).
 npm run tauri build -- --no-bundle
 exit $LASTEXITCODE
@@ -230,7 +237,8 @@ clear = true
 description = "Run the flow"
 dependencies = [
     "format",
-    "build_x64",
+    "build_server",
+    "build_client",
     "build_x86",
     "build_tauri",
     "fetch_zenz",
