@@ -51,7 +51,7 @@ jobs:
     needs: guard
     strategy:
       matrix:
-        part: [server, client, settings, data]
+        part: [server, client, client-x86, settings, data]
     runs-on: windows-latest
     timeout-minutes: 60
     environment: release

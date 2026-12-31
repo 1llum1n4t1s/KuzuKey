@@ -1,9 +1,9 @@
 name: 配布物の一部をビルド
-description: 配布物を server・client・settings・data に分け、1 つをビルドして build/ と同じ相対パスの成果物を上げる
+description: 配布物を server・client・client-x86・settings・data に分け、1 つをビルドして build/ と同じ相対パスの成果物を上げる
 
 inputs:
   part:
-    description: server（変換サーバー）・client（IME の DLL・launcher・ui）・settings（設定アプリ）・data（辞書・語釈・モデル・フォント）
+    description: server（変換サーバー）・client（IME の DLL・launcher・ui）・client-x86（32 ビットの IME の DLL）・settings（設定アプリ）・data（辞書・語釈・モデル・フォント）
     required: true
   save-cache:
     description: "'true' ならキャッシュを保存する（main の run だけで使う。版タグの run は main のキャッシュしか読めない）"
@@ -61,7 +61,7 @@ runs:
       run: npm ci
 
     - name: x86 のターゲットを追加
-      if: inputs.part == 'client'
+      if: inputs.part == 'client-x86'
       shell: pwsh
       run: rustup target add i686-pc-windows-msvc
 
@@ -72,7 +72,8 @@ runs:
       run: |
         $tasks = @{
           server   = @('build_server')
-          client   = @('build_client', 'build_x86')
+          client   = @('build_client')
+          'client-x86' = @('build_x86')
           settings = @('build_tauri')
           data     = @('fetch_zenz', 'fetch_fonts', 'fetch_gloss', 'fetch_dictionary')
         }[$env:PART]
@@ -96,7 +97,8 @@ runs:
         # post_build が読む場所のまま置く。
         $files = @{
           server   = @('target/release/kuzukey-server.exe')
-          client   = @('target/release/kuzukey_windows.dll', 'target/release/launcher.exe', 'target/release/ui.exe', 'target/i686-pc-windows-msvc/release/kuzukey_windows.dll')
+          client   = @('target/release/kuzukey_windows.dll', 'target/release/launcher.exe', 'target/release/ui.exe')
+          'client-x86' = @('target/i686-pc-windows-msvc/release/kuzukey_windows.dll')
           settings = @('target/release/frontend.exe')
           data     = @('target/zenz/zenz.gguf', 'target/fonts', 'target/gloss', 'target/dictionary')
         }[$env:PART]
