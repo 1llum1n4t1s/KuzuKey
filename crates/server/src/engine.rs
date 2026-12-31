@@ -56,6 +56,7 @@ mod dictionary_words;
 mod kinds;
 mod learning;
 mod left;
+mod letter_widths;
 mod predictions;
 mod proofreading;
 mod reconversion;
@@ -948,6 +949,8 @@ impl Engine {
         self.restore_widths(&widths, &hiragana, &mut suggestions);
         self.apply_kinds(&input, &hiragana, &shown, &mut suggestions);
         self.prefer_volitional(&hiragana, &mut suggestions);
+        self.prefer_becoming(&hiragana, &mut suggestions);
+        self.add_wide_letters(&hiragana, &mut suggestions);
         self.lead_with_the_choice(&hiragana, &widths, &mut suggestions);
         self.add_dates(&hiragana, &mut suggestions);
 

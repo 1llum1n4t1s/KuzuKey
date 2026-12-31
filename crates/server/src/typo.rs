@@ -7,6 +7,11 @@
 const BEFORE: usize = 4;
 const AFTER: usize = 1;
 
+/// 日本語の中にそのまま打つ、2 文字の略語と単位。母音が無いのでローマ字の途中に残る。
+const ABBREVIATIONS: [&str; 16] = [
+    "pc", "tv", "db", "cd", "hp", "gb", "mb", "kb", "tb", "kg", "km", "cm", "mg", "ml", "hz", "vr",
+];
+
 /// 読みの末尾の、打ちかけのアルファベットを除いた部分。
 pub fn body(reading: &str) -> &str {
     reading.trim_end_matches(|c: char| c.is_ascii_alphabetic())
@@ -21,7 +26,14 @@ pub fn is_suspicious(keys: &str, reading: &str) -> bool {
     if reading.len().saturating_sub(body(reading).len()) > 2 {
         return false;
     }
-    (1..=2).contains(&stuck_letters(reading))
+    (1..=2).contains(&stuck_letters(reading)) && !has_abbreviation(reading)
+}
+
+/// 読みに残ったアルファベットのひと続きに、よく使う略語（「このpcで」）があるか。
+fn has_abbreviation(reading: &str) -> bool {
+    body(reading)
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .any(|letters| ABBREVIATIONS.contains(&letters))
 }
 
 /// 読み（打ちかけを除く）の途中に残ったアルファベットの数。続けて打った「w」は数えない。
@@ -271,6 +283,13 @@ pub fn variant_kinds(keys: &str, start: usize, end: usize) -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abbreviations_are_not_mistakes() {
+        assert!(!is_suspicious("konopcde", "このpcで"));
+        assert!(!is_suspicious("tvwomiru", "tvをみる"));
+        assert!(is_suspicious("arigatpu", "ありがtぷ"));
+    }
 
     #[test]
     fn variants_cover_the_four_kinds_of_mistakes() {

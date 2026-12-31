@@ -38,6 +38,34 @@ fn a_particle_and_shiyou_ends_as_kana() {
     assert_eq!(first(&mut engine, "しよう"), "使用");
 }
 
+/// Zenzai を使わないときも、左の文章に合わせて「になった」と「担った」を選ぶ。
+#[test]
+fn becoming_and_carrying_follow_the_left_text() {
+    let home = common::Home::new("becoming", r#"{"learning":{"enable":true,"threshold":1}}"#);
+    let mut engine = home.engine();
+    engine.load_config();
+    for (left, reading, expected) in [
+        ("", "になった", "になった"),
+        ("有効", "になっている", "になっている"),
+        ("大変なこと", "になった", "になった"),
+        ("役割を", "になっている", "担っている"),
+        ("彼が", "になった", "担った"),
+    ] {
+        engine.forget_left();
+        engine.set_context(left, "");
+        assert_eq!(first(&mut engine, reading), expected, "{left}");
+        let clauses = engine.edit_clauses(Action::Start, 0);
+        let shown: String = clauses.clauses.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(shown, expected, "{left}");
+    }
+    engine.forget_left();
+    engine.set_context("有効", "");
+    commit(&mut engine, "になった", "担った");
+    engine.forget_left();
+    engine.set_context("有効", "");
+    assert_eq!(first(&mut engine, "になった"), "担った");
+}
+
 /// 読みを打って、`text` の候補を確定する。
 fn commit(engine: &mut Engine, reading: &str, text: &str) {
     engine.clear_text();

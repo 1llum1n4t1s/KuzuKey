@@ -419,3 +419,19 @@ fn a_prediction_with_digits_is_not_a_date() {
     };
     assert_eq!(count(), 2);
 }
+
+/// 英字の幅を選び直すと、次からその幅が先頭に出る。忘れさせると、元に戻る。
+#[test]
+fn the_chosen_letter_width_leads() {
+    let mut engine = engine("chosen-letter-width");
+    for (reading, first, word) in [("www", "ｗｗｗ", "www"), ("pc", "pc", "ｐｃ")] {
+        assert_eq!(typed(&mut engine, reading)[0].text, first);
+        choose(&mut engine, reading, word);
+        engine.save_learning();
+        let suggestions = typed(&mut engine, reading);
+        assert_eq!(suggestions[0].text, word);
+        assert!(suggestions.iter().any(|s| s.text == first), "{reading}");
+        assert!(engine.forget_candidate(0, word).unwrap());
+        assert_eq!(typed(&mut engine, reading)[0].text, first);
+    }
+}

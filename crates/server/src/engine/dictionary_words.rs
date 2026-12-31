@@ -14,6 +14,9 @@ const MIN_READING: usize = 3;
 /// 語の点数の和が、辞書の区切りよりこれだけ低い区切りは、Zenzai が選んでも使わない（ADR-065）。
 const UNLIKELY_SPLIT: f32 = 5.0;
 
+/// 左に文章があるとき、入力の先頭を助詞に切った区切りが、辞書の区切りよりこれだけ低ければ使わない（ADR-067）。
+const UNLIKELY_PARTICLE: f32 = 4.0;
+
 impl Engine {
     /// 先頭の候補のうち、辞書だけの変換（`dictionary`。`reading` の先頭からの読み）が 1 語にしている
     /// 部分を、その語に置き換えた候補を先頭にする。元の候補は次に残す。
@@ -26,6 +29,7 @@ impl Engine {
         if !self.uses_zenzai() {
             return;
         }
+        let starts_text = self.left_text().is_empty();
         let Some((_, wire, top)) = self.last_candidates.first() else {
             return;
         };
@@ -46,7 +50,7 @@ impl Engine {
                     .iter()
                     .any(|word| word.word == element.word)
         };
-        let Some(spliced) = splice(top, dictionary, is_word) else {
+        let Some(spliced) = splice(top, dictionary, starts_text, is_word) else {
             return;
         };
         let Some(spliced) = self.usable(vec![spliced]).pop() else {
@@ -79,11 +83,13 @@ impl Engine {
 }
 
 /// 読みの切れ目がそろう区間ごとに比べ、`dictionary` が漢字を含む 1 語（`is_word`）で `top` が 2 語以上の
-/// 区間と、`top` の区切りが不自然な（`is_unlikely`）区間を、`dictionary` の語に置き換える。`dictionary` が `top` の途中までなら、後ろは `top` のまま。置き換える区間が
-/// 無ければ None。
+/// 区間と、`top` の区切りが不自然な（`is_unlikely`・`is_stray_particle`）区間を、`dictionary` の語に置き換える。
+/// `dictionary` が `top` の途中までなら、後ろは `top` のまま。置き換える区間が無ければ None。
+/// `starts_text` は、左に文章が無いか。
 fn splice(
     top: &Candidate,
     dictionary: &Candidate,
+    starts_text: bool,
     mut is_word: impl FnMut(&DicdataElement) -> bool,
 ) -> Option<Candidate> {
     let length = |element: &DicdataElement| element.ruby.chars().count();
@@ -111,11 +117,15 @@ fn splice(
         }
         let (span, rest) = ours.split_at(mine);
         let words = theirs.get(..its)?;
-        let whole_word =
-            its == 1 && mine >= 2 && a >= MIN_READING && their.word.chars().any(is_kanji);
-        replaced_end = (whole_word || is_unlikely(span, words, rest.first()))
+        let whole_word = its == 1
+            && mine >= 2
+            && a >= MIN_READING
+            && their.word.chars().any(is_kanji)
+            && !(is_case_particle(our) && score(span) > score(words));
+        let stray = data.is_empty() && is_stray_particle(span, words, starts_text);
+        replaced_end = (whole_word || stray || is_unlikely(span, words, rest.first()))
             && spelling(span) != spelling(words)
-            && words.iter().all(&mut is_word);
+            && (stray || words.iter().all(&mut is_word));
         if replaced_end {
             data.extend_from_slice(words);
             replaced = true;
@@ -143,27 +153,48 @@ fn spelling(words: &[DicdataElement]) -> String {
     words.iter().map(|e| e.word.as_str()).collect()
 }
 
+fn score(words: &[DicdataElement]) -> f32 {
+    words.iter().map(DicdataElement::value).sum()
+}
+
+/// 学習した語か、ユーザー辞書の語か。
+fn is_chosen(element: &DicdataElement) -> bool {
+    element
+        .metadata
+        .contains(DicdataElementMetadata::IS_LEARNED)
+        || element
+            .metadata
+            .contains(DicdataElementMetadata::IS_FROM_USER_DICTIONARY)
+}
+
+/// 入力の先頭の `span` が、辞書では普通の語の始まりになる読みを、助詞に切っているか
+/// （「文字削除」の「も自作所」）。左に文章があるときは助詞の続きもありうるので、点数も大きく劣る
+/// ときだけにする。
+fn is_stray_particle(span: &[DicdataElement], words: &[DicdataElement], starts_text: bool) -> bool {
+    let (Some(particle), Some(word)) = (span.first(), words.first()) else {
+        return false;
+    };
+    is_case_particle(particle)
+        && matches!(particle.word.as_str(), "も" | "は" | "が" | "を")
+        && word.word.chars().any(is_kanji)
+        && word.ruby != particle.ruby
+        && !span.iter().any(is_chosen)
+        && (starts_text || score(words) - score(span) > UNLIKELY_PARTICLE)
+}
+
 /// `span` の区切りが、同じ読みの辞書の区切り `words` より点数で大きく劣り、次のどれかに当たるか。
 /// `next` は `span` のすぐ後の語。
 /// - 辞書が普通の語にしている所を、人名などにしている（「総点検して」の「総点検志手」）
 /// - 名詞と助詞を、助詞まで含む 1 語にしている（「以外が」の「イガイガ」）
 /// - 片仮名の 1 語を分けている（「デスクトップ」の「でスクトップ」）
+/// - 片仮名 1 字の語を切り出している（「アーカイブ済み」の「アーカイブズ」と「ミ」）
 fn is_unlikely(
     span: &[DicdataElement],
     words: &[DicdataElement],
     next: Option<&DicdataElement>,
 ) -> bool {
-    let chosen = |element: &DicdataElement| {
-        element
-            .metadata
-            .contains(DicdataElementMetadata::IS_LEARNED)
-            || element
-                .metadata
-                .contains(DicdataElementMetadata::IS_FROM_USER_DICTIONARY)
-    };
-    let score = |words: &[DicdataElement]| words.iter().map(DicdataElement::value).sum::<f32>();
     if (span.len() == 1 && words.len() == 1)
-        || span.iter().any(chosen)
+        || span.iter().any(is_chosen)
         || words
             .iter()
             .any(|w| w.word.contains(|c: char| c.is_ascii_alphabetic()))
@@ -177,6 +208,10 @@ fn is_unlikely(
     };
     if katakana {
         return words.iter().all(|w| w.ruby.chars().count() >= MIN_READING);
+    }
+    let is_fragment = |e: &DicdataElement| e.word.chars().count() == 1 && is_katakana(&e.word);
+    if span.iter().any(is_fragment) && !words.iter().any(is_fragment) {
+        return true;
     }
     let has_name = span.iter().any(is_name);
     if has_name && next.is_some_and(|next| next.lcid == NAME_SUFFIX) {
@@ -250,8 +285,10 @@ mod tests {
     }
 
     fn spliced(top: &[(&str, &str)], dictionary: &[(&str, &str)]) -> Option<(String, i64)> {
-        splice(&candidate(1, top), &candidate(2, dictionary), |_| true)
-            .map(|c| (c.text, c.last_mid))
+        splice(&candidate(1, top), &candidate(2, dictionary), true, |_| {
+            true
+        })
+        .map(|c| (c.text, c.last_mid))
     }
 
     #[test]
@@ -373,8 +410,69 @@ mod tests {
                 None,
             ),
         ] {
-            let result = splice(&scored(&top, metadata), &scored(dictionary, NONE), |_| true)
-                .map(|c| c.text);
+            let result = splice(
+                &scored(&top, metadata),
+                &scored(dictionary, NONE),
+                false,
+                |_| true,
+            )
+            .map(|c| c.text);
+            assert_eq!(result.as_deref(), expected, "{top:?}");
+        }
+    }
+
+    #[test]
+    fn a_leading_particle_is_kept_only_when_it_fits() {
+        const NONE: DicdataElementMetadata = DicdataElementMetadata::EMPTY;
+        const LEARNED: DicdataElementMetadata = DicdataElementMetadata::IS_LEARNED;
+        let deletion = [
+            ("文字", "モジ", 1285, -7.7),
+            ("削除", "サクジョ", 1283, -7.2),
+        ];
+        let place = [
+            ("も", "モ", 262, -0.3),
+            ("自作", "ジサク", 1283, -9.1),
+            ("所", "ジョ", 1298, -10.1),
+        ];
+        let removal = [
+            ("も", "モ", 262, -0.3),
+            ("自作", "ジサク", 1283, -9.1),
+            ("除", "ジョ", 1283, -10.7),
+        ];
+        let made = [
+            ("も", "モ", 262, -0.3),
+            ("自作", "ジサク", 1283, -9.1),
+            ("者", "シャ", 1298, -5.0),
+        ];
+        let author = [
+            ("文字", "モジ", 1285, -7.7),
+            ("作者", "サクシャ", 1285, -8.0),
+        ];
+        let became = [("に", "ニ", 151, -0.3), ("なっ", "ナッ", 1739, -0.7)];
+        let archived = [
+            ("アーカイブ", "アーカイブ", 1283, -9.0),
+            ("済み", "ズミ", 1298, -6.2),
+        ];
+        let archives = [
+            ("アーカイブズ", "アーカイブズ", 1285, -13.9),
+            ("ミ", "ミ", 1285, -10.1),
+        ];
+        for (top, metadata, dictionary, starts_text, expected) in [
+            (&place[..], NONE, &deletion[..], true, Some("文字削除")),
+            (&place, NONE, &deletion, false, Some("文字削除")),
+            (&made, NONE, &author, false, None),
+            (&removal, NONE, &deletion, false, Some("文字削除")),
+            (&removal, LEARNED, &deletion, true, None),
+            (&became, NONE, &[("担っ", "ニナッ", 829, -5.7)], true, None),
+            (&archives, NONE, &archived, true, Some("アーカイブ済み")),
+        ] {
+            let result = splice(
+                &scored(top, metadata),
+                &scored(dictionary, NONE),
+                starts_text,
+                |_| true,
+            )
+            .map(|c| c.text);
             assert_eq!(result.as_deref(), expected, "{top:?}");
         }
     }
@@ -383,6 +481,6 @@ mod tests {
     fn a_word_no_dictionary_has_is_not_used() {
         let top = candidate(1, &[("見", "ミ"), ("四手井", "シテイ")]);
         let dictionary = candidate(2, &[("見シテイ", "ミシテイ")]);
-        assert!(splice(&top, &dictionary, |_| false).is_none());
+        assert!(splice(&top, &dictionary, true, |_| false).is_none());
     }
 }

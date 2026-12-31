@@ -104,3 +104,24 @@ fn drops_candidates_outside_the_charset() {
         assert!(sentence[0].ends_with('む'), "{charset}: {sentence:?}");
     }
 }
+
+/// 続けて打った「w」は全角が先頭で、半角も選べる。ほかの英字だけの読みは、全角を 2 番目に出す。
+#[test]
+fn letters_are_offered_in_both_widths() {
+    let mut fixture = Fixture::new("letters", "{}");
+    for (keys, expected) in [
+        ("www", ["ｗｗｗ", "www"]),
+        ("sugoiwww", ["すごいｗｗｗ", "すごいwww"]),
+        ("w", ["w", "ｗ"]),
+        ("pc", ["pc", "ｐｃ"]),
+    ] {
+        assert_eq!(fixture.type_keys(keys)[..2], expected, "{keys}");
+        let choices = fixture.clause(keys);
+        assert_eq!(choices[0], expected[0], "{keys}");
+        assert!(
+            choices.iter().any(|text| text == expected[1]),
+            "{choices:?}"
+        );
+    }
+    assert_eq!(fixture.type_keys("konopcwo")[0], "このpcを");
+}

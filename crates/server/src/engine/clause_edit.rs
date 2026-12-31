@@ -682,6 +682,7 @@ impl Engine {
                 note: "",
             });
         }
+        unit.add_wide_letters();
         let mut index = 0;
         unit.choices.retain(|choice| {
             index += 1;
