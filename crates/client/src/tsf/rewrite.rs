@@ -16,9 +16,8 @@ use windows::{
                 GetAsyncKeyState, GetFocus, VK_LBUTTON, VK_RBUTTON, VK_SHIFT,
             },
             TextServices::{
-                ITfCompartmentMgr, ITfContext, ITfRange, ITfTextInputProcessor, ITfThreadMgr,
-                ITfThreadMgrEx, GUID_COMPARTMENT_KEYBOARD_DISABLED, TF_ES_ASYNCDONTCARE,
-                TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_TMF_SECUREMODE,
+                ITfContext, ITfRange, ITfTextInputProcessor, ITfThreadMgr, ITfThreadMgrEx,
+                TF_ES_ASYNCDONTCARE, TF_ES_READ, TF_ES_READWRITE, TF_ES_SYNC, TF_TMF_SECUREMODE,
                 TF_TMF_UIELEMENTENABLEDONLY, TS_E_NOLAYOUT,
             },
             WindowsAndMessaging::GetWindowThreadProcessId,
@@ -48,7 +47,10 @@ use super::{
         choose_message, kill_timer, post, set_timer, RewriteWindow, TIMER_DELAY, TIMER_REWRITE,
         TIMER_WATCH, WM_BAR_CLICK, WM_BAR_READY, WM_REWRITE_LEAVE,
     },
-    selection::{current_selection, is_writable, range_units, same_range, selection_to_rewrite},
+    selection::{
+        current_selection, disables_keyboard, is_writable, range_units, same_range,
+        selection_to_rewrite,
+    },
 };
 
 /// 言い換えの対象を見張る間隔
@@ -129,7 +131,6 @@ impl TextServiceFactory {
         original: &str,
         translate_to: RewriteStyle,
     ) -> anyhow::Result<()> {
-        // 対象の見張りに使うので、窓が作れなければ始めない
         let notify = self.ensure_rewrite_window()?;
         let (tid, context, watched) = {
             let text_service = self.borrow()?;
@@ -170,7 +171,6 @@ impl TextServiceFactory {
         )?
         .ok_or_else(|| anyhow::anyhow!("Failed to read the target"))?;
 
-        // 一覧に付けて渡すのは、世代の下位 32 ビット
         let list = self.next_rewrite_generation()? as u32;
         let focus = unsafe { GetFocus() };
         {
@@ -232,7 +232,6 @@ impl TextServiceFactory {
             .ok()
             .and_then(|state| state.ipc_service.clone());
         self.abandon_input(ipc_service.as_mut());
-        // ui に残る一覧と箱を消す。ロックを取れないときは、接続の有無が分からないので送らない
         if IMEState::get().is_ok_and(|state| state.ipc_service.is_none()) {
             warn_on_error("close the candidate window", close_candidate_window());
         }
@@ -275,7 +274,6 @@ impl TextServiceFactory {
 
     /// 対象が変わったと知らされた。
     pub fn on_rewrite_leave(&self, generation: u32) {
-        // 取り込み中のものは、次のタイマーが拾う
         let accepted = !self.is_busy()
             && self
                 .borrow()
@@ -374,7 +372,6 @@ impl TextServiceFactory {
             self.post_rewrite_leave();
             return;
         }
-        // 読めなければ、前の場所のままにする
         let rect = unsafe {
             context
                 .GetActiveView()
@@ -470,7 +467,6 @@ impl TextServiceFactory {
         let window = text_service.rewrite_window.as_ref()?.hwnd();
         let generation = text_service.borrow_composition().ok()?.rewrite.list;
         Some(CandidateChoice {
-            // 窓の handle は下位 32 ビットだけが有効
             window: window.0 as isize as u32,
             generation,
         })
@@ -484,7 +480,6 @@ impl TextServiceFactory {
             .inspect_err(|error| tracing::warn!("Failed to prepare the window: {error:?}"))
             .ok()?;
         Some(CandidateChoice {
-            // 窓の handle は下位 32 ビットだけが有効
             window: window.0 as isize as u32,
             generation,
         })
@@ -529,7 +524,6 @@ impl TextServiceFactory {
             TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
             Rc::new(move |_cookie| {
                 let factory = this.cast_object::<TextServiceFactory>()?;
-                // 後で実行されることがあるので、もう一度確かめる
                 if let Some((row, state)) = factory.checked_forget(generation, index) {
                     factory.borrow_mut()?.context = Some(context.clone());
                     factory.run_click(&[ClientAction::ForgetRow(row)], state);
@@ -603,7 +597,6 @@ impl TextServiceFactory {
             TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
             Rc::new(move |_cookie| {
                 let factory = this.cast_object::<TextServiceFactory>()?;
-                // 後で実行されることがあるので、もう一度確かめる
                 if factory.checked_click(generation, index) == Some(Click::Accept) {
                     factory.borrow_mut()?.context = Some(context.clone());
                     factory.run_click(
@@ -644,7 +637,6 @@ impl TextServiceFactory {
                 text_service.rewrite_window.take(),
             )
         });
-        // 窓は参照を手放すので、borrow の外で捨てる
         match taken {
             Ok(taken) => drop(taken),
             Err(error) => tracing::warn!("Failed to close the rewrite window: {error:?}"),
@@ -663,7 +655,6 @@ impl TextServiceFactory {
             else {
                 return Ok(None);
             };
-            // 借りられないときに、取り出した分を失わないように、先に借りる
             let mut composition = text_service.borrow_mut_composition()?;
             let updates = text_service.rewrite_inbox.take(generation);
             Ok(rewrite::apply(&mut composition, updates)
@@ -734,7 +725,6 @@ impl TextServiceFactory {
         let previous = self.with_bar(|bar| bar.seen.clone()).flatten();
         let selected = match (&range, &previous) {
             (None, _) => Selected::Empty,
-            // 別の context の範囲は比べられないので、新しい選択になる
             (Some(range), Some(previous)) if unsafe { same_range(cookie, range, previous) } => {
                 Selected::Same
             }
@@ -776,7 +766,6 @@ impl TextServiceFactory {
         {
             return true;
         }
-        // 窓を作る前に尋ねる。オフの間は窓を作らない
         let ipc_service = IMEState::get()
             .ok()
             .and_then(|state| state.ipc_service.clone());
@@ -848,7 +837,6 @@ impl TextServiceFactory {
                 text_service.this::<ITfTextInputProcessor>()?,
             )
         };
-        // 接続は待たない。今つながっている server に尋ねる
         let ipc_service = IMEState::get()?.ipc_service.clone();
         let mut ipc_service = ipc_service.ok_or_else(|| anyhow::anyhow!("not connected"))?;
         let config = settings::get(&mut ipc_service);
@@ -868,7 +856,6 @@ impl TextServiceFactory {
             !keyboard_disabled(&thread_mgr, &context),
             "the keyboard is disabled"
         );
-        // 読めなければ、普通のアプリとみなす
         let flags = thread_mgr
             .cast::<ITfThreadMgrEx>()
             .and_then(|manager| unsafe { manager.GetActiveFlags() })
@@ -903,7 +890,6 @@ impl TextServiceFactory {
             let Some((range, selected)) = unsafe { selection_to_rewrite(context, cookie) }? else {
                 return Ok(None);
             };
-            // URL の欄で全選択するたびに出さない（キーでの言い換えは変えない）
             if !has_japanese(&selected.0) && !is_prose(&selected.0) {
                 return Ok(None);
             }
@@ -911,7 +897,6 @@ impl TextServiceFactory {
                 let view = context.GetActiveView()?;
                 let selection = text_rect(&view, cookie, &range)?;
                 let focus = GetFocus();
-                // 別のスレッドの窓を owner にすると入力の列がつながるので、フォーカスの窓にする
                 let owner = view
                     .GetWnd()
                     .ok()
@@ -972,7 +957,6 @@ impl TextServiceFactory {
                 return;
             }
         };
-        // 作る間に呼び戻されて変わっていれば、捨てる。置けない位置でも、動けば出し直せるように見張る
         let placed = self.with_bar(|bar| {
             if bar.machine.is_shown(generation) {
                 bar.window = window;
@@ -1094,7 +1078,6 @@ impl TextServiceFactory {
             return;
         }
         self.hide_rewrite_bar();
-        // session の中では位置が取れないことがあるので、先に一覧の場所を伝える
         let ipc_service = IMEState::get()
             .ok()
             .and_then(|state| state.ipc_service.clone());
@@ -1124,7 +1107,6 @@ impl TextServiceFactory {
             TF_ES_ASYNCDONTCARE | TF_ES_READ,
             Rc::new(move |_cookie| {
                 let factory = this.cast_object::<TextServiceFactory>()?;
-                // 後で実行されることがあるので、移った後や `release` の後は始めない
                 if !factory.is_busy()
                     && factory.is_idle_input()
                     && factory.is_focused_context(&context)
@@ -1160,11 +1142,16 @@ impl TextServiceFactory {
         Ok(())
     }
 
+    /// 今フォーカスのある文書の一番上の context。
+    pub(crate) fn focused_context(&self) -> anyhow::Result<ITfContext> {
+        let thread_mgr = self.borrow()?.thread_mgr()?;
+        Ok(unsafe { thread_mgr.GetFocus()?.GetTop()? })
+    }
+
     /// `context` が、今フォーカスのある文書の一番上のものか。
     fn is_focused_context(&self, context: &ITfContext) -> bool {
         let focused = (|| -> anyhow::Result<bool> {
-            let thread_mgr = self.borrow()?.thread_mgr()?;
-            let top = unsafe { thread_mgr.GetFocus()?.GetTop()? };
+            let top = self.focused_context()?;
             Ok(top.cast::<IUnknown>()? == context.cast::<IUnknown>()?)
         })();
         focused.unwrap_or(false)
@@ -1190,18 +1177,5 @@ fn stop_timers(notify: HWND) {
 
 /// IME を使えなくしている欄か。読めなければ、使えるとみなす。
 fn keyboard_disabled(thread_mgr: &ITfThreadMgr, context: &ITfContext) -> bool {
-    [
-        thread_mgr.cast::<ITfCompartmentMgr>(),
-        context.cast::<ITfCompartmentMgr>(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|manager| {
-        unsafe {
-            manager
-                .GetCompartment(&GUID_COMPARTMENT_KEYBOARD_DISABLED)
-                .and_then(|compartment| compartment.GetValue())
-        }
-        .is_ok_and(|value| i32::try_from(&value).is_ok_and(|value| value != 0))
-    })
+    disables_keyboard(thread_mgr) || disables_keyboard(context)
 }

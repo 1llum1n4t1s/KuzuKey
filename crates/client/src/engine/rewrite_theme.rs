@@ -45,7 +45,6 @@ const fn flat(
     }
 }
 
-// この 2 つの枠は、半透明の色を面に重ねた結果
 const LIGHT: Palette = flat([0xFFFFFF, 0x1D1D1F, 0xE6E6E6, 0x0071E3, 0xFFFFFF], (0, 20));
 const DARK: Palette = flat([0x1C1C1E, 0xF5F5F7, 0x373739, 0x0A6CFF, 0xFFFFFF], (0, 55));
 
@@ -85,7 +84,6 @@ pub fn palette(theme: &str, dark: impl FnOnce() -> bool) -> Palette {
 
 /// 左端・中央・右端の色を `width` に並べたときの、`x` の色。
 pub fn blend([left, middle, right]: [u32; 3], x: i32, width: i32) -> u32 {
-    // 左右それぞれの半分の中の位置を、`width` を 1 とする割合で表す
     let doubled = x.saturating_mul(2);
     let (from, to, at) = if doubled < width {
         (left, middle, doubled)
@@ -124,7 +122,6 @@ mod tests {
             .0;
         Some(match value.strip_prefix("light-dark(") {
             Some(pair) => {
-                // 色の中にも「, 」があるので、暗い色の始まりで分ける
                 let middle = pair.rfind(", rgba(").or_else(|| pair.rfind(", #"))?;
                 let (light, dark) = (&pair[..middle], &pair[middle + 2..pair.len() - 1]);
                 if theme == "dark" { dark } else { light }.to_string()
@@ -147,7 +144,6 @@ mod tests {
                 ("accent", colors.accent),
                 ("on-accent", colors.on_accent),
             ];
-            // 「rgba(赤, 緑, 青, 不透明度)」の数値
             let rgba = |name| {
                 let value = css(theme, name).unwrap();
                 let numbers: Vec<f64> = value
@@ -175,7 +171,6 @@ mod tests {
             let [red, green, blue] = bytes(colors.shadow.0);
             let alpha = f64::from(colors.shadow.1) / 100.0;
             assert_eq!(rgba("shadow"), [red, green, blue, alpha], "{theme} shadow");
-            // 替えていないテーマは、先頭の既定値になる
             let shape = |name| css(theme, name).or_else(|| css("light", name)).unwrap();
             assert_eq!(shape("frame"), format!("{}px", colors.frame), "{theme}");
             let radius = match colors.radii {

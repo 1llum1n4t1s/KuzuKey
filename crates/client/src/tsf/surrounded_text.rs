@@ -1,6 +1,3 @@
-// reference to the original code:
-// https://github.com/google/mozc/blob/master/src/win32/tip/tip_surrounding_text.cc
-
 use std::{cell::Cell, mem::ManuallyDrop, rc::Rc};
 
 use anyhow::Result;
@@ -44,7 +41,6 @@ pub(super) unsafe fn is_private_field(context: &ITfContext, cookie: u32, range: 
         if list.is_null() {
             return Ok(false);
         }
-        // 配列は呼び出し側が解放する
         let private = std::slice::from_raw_parts(list, count as usize)
             .iter()
             .any(|scope| PRIVATE_SCOPES.contains(scope));
@@ -61,7 +57,6 @@ fn context_to_send(
     read_private: bool,
 ) -> (String, bool) {
     match saved {
-        // 途中で読み取りに失敗しても、私的な欄の印と後ろの文を失わない
         Some((following, private)) => (following.clone(), read_private || *private),
         None => (read_following, read_private),
     }
@@ -85,30 +80,25 @@ impl TextServiceFactory {
         };
 
         unsafe {
-            // Get top context
             let context = match document_manager.GetTop() {
                 Ok(ctx) => ctx,
                 Err(_) => return Ok(document_manager),
             };
 
-            // Get status
             let status = match context.GetStatus() {
                 Ok(s) => s,
                 Err(_) => return Ok(document_manager),
             };
 
-            // Check if context is transitory
             if (status.dwStaticFlags & TS_SS_TRANSITORY) != TS_SS_TRANSITORY {
                 return Ok(document_manager);
             }
 
-            // Get compartment manager
             let compartment_mgr = match document_manager.cast::<ITfCompartmentMgr>() {
                 Ok(mgr) => mgr,
                 Err(_) => return Ok(document_manager),
             };
 
-            // Get compartment
             let compartment = match compartment_mgr
                 .GetCompartment(&GUID_COMPARTMENT_TRANSITORYEXTENSION_PARENT)
             {
@@ -116,14 +106,11 @@ impl TextServiceFactory {
                 Err(_) => return Ok(document_manager),
             };
 
-            // Get value
             let variant = match compartment.GetValue() {
                 Ok(var) => var,
                 Err(_) => return Ok(document_manager),
             };
 
-            // Use a cloned IUnknown from VARIANT to avoid invalid reference-count handling.
-            // If this is not VT_UNKNOWN (or null), treat it as "parent not available".
             let variant_unk = match IUnknown::try_from(&variant) {
                 Ok(unk) => unk,
                 Err(_) => return Ok(document_manager),
@@ -143,16 +130,13 @@ impl TextServiceFactory {
         };
 
         unsafe {
-            // Get document manager
             let document_mgr = match context.GetDocumentMgr() {
                 Ok(doc_mgr) => doc_mgr,
                 Err(_) => return Ok(context),
             };
 
-            // Get parent document
             let parent_doc_mgr = self.to_parent_document_if_exists(Some(document_mgr))?;
 
-            // Get top context from parent document
             let parent_context = match parent_doc_mgr.GetTop() {
                 Ok(ctx) => ctx,
                 Err(_) => return Ok(context),
@@ -176,15 +160,12 @@ impl TextServiceFactory {
                 TF_ES_SYNC | TF_ES_READ,
                 Rc::new({
                     let composition = text_service.borrow_composition()?;
-                    // 入力中は選択が入力中の文字列の中にあるので、後ろの文は読まない
                     let composing = composition.tip_composition.is_some();
                     let preview_count = if composing { composition.caret } else { 0 };
                     drop(composition);
 
-                    // 文章を読めない欄でも分かるように、欄の種類は別に受け取る
                     let private_input = Rc::clone(&private_input);
                     move |cookie| {
-                        // 2. Get the selection from the parent context.
                         let mut pselection: [TF_SELECTION; 1] = [TF_SELECTION::default()];
                         let mut pfetched = 0;
                         parent_context.GetSelection(
@@ -194,7 +175,6 @@ impl TextServiceFactory {
                             &mut pfetched,
                         )?;
 
-                        // [out] の range の参照はこちらが持つので、取り出して drop で解放する
                         let selected = ManuallyDrop::take(&mut pselection[0].range);
 
                         if pfetched == 0 {
@@ -211,7 +191,6 @@ impl TextServiceFactory {
                         let following = if composing {
                             String::new()
                         } else {
-                            // 読めないアプリでも、前の文は使う
                             (|| -> windows::core::Result<String> {
                                 let following_range = range.Clone()?;
                                 following_range.Collapse(cookie, TF_ANCHOR_END)?;
@@ -251,7 +230,6 @@ impl TextServiceFactory {
 
                         let preceding_range = range.Clone()?;
                         preceding_range.Collapse(cookie, TF_ANCHOR_START)?;
-                        // 先に終端を入力の先頭へ畳む（始端も一緒に動く）。後で畳むと、入力の分だけ短くなる
                         preceding_range.ShiftEnd(
                             cookie,
                             -preview_count,
@@ -281,7 +259,6 @@ impl TextServiceFactory {
                     }
                 }),
             );
-            // 読めないときも空で送る。送らないと、server は前に読んだ別の場所の文章を使い続ける
             let (preceding_text, following_text) = match surrounding {
                 Ok(surrounding) => surrounding.unwrap_or_default(),
                 Err(error) => {
@@ -312,7 +289,6 @@ impl TextServiceFactory {
         })();
 
         if let Err(error) = result {
-            // 期限切れは呼び出し元の後始末に回す。続けて server を呼ぶと、待ちが重なる
             if is_timeout(&error) {
                 return Err(error);
             }
@@ -330,7 +306,6 @@ mod tests {
     #[test]
     fn keeps_the_field_kind_and_the_following_text_during_an_input() {
         let text = |value: &str| value.to_string();
-        // 入力中は、後ろの文を書き換えず、読めなくなっても私的な欄の印を落とさない
         let saved = (text("後ろ"), true);
         assert_eq!(
             context_to_send(Some(&saved), String::new(), false),
@@ -341,7 +316,6 @@ mod tests {
             context_to_send(Some(&saved), String::new(), true),
             (text("後ろ"), true)
         );
-        // 入力中でなければ、読めた値で置き換える
         assert_eq!(
             context_to_send(None, text("次"), false),
             (text("次"), false)
@@ -352,7 +326,6 @@ mod tests {
     fn drops_surrogates_split_at_the_cut() {
         let units: Vec<u16> = "𠮷a𠮷".encode_utf16().collect();
         assert_eq!(decode_surrounding(&units), "𠮷a𠮷");
-        // 先頭の下位だけ、末尾の上位だけ
         assert_eq!(
             decode_surrounding(units.get(1..).unwrap_or_default()),
             "a𠮷"

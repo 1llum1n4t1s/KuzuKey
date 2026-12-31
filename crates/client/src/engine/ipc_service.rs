@@ -15,7 +15,7 @@ use std::{
 use tonic::transport::Endpoint;
 use tower::service_fn;
 
-use super::{input_mode::InputMode, rewrite, settings, state::IMEState};
+use super::{rewrite, settings, state::IMEState};
 
 /// server と ui の両方につなぐのを待つ時間
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
@@ -63,7 +63,6 @@ fn within<T>(
         return Err(TimedOut.into());
     }
     let (Limit::Marking(duration) | Limit::Passing(duration)) = limit;
-    // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
     match runtime.block_on(async { tokio::time::timeout(duration, rpc).await }) {
         Ok(response) => Ok(response?.into_inner()),
         Err(_) => {
@@ -75,15 +74,11 @@ fn within<T>(
     }
 }
 
-// connect to kkc server
 #[derive(Debug, Clone)]
 pub struct IPCService {
-    // kkc server client
     kuzukey_client: KuzukeyServiceClient<tonic::transport::channel::Channel>,
-    // candidate window server client
     window_client: WindowServiceClient<tonic::transport::channel::Channel>,
     runtime: Arc<tokio::runtime::Runtime>,
-    // 期限切れの印。複製した接続でも共有する
     server_stuck: Arc<AtomicBool>,
     ui_stuck: Arc<AtomicBool>,
 }
@@ -198,8 +193,6 @@ pub fn is_disconnected(error: &anyhow::Error) -> bool {
 
 impl IPCService {
     pub fn new() -> Result<Self> {
-        // この DLL は全アプリに読み込まれるので、ワーカーは 1 つにする。
-        // current_thread にすると、server の再起動後の最初の呼び出しが失敗する
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -207,7 +200,6 @@ impl IPCService {
 
         let server = Endpoint::try_from("http://[::]:50051")?;
         let ui = Endpoint::try_from("http://[::]:50052")?;
-        // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
         let (server_channel, ui_channel) = runtime.block_on(async {
             tokio::time::timeout(CONNECT_TIMEOUT, async {
                 let server = server
@@ -236,15 +228,23 @@ impl IPCService {
 
     /// つないであれば複製を返す。まだなら、前の試行から時間が経ったときだけつなぎ直す。
     pub fn connected() -> Option<Self> {
-        // IMEState は try_lock なので、接続の間は持たない
-        {
+        let stored = {
             let mut state = IMEState::get().ok()?;
-            if let Some(ipc_service) = &state.ipc_service {
-                return Some(ipc_service.clone());
+            let stored = state.ipc_service.clone();
+            if stored.is_some() && state.initial_mode_applied {
+                return stored;
             }
-            if !state.retry.begin(Instant::now(), RETRY_INTERVAL) {
+            if stored.is_none() && !state.retry.begin(Instant::now(), RETRY_INTERVAL) {
                 return None;
             }
+            stored
+        };
+        if let Some(mut ipc_service) = stored {
+            let config = settings::get(&mut ipc_service);
+            if let Ok(mut state) = IMEState::get() {
+                state.apply_initial_mode(&config);
+            }
+            return Some(ipc_service);
         }
         match Self::new() {
             Ok(ipc_service) => ipc_service.keep(false),
@@ -275,12 +275,10 @@ impl IPCService {
             let Ok(mut state) = IMEState::get() else {
                 return;
             };
-            // 捨てた直後のキーで、すぐにはつなぎ直さない
             state.retry.reset();
             state.retry.begin(Instant::now(), RETRY_INTERVAL);
             state.ipc_service.take()
         };
-        // runtime の停止を待つことがあるので、ロックの外で手放す
         drop(previous);
     }
 
@@ -300,30 +298,20 @@ impl IPCService {
     /// つないだ直後の処理をして保存し、使う接続を返す。
     /// `replace` でなければ、別のスレッドが先につないだものを残す。
     fn keep(mut self, replace: bool) -> Option<Self> {
-        // server に尋ねるので、ロックの外で呼ぶ
         let config = settings::get(&mut self);
         let previous = {
             let mut state = IMEState::get().ok()?;
-            // アプリ（プロセス）で最初の 1 回だけ。以後は利用者が切り替えたモードを保つ
-            // server に尋ねられなかったときは、次の接続でもう一度尋ねる
-            if !state.initial_mode_applied && config.from_server {
-                state.initial_mode_applied = true;
-                if config.start_in_kana {
-                    state.input_mode = InputMode::Kana;
-                }
-            }
+            state.apply_initial_mode(&config);
             match &state.ipc_service {
                 Some(existing) if !replace => return Some(existing.clone()),
                 _ => state.ipc_service.replace(self.clone()),
             }
         };
-        // runtime の停止を待つことがあるので、ロックの外で手放す
         drop(previous);
         Some(self)
     }
 }
 
-// implement methods to interact with kkc server
 impl IPCService {
     #[tracing::instrument]
     pub fn append_text(&mut self, text: String) -> anyhow::Result<Candidates> {
@@ -378,7 +366,6 @@ impl IPCService {
         let request = tonic::Request::new(shared::proto::GetClientConfigRequest {
             app: super::settings::app_name(),
         });
-        // 全アプリのキー入力を止めないよう、待つのは短い時間だけにする（切れたら設定ファイルを読む）
         within(
             &self.runtime,
             &self.server_stuck,
@@ -454,7 +441,6 @@ impl IPCService {
         text: String,
     ) -> anyhow::Result<shared::proto::EditClausesResponse> {
         let request = tonic::Request::new(shared::proto::ReconvertRequest { text });
-        // 待つ時間（SERVER_TIMEOUT）は、server が推定を待つ時間より長くしておく
         within(
             &self.runtime,
             &self.server_stuck,
@@ -536,7 +522,6 @@ impl IPCService {
         let request = tonic::Request::new(shared::proto::SetContextRequest {
             context,
             right_context,
-            // この DLL は、予測の付いた一覧を扱える
             predictions: true,
             private_input,
         });
@@ -551,7 +536,6 @@ impl IPCService {
     }
 }
 
-// implement methods to interact with candidate window server
 impl IPCService {
     #[tracing::instrument]
     pub fn show_window(&mut self) -> anyhow::Result<()> {
@@ -617,7 +601,6 @@ impl IPCService {
     }
 
     /// `choice` があれば、候補をクリックで選べる一覧にする（言い換え）。`detail` は一覧の横の箱。
-    // `detail` は本文なので、記録しない
     #[tracing::instrument(skip_all)]
     pub fn set_choosable_candidates(
         &mut self,
@@ -699,7 +682,6 @@ pub fn close_candidate_window() -> Result<()> {
 }
 
 fn close_window_on(pipe: String) -> Result<()> {
-    // current_thread の runtime はスレッドを作らないので、全アプリに読み込まれる DLL の中に何も残さない
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -718,7 +700,6 @@ fn close_window_on(pipe: String) -> Result<()> {
             .await?;
         anyhow::Ok(())
     };
-    // timeout() は runtime の中で作らないと panic するので、async の中で呼ぶ
     runtime
         .block_on(async { tokio::time::timeout(CONNECT_TIMEOUT, close).await })
         .map_err(|_| TimedOut)?
@@ -800,11 +781,9 @@ mod tests {
     fn a_silent_peer_stops_a_key_only_once() {
         let (mut service, _peers) = silent_service();
         let started = Instant::now();
-        // もともと短く区切る呼び出しは、印を付けない
         assert!(service.get_client_config().is_err());
         assert!(!service.is_stuck());
 
-        // 1 打鍵で続く呼び出し。待つのは server と ui の 1 回ずつ
         let errors = [
             service.set_context(String::new(), String::new(), false),
             service.clear_text(String::new(), 0, false),
@@ -817,12 +796,10 @@ mod tests {
         for error in errors {
             let error = error.expect_err("times out");
             assert!(is_timeout(&error), "{error:?}");
-            // 固まった相手は、切れた接続とは別に扱う
             assert!(!is_disconnected(&error));
         }
         assert!(service.is_stuck());
         assert!(elapsed >= SERVER_TIMEOUT + UI_TIMEOUT, "{elapsed:?}");
-        // 印が無ければ 10 秒以上かかる
         assert!(elapsed < Duration::from_secs(9), "{elapsed:?}");
     }
 
@@ -830,12 +807,10 @@ mod tests {
     fn closing_the_candidate_window_without_a_connection_does_not_block() {
         use tokio::{io::AsyncReadExt as _, net::windows::named_pipe::ServerOptions};
 
-        // ui が起動していなければ、待たずに戻る
         let missing = format!("kuzukey_test_no_ui_{}", std::process::id());
         let error = close_window_on(missing).expect_err("no ui");
         assert!(!is_timeout(&error), "{error:?}");
 
-        // 応答しない ui は、合計の期限で打ち切る
         let silent = format!("kuzukey_test_silent_ui_{}", std::process::id());
         let session = shared::pipe::session_id().expect("session");
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -852,7 +827,6 @@ mod tests {
         assert!(is_timeout(&error), "{error:?}");
         let elapsed = started.elapsed();
         assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
-        // ui には呼び出しが届いている
         let mut preface = [0; 3];
         runtime.block_on(async {
             server.connect().await.expect("connected");
@@ -863,11 +837,8 @@ mod tests {
 
     #[test]
     fn a_lost_connection_is_disconnected() {
-        // つながっていた相手が閉じた（server が終了した）
         assert!(is_disconnected(&lost_connection(false)));
-        // つなぎ直しも失敗する（パイプが無い）
         assert!(is_disconnected(&lost_connection(true)));
-        // 文脈を足しても判定は変わらない
         assert!(is_disconnected(
             &lost_connection(false).context("clear the text")
         ));
@@ -875,7 +846,6 @@ mod tests {
 
     #[test]
     fn errors_that_are_not_a_lost_connection_keep_the_connection() {
-        // server が返したエラー（source が無い）
         for status in [
             tonic::Status::internal("server error"),
             tonic::Status::unavailable("server says so"),
@@ -884,7 +854,6 @@ mod tests {
         ] {
             assert!(!is_disconnected(&anyhow::Error::from(status)));
         }
-        // こちらの待ち時間切れや、client 側の失敗
         assert!(!is_disconnected(&anyhow::anyhow!("composing_text is None")));
     }
 }

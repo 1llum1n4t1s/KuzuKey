@@ -6,9 +6,17 @@
 use std::{mem::ManuallyDrop, rc::Rc};
 
 use anyhow::Context as _;
-use windows::Win32::UI::TextServices::{
-    ITfContext, ITfRange, TF_ANCHOR_END, TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_ES_READ,
-    TF_ES_SYNC, TF_SELECTION, TF_TF_MOVESTART, TS_SD_READONLY, TS_SS_TRANSITORY,
+use windows::{
+    core::Interface,
+    Win32::UI::{
+        TextServices::{
+            ITfCompartmentMgr, ITfContext, ITfRange, GUID_COMPARTMENT_KEYBOARD_DISABLED,
+            TF_ANCHOR_END, TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_ES_READ, TF_ES_SYNC,
+            TF_SELECTION, TF_TF_MOVESTART, TS_SD_INPUTPANEMANUALDISPLAYENABLE, TS_SD_READONLY,
+            TS_SS_TRANSITORY,
+        },
+        WindowsAndMessaging::GetClassNameW,
+    },
 };
 
 use crate::engine::client_action::SelectedText;
@@ -77,7 +85,6 @@ pub unsafe fn range_units(
     range: &ITfRange,
     max_units: usize,
 ) -> windows::core::Result<Option<Vec<u16>>> {
-    // 上限より 1 多く読んで、長すぎることを見分ける。読んだ分だけ、複製の開始位置が進む
     let rest = range.Clone()?;
     let mut buffer = vec![0u16; max_units.saturating_add(1)];
     let mut length = 0;
@@ -143,9 +150,65 @@ fn warn_unread(result: anyhow::Result<Option<SelectedText>>) -> Option<SelectedT
 }
 
 /// 書き換えられる文書か。一時的な文書は、書き換えてもアプリの文章に反映されないことがある。
+/// Chromium は、反映できる普通の欄も一時的な文書と名乗るので、例外にする。
 pub(super) fn is_writable(context: &ITfContext) -> windows::core::Result<bool> {
     let status = unsafe { context.GetStatus() }?;
-    Ok(status.dwStaticFlags & TS_SS_TRANSITORY == 0 && status.dwDynamicFlags & TS_SD_READONLY == 0)
+    Ok(status.dwDynamicFlags & TS_SD_READONLY == 0
+        && (status.dwStaticFlags & TS_SS_TRANSITORY == 0 || is_chromium(context)))
+}
+
+/// Chromium（Chrome・Edge・Electron・WebView2）が TSF に直接つないだ文書か。
+///
+/// 窓のクラスだけでは、TSF を切った Chromium に Windows が代わりに作る文書と区別できないので、
+/// Chromium が必ず立てるフラグも見る。
+pub(super) fn is_chromium(context: &ITfContext) -> bool {
+    let direct = unsafe { context.GetStatus() }.is_ok_and(|status| {
+        status.dwStaticFlags & TS_SS_TRANSITORY != 0
+            && status.dwDynamicFlags & TS_SD_INPUTPANEMANUALDISPLAYENABLE != 0
+    });
+    if !direct {
+        return false;
+    }
+    let Ok(window) = (unsafe { context.GetActiveView().and_then(|view| view.GetWnd()) }) else {
+        return false;
+    };
+    let mut buffer = [0u16; 64];
+    let length = unsafe { GetClassNameW(window, &mut buffer) };
+    let class = buffer.get(..length.max(0) as usize).unwrap_or_default();
+    String::from_utf16_lossy(class).starts_with("Chrome_WidgetWin_")
+}
+
+/// 言い換えの対象にしない、パスワードなどの欄か。
+///
+/// Chromium は、学習させない設定のとき（シークレットウィンドウと、Recall を止めている Brave）に、普通の欄も
+/// パスワードと同じ種類（`IS_PRIVATE`）と名乗る。パスワードの欄だけは IME も止めるので、それで見分ける。
+///
+/// # Safety
+/// `cookie` は、`context` への読み取りロックを持つ edit session のものであること。
+unsafe fn is_secret_field(context: &ITfContext, cookie: u32, range: &ITfRange) -> bool {
+    is_private_field(context, cookie, range)
+        && (!is_chromium(context) || disables_keyboard(context))
+}
+
+/// `owner`（スレッドか context）が IME を使えなくしているか。読めなければ、使えるとみなす。
+pub(super) fn disables_keyboard(owner: &impl Interface) -> bool {
+    owner
+        .cast::<ITfCompartmentMgr>()
+        .and_then(|manager| unsafe {
+            manager
+                .GetCompartment(&GUID_COMPARTMENT_KEYBOARD_DISABLED)?
+                .GetValue()
+        })
+        .is_ok_and(|value| i32::try_from(&value).is_ok_and(|value| value != 0))
+}
+
+/// Chromium の欄で、改行を含む文章か。Chromium は置き換える範囲ではなく画面上の選択の全体を書き換え、
+/// 段落に分かれた欄では改行も段落に戻らないので、言い換えの対象にしない。
+fn loses_lines(context: &ITfContext, selected: &SelectedText) -> bool {
+    selected
+        .0
+        .contains(['\r', '\n', '\u{000B}', '\u{2028}', '\u{2029}'])
+        && is_chromium(context)
 }
 
 /// 対象にできる選択の、範囲と文字列。
@@ -161,12 +224,13 @@ unsafe fn selection_in(
         return Ok(None);
     };
     if range.IsEmpty(cookie)?.as_bool()
-        || (matches!(purpose, Purpose::Rewrite) && is_private_field(context, cookie, &range))
+        || (matches!(purpose, Purpose::Rewrite) && is_secret_field(context, cookie, &range))
     {
         return Ok(None);
     }
     Ok(range_units(cookie, &range, purpose.max_units())?
         .and_then(|units| readable(&units, purpose))
+        .filter(|selected| !loses_lines(context, selected))
         .map(|selected| (range, selected)))
 }
 
@@ -192,7 +256,6 @@ pub(super) unsafe fn current_selection(
     let mut selections = [TF_SELECTION::default()];
     let mut fetched = 0;
     context.GetSelection(cookie, TF_DEFAULT_SELECTION, &mut selections, &mut fetched)?;
-    // [out] の range の参照はこちらが持つので、取り出して drop で解放する
     let selected = ManuallyDrop::take(&mut selections[0].range);
     Ok(selected.filter(|_| fetched > 0))
 }

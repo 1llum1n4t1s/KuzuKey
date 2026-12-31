@@ -36,7 +36,6 @@ use super::{rewrite_bar::Bar, text_service::TextService, thread_bound::ThreadBou
     ITfLangBarItem,
     ITfLangBarItemButton,
     ITfSource,
-    // 別のアパートからの呼び出しは、proxy で作ったスレッドへ送らせる
     Agile = false
 )]
 #[derive(Debug)]
@@ -49,7 +48,6 @@ pub struct TextServiceFactory {
 }
 
 impl IClassFactory_Impl for TextServiceFactory_Impl {
-    // `macros::anyhow` はすべての失敗を E_FAIL にするので、理由を返すここは `guard` で包む
     fn CreateInstance(
         &self,
         punkouter: windows::core::Ref<IUnknown>,
@@ -57,7 +55,6 @@ impl IClassFactory_Impl for TextServiceFactory_Impl {
         ppvobject: *mut *mut c_void,
     ) -> windows::core::Result<()> {
         guard::result(|| {
-            // COM の契約: 失敗したときは *ppvobject を NULL にする
             if ppvobject.is_null() {
                 return Err(E_POINTER.into());
             }
@@ -69,15 +66,12 @@ impl IClassFactory_Impl for TextServiceFactory_Impl {
                 return Err(CLASS_E_NOAGGREGATION.into());
             }
 
-            // 自分への参照 (`this`) は Activate で持ち、Deactivate で手放す。ここで持つと解放されない
             let service: ITfTextInputProcessor =
                 ComObject::new(TextServiceFactory::default()).to_interface();
-            // 持っていないインターフェースは E_NOINTERFACE になる
             unsafe { service.query(riid, ppvobject) }.ok()
         })
     }
 
-    // DllCanUnloadNow が常に S_FALSE を返すので、ロックの数は数えない
     fn LockServer(&self, _flock: BOOL) -> windows::core::Result<()> {
         Ok(())
     }

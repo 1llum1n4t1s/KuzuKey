@@ -59,45 +59,43 @@ impl TryFrom<usize> for UserAction {
     type Error = anyhow::Error;
     fn try_from(key_code: usize) -> Result<UserAction> {
         let action = match key_code {
-            0x08 => UserAction::Backspace,     // VK_BACK
-            0x09 => UserAction::Tab,           // VK_TAB
-            0x0D => UserAction::Enter,         // VK_RETURN
-            0x20 => UserAction::Space,         // VK_SPACE
-            0x1B => UserAction::Escape,        // VK_ESCAPE
-            0x21 => UserAction::Paging(false), // VK_PRIOR
-            0x22 => UserAction::Paging(true),  // VK_NEXT
-            0x23 => UserAction::End,           // VK_END
-            0x24 => UserAction::Home,          // VK_HOME
-            0x2E => UserAction::Delete,        // VK_DELETE
+            0x08 => UserAction::Backspace,
+            0x09 => UserAction::Tab,
+            0x0D => UserAction::Enter,
+            0x20 => UserAction::Space,
+            0x1B => UserAction::Escape,
+            0x21 => UserAction::Paging(false),
+            0x22 => UserAction::Paging(true),
+            0x23 => UserAction::End,
+            0x24 => UserAction::Home,
+            0x2E => UserAction::Delete,
 
-            0x25 => UserAction::Navigation(Navigation::Left), // VK_LEFT
-            0x26 => UserAction::Navigation(Navigation::Up),   // VK_UP
-            0x27 => UserAction::Navigation(Navigation::Right), // VK_RIGHT
-            0x28 => UserAction::Navigation(Navigation::Down), // VK_DOWN
+            0x25 => UserAction::Navigation(Navigation::Left),
+            0x26 => UserAction::Navigation(Navigation::Up),
+            0x27 => UserAction::Navigation(Navigation::Right),
+            0x28 => UserAction::Navigation(Navigation::Down),
 
-            0x30..=0x39 | 0x60..=0x69 if !VK_SHIFT.is_pressed() => {
-                match key_code {
-                    0x30 | 0x60 => UserAction::Number(0), // VK_0, VK_NUMPAD0
-                    0x31 | 0x61 => UserAction::Number(1), // VK_1, VK_NUMPAD1
-                    0x32 | 0x62 => UserAction::Number(2), // VK_2, VK_NUMPAD2
-                    0x33 | 0x63 => UserAction::Number(3), // VK_3, VK_NUMPAD3
-                    0x34 | 0x64 => UserAction::Number(4), // VK_4, VK_NUMPAD4
-                    0x35 | 0x65 => UserAction::Number(5), // VK_5, VK_NUMPAD5
-                    0x36 | 0x66 => UserAction::Number(6), // VK_6, VK_NUMPAD6
-                    0x37 | 0x67 => UserAction::Number(7), // VK_7, VK_NUMPAD7
-                    0x38 | 0x68 => UserAction::Number(8), // VK_8, VK_NUMPAD8
-                    0x39 | 0x69 => UserAction::Number(9), // VK_9, VK_NUMPAD9
-                    _ => UserAction::Unknown,
-                }
-            }
+            0x30..=0x39 | 0x60..=0x69 if !VK_SHIFT.is_pressed() => match key_code {
+                0x30 | 0x60 => UserAction::Number(0),
+                0x31 | 0x61 => UserAction::Number(1),
+                0x32 | 0x62 => UserAction::Number(2),
+                0x33 | 0x63 => UserAction::Number(3),
+                0x34 | 0x64 => UserAction::Number(4),
+                0x35 | 0x65 => UserAction::Number(5),
+                0x36 | 0x66 => UserAction::Number(6),
+                0x37 | 0x67 => UserAction::Number(7),
+                0x38 | 0x68 => UserAction::Number(8),
+                0x39 | 0x69 => UserAction::Number(9),
+                _ => UserAction::Unknown,
+            },
 
-            0x75 => UserAction::Function(Function::Six), // VK_F6
-            0x76 => UserAction::Function(Function::Seven), // VK_F7
-            0x77 => UserAction::Function(Function::Eight), // VK_F8
-            0x78 => UserAction::Function(Function::Nine), // VK_F9
-            0x79 => UserAction::Function(Function::Ten), // VK_F10
+            0x75 => UserAction::Function(Function::Six),
+            0x76 => UserAction::Function(Function::Seven),
+            0x77 => UserAction::Function(Function::Eight),
+            0x78 => UserAction::Function(Function::Nine),
+            0x79 => UserAction::Function(Function::Ten),
 
-            0xF3 | 0xF4 => UserAction::ToggleInputMode, // Zenkaku/Hankaku
+            0xF3 | 0xF4 => UserAction::ToggleInputMode,
 
             _ => {
                 let key_state = {

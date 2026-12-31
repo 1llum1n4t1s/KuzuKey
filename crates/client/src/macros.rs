@@ -1,6 +1,5 @@
 #[macro_export]
 macro_rules! check_win32_err {
-    // macro to convert error from HRESULT to windows::core::Error
     ($result:ident) => {
         if $result.is_ok() {
             return Ok(());
@@ -19,7 +18,6 @@ macro_rules! check_win32_err {
 
 #[macro_export]
 macro_rules! check_err {
-    // macros to convert error from anyhow to HRESULT
     ($result:ident, $error:ident) => {
         if $result.is_ok() {
             windows::Win32::Foundation::S_OK

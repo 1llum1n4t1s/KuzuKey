@@ -26,7 +26,6 @@ impl ITfTextEditSink_Impl for TextServiceFactory_Impl {
         let (Some(context), Some(record)) = (pic.as_ref(), peditrecord.as_ref()) else {
             return Ok(());
         };
-        // 文章だけが変わることもあるので、選択の変化に限らず確かめる
         self.check_rewrite_target(context, ecreadonly);
         if unsafe { record.GetSelectionStatus() }?.as_bool() {
             self.watch_selection(context, ecreadonly);
@@ -37,7 +36,6 @@ impl ITfTextEditSink_Impl for TextServiceFactory_Impl {
 
 impl TextService {
     pub fn advise_text_edit_sink(&mut self, doc_mgr: ITfDocumentMgr) -> Result<()> {
-        // 古い方を外せなくても、新しい方は登録する（古い方は手放し済み）
         warn_on_error(
             "unadvise the text edit sink",
             self.unadvise_text_edit_sink(),

@@ -9,13 +9,15 @@ use shared::KeyConfig;
 
 use super::user_action::{Function, Navigation, UserAction};
 
+const VK_IME_ON: usize = 0x16;
+const VK_IME_OFF: usize = 0x1A;
 const VK_SPACE: usize = 0x20;
 const VK_CONVERT: usize = 0x1C;
 const VK_NONCONVERT: usize = 0x1D;
-const VK_OEM_AT: usize = 0xC0; // 日本語キーボードの @
-const VK_OEM_OPEN_BRACKET: usize = 0xDB; // 日本語キーボードの [
-const VK_OEM_COLON: usize = 0xBA; // 日本語キーボードの :
-const VK_OEM_SEMICOLON: usize = 0xBB; // 日本語キーボードの ;
+const VK_OEM_AT: usize = 0xC0;
+const VK_OEM_OPEN_BRACKET: usize = 0xDB;
+const VK_OEM_COLON: usize = 0xBA;
+const VK_OEM_SEMICOLON: usize = 0xBB;
 const VK_LEFT: usize = 0x25;
 const VK_UP: usize = 0x26;
 const VK_RIGHT: usize = 0x27;
@@ -44,27 +46,27 @@ impl Template {
 /// 変換中の Ctrl+← → は本家（先頭・末尾へ）と違い、文節を 1 つずつ移る（好きな順に候補を選ぶため）。
 fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
-        0x55 => UserAction::Function(Function::Six), // Ctrl+U: ひらがな
-        0x49 => UserAction::Function(Function::Seven), // Ctrl+I: 全角カタカナ
-        0x4F => UserAction::Function(Function::Eight), // Ctrl+O: 半角カタカナ
-        0x50 => UserAction::Function(Function::Nine), // Ctrl+P: 全角英数
-        0x54 => UserAction::Function(Function::Ten), // Ctrl+T: 半角英数
-        0x41 => UserAction::Home,                    // Ctrl+A: 先頭へ
-        0x46 => UserAction::End,                     // Ctrl+F: 末尾へ
+        0x55 => UserAction::Function(Function::Six),
+        0x49 => UserAction::Function(Function::Seven),
+        0x4F => UserAction::Function(Function::Eight),
+        0x50 => UserAction::Function(Function::Nine),
+        0x54 => UserAction::Function(Function::Ten),
+        0x41 => UserAction::Home,
+        0x46 => UserAction::End,
         VK_LEFT => UserAction::CtrlArrow(Navigation::Left),
         VK_RIGHT => UserAction::CtrlArrow(Navigation::Right),
-        0x53 => UserAction::Navigation(Navigation::Left), // Ctrl+S
-        0x44 => UserAction::Navigation(Navigation::Right), // Ctrl+D
-        0x45 => UserAction::Navigation(Navigation::Up),   // Ctrl+E: 前の候補
-        0x58 => UserAction::Navigation(Navigation::Down), // Ctrl+X: 次の候補
+        0x53 => UserAction::Navigation(Navigation::Left),
+        0x44 => UserAction::Navigation(Navigation::Right),
+        0x45 => UserAction::Navigation(Navigation::Up),
+        0x58 => UserAction::Navigation(Navigation::Down),
         VK_UP => UserAction::HeadOrPrevious,
-        0x4B => UserAction::Resize(-1),             // Ctrl+K
-        0x4C => UserAction::Resize(1),              // Ctrl+L
-        0x47 => UserAction::Delete,                 // Ctrl+G
-        0x48 => UserAction::Backspace,              // Ctrl+H
-        0x4D => UserAction::Enter,                  // Ctrl+M
-        0x4E | VK_DOWN => UserAction::CommitClause, // Ctrl+N: 注目している文節を確定
-        0x5A => UserAction::Revert,                 // Ctrl+Z: 読みに戻す
+        0x4B => UserAction::Resize(-1),
+        0x4C => UserAction::Resize(1),
+        0x47 => UserAction::Delete,
+        0x48 => UserAction::Backspace,
+        0x4D => UserAction::Enter,
+        0x4E | VK_DOWN => UserAction::CommitClause,
+        0x5A => UserAction::Revert,
         _ => return None,
     })
 }
@@ -72,22 +74,22 @@ fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
 /// ATOK の Ctrl キー（公式の「ショートカットキー一覧（ATOKスタイル）」）。
 fn atok_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
-        0x55 => UserAction::Function(Function::Six), // Ctrl+U: ひらがな
-        0x49 => UserAction::Function(Function::Seven), // Ctrl+I: カタカナ
-        0x4F => UserAction::Function(Function::Eight), // Ctrl+O: 半角
-        0x50 => UserAction::Function(Function::Nine), // Ctrl+P: 全角英数
-        VK_OEM_AT => UserAction::Function(Function::Ten), // Ctrl+@: 半角英数
-        VK_LEFT => UserAction::Home,                 // 先頭（の文節）へ
-        VK_RIGHT => UserAction::End,                 // 末尾（の文節）へ
+        0x55 => UserAction::Function(Function::Six),
+        0x49 => UserAction::Function(Function::Seven),
+        0x4F => UserAction::Function(Function::Eight),
+        0x50 => UserAction::Function(Function::Nine),
+        VK_OEM_AT => UserAction::Function(Function::Ten),
+        VK_LEFT => UserAction::Home,
+        VK_RIGHT => UserAction::End,
         VK_UP => UserAction::Navigation(Navigation::Up),
-        VK_DOWN => UserAction::Space, // Ctrl+↓: 次の候補（素の ↓ は部分確定）
-        0x4B => UserAction::Navigation(Navigation::Left), // Ctrl+K: ← と同じ
-        0x4C => UserAction::Navigation(Navigation::Right), // Ctrl+L: → と同じ
-        0x47 => UserAction::Delete,   // Ctrl+G
-        0x48 => UserAction::Backspace, // Ctrl+H
-        0x4D => UserAction::Enter,    // Ctrl+M: 確定
-        0x4E => UserAction::CommitClause, // Ctrl+N: 部分確定
-        VK_OEM_OPEN_BRACKET => UserAction::Escape, // Ctrl+[: 全文字削除
+        VK_DOWN => UserAction::Space,
+        0x4B => UserAction::Navigation(Navigation::Left),
+        0x4C => UserAction::Navigation(Navigation::Right),
+        0x47 => UserAction::Delete,
+        0x48 => UserAction::Backspace,
+        0x4D => UserAction::Enter,
+        0x4E => UserAction::CommitClause,
+        VK_OEM_OPEN_BRACKET => UserAction::Escape,
         _ => return None,
     })
 }
@@ -95,20 +97,20 @@ fn atok_ctrl(key: usize) -> Option<UserAction> {
 /// macOS の日本語入力の Ctrl キー（Apple のガイドの「Mac」の割り当て）。
 fn macos_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
-        0x4A => UserAction::Function(Function::Six), // Ctrl+J: ひらがな
-        0x4B => UserAction::Function(Function::Seven), // Ctrl+K: カタカナ
-        0x4C => UserAction::Function(Function::Nine), // Ctrl+L: 全角英字
-        VK_OEM_SEMICOLON => UserAction::Function(Function::Eight), // Ctrl+;: 半角
-        VK_OEM_COLON => UserAction::Function(Function::Ten), // Ctrl+:: 半角英字
-        0x4E => UserAction::Navigation(Navigation::Down), // Ctrl+N: 次の候補
-        0x50 => UserAction::Navigation(Navigation::Up), // Ctrl+P: 前の候補
-        0x45 => UserAction::Navigation(Navigation::Up), // Ctrl+E
-        0x58 => UserAction::Navigation(Navigation::Down), // Ctrl+X
-        0x53 => UserAction::Navigation(Navigation::Left), // Ctrl+S
-        0x44 => UserAction::Navigation(Navigation::Right), // Ctrl+D
-        0x57 | 0x4F => UserAction::Resize(1),        // Ctrl+W・Ctrl+O: 文節を伸ばす
-        0x49 => UserAction::Resize(-1),              // Ctrl+I: 文節を縮める
-        0x48 => UserAction::Backspace,               // Ctrl+H
+        0x4A => UserAction::Function(Function::Six),
+        0x4B => UserAction::Function(Function::Seven),
+        0x4C => UserAction::Function(Function::Nine),
+        VK_OEM_SEMICOLON => UserAction::Function(Function::Eight),
+        VK_OEM_COLON => UserAction::Function(Function::Ten),
+        0x4E => UserAction::Navigation(Navigation::Down),
+        0x50 => UserAction::Navigation(Navigation::Up),
+        0x45 => UserAction::Navigation(Navigation::Up),
+        0x58 => UserAction::Navigation(Navigation::Down),
+        0x53 => UserAction::Navigation(Navigation::Left),
+        0x44 => UserAction::Navigation(Navigation::Right),
+        0x57 | 0x4F => UserAction::Resize(1),
+        0x49 => UserAction::Resize(-1),
+        0x48 => UserAction::Backspace,
         _ => return None,
     })
 }
@@ -146,6 +148,14 @@ pub fn keys_from(value: Option<&serde_json::Value>) -> KeyConfig {
         .sanitized()
 }
 
+pub fn ime_key(key: usize) -> Option<Mapped> {
+    match key {
+        VK_IME_ON => Some(Mapped::ImeOn),
+        VK_IME_OFF => Some(Mapped::ImeOff),
+        _ => None,
+    }
+}
+
 /// 設定を読む必要があるキーかどうか。それ以外のキーではファイルを開かない
 /// （入力中でない Ctrl+C などは、全アプリで毎回通るので読まない）。
 pub fn is_configurable(key: usize, modifiers: Modifiers, composing: bool, kana: bool) -> bool {
@@ -153,14 +163,12 @@ pub fn is_configurable(key: usize, modifiers: Modifiers, composing: bool, kana: 
     matches!(key, VK_CONVERT | VK_NONCONVERT)
         || (key == VK_SPACE && (modifiers.ctrl || modifiers.shift || kana))
         || (composing && modifiers.ctrl && !modifiers.alt && !modifiers.shift)
-        // 数字の幅
         || (kana && plain && !modifiers.shift && matches!(key, 0x30..=0x39 | 0x60..=0x69))
 }
 
 /// Ctrl を足した移動・削除のキー。入力中にアプリに渡すと、入力中の文字列や周りの文章が
 /// 動いたり消えたりする（Ctrl+PageUp・PageDown はアプリのタブの切り替えなので含めない）。
 pub fn keeps_from_app(key: usize, modifiers: Modifiers) -> bool {
-    // VK_BACK・VK_END〜VK_DOWN（Home と方向キーを含む）・VK_DELETE
     modifiers.ctrl && !modifiers.alt && matches!(key, 0x08 | 0x23..=0x28 | 0x2E)
 }
 
@@ -195,7 +203,6 @@ pub fn map(
         return None;
     }
 
-    // 言い換えのキーは、`custom` に関係なく、入力していないときだけ
     let rewrite = match config.rewrite.as_str() {
         "ctrl-henkan" => key == VK_CONVERT && ctrl && !shift,
         "ctrl-shift-space" => key == VK_SPACE && ctrl && shift,
@@ -216,26 +223,20 @@ pub fn map(
         match assigned.map(String::as_str) {
             Some("ime-toggle") => return Some(Mapped::Action(UserAction::ToggleInputMode)),
             Some("ime-off") => return Some(Mapped::ImeOff),
-            // 入力中の IME-オンは何もしないので、テンプレートの動きに任せる
             Some("ime-on") if !composing => return Some(Mapped::ImeOn),
             _ => {}
         }
     }
 
-    // 入力していないときの Space（ひらがな）は、設定の幅にする。Shift を足すと反対の幅（別幅スペース）。
-    // 半角は、アプリに渡す
     let unassigned = shift && config.custom && config.shift_space == "none";
     if key == VK_SPACE && !composing && kana && !ctrl && !unassigned {
         return ((config.space_width != "half") != shift).then_some(Mapped::WideSpace);
     }
 
-    // 変換中の Shift + Space・変換は前の候補（割り当てた IME のオンオフがあれば、上でそちらを使う）
     if composing && shift && !ctrl && matches!(key, VK_SPACE | VK_CONVERT) {
         return Some(Mapped::Action(UserAction::Navigation(Navigation::Up)));
     }
 
-    // 入力していないときの変換キーは、選択した文字列の再変換（ATOK は Shift を足しても同じ）。
-    // 割り当てた IME のオンオフがあれば、上でそちらを使う。選択が無ければ、アプリに渡る
     if !composing
         && !ctrl
         && key == VK_CONVERT
@@ -248,7 +249,6 @@ pub fn map(
         return None;
     }
     if !ctrl {
-        // 入力中の変換キーは次の候補、無変換キーはかなの切り替え
         return match key {
             VK_CONVERT => Some(Mapped::Action(UserAction::Space)),
             VK_NONCONVERT => Some(Mapped::Action(UserAction::CycleKana)),
@@ -292,6 +292,15 @@ mod tests {
     }
 
     #[test]
+    fn dedicated_ime_keys_do_not_toggle() {
+        assert_eq!(ime_key(0x16), Some(Mapped::ImeOn));
+        assert_eq!(ime_key(0x1A), Some(Mapped::ImeOff));
+        for key in [0x19, VK_CONVERT, VK_NONCONVERT, 0xF3, 0xF4] {
+            assert_eq!(ime_key(key), None);
+        }
+    }
+
+    #[test]
     fn assignments_apply_only_when_custom_is_on() {
         let off = KeyConfig::default();
         assert_eq!(map(&off, VK_NONCONVERT, PLAIN, false, true), None);
@@ -322,7 +331,6 @@ mod tests {
         assert_eq!(map(&auto, VK_SPACE, PLAIN, false, false), None);
         assert_eq!(map(&half, VK_SPACE, PLAIN, false, true), None);
         assert_eq!(map(&half, VK_SPACE, SHIFT, false, true), wide);
-        // 割り当てが「なし」の Shift + Space は、アプリに渡す
         let none = KeyConfig {
             shift_space: "none".to_string(),
             space_width: "half".to_string(),
@@ -346,7 +354,6 @@ mod tests {
             previous
         );
         assert_eq!(map(&custom(), VK_SPACE, SHIFT, true, true), previous);
-        // 割り当てた IME のオンオフは、入力中でもそちらを使う
         let toggle = KeyConfig {
             shift_space: "ime-toggle".to_string(),
             ..custom()
@@ -365,7 +372,6 @@ mod tests {
             map(&KeyConfig::default(), VK_CONVERT, PLAIN, true, true),
             next
         );
-        // Shift を足すと前の候補（ATOK でも、入力中は再変換にしない）
         let atok = KeyConfig {
             template: "atok".to_string(),
             ..KeyConfig::default()
@@ -385,7 +391,6 @@ mod tests {
             alt: false,
         };
         for template in ["ms-ime", "atok", "macos"] {
-            // `custom` に関係なく使う
             for custom in [false, true] {
                 for (setting, henkan, space, label) in [
                     ("ctrl-henkan", true, false, Some("Ctrl+変換")),
@@ -405,7 +410,6 @@ mod tests {
                         };
                         assert_eq!(mapped(VK_CONVERT, CTRL, false), henkan);
                         assert_eq!(mapped(VK_SPACE, ctrl_shift, false), space);
-                        // 入力中は使わない
                         assert!(!mapped(VK_CONVERT, CTRL, true));
                         assert!(!mapped(VK_SPACE, ctrl_shift, true));
                         assert!(is_configurable(VK_CONVERT, CTRL, false, kana));
@@ -428,7 +432,6 @@ mod tests {
             for kana in [true, false] {
                 assert_eq!(map(&config, VK_CONVERT, PLAIN, false, kana), reconvert);
                 assert_eq!(map(&config, VK_CONVERT, SHIFT, false, kana), shifted);
-                // Ctrl+変換は再変換ではなく、言い換え
                 assert_eq!(
                     map(&config, VK_CONVERT, CTRL, false, kana),
                     Some(Mapped::Action(UserAction::Rewrite))
@@ -436,7 +439,6 @@ mod tests {
             }
         }
 
-        // 割り当てた IME のオンオフは、再変換より優先する。「なし」ならテンプレートどおり
         for (henkan, expected) in [
             ("ime-on", Some(Mapped::ImeOn)),
             ("ime-off", Some(Mapped::ImeOff)),
@@ -461,7 +463,6 @@ mod tests {
             map(&KeyConfig::default(), VK_NONCONVERT, PLAIN, true, true),
             cycle
         );
-        // 割り当てた IME のオフは、入力中でもそちらを使う
         assert_eq!(
             map(&custom(), VK_NONCONVERT, PLAIN, true, true),
             Some(Mapped::ImeOff)
@@ -488,12 +489,10 @@ mod tests {
             map(&ms, VK_UP, CTRL, true, true),
             Some(Mapped::Action(UserAction::HeadOrPrevious))
         );
-        // ATOK の Ctrl+↓ は、素の ↓（部分確定）と違って次の候補
         assert_eq!(
             map(&atok, VK_DOWN, CTRL, true, true),
             Some(Mapped::Action(UserAction::Space))
         );
-        // 同じ Ctrl+K が、Microsoft IME では文節の縮小、ATOK では左、macOS ではカタカナ
         assert_eq!(
             map(&ms, 0x4B, CTRL, true, true),
             Some(Mapped::Action(UserAction::Resize(-1)))
@@ -510,7 +509,6 @@ mod tests {
             map(&atok, 0x4D, CTRL, true, true),
             Some(Mapped::Action(UserAction::Enter))
         );
-        // 入力中でなければ、Ctrl のショートカットはアプリに渡す
         assert_eq!(map(&atok, 0x48, CTRL, false, true), None);
         let alt_gr = Modifiers { alt: true, ..CTRL };
         assert_eq!(map(&atok, 0x48, alt_gr, true, true), None);

@@ -198,7 +198,6 @@ impl BarWindow {
             lpszClassName: CLASS_NAME,
             ..Default::default()
         };
-        // 登録済みなら失敗するが、そのまま使える。登録できていなければ、窓の作成が失敗する
         unsafe { RegisterClassExW(&class) };
 
         let selection = anchor.selection;
@@ -218,7 +217,6 @@ impl BarWindow {
                 CLASS_NAME,
                 &title,
                 WS_POPUP,
-                // 出すモニターの DPI を取るために、そのモニターの中に作る（選択の左上は、別のモニターのことがある）
                 monitor.rcWork.left,
                 monitor.rcWork.top,
                 0,
@@ -233,12 +231,10 @@ impl BarWindow {
         let owner = (!anchor.owner.0.is_null()).then_some(anchor.owner);
         let hwnd = match owner.map(|owner| create(style, Some(owner))) {
             Some(Ok(hwnd)) => hwnd,
-            // owner を付けて作れなければ、一番手前に出す
             _ => create(style | WS_EX_TOPMOST, None).context("Failed to create the button")?,
         };
 
         let alive = Rc::new(Cell::new(hwnd.0 as isize));
-        // ここから先の失敗は、`window` を捨てることで後始末する
         let window = Self {
             alive: alive.clone(),
         };
@@ -262,11 +258,9 @@ impl BarWindow {
         let painted = render(&data)?;
         let button = data.button();
         let data = Box::into_raw(Box::new(data));
-        // 32 ビットでは引数の型が `i32` になる
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, data as _) };
         let size = (button.right - button.left, button.bottom - button.top);
         let mut app = RECT::default();
-        // アプリの窓が分からなければ、作業領域だけで決める
         if anchor.owner.0.is_null() || unsafe { GetWindowRect(anchor.owner, &mut app) }.is_err() {
             app = monitor.rcWork;
         }
@@ -290,7 +284,6 @@ impl Drop for BarWindow {
             return;
         }
         let hwnd = HWND(hwnd as *mut std::ffi::c_void);
-        // 置けずに出さなかった窓は、知らせない
         if unsafe { IsWindowVisible(hwnd) }.as_bool() {
             unsafe { notify_ime(EVENT_OBJECT_IME_HIDE, hwnd) };
         }
@@ -322,7 +315,6 @@ struct Colors {
 }
 
 fn system_color(index: SYS_COLOR_INDEX) -> u32 {
-    // `0xBBGGRR` で返る
     unsafe { GetSysColor(index) }.swap_bytes() >> 8
 }
 
@@ -444,7 +436,6 @@ fn render(data: &Data) -> Result<Painted> {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
             biWidth: size.cx,
-            // 負なら、上の行から並ぶ
             biHeight: -size.cy,
             biPlanes: 1,
             biBitCount: 32,
@@ -537,7 +528,6 @@ unsafe fn handle(hwnd: HWND, message: u32, lparam: LPARAM) -> Option<LRESULT> {
     let data = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Data).as_ref()?;
     match message {
         WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
-        // 影の上は、下にあるアプリの窓へ通す
         WM_NCHITTEST => {
             let mut at = point(lparam);
             let inside = ScreenToClient(hwnd, &mut at).as_bool() && data.contains(at);

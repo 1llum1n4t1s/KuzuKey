@@ -6,7 +6,6 @@ use windows::{
 use anyhow::Result;
 
 pub fn get_theme() -> Result<bool> {
-    // return true if the system uses light theme
     let mut value_type = REG_VALUE_TYPE::default();
     let mut data = [0u8; 4];
     let mut data_size = data.len() as u32;

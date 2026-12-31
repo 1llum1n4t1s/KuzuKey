@@ -134,7 +134,6 @@ fn is_installed(dc: HDC, family: &str) -> bool {
         ..Default::default()
     };
     let name = family.encode_utf16().collect::<Vec<_>>();
-    // 終端の分を残す。GDI の名前の上限より長ければ、選べない
     if name.is_empty() || name.len() >= font.lfFaceName.len() {
         return false;
     }
@@ -167,7 +166,6 @@ pub fn rasterize(text: &str, font: &Font, size: i32, dpi: u32) -> Result<Label> 
         HSTRING::from(&font.family)
     } else {
         let data = if font.bold { BOLD } else { REGULAR };
-        // 使えなければ（アプリがフォントの読み込みを禁じているなど）、Windows のフォントで描く
         let mut count = 0;
         tools.memory_font = unsafe {
             AddFontMemResourceEx(
@@ -211,7 +209,6 @@ pub fn rasterize(text: &str, font: &Font, size: i32, dpi: u32) -> Result<Label> 
         GetTextExtentPoint32W(tools.dc, &text, &mut extent).ok()?;
         GetTextMetricsW(tools.dc, &mut metrics).ok()?;
     }
-    // 縮めたときに、文字の基準線が画素の境目に来るようにする（WebView2 と同じ。ずれると横線がぼやける）
     let top = (-metrics.tmAscent).rem_euclid(OVERSAMPLE);
     let (width, height) = (
         (extent.cx + OVERSAMPLE - 1) / OVERSAMPLE,
@@ -227,7 +224,6 @@ pub fn rasterize(text: &str, font: &Font, size: i32, dpi: u32) -> Result<Label> 
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
             biWidth: large_width,
-            // 負なら、上の行から並ぶ
             biHeight: -large_height,
             biPlanes: 1,
             biBitCount: 32,
@@ -285,7 +281,6 @@ mod tests {
             (label.width, label.coverage.iter().sum::<f32>())
         };
         let regular = draw("", false);
-        // 全角 4 字の幅
         assert_eq!(regular.0, 56);
         assert_eq!(draw("KuzuKey No Such Font", false), regular);
         assert!(draw("", true).1 > regular.1 * 1.1);

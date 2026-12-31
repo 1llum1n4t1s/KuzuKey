@@ -81,7 +81,6 @@ pub struct TextService {
     pub display_attribute_atom: HashMap<GUID, u32>,
     /// 自分への参照。循環するので `Activate` から `Deactivate` までの間だけ持つ
     pub this: Option<ITfTextInputProcessor>,
-    // sink の登録はスレッドごとの TIP のものなので、プロセス共有の `IMEState` には置かない
     pub thread_mgr_sink_cookie: Option<u32>,
     /// text layout sink を登録した context と cookie
     pub layout_sink: Option<(ITfContext, u32)>,

@@ -24,7 +24,6 @@ use anyhow::Result;
 
 use crate::engine::input_mode::InputMode;
 
-// 0 は「何も選ばなかった」なので使わない
 const ID_KANA: u32 = 1;
 const ID_LATIN: u32 = 2;
 const ID_DICTIONARY: u32 = 3;
@@ -61,7 +60,6 @@ impl Owner {
                 temporary: false,
             });
         }
-        // このスレッドにフォーカスのある窓が無いアプリ（コンソールなど）では、見えない窓を一時的に作る
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW,
@@ -78,7 +76,6 @@ impl Owner {
                 None,
             )?
         };
-        // 前面でないと、外をクリックしてもメニューが閉じない
         let _ = unsafe { SetForegroundWindow(hwnd) };
         Ok(Self {
             hwnd,
@@ -117,8 +114,6 @@ pub fn show(point: POINT, mode: &InputMode) -> Result<Option<MenuChoice>> {
     }
 
     let owner = Owner::new()?;
-    // TPM_NONOTIFY が無いと、持ち主の窓（アプリの窓）がメニューを書き換えることがある。
-    // TPM_WORKAREA で、タスクバーに重ならない位置に出す
     let selected = unsafe {
         TrackPopupMenu(
             menu.0,
@@ -131,7 +126,6 @@ pub fn show(point: POINT, mode: &InputMode) -> Result<Option<MenuChoice>> {
         )
     };
 
-    // TPM_RETURNCMD のときの戻り値は、選ばれた項目の ID
     Ok(match selected.0 as u32 {
         ID_KANA => Some(MenuChoice::Kana),
         ID_LATIN => Some(MenuChoice::Latin),

@@ -33,7 +33,6 @@ impl TextServiceFactory_Impl {
         handle: impl FnOnce() -> Result<bool>,
     ) -> Result<bool> {
         self.hide_rewrite_bar();
-        // ビット 30 は、直前にも押されていたこと
         let repeated = lparam.0 & (1 << 30) != 0;
         if repeated && self.borrow()?.rewrite_end_key.get() == Some(wparam.0) {
             return Ok(true);
@@ -61,12 +60,9 @@ impl TextServiceFactory_Impl {
     }
 }
 
-// sink (aka event listener) for key events
 impl ITfKeyEventSink_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        // this function checks if the key event will be handled by "OnKeyUp" function
-        // so we need to return TRUE if we want to handle the key event
         let result = self.on_key(pic.as_ref(), wparam, lparam, || {
             Ok(self.process_key(pic.as_ref(), wparam)?.is_some())
         })?;
@@ -76,8 +72,6 @@ impl ITfKeyEventSink_Impl for TextServiceFactory_Impl {
 
     #[macros::anyhow]
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        // this function is called when a key is pressed
-        // we can handle key events here
         let result = self.on_key(pic.as_ref(), wparam, lparam, || {
             self.handle_key(pic.as_ref(), wparam)
         })?;
@@ -87,21 +81,16 @@ impl ITfKeyEventSink_Impl for TextServiceFactory_Impl {
 
     #[macros::anyhow]
     fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
-        // same as OnTestKeyDown
         Ok(false.into())
     }
 
     #[macros::anyhow]
     fn OnKeyUp(&self, _pic: Ref<ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
-        // this function is called when a key is released
-        // but we handle key events in OnKeyDown function
-        // so just return S_OK
         Ok(false.into())
     }
 
     #[macros::anyhow]
     fn OnPreservedKey(&self, _pic: Ref<ITfContext>, _rguid: *const GUID) -> Result<BOOL> {
-        // this function is actually not used
         Ok(true.into())
     }
 

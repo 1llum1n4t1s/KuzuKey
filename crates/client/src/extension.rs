@@ -11,7 +11,6 @@ use windows::{
 
 use crate::check_win32_err;
 
-// string extension
 pub trait StringExt {
     fn to_wide_16(&self) -> Vec<u16>;
     fn to_wide_16_unpadded(&self) -> Vec<u16>;
@@ -35,7 +34,6 @@ impl StringExt for &str {
     }
 }
 
-// guid extension
 pub trait GUIDExt {
     fn to_string(&self) -> String;
 }
@@ -58,8 +56,6 @@ impl GUIDExt for GUID {
         )
     }
 }
-
-// registry extension
 
 pub trait RegKey {
     fn create_subkey(&self, subkey: &str) -> windows::core::Result<HKEY>;

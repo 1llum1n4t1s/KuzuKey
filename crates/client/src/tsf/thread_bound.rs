@@ -14,7 +14,6 @@ use anyhow::{Context as _, Result};
 static NEXT_KEY: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    // OS のスレッド ID はスレッドの終了後に再利用されるので、使い回されない通し番号を持つ
     static KEY: u64 = NEXT_KEY.fetch_add(1, Relaxed);
 }
 

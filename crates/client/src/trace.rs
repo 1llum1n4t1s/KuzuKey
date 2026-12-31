@@ -16,7 +16,6 @@ pub struct StringVisitor<'a> {
 
 impl<'a> Visit for StringVisitor<'a> {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        // do nothing
         if field.name() == "message" {
             write!(self.string, "{:?}", value).unwrap();
         }
@@ -67,7 +66,6 @@ pub fn setup_logger() -> anyhow::Result<()> {
             EventOrSpan::Span(span) => span.metadata().name().to_string(),
         }));
 
-    // ignore traces from other crates
     let filter = Targets::new()
         .with_target("kuzukey_windows", LevelFilter::DEBUG)
         .with_default(LevelFilter::OFF);

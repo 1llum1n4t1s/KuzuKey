@@ -7,7 +7,6 @@ pub fn setup() {
     static SETUP: Once = Once::new();
     SETUP.call_once(|| {
         shared::log::init("client");
-        // debug ビルドは `trace` が受け持つ
         #[cfg(not(debug_assertions))]
         release::subscribe();
     });

@@ -80,9 +80,7 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
             ClientConfig {
                 live_conversion,
                 keys,
-                // server の使い方が分からないときは、変換のたびに送る
                 context_at_start: false,
-                // server に尋ねられなければ、言い換えも頼めない
                 rewrite: false,
                 rewrite_button: false,
                 translate_to: RewriteStyle::English,

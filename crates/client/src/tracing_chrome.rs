@@ -1,5 +1,3 @@
-// modifying from https://github.com/thoren-d/tracing-chrome
-
 use serde::Serialize;
 use tracing::field::Visit;
 use tracing_core::{field::Field, span, Event, Subscriber};
@@ -28,15 +26,14 @@ struct ChromeTrace {
 
 #[derive(Serialize)]
 struct TraceEntry {
-    // Chrome Trace Event format fields
-    ph: String,   // Phase type
-    pid: u32,     // Process ID
-    tid: u32,     // Thread ID
-    ts: f64,      // Timestamp
-    name: String, // Event name
-    cat: String,  // Event category
+    ph: String,
+    pid: u32,
+    tid: u32,
+    ts: f64,
+    name: String,
+    cat: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    s: Option<String>, // Scope - only for instant events
+    s: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     args: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,7 +58,6 @@ impl ChromeTrace {
 
     fn write_entries(&self, writer: &mut File) -> std::io::Result<()> {
         let entries = self.entries.lock().unwrap();
-        // clear file
         writer.set_len(0)?;
         writer.seek(std::io::SeekFrom::Start(0))?;
 
@@ -322,7 +318,6 @@ where
                     });
                 }
 
-                // レコードイベントを書き込む
                 let _result = self.write_record(ts, &span, values);
             }
         }
@@ -375,6 +370,5 @@ struct ArgsWrapper {
     args: Arc<Object>,
 }
 
-// Send + Sync実装を明示的に追加
 unsafe impl<S> Send for ChromeLayer<S> where S: Subscriber + for<'span> LookupSpan<'span> {}
 unsafe impl<S> Sync for ChromeLayer<S> where S: Subscriber + for<'span> LookupSpan<'span> {}

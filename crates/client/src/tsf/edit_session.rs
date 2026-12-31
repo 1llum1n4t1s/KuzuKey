@@ -39,7 +39,7 @@ use crate::{
 
 use super::{
     factory::TextServiceFactory,
-    selection::{current_selection, range_units, same_range},
+    selection::{current_selection, is_chromium, range_units, same_range},
     thread_bound::ThreadBound,
 };
 
@@ -53,8 +53,6 @@ struct EditState<T> {
     result: Cell<Option<T>>,
 }
 
-// edit action will be performed within this function
-// 戻り値を使うなら `TF_ES_SYNC` を渡す。非同期に回った session の結果は受け取れない
 pub fn edit_session<T: 'static>(
     client_id: u32,
     context: ITfContext,
@@ -69,7 +67,6 @@ pub fn edit_session<T: 'static>(
     });
     let session: ITfEditSession = object.to_interface();
 
-    // 要求が通っても、同期にできなかった・中で失敗したことは phrSession にだけ返る
     let session_result = unsafe { context.RequestEditSession(client_id, &session, flags) }?;
     if session_result == TF_S_ASYNC {
         tracing::debug!("Edit session was queued");
@@ -95,7 +92,6 @@ unsafe fn set_selection(
         },
     };
     let result = context.SetSelection(cookie, std::slice::from_ref(&selection));
-    // SetSelection の range は [in] なので、参照は呼び出し側が解放する
     ManuallyDrop::drop(&mut selection.range);
     result
 }
@@ -203,7 +199,6 @@ unsafe fn finish_composition(
     deferred: bool,
 ) -> Result<()> {
     let factory = this.cast_object::<TextServiceFactory>()?;
-    // 先に状態から外す。終わった composition に、次の書き込みをしない
     let ours = factory.drop_terminated_composition(cookie, Some(composition));
     if matches!(ours, Ok(true)) {
         let caret_to_end = composition.GetRange().and_then(|range| {
@@ -251,9 +246,6 @@ pub(super) unsafe fn text_rect(
     let mut clipped = false.into();
     view.GetTextExt(cookie, range, &mut rect, &mut clipped)?;
 
-    // 同じ窓の矩形を、アプリの座標系と物理 px の両方で測って対応付ける。
-    // `LogicalToPhysicalPointForPerMonitorDPI` は窓の外の点を変換しないので使わない
-    // `GetWnd` は、窓を持たない表示には成功で null を返す
     let window = match view.GetWnd() {
         Ok(window) if !window.0.is_null() => window,
         _ => GetFocus(),
@@ -316,7 +308,6 @@ impl TextServiceFactory {
     /// 開始と最初の文字列を 1 回の書き換えで行えば、選択の置き換えとして扱われる。
     #[tracing::instrument(skip(self))]
     pub fn start_composition(&self) -> Result<()> {
-        // 入力で文章が変わるので、前に見た範囲も忘れる
         self.close_rewrite_bar();
         let tip_exists = self
             .borrow()?
@@ -344,8 +335,6 @@ impl TextServiceFactory {
                     let context = text_service.context::<ITfContext>()?;
 
                     move |cookie| unsafe {
-                        // 確定は文字列を書き直さない。読み直して書き戻すと、長い範囲は切れ、
-                        // 範囲が後ろの文字まで広がっていれば、後ろの文字を書き換える
                         let tidy = || -> windows::core::Result<()> {
                             let range = composition.GetRange()?;
                             let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
@@ -353,7 +342,6 @@ impl TextServiceFactory {
                             range.Collapse(cookie, TF_ANCHOR_END)?;
                             set_selection(&context, cookie, range)
                         };
-                        // 表示の後始末に失敗しても、composition は必ず終える
                         if let Err(error) = tidy() {
                             tracing::warn!("Failed to tidy up the composition: {error:?}");
                         }
@@ -363,7 +351,6 @@ impl TextServiceFactory {
                 }),
             )?;
         } else {
-            // アプリが先に終わらせた場合もここに来る
             tracing::debug!("Composition is not started");
         }
 
@@ -373,10 +360,8 @@ impl TextServiceFactory {
         current.list_above = false;
         current.rewrite = Default::default();
         current.rewrite_target = None;
-        // 次の入力で読めなかったときに、この入力の後ろの文章を使わない
         current.following.clear();
         current.private_input = false;
-        // 再変換の元の文字列は、次の入力に持ち越さない
         current.reconversion = None;
 
         Ok(())
@@ -486,6 +471,10 @@ impl TextServiceFactory {
             let text_service = self.borrow()?;
             (text_service.tid, text_service.context::<ITfContext>()?)
         };
+        // Chromium は、IME が変えた選択を画面に反映しないのに、読み直すと畳めたと答える
+        if is_chromium(&context) {
+            return Ok(false);
+        }
         edit_session(
             tid,
             context.clone(),
@@ -501,7 +490,6 @@ impl TextServiceFactory {
                 }
             }),
         )?;
-        // アプリが選択を変えないことがあるので、別の session で読み直す
         let collapsed = edit_session::<bool>(
             tid,
             context.clone(),
@@ -571,9 +559,7 @@ impl TextServiceFactory {
                 None
             };
             let this = text_service.this::<ITfCompositionSink>()?;
-            // 後から実行されたかを、書き込みの中で見分ける
             let returned = Rc::new(Cell::new(false));
-            // 始めた composition を受け取るので、始めるときは同期で行う
             let flags = if start.is_some() {
                 TF_ES_SYNC | TF_ES_READWRITE
             } else {
@@ -584,7 +570,6 @@ impl TextServiceFactory {
                 text_service.context()?,
                 flags,
                 Rc::new({
-                    // TSF の文字数は UTF-16 の単位
                     let mut end = 0;
                     let attributes: Vec<(i32, i32, u32)> = spans
                         .iter()
@@ -599,7 +584,6 @@ impl TextServiceFactory {
                     let committed_len = committed.encode_utf16().count() as i32;
                     let text = format!("{committed}{text}");
 
-                    // unpadded is all you need!
                     let text = text.as_str().to_wide_16_unpadded();
                     let context = text_service.context::<ITfContext>()?;
                     let selection_context = context.clone();
@@ -611,14 +595,12 @@ impl TextServiceFactory {
 
                     let write = move |cookie: u32, composition: &ITfComposition| -> Result<()> {
                         unsafe {
-                            // 確定分を外す前の全体
                             let whole = composition.GetRange();
                             let write_text = || whole.clone()?.SetText(cookie, 0, &text);
                             let detach =
                                 || shift_composition_start(cookie, composition, committed_len);
                             let decorate = || -> windows::core::Result<()> {
                                 let prop = context.GetProperty(&GUID_PROP_ATTRIBUTE)?;
-                                // 前の表示の属性（太い下線など）が残らないようにする
                                 if !text.is_empty() {
                                     prop.Clear(cookie, &whole.clone()?)?;
                                 }
@@ -668,12 +650,9 @@ impl TextServiceFactory {
                             return Ok(composition.clone());
                         }
                         let (insert, context, sink) = start.as_ref().context("no composition")?;
-                        // 文字列を選んでいれば、選んだ範囲が返る
                         let range = insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])?;
-                        // 変換している間に選択や文章が変わっていたら、書き換えない
                         if let Some((original, keep, target)) = &replacing {
                             anyhow::ensure!(
-                                // 上限は元の長さ。長くなっていれば読み切れず `None` になる
                                 range_units(cookie, &range, original.len())?.as_ref()
                                     == Some(original),
                                 "The selection changed"
@@ -704,7 +683,6 @@ impl TextServiceFactory {
                         }
                         let composition = context.StartComposition(cookie, &range, sink)?;
                         if let Err(error) = write(cookie, &composition) {
-                            // 持ち主のいない composition を残さない
                             composition.EndComposition(cookie)?;
                             return Err(error);
                         }
@@ -715,11 +693,8 @@ impl TextServiceFactory {
             returned.set(true);
             if starting {
                 let mut current = text_service.borrow_mut_composition()?;
-                // 書き込みの途中でアプリが終わらせたときは、`drop_terminated_composition` が下ろしている
                 let alive = std::mem::take(&mut current.starting);
                 let composition = written?.context("Failed to start a composition")?;
-                // 文書には書いた後なので、失敗にするとアプリが同じキーをもう一度処理して二重になる。
-                // 入力は `run_actions` の終わりで終える
                 if alive {
                     current.tip_composition = Some(composition);
                 }
@@ -741,16 +716,13 @@ impl TextServiceFactory {
     }
 
     /// `committed` の分を入力中の文字列から外して確定し、残りを `text` と `subtext` に書き換える。
-    // 確定する文字列が、言い換えで置き換えた本文のことがある
     #[tracing::instrument(skip_all)]
     pub fn shift_start(&self, committed: &str, text: &str, subtext: &str) -> Result<()> {
         let text_service = self.borrow()?;
 
-        // if let の条件式で借りると本体の終わりまで返らず、下で書き換えられない
         let tip = text_service.borrow_composition()?.tip_composition.clone();
         if let Some(composition) = tip {
             let this = text_service.this::<ITfCompositionSink>()?;
-            // 後から実行されたかを、書き込みの中で見分ける
             let returned = Rc::new(Cell::new(false));
             edit_session(
                 text_service.tid,
@@ -768,7 +740,6 @@ impl TextServiceFactory {
                     let returned = returned.clone();
 
                     move |cookie| unsafe {
-                        // 表示属性を消せなくても、確定分は外す
                         let cleared = composition.GetRange().and_then(|range| {
                             context
                                 .GetProperty(&GUID_PROP_ATTRIBUTE)?
@@ -780,7 +751,6 @@ impl TextServiceFactory {
                             || shift_composition_start(cookie, &composition, committed_len);
                         let write_rest = || composition.GetRange()?.SetText(cookie, 0, &shown);
                         let write_all = || composition.GetRange()?.SetText(cookie, 0, &all);
-                        // `text` に表示属性を付けて、カーソルを末尾に置く
                         let decorate = || -> windows::core::Result<()> {
                             let range = composition.GetRange()?;
                             let display_attribute =
@@ -835,7 +805,6 @@ impl TextServiceFactory {
         let tip = {
             let mut composition = text_service.borrow_mut_composition()?;
             if composition.tip_composition.is_none() {
-                // 始めている途中なら、終わったことを `write_composition` に伝える
                 composition.starting = false;
             }
             composition.tip_composition.clone()
@@ -843,13 +812,11 @@ impl TextServiceFactory {
         let (Some(tip), Some(terminated)) = (tip, terminated) else {
             return Ok(false);
         };
-        // 同じ COM オブジェクトかは、IUnknown で比べる
         if tip.cast::<IUnknown>()? != terminated.cast::<IUnknown>()? {
             return Ok(false);
         }
 
         let context = text_service.context::<ITfContext>()?;
-        // 渡された cookie で、表示属性だけ消す
         let cleared = unsafe {
             tip.GetRange().and_then(|range| {
                 context
@@ -872,12 +839,9 @@ impl TextServiceFactory {
         Ok(true)
     }
 
-    /// composition を作らずに、選択範囲の位置を ui に伝える（入力モードの表示に使う）。
-    pub fn update_pos_at_selection(&self) -> Result<()> {
-        let (tid, context) = {
-            let text_service = self.borrow()?;
-            (text_service.tid, text_service.context::<ITfContext>()?)
-        };
+    /// composition を作らずに、`context` の選択範囲の位置を ui に伝える（入力モードの表示に使う）。
+    pub fn update_pos_at_selection(&self, context: ITfContext) -> Result<()> {
+        let tid = self.borrow()?.tid;
 
         edit_session(
             tid,
@@ -892,7 +856,6 @@ impl TextServiceFactory {
                     &mut selections,
                     &mut fetched,
                 )?;
-                // [out] の range の参照はこちらが持つので、取り出して drop で解放する
                 let selected = ManuallyDrop::take(&mut selections[0].range);
                 let Some(range) = selected.filter(|_| fetched > 0) else {
                     return Ok(());
@@ -919,6 +882,13 @@ impl TextServiceFactory {
 
     #[tracing::instrument(skip(self))]
     pub fn update_pos(&self) -> Result<()> {
+        if self.borrow().is_ok_and(|text_service| {
+            text_service.borrow_composition().is_ok_and(|composition| {
+                composition.tip_composition.is_none() && composition.rewrite_target.is_none()
+            })
+        }) {
+            return Ok(());
+        }
         {
             let mut text_service = match self.borrow_mut() {
                 Ok(text_service) => text_service,
@@ -953,7 +923,6 @@ impl TextServiceFactory {
                 )
             };
 
-            // 言い換えは composition が無いので、対象の範囲の位置にする。読むだけ
             let flags = if tip_composition.is_some() {
                 TF_ES_READWRITE
             } else {
@@ -1030,7 +999,6 @@ mod tests {
 
     #[test]
     fn succeeds_once_the_text_is_written() {
-        // 文字を書いた後の失敗を返すと、アプリが同じキーを処理して二重になる
         for has_committed in [false, true] {
             assert_eq!(write_stages(has_committed, ok, ok, fails), Ok(false));
         }
@@ -1051,9 +1019,7 @@ mod tests {
 
     #[test]
     fn ends_the_input_when_the_committed_text_stays_in_the_composition() {
-        // 次の書き込みは composition 全体を書き換えるので、残したまま続けると確定分が消える
         assert_eq!(write_stages(true, ok, fails, ok), Ok(true));
-        // 書けなかったときも、文書に出ている確定分は server がもう持っていない
         assert_eq!(write_stages(true, fails, ok, ok), Ok(true));
     }
 

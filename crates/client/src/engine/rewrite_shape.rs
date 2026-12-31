@@ -53,7 +53,6 @@ pub fn compose(pixels: &mut [u32], shape: &Shape) {
             let covered = (0.5 - distance(across, down, half, shape.radii)).clamp(0.0, 1.0);
             let filled = (0.5 - distance(across, down, inner, inner_radii)).clamp(0.0, 1.0);
             let below = down - SHADOW_OFFSET * shape.scale;
-            // ガウスぼかしの縁を、形の近いロジスティック関数で表す
             let spread = distance(across, below, half, shape.radii) / (SHADOW_SIGMA * shape.scale);
             let shade = shape.shadow_alpha / (1.0 + (1.7 * spread).exp()) * (1.0 - covered);
             let content = channels(*pixel);
@@ -95,7 +94,6 @@ mod tests {
         assert_eq!(at(37, 22), 0xFFABCDEF);
         assert_eq!(at(37, 7), 0xFF112233);
         let alpha = |color: u32| color >> 24;
-        // 角は影だけで、下の影は上より濃い
         assert!(alpha(at(7, 7)) < 128 && alpha(at(7, 36)) < 128);
         assert!(alpha(at(37, 38)) > alpha(at(37, 5)));
         assert!(alpha(at(0, 0)) < 8);

@@ -25,7 +25,6 @@ use crate::{
     globals::{CLSID_PREFIX, GUID_PROFILE, GUID_TEXT_SERVICE, INPROC_SUFFIX, SERVICE_NAME},
 };
 
-// register the information (lang, icon, name, path_of_dll) of the TextService
 pub struct ProfileMgr;
 
 impl ProfileMgr {
@@ -63,7 +62,6 @@ impl ProfileMgr {
     }
 }
 
-// register the CLSID(unique id for textservice) of the TextService
 pub struct CLSIDMgr;
 impl CLSIDMgr {
     pub fn register(dll_path: &str) -> anyhow::Result<()> {
@@ -85,7 +83,6 @@ impl CLSIDMgr {
     pub fn unregister() -> anyhow::Result<()> {
         let clsid_key = CLSID_PREFIX.to_owned() + &GUID_TEXT_SERVICE.to_string();
 
-        // 親キーの削除で InProcServer32 も消える。アンインストールのやり直しなどで 2 回目に呼ばれても失敗にしない（無いキーは成功とする）
         match HKEY_CLASSES_ROOT.delete_tree(&clsid_key) {
             Err(error) if error.code() != ERROR_FILE_NOT_FOUND.to_hresult() => Err(error.into()),
             _ => Ok(()),
@@ -93,7 +90,6 @@ impl CLSIDMgr {
     }
 }
 
-// register the category (entitlements of textservice) of the TextService
 pub struct CategoryMgr;
 impl CategoryMgr {
     const CATEGORIES: [GUID; 7] = [
@@ -124,7 +120,6 @@ impl CategoryMgr {
             let catmgr: ITfCategoryMgr =
                 CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
 
-            // 途中で失敗しても残りは消し、最初のエラーを返す
             let mut result = Ok(());
             for cat in Self::CATEGORIES.iter() {
                 let removed =

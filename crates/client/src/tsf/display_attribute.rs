@@ -22,7 +22,6 @@ use crate::globals::{
 
 use super::factory::TextServiceFactory_Impl;
 
-// class for display attribute (color, bold, underline, etc.)
 impl ITfDisplayAttributeProvider_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn EnumDisplayAttributeInfo(&self) -> windows::core::Result<IEnumTfDisplayAttributeInfo> {
@@ -30,7 +29,6 @@ impl ITfDisplayAttributeProvider_Impl for TextServiceFactory_Impl {
         Ok(enum_info.into())
     }
 
-    // 引数の誤りは `E_INVALIDARG` で返すので、`macros::anyhow` を通さない
     fn GetDisplayAttributeInfo(
         &self,
         guid: *const windows_core::GUID,
@@ -84,7 +82,6 @@ impl DisplayAttributeInfo {
     }
 
     fn attribute(&self) -> MutexGuard<'_, TF_DISPLAYATTRIBUTE> {
-        // 値をコピーするだけなので、poison されていても中身はそのまま使える
         self.attribute
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -168,7 +165,6 @@ impl IEnumTfDisplayAttributeInfo_Impl for EnumDisplayAttributeInfo_Impl {
         Ok(clone.into())
     }
 
-    // `Next` と `Skip` は足りないときに S_FALSE を返すので、`macros::anyhow` を通さない
     fn Next(
         &self,
         ulcount: u32,

@@ -120,7 +120,6 @@ impl ClientAction {
             | ClientAction::CommitHead
             | ClientAction::Reconvert(_) => true,
             ClientAction::EditClauses(edit) => edit.uses_context(),
-            // StartComposition は、必ず AppendText と一緒に来る
             ClientAction::StartComposition
             | ClientAction::EndComposition
             | ClientAction::RestoreOriginal
@@ -128,7 +127,6 @@ impl ClientAction {
             | ClientAction::SelectRewrite(_)
             | ClientAction::RequestRewrite
             | ClientAction::AcceptRewrite
-            // 前後の文章は、選択を畳んだ後に自分で送る
             | ClientAction::TypeAfterSelection(_)
             | ClientAction::InsertText(_)
             | ClientAction::CancelText
@@ -212,9 +210,9 @@ impl ClauseEdit {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SetTextType {
-    Hiragana,     // F6
-    Katakana,     // F7
-    HalfKatakana, // F8
-    FullLatin,    // F9
-    HalfLatin,    // F10
+    Hiragana,
+    Katakana,
+    HalfKatakana,
+    FullLatin,
+    HalfLatin,
 }

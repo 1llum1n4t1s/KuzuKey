@@ -227,7 +227,6 @@ fn ipc() -> Result<IPCService> {
     ipc_service.ok_or_else(|| anyhow::anyhow!("ipc_service is None"))
 }
 
-// sink は TSF の呼び出しの中で UIElement を読み返すので、呼ぶ間は self を借りたままにしない
 impl TextServiceFactory {
     /// 候補一覧を開く。開いていれば内容を更新する。
     pub fn candidate_ui_open(&self, texts: &[String], selection: i32) -> Result<()> {
@@ -243,7 +242,6 @@ impl TextServiceFactory {
                 })
         };
 
-        // アプリが候補を自分で描くときは、ui の窓を出さない
         if show {
             ipc()?.show_window()?;
         }
@@ -286,7 +284,6 @@ impl TextServiceFactory {
                 });
             }
             Err(error) => {
-                // 後で終わらせられないので、ここで終わらせる
                 unsafe { manager.EndUIElement(id)? };
                 return Err(error);
             }

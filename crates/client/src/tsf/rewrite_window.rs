@@ -70,7 +70,6 @@ impl RewriteWindow {
             lpszClassName: CLASS_NAME,
             ..Default::default()
         };
-        // 登録済みなら失敗するが、そのまま使える。登録できていなければ、窓の作成が失敗する
         unsafe { RegisterClassExW(&class) };
 
         let hwnd = unsafe {
@@ -91,8 +90,6 @@ impl RewriteWindow {
         }
         .context("Failed to create the notification window")?;
 
-        // 昇格したアプリでは、昇格していない ui からの選択を通すのに要る。この窓のこのメッセージだけを
-        // 許す。AppContainer などの低い整合性では失敗するが、そこでは要らない
         if let Some(message) = choose_message() {
             if let Err(error) =
                 unsafe { ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, None) }
@@ -102,7 +99,6 @@ impl RewriteWindow {
         }
 
         let this = Box::into_raw(Box::new(this));
-        // 32 ビットでは引数の型が `i32` になる
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, this as _) };
         Ok(Self { hwnd })
     }
@@ -135,7 +131,6 @@ pub fn set_timer(hwnd: HWND, id: usize, millis: u32) {
 }
 
 pub fn kill_timer(hwnd: HWND, id: usize) {
-    // 無ければ失敗するだけ
     let _ = unsafe { KillTimer(Some(hwnd), id) };
 }
 
@@ -182,7 +177,6 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
             return true;
         }
     };
-    // 世代は `u32` で送る
     let generation = wparam.0 as u32;
     match message {
         WM_UPDATES => take_updates(hwnd, &factory),

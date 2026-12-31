@@ -1,4 +1,3 @@
-// thanks to https://github.com/ensan-hcl/AzooKeyKanaKanjiConverter/blob/develop/Sources/KanaKanjiConverterModule/Roman2Kana.swift
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -138,7 +137,6 @@ pub fn to_half_katakana(s: &str) -> String {
     let mut result = String::new();
 
     for c in s.chars() {
-        // 半角カナの記号がある文字は、ASCII にせず半角カナの記号にする（ｰ ､ ｡ ･ ｢ ｣）
         if let Some(half) = half_kana_symbol(c) {
             result.push(half);
             continue;
@@ -189,7 +187,6 @@ pub fn form_text(
             tail.iter().collect::<String>(),
         )
     };
-    // `mix(k)` は k 字だけ切り替えた文字列。`shown` がそのどれかなら、もう 1 字進める
     let step = |first: String, mix: &dyn Fn(usize) -> String| {
         let Some(shown) = shown.filter(|_| progressive) else {
             return first;
@@ -212,15 +209,22 @@ pub fn form_text(
             let (head, tail) = split(count.saturating_sub(k));
             to_half_katakana(&head) + &tail
         }),
-        // server が持つ打鍵は全角の記号なので、半角に戻してから全角にする
         SetTextType::FullLatin => next_case(&to_halfwidth(input), shown, full_latin),
         SetTextType::HalfLatin => next_case(&to_halfwidth(input), shown, str::to_string),
     }
 }
 
-/// 全角英数。`to_fullwidth` が変えない大文字と数字も全角にする。
+/// 全角英数。`to_fullwidth` が変えない大文字と数字も全角にする。かなの句読点などになる記号は、
+/// 打ったとおりの記号の全角にする（「3.14」を「３。１４」にしない）。
 fn full_latin(text: &str) -> String {
-    to_fullwidth(text, true)
+    let symbols: String = text
+        .chars()
+        .map(|c| match c {
+            ',' | '-' | '.' | '/' | '[' | ']' => char::from_u32(u32::from(c) + 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .collect();
+    to_fullwidth(&symbols, true)
         .chars()
         .map(|c| match c {
             'A'..='Z' | '0'..='9' => char::from_u32(u32::from(c) + 0xFEE0).unwrap_or(c),
@@ -271,7 +275,6 @@ mod tests {
     fn half_katakana_keeps_the_kana_symbols() {
         assert_eq!(to_half_katakana("らーめん、。・「」"), "ﾗｰﾒﾝ､｡･｢｣");
         assert_eq!(to_half_katakana("がっこう"), "ｶﾞｯｺｳ");
-        // 半角カタカナ以外の変換は変えない
         assert_eq!(to_katakana("らーめん"), "ラーメン");
         assert_eq!(
             form_text(SetTextType::HalfKatakana, "らーめん", "raamen", None, false),
@@ -281,6 +284,29 @@ mod tests {
             form_text(SetTextType::HalfLatin, "らーめん", "ra-men", None, false),
             "ra-men"
         );
+    }
+
+    #[test]
+    fn full_latin_keeps_the_typed_symbols() {
+        let mut shown: Option<String> = None;
+        for expected in [
+            "ｒａ－ｍｅｎ",
+            "ＲＡ－ＭＥＮ",
+            "Ｒａ－ｍｅｎ",
+            "ｒａ－ｍｅｎ",
+        ] {
+            let text = form_text(
+                SetTextType::FullLatin,
+                "らーめん",
+                "ra-men",
+                shown.as_deref(),
+                false,
+            );
+            assert_eq!(text, expected);
+            shown = Some(text);
+        }
+        assert_eq!(full_latin("3.14,[a/b]"), "３．１４，［ａ／ｂ］");
+        assert_eq!(full_latin("\"'\\"), "”’￥");
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{input_mode::InputMode, ipc_service::IPCService};
+use super::{input_mode::InputMode, ipc_service::IPCService, settings::ClientConfig};
 
 /// 接続を試した時刻。続けて失敗する間、キーのたびには試さない。
 #[derive(Debug)]
@@ -57,7 +57,6 @@ impl IMEState {
     pub fn get() -> anyhow::Result<MutexGuard<'static, IMEState>> {
         match IME_STATE.try_lock() {
             Ok(guard) => Ok(guard),
-            // どこかで panic しても、中身を使って続ける（このアプリの入力が止まらないように）
             Err(TryLockError::Poisoned(poisoned)) => {
                 IME_STATE.clear_poison();
                 Ok(poisoned.into_inner())
@@ -65,11 +64,55 @@ impl IMEState {
             Err(e) => anyhow::bail!("Failed to lock state: {:?}", e),
         }
     }
+
+    /// 最初の入力モードを当てる。アプリ（プロセス）で 1 回だけで、以後は利用者が切り替えたモードを保つ。
+    /// server に尋ねられなかった設定では当てない（次に受け取れたときに当てる）。
+    pub fn apply_initial_mode(&mut self, config: &ClientConfig) {
+        if self.initial_mode_applied || !config.from_server {
+            return;
+        }
+        self.initial_mode_applied = true;
+        if config.start_in_kana {
+            self.input_mode = InputMode::Kana;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::{proto::RewriteStyle, KeyConfig};
+
+    #[test]
+    fn the_initial_mode_waits_for_the_server_and_is_applied_once() {
+        let mut config = ClientConfig {
+            live_conversion: true,
+            keys: KeyConfig::default(),
+            context_at_start: false,
+            rewrite: false,
+            rewrite_button: false,
+            translate_to: RewriteStyle::English,
+            theme: String::new(),
+            font_family: String::new(),
+            bold: false,
+            start_in_kana: true,
+            from_server: false,
+        };
+        let mut state = IMEState {
+            ipc_service: None,
+            retry: Retry::new(),
+            input_mode: InputMode::Latin,
+            initial_mode_applied: false,
+        };
+        state.apply_initial_mode(&config);
+        assert!(!state.initial_mode_applied && state.input_mode == InputMode::Latin);
+        config.from_server = true;
+        state.apply_initial_mode(&config);
+        assert!(state.initial_mode_applied && state.input_mode == InputMode::Kana);
+        state.input_mode = InputMode::Latin;
+        state.apply_initial_mode(&config);
+        assert!(state.input_mode == InputMode::Latin);
+    }
 
     #[test]
     fn retries_only_after_the_interval_or_a_reset() {

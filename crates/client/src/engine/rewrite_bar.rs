@@ -194,7 +194,6 @@ fn intersect(a: RECT, b: RECT) -> Option<RECT> {
         right: a.right.min(b.right),
         bottom: a.bottom.min(b.bottom),
     };
-    // 幅か高さの片方が 0 でも、キャレットのような形なら使う
     (rect.left <= rect.right
         && rect.top <= rect.bottom
         && (rect.left < rect.right || rect.top < rect.bottom))

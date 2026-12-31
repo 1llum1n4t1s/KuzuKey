@@ -21,7 +21,6 @@ use crate::{
     engine::{
         composition::{switch_mode, CompositionState},
         input_mode::InputMode,
-        ipc_service::IPCService,
         state::IMEState,
         theme::get_theme,
     },
@@ -57,19 +56,14 @@ impl TextServiceFactory_Impl {
         };
         self.handle_action(&switch_mode(mode, composing), CompositionState::None)
     }
-}
 
-/// 設定アプリは server に起動してもらう。
-fn open_settings(page: Page) -> Result<()> {
-    let mut ipc_service = IPCService::connected().context("ipc_service is None")?;
-    // server が起動した設定アプリの窓を前面に出せるようにする。
-    // 許可できないアプリ（AppContainer など）でも、開くことはできる
-    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    ipc_service.open_settings(page)
+    /// 設定アプリは server に起動してもらう。
+    fn open_settings(&self, page: Page) -> Result<()> {
+        let mut ipc_service = self.connected().context("ipc_service is None")?;
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        ipc_service.open_settings(page)
+    }
 }
-
-// you need to implement these three interfaces to create a language bar item
-// if not, you will get E_FAIL error in ITfLangBarItemMgr::AddItem
 
 impl ITfLangBarItem_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
@@ -90,7 +84,6 @@ impl ITfLangBarItem_Impl for TextServiceFactory_Impl {
         Ok(())
     }
 
-    // this will be shown as a tooltip when you hover the language bar item
     #[macros::anyhow]
     fn GetTooltipString(&self) -> Result<BSTR> {
         Ok(BSTR::default())
@@ -100,7 +93,6 @@ impl ITfLangBarItem_Impl for TextServiceFactory_Impl {
 impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn OnClick(&self, click: TfLBIClick, pt: &POINT, _prcarea: *const RECT) -> Result<()> {
-        // IMEState はロックなので、メニューや切り替えの前に手放す
         let current = IMEState::get()?.input_mode.clone();
 
         if click != TF_LBI_CLK_RIGHT {
@@ -111,25 +103,21 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
             return self.switch_input_mode(toggled);
         }
 
-        // メニューを出している間に Deactivate されると、TSF やスレッドマネージャーが自分への参照を手放すので、
-        // 戻ってくるまで持っておく
         let _keep_alive = self.to_interface::<ITfLangBarItemButton>();
         match language_bar_menu::show(*pt, &current)? {
             Some(MenuChoice::Kana) => self.switch_input_mode(InputMode::Kana),
             Some(MenuChoice::Latin) => self.switch_input_mode(InputMode::Latin),
-            Some(MenuChoice::Dictionary) => open_settings(Page::Dictionary),
-            Some(MenuChoice::Settings) => open_settings(Page::General),
+            Some(MenuChoice::Dictionary) => self.open_settings(Page::Dictionary),
+            Some(MenuChoice::Settings) => self.open_settings(Page::General),
             None => Ok(()),
         }
     }
 
-    // this method should not be called
     #[macros::anyhow]
     fn InitMenu(&self, _pmenu: Ref<ITfMenu>) -> Result<()> {
         Ok(())
     }
 
-    // this method should not be called
     #[macros::anyhow]
     fn OnMenuSelect(&self, _w_id: u32) -> Result<()> {
         Ok(())
@@ -138,7 +126,6 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
     #[macros::anyhow]
     fn GetIcon(&self) -> Result<HICON> {
         let hinst = DllModule::hinst()?;
-        // IMEState はロックなので、レジストリとアイコンを読む前に手放す
         let input_mode = IMEState::get()?.input_mode.clone();
         let theme = get_theme()?;
 
@@ -179,7 +166,6 @@ impl ITfLangBarItemButton_Impl for TextServiceFactory_Impl {
     }
 }
 
-// `macros::anyhow` はすべての失敗を E_FAIL にするので、理由を返すここは `guard` で包む
 impl ITfSource_Impl for TextServiceFactory_Impl {
     fn AdviseSink(&self, riid: *const GUID, punk: Ref<IUnknown>) -> windows::core::Result<u32> {
         guard::result(|| {

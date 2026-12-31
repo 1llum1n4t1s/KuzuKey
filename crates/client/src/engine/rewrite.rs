@@ -272,14 +272,12 @@ pub fn receive<S: Updates>(
     deadline: Duration,
     notify: impl Fn() + Send + Sync,
 ) -> impl Future<Output = ()> + Send {
-    // 一度も実行されずに捨てられても終わりを積むように、タスクの外で作る
     let ending = Ending {
         inbox,
         generation,
         notify,
     };
     async move {
-        // フィールドごとではなく、全体をタスクへ移す
         let ending = ending;
         let _ = tokio::time::timeout(deadline, async {
             let mut updates = open.await?;
@@ -295,12 +293,10 @@ pub fn receive<S: Updates>(
 
 /// `original` に出す行。`translate_to` は、日本語の文章の翻訳先。
 fn rows(original: &str, translate_to: RewriteStyle) -> Vec<(RewriteStyle, &'static str)> {
-    // 言い換えの指示は日本語の文章用なので、日本語の無い文章には出さない
     if !has_japanese(original) {
         return vec![TO_JAPANESE];
     }
     let translation = match translate_to {
-        // かなの無い漢字だけの文章は、中国語かもしれない
         RewriteStyle::Chinese if !has_kana(original) => return vec![TO_JAPANESE, TO_CHINESE],
         RewriteStyle::Chinese => TO_CHINESE,
         RewriteStyle::Korean => TO_KOREAN,
@@ -371,7 +367,6 @@ pub fn accepted_click(
         return None;
     }
     if index < 0 {
-        // 押した後に別の行へ動いていれば、見ていた案と違うので捨てる
         let row = i32::try_from(ACCEPT.checked_sub(index)?).ok()?;
         let ready = composition.rewrite.text(row)?;
         return (row == composition.selection_index && !ready.is_empty()).then_some(Click::Accept);
@@ -468,7 +463,6 @@ mod tests {
     fn the_box_follows_the_request() {
         for (items, keep_open, text, ready) in [
             (vec![Ok(update("案"))], false, "案", true),
-            // 案の後の失敗・期限切れは、案を残す
             (vec![Ok(update("案")), Err(())], false, "案", true),
             (vec![Ok(update("案"))], true, "案", true),
             (vec![], false, FAILED, false),
@@ -483,7 +477,6 @@ mod tests {
             assert_eq!(shown(&composition, 0), Some((NOT_YET.to_string(), false)));
             assert!(apply(&mut composition, run(items, keep_open)));
             assert_eq!(shown(&composition, 1), Some((text.to_string(), ready)));
-            // できた案は頼み直さず、失敗は頼み直せる
             assert_eq!(composition.rewrite.request(1).is_none(), ready);
         }
     }
@@ -592,7 +585,6 @@ mod tests {
         composition.rewrite.request(0);
         apply(&mut composition, vec![Update::Candidate(update("案"))]);
         assert_eq!(click(&composition, false, 7, ACCEPT), Some(Click::Accept));
-        // 押した行と、今の行が違う
         composition.selection_index = 1;
         assert_eq!(click(&composition, false, 7, ACCEPT), None);
         composition.selection_index = 0;
