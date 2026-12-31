@@ -171,7 +171,6 @@ const PAGE: &str = r##"                <style>
                     li[data-selected] {
                         background-color: var(--kz-accent);
                         background-image: var(--kz-accent-image);
-                        box-shadow: var(--kz-accent-outline);
                         color: var(--kz-on-accent);
                     }
                     li[data-selected]::before {
@@ -183,7 +182,6 @@ const PAGE: &str = r##"                <style>
                             --kz-on-accent: HighlightText;
                             forced-color-adjust: none;
                             background: Highlight;
-                            box-shadow: none;
                         }
                         li[data-selected] button.forget:hover {
                             background: transparent;
@@ -263,7 +261,6 @@ const PAGE: &str = r##"                <style>
                         border-radius: var(--kz-item-radius);
                         background-color: var(--kz-accent);
                         background-image: var(--kz-accent-image);
-                        box-shadow: var(--kz-accent-outline);
                         color: var(--kz-on-accent);
                         font: inherit;
                         font-weight: 700;
@@ -396,12 +393,17 @@ const PAGE: &str = r##"                <style>
                     // 左ボタンで押した行と、そのときの一覧の番号
                     let pressed = null;
 
-                    // 記号と数字だけの候補は、全角と半角が見分けにくいので、幅を添える
-                    const HALF_WIDTH = /^[\x21-\x40\x5B-\x60\x7B-\x7E\u00A5\uFF61-\uFF65]+$/;
-                    const FULL_WIDTH = /^[\uFF01-\uFF20\uFF3B-\uFF40\uFF5B-\uFF60\uFFE5\u3001\u3002\u300C\u300D\u30FB]+$/;
+                    // 英字・数字・記号は、全角と半角が見分けにくいので、含む候補に幅を添える。文の中の空白と、
+                    // 全角しか打たない句読点・かぎ括弧・中黒は、それだけの候補のときに限る
+                    const HALF_WIDTH = /[\x21-\x7E\u00A5\uFF61-\uFF65]/;
+                    const FULL_WIDTH = /[\uFF01-\uFF60\uFFE5]/;
+                    const FULL_ONLY = /^[\u3000-\u3002\u300C\u300D\u30FB]+$/;
                     function widthLabel(text) {
-                        if (HALF_WIDTH.test(text)) return '(半角)';
-                        return FULL_WIDTH.test(text) ? '(全角)' : '';
+                        const half = HALF_WIDTH.test(text) || text === ' ';
+                        const full = FULL_WIDTH.test(text) || FULL_ONLY.test(text);
+                        if (half && full) return '(全角・半角)';
+                        if (half) return '(半角)';
+                        return full ? '(全角)' : '';
                     }
 
                     // 候補 1 件の行。範囲の外は、高さだけを保つ空き行にする
