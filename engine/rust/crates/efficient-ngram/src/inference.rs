@@ -22,7 +22,6 @@ impl EfficientNGram {
     /// `bulkPredict(_:)`: どの入力でも、全部の語が確率 1/6000。
     #[must_use]
     pub fn bulk_predict(&self, _ids: &[i64]) -> Vec<f64> {
-        // MOCK_VOCAB_SIZE は 6000 で、f64 に正確に変換できる。
         vec![1.0 / 6000.0; MOCK_VOCAB_SIZE]
     }
 }

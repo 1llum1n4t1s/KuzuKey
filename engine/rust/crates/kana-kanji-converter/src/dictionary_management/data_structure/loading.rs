@@ -57,7 +57,6 @@ fn is_tree(bits: &[u64], nodes: usize) -> bool {
     for &word in bits {
         let word_ones = word.count_ones() as usize;
         let word_zeros = 64 - word_ones;
-        // 1 が 64 個以上先行していれば、このワードの中で追い付かれないので、数えるだけでよい
         if ones >= zeros + 64 && zeros + word_zeros < nodes {
             ones += word_ones;
             zeros += word_zeros;
@@ -178,7 +177,6 @@ impl Louds {
         let Some(data) = read("louds")? else {
             return Ok(None);
         };
-        // `.littleEndian`: ネイティブで読んだ値をリトルエンディアンの解釈にそろえる。
         let bits = to_array::<u64>(&data).into_iter().map(u64::to_le).collect();
         Ok(Some((bits, node_index2id)))
     }
@@ -192,7 +190,6 @@ impl Louds {
             return Vec::new();
         }
         let count = usize::from(read_u16_le(binary, 0));
-        // 各行は UInt16 の ID が 3 つと Float32 のスコア 1 つ。
         if count == 0 || count > (binary.len() - 2) / 10 {
             return Vec::new();
         }
@@ -201,11 +198,9 @@ impl Louds {
         let mut field_start = text_start;
         let mut ruby: Option<&str> = None;
         let mut dicdata: Vec<DicdataElement> = Vec::with_capacity(count);
-        // 末尾の空の word を残すため、終端の位置まで含める。
         for offset in text_start..=binary.len() {
             if offset == binary.len() || at(binary, offset) == b'\t' {
                 let field_bytes = sub(binary, field_start..offset);
-                // 不正な UTF-8 は修復されて元のバイト列と一致しなくなる。Rust では検証で同じ判定になる。
                 let Ok(field) = std::str::from_utf8(field_bytes) else {
                     return Vec::new();
                 };

@@ -35,14 +35,12 @@ impl Kana2Kanji {
         need_typo_correction: bool,
         dicdata_store_state: &mut DicdataStoreState,
     ) -> (LatticeNodeRef, Lattice) {
-        // (0)
         let input_count = input_data.input().len();
         let surface_count = swift_utils::character_count(input_data.convert_target());
         let common_input_count = previous_result.0.input().len() - counts.deleted_input;
         let common_surface_count = swift_utils::character_count(previous_result.0.convert_target())
             - counts.deleted_surface;
 
-        // (1)
         let index_map = LatticeDualIndexMap::new(input_data);
         let lattice_indices = index_map.indices(input_count, surface_count);
         let mut lattice = previous_result
@@ -64,20 +62,30 @@ impl Kana2Kanji {
                 .collect::<Vec<_>>(),
         );
         if !(counts.added_input == 0 && counts.added_surface == 0) {
-            // (2)
+            let maxlength = self.dicdata_store.maxlength;
+            let first_input = (common_input_count + 1).saturating_sub(maxlength);
+            let first_surface = (common_surface_count + 1).saturating_sub(maxlength);
             let mut raw_nodes: Vec<Vec<LatticeNode>> = Vec::with_capacity(lattice_indices.len());
             for &index in &lattice_indices {
                 let input_range: Option<IndexRange> = match index.input_index() {
-                    Some(i_index) if common_input_count.max(i_index) < input_count => {
+                    Some(i_index)
+                        if i_index >= first_input
+                            && common_input_count.max(i_index) < input_count =>
+                    {
                         Some((i_index, Some(common_input_count.max(i_index)..input_count)))
                     }
                     _ => None,
                 };
                 let surface_range: Option<IndexRange> = match index.surface_index() {
-                    Some(s_index) if common_surface_count.max(s_index) < surface_count => Some((
-                        s_index,
-                        Some(common_surface_count.max(s_index)..surface_count),
-                    )),
+                    Some(s_index)
+                        if s_index >= first_surface
+                            && common_surface_count.max(s_index) < surface_count =>
+                    {
+                        Some((
+                            s_index,
+                            Some(common_surface_count.max(s_index)..surface_count),
+                        ))
+                    }
                     _ => None,
                 };
                 raw_nodes.push(self.dicdata_store.lookup_dicdata(
@@ -89,7 +97,6 @@ impl Kana2Kanji {
                 ));
             }
             let added_nodes = Lattice::with_raw_nodes(input_count, surface_count, raw_nodes);
-            // (3)
             for node_array in lattice.iter() {
                 for node in &node_array {
                     let end_index = {
@@ -100,7 +107,6 @@ impl Kana2Kanji {
                         if self.dicdata_store.should_be_removed_node(&guard) {
                             continue;
                         }
-                        // 変換した文字数
                         guard.range.end_index()
                     };
                     let next_index = index_map.dual_index(end_index);
@@ -113,8 +119,6 @@ impl Kana2Kanji {
             terminal_nodes.merge(&added_nodes);
         }
 
-        // (3)
-        // terminalNodesの各要素を結果ノードに接続する
         let result = LatticeNode::eos_node();
 
         for (i, nodes) in terminal_nodes.iter().enumerate() {
@@ -124,14 +128,11 @@ impl Kana2Kanji {
                     if guard.prevs.is_empty() {
                         continue;
                     }
-                    // この関数はこの時点で呼び出して、後のnode.registered.isEmptyで最終的に弾くのが良い。
                     if self.dicdata_store.should_be_removed_node(&guard) {
                         continue;
                     }
-                    // 生起確率を取得する。
                     let w_value: PValue = guard.data.value();
                     let lcid = guard.data.lcid;
-                    // valuesを更新する
                     let values: Vec<PValue> = if i == 0 {
                         guard
                             .prevs

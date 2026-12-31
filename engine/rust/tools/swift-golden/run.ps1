@@ -1,5 +1,3 @@
-# 使い方: pwsh -NoProfile -File run.ps1 <モード> <出力ファイル> [入力ファイル]
-# Swift 6.4.3 / VS Build Tools の開発環境が要る（PATH にユーザーの PATH が要る。無いと終了コード 53）。
 param([Parameter(Mandatory)][string]$Mode, [string]$Out = '', [string]$In = '', [string]$In2 = '')
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path

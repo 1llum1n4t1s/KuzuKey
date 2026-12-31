@@ -89,7 +89,6 @@ fn test_seireki2_wareki() {
         }
     }
 
-    // invalid cases
     {
         let converter = KanaKanjiConverter::without_dictionary();
         let input = make_direct_input("せいれき2001ねん");
@@ -180,7 +179,6 @@ fn test_wareki2_seireki() {
         }
     }
 
-    // invalid cases
     {
         let converter = KanaKanjiConverter::without_dictionary();
         let input = make_direct_input("れいわ100ねん");

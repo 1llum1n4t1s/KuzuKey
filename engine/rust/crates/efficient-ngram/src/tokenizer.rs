@@ -85,7 +85,6 @@ fn pre_tokenize(text: &str) -> Vec<String> {
     let mut i = 0;
     while i < n {
         let end = match_at(&chars, i, &at);
-        // どの選択肢にも当たらない位置は無い（空白・文字・数字・それ以外のどれかに必ず当たる）。念のため 1 文字進める。
         let end = end.max(i + 1);
         out.push(chars.iter().skip(i).take(end - i).collect());
         i = end;
@@ -95,7 +94,6 @@ fn pre_tokenize(text: &str) -> Vec<String> {
 
 fn match_at(chars: &[char], i: usize, at: &impl Fn(usize) -> Option<char>) -> usize {
     let n = chars.len();
-    // 'm|'s|'t|'re|'ve|'ll|'d（元の並びの順）
     if at(i) == Some('\'') {
         for suffix in ["s", "t", "re", "ve", "m", "ll", "d"] {
             let len = suffix.chars().count();
@@ -108,7 +106,6 @@ fn match_at(chars: &[char], i: usize, at: &impl Fn(usize) -> Option<char>) -> us
             }
         }
     }
-    // ` ?\p{L}+`、` ?\p{N}+`、` ?[^\s\p{L}\p{N}]+`
     let classes: [&dyn Fn(char) -> bool; 3] = [&is_letter, &is_number, &|c| {
         !is_space(c) && !is_letter(c) && !is_number(c)
     }];
@@ -126,7 +123,6 @@ fn match_at(chars: &[char], i: usize, at: &impl Fn(usize) -> Option<char>) -> us
             return j;
         }
     }
-    // `\s+(?!\S)`、`\s+`
     let mut k = i;
     while at(k).is_some_and(is_space) {
         k += 1;
@@ -135,7 +131,6 @@ fn match_at(chars: &[char], i: usize, at: &impl Fn(usize) -> Option<char>) -> us
         if k == n {
             return k;
         }
-        // 次が空白以外なので、最後の 1 文字を残す。
         if k - 1 > i {
             return k - 1;
         }
@@ -207,7 +202,6 @@ impl ZenzTokenizer {
         for (token, id) in vocab {
             token_to_id.insert(token.clone(), id.as_i64().ok_or_else(|| err("vocab id"))?);
         }
-        // `vocab.merging(addedTokens) { $1 }`: 同じ文字列は added token の ID が優先
         for token in &added {
             token_to_id.insert(token.content.clone(), token.id);
         }
@@ -242,7 +236,6 @@ impl ZenzTokenizer {
             merge_ranks.insert(pair, rank);
         }
 
-        // added token は文字数の長い順（元の正規表現の並び）
         added.sort_by_key(|t| std::cmp::Reverse(t.content.chars().count()));
 
         let config_token = |key: &str| {
@@ -252,14 +245,13 @@ impl ZenzTokenizer {
                 .and_then(|s| token_to_id.get(s))
                 .copied()
         };
-        // 元は `unknownTokenId` が無いと `convertTokenToId(...)!` で停止する。
         let unknown_token_id = config_token("unk_token").ok_or_else(|| err("unk_token"))?;
         let bos_token_id = config_token("bos_token").ok_or_else(|| err("bos_token"))?;
         let eos_token_id = config_token("eos_token").ok_or_else(|| err("eos_token"))?;
         let clean_up = config
             .get("clean_up_tokenization_spaces")
             .and_then(Value::as_bool)
-            .unwrap_or(true); // 元（Tokenizer.swift:301）の既定値は true
+            .unwrap_or(true);
 
         let byte_encoder = byte_encoder_table();
         let byte_decoder: HashMap<char, u8> = byte_encoder
@@ -268,7 +260,6 @@ impl ZenzTokenizer {
             .filter_map(|(b, c)| u8::try_from(b).ok().map(|b| (*c, b)))
             .collect();
 
-        // 元は、語彙の文字がバイト表に無いと decode で停止する。ここでは読み込み時に全語彙を確かめ、無ければ Err にする。
         for token in token_to_id.keys() {
             let is_added = added.iter().any(|t| t.content == *token);
             if !is_added && token.chars().any(|c| !byte_decoder.contains_key(&c)) {
@@ -309,7 +300,6 @@ impl ZenzTokenizer {
             match section {
                 Section::Added(id) => ids.push(id),
                 Section::Text(text) => {
-                    // 分割した文字列が added token の文字列と同じなら、その ID（元の `tokenize` の判定）。
                     if let Some(token) = self.added_tokens.iter().find(|t| t.content == text) {
                         ids.push(token.id);
                         continue;
@@ -355,14 +345,12 @@ impl ZenzTokenizer {
     /// 個数が食い違うと、区切り位置がずれる。その不具合も含めて同じ計算をする
     /// （`"😀<s>abc"` は `["😀<", "<s>", "bc"]` になる）。
     fn split_by_added_tokens<'a>(&self, text: &'a str) -> Vec<Section<'a>> {
-        // 書記素の境目のバイト位置（先頭と末尾を含む）。
         let bounds: Vec<usize> = text
             .grapheme_indices(true)
             .map(|(i, _)| i)
             .chain(std::iter::once(text.len()))
             .collect();
         let count = bounds.len().saturating_sub(1);
-        // `index(startIndex, offsetBy: k, limitedBy: endIndex) ?? endIndex`
         let byte_at = |k: usize| bounds.get(k.min(count)).copied().unwrap_or(text.len());
         let mut sections = Vec::new();
         let mut start = 0;
@@ -413,7 +401,6 @@ impl ZenzTokenizer {
                 .copied()
                 .unwrap_or(self.unknown_token_id);
             if id == self.unknown_token_id {
-                // hexaEncode: UTF-8 バイトごとに `<0xNN>`。語彙に無いので `[UNK]`。
                 for byte in token.bytes() {
                     let hex = format!("<0x{byte:02X}>");
                     ids.push(

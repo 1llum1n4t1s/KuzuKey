@@ -113,7 +113,6 @@ impl SurfaceGenerator {
             matched += 1;
         }
         if matched == target.len() {
-            // new upper boundを計算
             let current_lower_bound = self.range.right_index_range.start;
             let current_upper_bound = self.range.right_index_range.end;
             let target_upper_bound = self.range.left_index + target.len();
@@ -222,7 +221,6 @@ const WORD_PREDICTION_CACHE_LIMIT: usize = 32;
 /// 覚える読みの数の上限。超えたら、引くのが重い 1 字の読みの分だけを残して捨てる
 const WORD_PREDICTION_CACHE_READINGS: usize = 1024;
 
-// 覚えた語の点の上限と、読み全体が覚えた語 1 つのときの加点（ADR-053）
 const LEARNED_MARGIN: PValue = 0.5;
 const LEARNED_MARGIN_PER_CHARACTER: PValue = 0.5;
 /// 学習なしでも同じ表記になる語の上限に足す分の割合（ADR-058）
@@ -398,7 +396,6 @@ impl DicdataStore {
                 .unwrap_or_default();
             match path_ext.as_str() {
                 "louds" => {
-                    // userやmemoryは実行中に更新される場合があるため、キャッシュから除外
                     if identifier == "user" || identifier == "memory" {
                         continue;
                     }
@@ -513,7 +510,6 @@ impl DicdataStore {
         if d < 0.0 {
             return true;
         }
-        // dは正
         -2.0 / (word_count as PValue) < -d
     }
 
@@ -547,7 +543,6 @@ impl DicdataStore {
             if state.user_dictionary_has_loaded() {
                 return state.user_dictionary_louds();
             }
-            // 読めなかったときは何も覚えず、次の打鍵で読み直す（`user_shortcuts`・`memory`・標準も同じ）
             let loaded = match state.user_dictionary_url.as_deref() {
                 Some(url) => Louds::try_load_user(url, "user").ok()?,
                 None => None,
@@ -599,17 +594,13 @@ impl DicdataStore {
             );
         }
 
-        // ここから先は元の実装でも user / user_shortcuts / memory の失敗後に落ちてくる（標準辞書の同名ファイルを探す）。
         let key = nfc(query);
         if self.imported_loudses.contains(&*key) {
             return self.loudses.get(&*key).cloned();
         }
 
-        // 一部のASCII文字は共通のエスケープ関数で処理する
         let identifier = DictionaryBuilder::escaped_identifier(query);
 
-        // 先読みはファイル名（エスケープ後）をキーにするので、あれば文字のキーへ移して使う。
-        // user などはエスケープで変わらないので、今までどおり読み直す
         let preloaded = (identifier != query)
             .then(|| self.loudses.remove(&identifier))
             .flatten();
@@ -624,7 +615,6 @@ impl DicdataStore {
             self.imported_loudses.insert(key.into_owned());
             Some(louds)
         } else {
-            // このケースでもinsertは行う
             self.imported_loudses.insert(key.into_owned());
             debug!(
                 "Error: IDが識別子のloudsファイルの読み込みに失敗しました。",
@@ -715,7 +705,6 @@ impl DicdataStore {
                 surface_process_range,
             ));
         }
-        // Register TypoCorrectionGenerator only when typo correction is enabled
         if let Some(input_process_range) = input_process_range
             && need_typo_correction
         {
@@ -726,9 +715,7 @@ impl DicdataStore {
         }
         let mut target_louds: IndexMap<String, TargetLouds> = IndexMap::new();
         let mut string_to_info: Vec<TypoGeneratorItem> = Vec::new();
-        // 動的辞書（一時学習データ、動的ユーザ辞書）から取り出されたデータ
         let mut dynamic_dicdata: IndexMap<usize, Vec<DicdataElement>> = IndexMap::new();
-        // ジェネレータを舐める
         while let Some((characters, info)) = generator.next_item() {
             let Some(first_character) = characters.first() else {
                 continue;
@@ -772,7 +759,6 @@ impl DicdataStore {
                 updated = updated || result.0;
                 available_max_index = available_max_index.max(result.1);
             }
-            // 短期記憶についてはこの位置で処理する
             let (temporary_dicdata, temporary_available_max_index) = state
                 .learning_memory_manager
                 .moving_toward_prefix_search_on_temporary_memory(&char_ids, 0..usize::MAX);
@@ -781,11 +767,10 @@ impl DicdataStore {
             for (depth, dicdata) in temporary_dicdata {
                 for data in dicdata {
                     if info.1 == 0.0 {
-                        // 元の実装では、ペナルティが0のとき、この後の調整済みの追加と合わせて2回追加される
                         dynamic_dicdata.entry(depth).or_default().push(data.clone());
                     }
                     let ratio = at(Self::penalty_ratio(), to_index(CIDData::base(data.lcid)));
-                    let p_unit: PValue = Self::get_penalty(&data) / 2.0; // 負の値
+                    let p_unit: PValue = Self::get_penalty(&data) / 2.0;
                     let adjust = p_unit * info.1 * ratio;
                     if self
                         .should_be_removed_value(data.value() + adjust, character_count(&data.ruby))
@@ -799,7 +784,6 @@ impl DicdataStore {
                 }
             }
             if !state.dynamic_user_dictionary().is_empty() {
-                // 動的ユーザ辞書にデータがある場合、この位置で処理する
                 let katakana_string: String = characters
                     .iter()
                     .map(Character::as_str)
@@ -808,7 +792,6 @@ impl DicdataStore {
                 let dynamic_user_dict_result =
                     Self::get_match_dynamic_user_dict(&katakana_string, state);
                 updated = updated || !dynamic_user_dict_result.is_empty();
-                // 辞書の前方一致が途切れた先まで読みが続く単語がある場合、探索を打ち切らない
                 let katakana_count = character_count(&katakana_string);
                 if state.dynamic_user_dictionary().iter().any(|element| {
                     character_count(&element.ruby) > katakana_count
@@ -823,7 +806,7 @@ impl DicdataStore {
                         dynamic_dicdata.entry(depth).or_default().push(data);
                     } else {
                         let ratio = at(Self::penalty_ratio(), to_index(CIDData::base(data.lcid)));
-                        let p_unit: PValue = Self::get_penalty(&data) / 2.0; // 負の値
+                        let p_unit: PValue = Self::get_penalty(&data) / 2.0;
                         let adjust = p_unit * info.1 * ratio;
                         if self.should_be_removed_value(
                             data.value() + adjust,
@@ -839,7 +822,6 @@ impl DicdataStore {
                 }
             }
             if available_max_index < characters.len() - 1 {
-                // 到達不可能だったパスを通知
                 generator.set_unreachable_path(sub(&characters, 0..available_max_index + 2));
             }
             if updated {
@@ -851,7 +833,6 @@ impl DicdataStore {
             .map(|(characters, _)| characters.len())
             .min()
             .unwrap_or(0);
-        // `Dictionary(_:uniquingKeysWith:)`
         let mut unique_string_to_info: IndexMap<Vec<Character>, (LatticeIndex, PValue)> =
             IndexMap::new();
         for (characters, info) in string_to_info {
@@ -861,10 +842,8 @@ impl DicdataStore {
                     lhs
                 } else if lhs.1 == rhs.1 {
                     match (lhs.0, rhs.0) {
-                        // どっちでもいい
                         (LatticeIndex::Input(_), LatticeIndex::Input(_))
                         | (LatticeIndex::Surface(_), LatticeIndex::Surface(_)) => lhs,
-                        // surfaceIndexを優先
                         (LatticeIndex::Surface(_), LatticeIndex::Input(_)) => lhs,
                         (LatticeIndex::Input(_), LatticeIndex::Surface(_)) => rhs,
                     }
@@ -891,8 +870,6 @@ impl DicdataStore {
         let temporary_memory_dicdata = dynamic_dicdata
             .into_iter()
             .flat_map(|(key, value)| {
-                // 一時記憶の key は 0 始まりの深さ（語の字数 - 1）。動的ユーザー辞書の key は字数で、
-                // どちらの比べ方でも落ちない。本家は `<` で、今回足した字で終わる学習語が落ちる（ADR-043）
                 if min_count <= key + 1 {
                     value
                 } else {
@@ -932,7 +909,6 @@ impl DicdataStore {
         indices: &[usize],
         state: &DicdataStoreState,
     ) -> Vec<DicdataElement> {
-        // Group indices by shard
         let mut dict: IndexMap<usize, Vec<i64>> = IndexMap::new();
         for &index in indices {
             dict.entry(index >> DictionaryBuilder::SHARD_SHIFT)
@@ -992,14 +968,12 @@ impl DicdataStore {
                 element.metadata = DicdataElementMetadata::IS_LEARNED;
             }
         }
-        // ここまではユーザー辞書か学習の行だけ。壊れた ID の行は、点の表の範囲外を引くので捨てる
         let below = |id: i64, count: usize| usize::try_from(id).is_ok_and(|id| id < count);
         data.retain(|element| {
             below(element.lcid, self.cid_count)
                 && below(element.rcid, self.cid_count)
                 && below(element.mid, self.mid_count)
         });
-        // 自分の LOUDS がある辞書の添字は、同じ名前の標準の辞書のシャードでは意味が無い
         let has_own_louds = match identifier {
             "user" => state.user_dictionary_louds().is_some(),
             "user_shortcuts" => state.user_shortcuts_louds().is_some(),
@@ -1008,7 +982,6 @@ impl DicdataStore {
         };
         if !has_own_louds {
             for (key, value) in &dict {
-                // Default dictionary shards are stored under escaped identifiers with concatenated shard suffix
                 let escaped = DictionaryBuilder::escaped_identifier(identifier);
                 let file_id = format!("{escaped}{key}");
                 let shard = cache(&file_id).map(Cow::Borrowed).or_else(|| {
@@ -1127,7 +1100,6 @@ impl DicdataStore {
             lattice_nodes.push(node);
         };
 
-        // 元の実装は、調整後ではなく調整前の要素を返す（そのまま移した）
         let penaltized_element_if_feasible = |this: &Self,
                                               element: DicdataElement,
                                               ruby_count: usize,
@@ -1137,7 +1109,7 @@ impl DicdataStore {
                 return Some(element);
             }
             let ratio = at(Self::penalty_ratio(), to_index(CIDData::base(element.lcid)));
-            let p_unit: PValue = Self::get_penalty(&element) / 2.0; // 負の値
+            let p_unit: PValue = Self::get_penalty(&element) / 2.0;
             let adjust = p_unit * penalty * ratio;
             if this.should_be_removed_value(element.value() + adjust, ruby_count) {
                 None
@@ -1146,7 +1118,6 @@ impl DicdataStore {
             }
         };
 
-        // MARK: 誤り訂正の対象を列挙する。非常に重い処理。
         let use_memory = state.learning_memory_manager.enabled();
         let PrefixSearchResult {
             string_to_info,
@@ -1161,7 +1132,6 @@ impl DicdataStore {
             state,
         );
 
-        // 同じエントリの要素は ruby が同じなので、直前の ruby と同じ間は検索結果（文字数と `string_to_info` の値）を使い回す。
         let mut last_ruby = String::new();
         let mut last_hit: Option<Option<(usize, (LatticeIndex, PValue))>> = None;
         let mut look_up_ruby = |ruby: &str| {
@@ -1189,7 +1159,6 @@ impl DicdataStore {
             }
         }
 
-        // MARK: 検索によって得たindicesから辞書データを実際に取り出していく
         for (identifier, value) in indices {
             let mut items = self.get_dicdata_from_loudstxt3(&identifier, &value, state);
             if identifier == "memory" {
@@ -1207,7 +1176,6 @@ impl DicdataStore {
             }
         }
 
-        // 機械的に一部のデータを生成する
         if let Some(surface_process_range) = surface_process_range {
             let chars = characters(&composing_text.convert_target().to_katakana());
             let mut segment: String = sub(
@@ -1240,7 +1208,6 @@ impl DicdataStore {
             .collect();
         let memory: Vec<&DicdataElement> = nodes.iter().map(|node| &node.data).collect();
         let one_off = self.one_off_katakana(&memory, state);
-        // 同じ読みで、ほかの表記も覚えているか
         let contested: Vec<bool> = memory
             .iter()
             .map(|data| {
@@ -1249,7 +1216,6 @@ impl DicdataStore {
                     .any(|other| other.ruby == data.ruby && other.word != data.word)
             })
             .collect();
-        // 本家の辞書（`learned` が 0）では点を変えない
         if self.learned != 0.0 {
             for ((node, one_off), contested) in nodes.iter_mut().zip(one_off).zip(contested) {
                 node.one_off_katakana = one_off;
@@ -1281,7 +1247,6 @@ impl DicdataStore {
         let mut value = raw + self.learned;
         if let Some((best, text)) = self.reading_value(&data.ruby, state) {
             let length = character_count(&data.ruby) as PValue;
-            // 覚えた語の点から長さの分を除いた、回数と新しさの点（0〜3）
             let strength = raw + 4.0 + 4.0 / length;
             let mut margin = LEARNED_MARGIN + LEARNED_MARGIN_PER_CHARACTER * length + strength;
             if text == data.word && !contested {
@@ -1339,7 +1304,6 @@ impl DicdataStore {
             .join(format!("p/pc_{}.csv", CIDData::base(last_rcid)));
         match crate::file_system::read_to_string_utf8(&path) {
             Ok(csv_string) => {
-                // `split(separator: "\n")` は Character 単位（"\r\n" は 1 文字なので "\n" とは別）で、空の断片は捨てる
                 let chars = characters(&csv_string);
                 chars
                     .split(|character| character.as_str() == "\n")
@@ -1375,12 +1339,10 @@ impl DicdataStore {
         if count == 0 {
             return Vec::new();
         }
-        // 最大700件に絞ることによって低速化を回避する。
         let max_count: i64 = 700;
         let mut result: Vec<DicdataElement> = Vec::new();
         let first = at_ref(&key_characters, 0).as_str().to_string();
         let char_ids = self.char_ids_of(key);
-        // 1, 2文字に対する予測変換は候補数が大きいので、depth（〜文字数）を制限する
         let depth: i64 = if count == 1 {
             3
         } else if count == 2 {
@@ -1432,7 +1394,6 @@ impl DicdataStore {
                     .learning_memory_manager
                     .temporary_prefix_match(&char_ids),
             );
-            // 読みがちょうど同じ語は予測に出さないときも、確定した回数を比べるために数える
             let exact = if include_exact_match {
                 Vec::new()
             } else {
@@ -1492,7 +1453,6 @@ impl DicdataStore {
             if !one_off {
                 element.adjust += self.learned;
             } else if !include_exact_match && element.ruby == key {
-                // 保存した語と違い、まだ保存していない語は読みがちょうど同じでも予測に出て、文の変換より点が高くなる
                 continue;
             }
             result.push(element);
@@ -1518,9 +1478,7 @@ impl DicdataStore {
             .first()
             .map_or_else(String::new, |c| c.as_str().to_string());
         let char_ids = self.char_ids_of(key);
-        // 打った読みより何字先まで見るか
         let beyond: usize = if count == 1 { 3 } else { 5 };
-        // `prefix_node_indices` の深さは、1 つ下の段が 0
         let max_depth = beyond as i64 - 1;
         let within = |element: &DicdataElement| {
             let length = character_count(&element.ruby);
@@ -1554,7 +1512,6 @@ impl DicdataStore {
                     self.word_predictions
                         .retain(|(key, _), _| character_count(key) == 1);
                 }
-                // 読み取りに失敗していれば、語か順が欠けているので覚えない
                 if failures == crate::file_system::read_failures() {
                     self.word_predictions
                         .insert((key.to_string(), include_exact), Arc::clone(&ranked));
@@ -1563,7 +1520,6 @@ impl DicdataStore {
             }
         };
 
-        // ユーザー辞書と学習の記憶は変わるので、毎回引く
         let mut words: Vec<DicdataElement> = standard
             .iter()
             .map(|(_, element)| element.clone())
@@ -1750,7 +1706,6 @@ impl DicdataStore {
     ) -> Vec<DicdataElement> {
         let mut result: Vec<DicdataElement> = Vec::new();
         result.extend(self.get_japanese_number_dicdata(convert_target));
-        // 直前・直後の数値チェックを高速に行う（全文字列から判断）
         {
             let prev_is_number =
                 surface_range.start >= 1 && is_number(at_ref(full_text, surface_range.start - 1));
@@ -1783,7 +1738,6 @@ impl DicdataStore {
                 }
             }
         }
-        // convertTargetを英単語として候補に追加する
         if keyboard_language == KeyboardLanguage::EnUS && convert_target.only_roman_alphabet() {
             result.push(DicdataElement::from_ruby(
                 convert_target,
@@ -1795,12 +1749,10 @@ impl DicdataStore {
             ));
         }
         let convert_target_characters = characters(convert_target);
-        // convertTargetが1文字のケースでは、ひらがな・カタカナに変換したものを候補に追加する
         if convert_target_characters.len() == 1 {
             let katakana = convert_target.to_katakana();
             let hiragana = convert_target.to_hiragana();
             if nfc(&katakana) == nfc(&hiragana) {
-                // カタカナとひらがなが同じ場合（記号など）
                 result.push(DicdataElement::from_ruby(
                     katakana,
                     CIDData::固有名詞.cid(),
@@ -1810,7 +1762,6 @@ impl DicdataStore {
                     DicdataElementMetadata::EMPTY,
                 ));
             } else {
-                // カタカナとひらがなが異なる場合は両方追加
                 let hiragana_element = DicdataElement::with_cid(
                     hiragana,
                     katakana.clone(),
@@ -1832,7 +1783,6 @@ impl DicdataStore {
                 result.push(katakana_element);
             }
         }
-        // 記号変換
         if convert_target_characters.len() == 1
             && let Some(first) = convert_target_characters.first()
         {
@@ -1863,7 +1813,6 @@ impl DicdataStore {
                 result.push(symbol(convert_target.to_string(), value));
                 value -= 5.0;
                 result.push(symbol(fs.as_str().to_string(), value));
-                // 元の実装はここでも `value -= 5.0` するが、以後読まれないので省く
             }
         }
         if let Some(group) = Self::weak_relating_symbol_lookup().get(&key_of(convert_target)) {
@@ -1936,7 +1885,6 @@ impl DicdataStore {
                         .extend(group.iter().map(|s| (*s).to_string()));
                 }
             }
-            // `uniqued()`: 最初に現れた順で重複を取り除く
             map.into_iter()
                 .map(|(key, value)| {
                     let mut seen: HashSet<String> = HashSet::new();
@@ -2006,7 +1954,6 @@ impl DicdataStore {
     /// `loadCCLine(_:)`
     fn load_cc_line(&mut self, former: usize) {
         let path = self.dictionary_url.join(format!("cb/{former}.binary"));
-        // 読めなかったときは読んだことにせず、次に引くときに読み直す
         let Ok(values) = Self::load_cc_binary(&path) else {
             return;
         };
@@ -2014,7 +1961,6 @@ impl DicdataStore {
         let Some(&(_, first_value)) = values.first() else {
             return;
         };
-        // `assert(firstKey == -1)` は debug ビルド限定
         let mut line: Vec<PValue> = vec![first_value; self.cid_count];
         for &(k, v) in values.iter().skip(1) {
             *at_mut(&mut line, to_index(i64::from(k))) = v;
@@ -2087,7 +2033,6 @@ impl DicdataStore {
         if former == 500 || latter == 500 {
             return 0.0;
         }
-        // 元は `mmValue[former * midCount + latter]` で、合成した添字だけが範囲検査される
         let mid_count = i64::try_from(self.mid_count).unwrap_or(i64::MAX);
         at(
             &self.mm_value,
@@ -2103,7 +2048,6 @@ impl DicdataStore {
     /// class idから、文節かどうかを判断する関数。
     #[must_use]
     pub fn is_clause(former: i64, latter: i64) -> bool {
-        // EOSが基本多いので、この順の方がヒット率が上がると思われる。
         let latter_wordtype = at(Self::word_types(), to_index(CIDData::base(latter)));
         if latter_wordtype == 3 {
             return false;
@@ -2143,13 +2087,13 @@ impl DicdataStore {
             (0..=1319_i64)
                 .map(|cid| {
                     if bos_eos.contains(&cid) {
-                        3 // BOS/EOS
+                        3
                     } else if preposition.contains(&cid) {
-                        0 // 前置
+                        0
                     } else if inposition(cid) {
-                        1 // 内容
+                        1
                     } else {
-                        2 // 後置
+                        2
                     }
                 })
                 .collect()
@@ -2160,15 +2104,12 @@ impl DicdataStore {
     #[must_use]
     pub fn include_mm_value_calculation(data: &DicdataElement) -> bool {
         let (lcid, rcid) = (CIDData::base(data.lcid), CIDData::base(data.rcid));
-        // 非自立動詞
         if (895..=1280).contains(&lcid) || (895..=1280).contains(&rcid) {
             return true;
         }
-        // 非自立名詞
         if (1297..=1305).contains(&lcid) || (1297..=1305).contains(&rcid) {
             return true;
         }
-        // 内容語かどうか
         at(Self::word_types(), to_index(lcid)) == 1 || at(Self::word_types(), to_index(rcid)) == 1
     }
 
@@ -2182,7 +2123,6 @@ impl DicdataStore {
     /// `_getTypoPenaltyRatio(_:)`
     #[must_use]
     pub fn get_typo_penalty_ratio(lcid: i64) -> PValue {
-        // 助詞147...368, 助動詞369...554
         if (147..=554).contains(&lcid) {
             return 2.5;
         }
@@ -2259,7 +2199,6 @@ impl DicdataStore {
             && from_end.next().is_some_and(|c| !digit(c) && c != '第')
             && !(557..=560).contains(&CIDData::base(data.lcid));
         let mut from_start = data.word.chars();
-        // 文節の境目でつないだ句は、前の文節の品詞を持つ。「2回」のような数える語なら、右の品詞が数にならない
         let starts = from_start
             .next()
             .and_then(Self::ambiguous_reading)
@@ -2301,19 +2240,15 @@ impl DicdataStore {
     #[must_use]
     pub fn need_w_value_memory(data: &DicdataElement) -> bool {
         let lcid = CIDData::base(data.lcid);
-        // 助詞、助動詞
         if (147..=554).contains(&lcid) {
             return false;
         }
-        // 接頭辞
         if (557..=560).contains(&lcid) {
             return false;
         }
-        // 接尾名詞を除去
         if (1297..=1305).contains(&lcid) {
             return false;
         }
-        // 記号を除去
         if (6..=9).contains(&lcid) {
             return false;
         }

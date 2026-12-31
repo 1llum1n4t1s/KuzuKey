@@ -91,10 +91,7 @@ impl Zenz {
     }
 
     /// `endSession()`
-    pub fn end_session(&self) {
-        // contextはモデル単位で共有される。各呼び出し時にtoken prefixを照合して
-        // 不一致範囲を除去するため、Converter単位のnative context再生成は不要。
-    }
+    pub fn end_session(&self) {}
 
     /// `candidateEvaluate(...)`
     ///

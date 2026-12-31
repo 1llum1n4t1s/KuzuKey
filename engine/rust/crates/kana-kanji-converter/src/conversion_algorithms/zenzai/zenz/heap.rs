@@ -123,7 +123,6 @@ impl<T: HeapOrd> Heap<T> {
     pub fn pop_min(&mut self) -> Option<T> {
         let mut removed = self.storage.pop()?;
         if !self.storage.is_empty() {
-            // `handle.swapAt(minNode, with: &removed)` の後、`removed` が元の最小値、根に持ち運ぶ値が入る
             std::mem::swap(
                 super::super::super::trap::at_mut(&mut self.storage, 0),
                 &mut removed,

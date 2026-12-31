@@ -32,8 +32,6 @@ fn compute_matched_and_total_length(
     let mut matched = prev.map_or(0, |node| usize::from(node.constraint_matched_utf8_count()));
     let total = previous_total + current_word.len();
 
-    // 直前までに不一致がなければ、今回追加する単語だけを照合する。
-    // RegisteredNode生成時に累積値を保持するため、経路全体の再走査は不要。
     if matched != previous_total.min(constraint_bytes.len()) {
         return (matched, total);
     }
@@ -104,9 +102,7 @@ impl Kana2Kanji {
         let fixed_byte_count = constraint.fixed_prefix.map_or(0, |fixed| fixed.byte_count);
         let enforces_constraint_on_static_dictionary =
             !constraint.ignore_memory_and_user_dictionary;
-        // 「i文字目から始まるnodes」に対して
         for (is_head, node_array) in lattice.indexed_nodes(&lattice_indices) {
-            // それぞれのnodeに対して
             for node in &node_array {
                 let mut node_guard = node.lock();
                 if node_guard.prevs.is_empty() {
@@ -168,7 +164,6 @@ impl Kana2Kanji {
 
                     let cc_latter = self.dicdata_store.get_cc_latter(node_guard.data.rcid);
                     let next_nodes = lattice.at(next_index);
-                    // 後続が無ければ、写し元を作らない
                     if next_nodes.iter().next().is_none() {
                         continue;
                     }
@@ -237,10 +232,8 @@ impl Kana2Kanji {
                     }
                     continue;
                 }
-                // 生起確率を取得する。
                 let w_value: PValue = node_guard.data.value();
                 let lcid = node_guard.data.lcid;
-                // valuesを更新する
                 let values: Vec<PValue> = if is_head {
                     node_guard
                         .prevs
@@ -259,11 +252,8 @@ impl Kana2Kanji {
                         .collect()
                 };
                 node_guard.values = values;
-                // 変換した文字数
                 let next_index = index_map.dual_index(node_guard.range.end_index());
-                // 文字数がcountと等しい場合登録する
                 if next_index.surface_index() == Some(surface_count) {
-                    // Precompute matched/total lengths per prev for (prev + current word)
                     let mt_per_prev: Vec<(usize, usize)> = node_guard
                         .prevs
                         .iter()
@@ -280,11 +270,9 @@ impl Kana2Kanji {
                         .get_input_end_value(&node_guard.data, node_guard.range);
                     for index in 0..node_guard.prevs.len() {
                         let (matched, total) = *at_ref(&mt_per_prev, index);
-                        // 学習データやユーザ辞書由来の場合は素通しする
                         if enforces_constraint_on_static_dictionary
                             && is_static_dictionary(node_guard.data.metadata)
                         {
-                            // 最終チェック（EOS時の条件に合わせる）
                             let condition = if constraint.has_eos {
                                 matched == constraint_length && total == constraint_length
                             } else {
@@ -317,11 +305,9 @@ impl Kana2Kanji {
                     }
                 } else {
                     let next_nodes = lattice.at(next_index);
-                    // 後続が無ければ、写し元を作らない
                     if next_nodes.iter().next().is_none() {
                         continue;
                     }
-                    // Precompute matched/total lengths per prev for (prev + current word)
                     let mt_per_prev: Vec<(usize, usize)> = node_guard
                         .prevs
                         .iter()
@@ -335,7 +321,6 @@ impl Kana2Kanji {
                         .collect();
                     let cc_latter = self.dicdata_store.get_cc_latter(node_guard.data.rcid);
                     let node_values: Vec<PValue> = node_guard.values.clone();
-                    // prev ごとの経路は先に 1 回だけ作り、挿入するときは得点だけを替える
                     let registered: Vec<RegisteredNode> = mt_per_prev
                         .iter()
                         .enumerate()
@@ -343,15 +328,12 @@ impl Kana2Kanji {
                             node_guard.get_registered_node(index, 0.0, Some(state))
                         })
                         .collect();
-                    // nodeの繋がる次にあり得る全てのnextnodeに対して
                     for nextnode in &next_nodes {
                         let mut next_guard = nextnode.lock();
-                        // クラスの連続確率を計算する。
                         let cc_value: PValue = cc_latter.get(to_index(next_guard.data.lcid))
                             + self
                                 .dicdata_store
                                 .get_neighbor_value(node_guard.role(), next_guard.role());
-                        // nodeの持っている全てのprevnodeに対して
                         for (index, &value) in node_values.iter().enumerate() {
                             let template = at_ref(&registered, index);
                             let left = &template.left_words();
@@ -360,7 +342,6 @@ impl Kana2Kanji {
                                 + self
                                     .dicdata_store
                                     .get_affinity_value(left, next_guard.role());
-                            // 離れた語の得点は減点だけなので、足す前から入らないものは引かない
                             if next_guard
                                 .prevs
                                 .get(n_best.wrapping_sub(1))
@@ -370,7 +351,6 @@ impl Kana2Kanji {
                                     .dicdata_store
                                     .get_far_value(left, next_guard.homophone());
                             }
-                            // 追加すべきindexを取得する
                             let lastindex: usize = next_guard
                                 .prevs
                                 .iter()
@@ -379,22 +359,14 @@ impl Kana2Kanji {
                             if lastindex == n_best {
                                 continue;
                             }
-                            // 制約チェックは重いので、必要なものに対してのみ行う
-                            // common prefixが単語か制約のどちらかに一致している必要
-                            // 制約 AB 単語 ABC (OK)
-                            // 制約 AB 単語 A   (OK)
-                            // 制約 AB 単語 AC  (NG)
-                            // ただし、学習データやユーザ辞書由来の場合は素通しする
                             let (matched_prev, total_prev) = *at_ref(&mt_per_prev, index);
                             if enforces_constraint_on_static_dictionary
                                 && is_static_dictionary(next_guard.data.metadata)
                             {
-                                // ensure no prior mismatch
                                 if matched_prev != total_prev.min(constraint_length) {
                                     continue;
                                 }
                                 let next_len = next_guard.data.word.len();
-                                // matchedPrevまではconstraintBytesと一致しているので、その先をチェックする
                                 let (matched_ext, mismatch) = extend_matched(
                                     matched_prev,
                                     &next_guard.data.word,
@@ -405,10 +377,8 @@ impl Kana2Kanji {
                                 }
                                 let new_total = total_prev + next_len;
                                 let ok = if constraint.has_eos {
-                                    // require strict prefix of constraint
                                     matched_ext == new_total && new_total < constraint_length
                                 } else {
-                                    // accept either: constraint is prefix of candidate, or candidate is prefix of constraint
                                     matched_ext == constraint_length
                                         || (new_total <= constraint_length
                                             && matched_ext == new_total)
@@ -427,12 +397,10 @@ impl Kana2Kanji {
                                     continue;
                                 }
                             }
-                            // カウントがオーバーしている場合は除去する
                             if next_guard.prevs.len() >= n_best {
                                 next_guard.prevs.pop();
                             }
                             let newnode = template.with_total_value(new_value);
-                            // removeしてからinsertした方が速い (insertはO(N)なので)
                             next_guard.prevs.insert(lastindex, newnode);
                         }
                     }
@@ -455,7 +423,6 @@ impl Kana2Kanji {
         let index_map = LatticeDualIndexMap::new(input_data);
         let lattice_indices = index_map.indices(input_count, surface_count);
         let Some((cached_input_data, cached_lattice)) = incremental_cache_info else {
-            // キャッシュがない場合は通常の辞書引き
             return self.lookup_all(
                 input_data,
                 &lattice_indices,
@@ -465,13 +432,11 @@ impl Kana2Kanji {
             );
         };
 
-        // 差分を計算
         let old_input = cached_input_data.input();
         let new_input = input_data.input();
         let old_surface = swift_utils::characters(cached_input_data.convert_target());
         let new_surface = swift_utils::characters(input_data.convert_target());
 
-        // 共通プレフィックスを計算
         let common_input_count = old_input
             .iter()
             .zip(new_input)
@@ -483,10 +448,6 @@ impl Kana2Kanji {
             .take_while(|(old, new)| old == new)
             .count();
 
-        // inputの中間が変更された場合は通常の処理に戻す。
-        // Roman/AZIKの逐次入力では、inputは単純なsuffix追加でも
-        // convertTargetの未確定suffixが `k -> か` のように書き換わる。
-        // そのケースは下で独立セグメント境界まで戻し、suffixだけ作り直す。
         if common_input_count != old_input.len() {
             return self.lookup_all(
                 input_data,
@@ -497,16 +458,9 @@ impl Kana2Kanji {
             );
         }
 
-        // 逐次入力の場合：既存Latticeから共通部分を再利用し、新しい部分のみ辞書引き
-
-        // surfaceの末尾書き換えがある場合、commonSurfaceCountがローマ字変換の
-        // 独立セグメント内を指すことがある。その位置ではinput/surfaceの
-        // 対応が一意でないため、直前の独立セグメント境界まで戻す。
         let reusable_boundary: (usize, usize) = if common_surface_count == old_surface.len() {
             (common_input_count, common_surface_count)
         } else {
-            // `max { surface が同じなら input の小さい方が前、そうでなければ surface の小さい方が前 }`
-            // （(surface, input) の辞書順の最大。input は重複しないので辞書の列挙順に依らない）
             cached_input_data
                 .input_index_to_surface_index_map()
                 .into_iter()
@@ -517,8 +471,6 @@ impl Kana2Kanji {
         let reusable_input_count = reusable_boundary.0;
         let reusable_surface_count = reusable_boundary.1;
 
-        // 純粋なsuffix追加では既存Latticeの全ノードがそのまま有効なので、
-        // 各ノード配列のfilterと再構築を避ける。削除を伴う場合だけprefixを切り出す。
         let mut new_lattice = if reusable_input_count == old_input.len()
             && reusable_surface_count == old_surface.len()
         {
@@ -528,9 +480,6 @@ impl Kana2Kanji {
         };
         new_lattice.reset_node_states();
 
-        // 新規部分に関わる辞書引き（既存部分から新規部分にまたがる単語も含む）
-        // lookupDicdata自体がmaxlengthより長い範囲を探索しないため、それより前から
-        // 始まるノードは新規suffixへ到達できない。
         let earliest_affected_input_index =
             (reusable_input_count + 1).saturating_sub(self.dicdata_store.maxlength);
         let earliest_affected_surface_index =
@@ -563,7 +512,6 @@ impl Kana2Kanji {
                 _ => None,
             };
 
-            // 新規部分に関わる場合のみ辞書引き
             if input_range.is_some() || surface_range.is_some() {
                 additional_raw_nodes.push(self.dicdata_store.lookup_dicdata(
                     input_data,
@@ -573,12 +521,10 @@ impl Kana2Kanji {
                     dicdata_store_state,
                 ));
             } else {
-                // 完全に既存部分のみの場合は空配列
                 additional_raw_nodes.push(Vec::new());
             }
         }
 
-        // 追加部分をマージ
         let additional_lattice =
             Lattice::with_raw_nodes(input_count, surface_count, additional_raw_nodes);
 

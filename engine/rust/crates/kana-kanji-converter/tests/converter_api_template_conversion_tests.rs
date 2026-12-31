@@ -51,7 +51,6 @@ fn test_template_conversion() {
         )],
         Vec::new(),
     );
-    // 変換の前後で日付が変わることがあるので、どちらの日付も許す
     let before = today_string();
     let is_today = |text: &str| text == before || text == today_string();
 
@@ -110,7 +109,6 @@ fn invalid_template_tags_are_left_as_text() {
         random("double", "1,0"),
     ] {
         assert_eq!(Candidate::parse_template_text(&tag), tag);
-        // 不正なタグの後ろの正しいタグは展開する
         let followed = format!("{tag}{}", random("int", "3,3"));
         assert_eq!(Candidate::parse_template_text(&followed), format!("{tag}3"));
     }

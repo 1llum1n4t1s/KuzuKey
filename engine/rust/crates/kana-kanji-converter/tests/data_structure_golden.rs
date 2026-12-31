@@ -27,8 +27,6 @@ use kana_kanji_converter::dictionary_management::entry::{DicdataElement, Dicdata
 use serde::Deserialize;
 use swift_utils::{Character, characters};
 
-// MARK: - golden の形
-
 #[derive(Deserialize)]
 struct EntryJson {
     ruby: String,
@@ -104,8 +102,6 @@ struct Golden {
 fn golden() -> Golden {
     serde_json::from_str(include_str!("golden/dictionary.json")).expect("dictionary.json")
 }
-
-// MARK: - 補助
 
 /// FNV-1a 64。Swift 側の `FnvHasher` と同じ並べ方。
 struct Fnv(u64);
@@ -204,7 +200,6 @@ fn sorted_file_names(dir: &Path) -> Vec<String> {
                 .expect("utf-8 name")
         })
         .collect();
-    // ASCII のファイル名だけなので、バイト順で Swift の並べ替えと同じ。
     names.sort();
     names
 }
@@ -261,8 +256,6 @@ fn shard_files(louds_dir: &Path, id: &str) -> Vec<Vec<u8>> {
     }
 }
 
-// MARK: - (a) 合成した入力の書き出し
-
 #[test]
 fn builder_output_matches_swift_for_synthetic_cases() {
     let g = golden();
@@ -308,8 +301,6 @@ fn builder_output_matches_swift_for_synthetic_cases() {
         failures.join("\n")
     );
 }
-
-// MARK: - (a) 実辞書から読み戻して作り直す
 
 #[test]
 fn rebuilding_real_dictionary_matches_swift() {
@@ -357,8 +348,6 @@ fn rebuilding_real_dictionary_matches_swift() {
         failures.join("\n")
     );
 }
-
-// MARK: - (b) 実辞書を引いた結果
 
 /// Swift の `analyze` と同じ手順で 1 つの識別子を調べる。
 fn analyze(id: &str, dict_dir: &Path, char_ids: &HashMap<Character, u8>) -> RealLouds {
@@ -528,7 +517,6 @@ fn real_dictionary_lookups_match_swift() {
     let louds_dir = dict_dir.join("louds");
     let char_ids = load_char_ids(&louds_dir);
 
-    // 識別子の集合は Swift が見たものと同じ（`.louds` のファイルの一覧）。
     let mut identifiers: Vec<String> = fs::read_dir(&louds_dir)
         .expect("read_dir")
         .filter_map(|e| {
@@ -589,7 +577,6 @@ fn real_dictionary_lookups_match_swift() {
         failures.len(),
         failures.join("\n")
     );
-    // 実辞書の全 ruby を引いて、loudstxt3 の位置（シャード×2048+枠）と一致する（Swift の実測も 0 件の差）。
     assert!(total_rubies > 100_000, "rubies: {total_rubies}");
     assert_eq!(total_mismatch, 0);
 }
@@ -616,7 +603,6 @@ fn tab_detection_and_grapheme_counts_match_swift() {
     for row in &g.contains_tab {
         let s = row.first().expect("string");
         let contains = row.get(1).expect("flag") == "1";
-        // ruby が空でなければ、word がタブを含むかどうかだけで決まる。
         assert_eq!(
             Loudstxt3Builder::is_valid_text("x", s),
             !contains,

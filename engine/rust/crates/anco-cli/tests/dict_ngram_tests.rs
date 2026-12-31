@@ -76,7 +76,6 @@ fn every_way_to_ask_for_help_gives_the_same_text() {
     ] {
         assert_eq!(run(args).stdout, dict, "{args:?}");
     }
-    // 子の名前が続くと、その子のヘルプ。木の外の名前では、そこで止まる。
     let read = run(&["dict", "read", "--help"]).stdout;
     assert_eq!(run(&["help", "dict", "read"]).stdout, read);
     assert_eq!(run(&["help", "dict", "read", "build"]).stdout, read);
@@ -91,7 +90,6 @@ fn every_way_to_ask_for_help_gives_the_same_text() {
         assert_eq!(run(args).stdout, flag, "{args:?}");
     }
     assert_eq!(run(&["help"]).stdout, run(&["-h"]).stdout);
-    // `help` は、自分のヘルプを持つ。ヘルプのフラグ（`--help`）は無視される。
     assert_eq!(run(&["help", "--help"]).stdout, run(&["-h"]).stdout);
     assert!(
         run(&["help", "help"])
@@ -118,7 +116,6 @@ fn an_unknown_word_after_a_branch_command_is_an_error() {
         ran.stderr,
         "Error: Unexpected argument 'foo'\r\nUsage: anco dict <subcommand>\r\n  See 'anco dict --help' for more information.\r\n"
     );
-    // `help` は ルートの子だけ
     let ran = run(&["dict", "help"]);
     assert_eq!(ran.outcome, Outcome::Exit(160));
     let ran = run(&["ngram", "-x"]);
@@ -158,7 +155,6 @@ fn completion_scripts_come_from_the_shell_name() {
             .stdout
             .starts_with("#compdef anco\r\n")
     );
-    // どの位置でも、最後の指定が勝つ
     let last = run(&[
         "dict",
         "--generate-completion-script",
@@ -167,7 +163,6 @@ fn completion_scripts_come_from_the_shell_name() {
         "zsh",
     ]);
     assert!(last.stdout.starts_with("#compdef anco"));
-    // 端末の `--` のあとは、ふつうの値
     assert_eq!(
         run(&["--", "--generate-completion-script", "bash"]).outcome,
         Outcome::Exit(160)
@@ -212,12 +207,10 @@ fn dump_help_follows_the_command_stack() {
     assert!(root.contains("\"commandName\" : \"anco\""));
     let read = run(&["dict", "read", "--experimental-dump-help"]).stdout;
     assert!(read.contains("\"commandName\" : \"read\""));
-    // `help` のあとは、何を並べても `help` 自身
     assert_eq!(
         run(&["help", "dict", "--experimental-dump-help"]).stdout,
         run(&["help", "--experimental-dump-help"]).stdout
     );
-    // 既定のサブコマンド（`run`）に降りてから見つかったときは `run` のダンプ
     assert_eq!(
         run(&["-n", "3", "--experimental-dump-help"]).stdout,
         run(&["run", "--experimental-dump-help"]).stdout
@@ -228,7 +221,6 @@ fn dump_help_follows_the_command_stack() {
 fn ngram_train_stops_like_the_original() {
     let ran = run(&["ngram", "train", "corpus.txt"]);
     assert_eq!(ran.outcome, Outcome::Crash(-1_073_741_795));
-    // パイプの標準出力に溜まった分は、停止すると出ない
     assert_eq!(ran.stdout, "");
     assert_eq!(
         ran.stderr,
@@ -320,14 +312,12 @@ fn dict_build_writes_louds_and_cost_files() {
             "Generates LOUDS files into {t}/louds via unified API...\r\nAdd charID.chid file...\r\nAdds .gitkeep file into {t}/louds...\r\nDone!\r\nGenerates binary files into {t}...\r\nAdds .gitkeep file into {t}...\r\nDone!\r\n"
         )
     );
-    // `c/5.csv` = `5,-1.5` → Int32 5 と Float -1.5
     let mut expected = 5_i32.to_le_bytes().to_vec();
     expected.extend_from_slice(&(-1.5_f32).to_le_bytes());
     assert_eq!(
         fs::read(dir.path().join("cb/5.binary")).unwrap_or_default(),
         expected
     );
-    // `mm.csv` の `x` は読めないので -30、改行の前後で行が分かれる
     let mm = fs::read(dir.path().join("mm.binary")).unwrap_or_default();
     let (chunks, _) = mm.as_chunks::<4>();
     let floats: Vec<f32> = chunks.iter().copied().map(f32::from_le_bytes).collect();
@@ -346,10 +336,8 @@ fn dict_build_stops_on_a_csv_line_without_a_comma() {
     fixture(dir.path(), Some((7, "abc")));
     let ran = run(&["dict", "build", "--work_dir", &dir.text()]);
     assert_eq!(ran.outcome, Outcome::Crash(-1_073_741_795));
-    // 溜まっていた標準出力は出ない
     assert_eq!(ran.stdout, "");
     assert!(ran.stderr.contains("Fatal error"));
-    // 停止までに書けたファイルは残る
     assert!(dir.path().join("cb/6.binary").is_file());
     assert!(!dir.path().join("cb/7.binary").exists());
 }

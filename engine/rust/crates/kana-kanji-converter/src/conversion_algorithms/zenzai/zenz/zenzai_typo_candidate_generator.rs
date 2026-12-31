@@ -541,7 +541,6 @@ impl KeyTopology {
                 let dy = source_point.1 - target_point.1;
                 let distance = (dx * dx + dy * dy).sqrt();
                 if distance <= neighbor_max_distance {
-                    // `coordinateDistance` は同じ座標から同じ式で距離を計算する
                     map.insert(target.clone(), distance);
                 }
             }
@@ -1081,7 +1080,6 @@ impl ZenzaiTypoCandidateGenerator {
             &mode,
             &observed_elements,
         );
-        // `defer`: 診断値を保存する
         if let Some(mut metrics) = scorer.metrics.take() {
             metrics.lm_cache_entry_count = if scorer.cache.finite_history_cache_namespace.is_none()
             {
@@ -1171,8 +1169,6 @@ impl ZenzaiTypoCandidateGenerator {
         }
 
         while completed_step_count < max_steps {
-            // 1文字追加後も探索が同一である範囲だけを保存する。observedCountは最大2なので、
-            // current tailの2文字前へ到達する前ならisInputTail/reachesTailの分岐に触れない。
             if experimental_config.uses_incremental_checkpoint
                 && observed_elements.len() >= 3
                 && beam
@@ -1233,7 +1229,6 @@ impl ZenzaiTypoCandidateGenerator {
         };
 
         let mut merged_finals = finals;
-        // original入力をbeam探索と独立に明示採点し、比較基準を常に候補集合へ含める。
         let initial = Self::initial_hypothesis(scorer);
         if let Some(explicit_original) =
             Self::complete_hypothesis(&initial, observed_elements, &mode.table, scorer)

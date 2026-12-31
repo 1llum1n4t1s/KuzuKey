@@ -82,7 +82,6 @@ impl ResourceBundle {
     pub fn locate() -> Result<Self, DefaultDictionaryError> {
         let executable =
             std::env::current_exe().map_err(DefaultDictionaryError::ExecutablePathUnavailable)?;
-        // 親が無い（ルート）なら探す場所が無いので、空の候補にして「見つからない」にする。
         let directories: Vec<PathBuf> = executable
             .parent()
             .map(|directory| vec![directory.to_path_buf()])

@@ -1,13 +1,6 @@
-// memory モード: 学習（LearningManager・LongTermLearningMemory）がディスクへ書くファイルの golden。
-// 操作列（ops）を元の LearningMemory.swift にそのまま実行させ、1 操作ごとにフォルダーの全ファイル（名前・サイズ・FNV-1a 64）と、
-// LOUDS 経由で読み戻した状態・一時記憶の状態を記録する。Rust 側は同じ ops を実行して、全ステップで一致することを確かめる。
-// memory-cross モード: Rust が書いたファイルを元の実装に読ませて、最後の「tail」の操作列を実行させる。
-// 使い方は ../../README.md。
 import Foundation
 import SwiftUtils
 @testable import DictionaryData
-
-// MARK: - JSON の形
 
 private struct MElement: Codable {
     var word: String
@@ -93,8 +86,6 @@ private struct MCross: Codable {
     var steps: [MStep]
 }
 
-// MARK: - ハッシュ
-
 private struct MemFnv {
     var h: UInt64 = 0xcbf29ce484222325
     mutating func add(_ bytes: some Sequence<UInt8>) {
@@ -108,8 +99,6 @@ private struct MemFnv {
         return String(repeating: "0", count: 16 - s.count) + s
     }
 }
-
-// MARK: - 実行
 
 private let baseDay = 20000
 
@@ -302,8 +291,6 @@ private final class MemoryRunner {
     }
 }
 
-// MARK: - シナリオ
-
 private struct Builder {
     var ops: [MOp] = []
     var day = baseDay
@@ -389,7 +376,6 @@ private func scenarios() -> [(name: String, builder: Builder)] {
     }
     scenario("multi-clause-bigram") { s in
         s.config(max: 64)
-        // 名詞・助詞・名詞・助動詞・動詞（文節の境界をまたぐ）
         let data = [
             E("私", "ワタシ", cid: 1285, value: -6),
             E("は", "ハ", cid: 261, mid: 501, value: -4),
@@ -407,18 +393,18 @@ private func scenarios() -> [(name: String, builder: Builder)] {
         let data = [E("私", "ワタシ", value: -6), E("は", "ハ", cid: 261, value: -4)]
         let part = [E("学校", "ガッコウ", value: -7), E("に", "ニ", cid: 300, value: -4), E("行く", "イク", cid: 700, rcid: 710, mid: 120, value: -8)]
         s.updatePart(data, part); s.save()
-        s.updatePart([], [a]); s.save() // 合計 1 件
+        s.updatePart([], [a]); s.save()
         s.updatePart([a], []); s.save()
         s.updatePart([a], [b]); s.save()
-        s.updatePart([], [E("、", "、", cid: 6, value: -3)]); s.save() // needWValueMemory が false
+        s.updatePart([], [E("、", "、", cid: 6, value: -3)]); s.save()
     }
     scenario("forget") { s in
         s.config(max: 64)
         s.update([a]); s.update([b]); s.update([c]); s.save()
         s.update([d])
         s.forget([b])
-        s.update([a]); s.forget([E("テスト", "テスト", cid: 1288)]) // 品詞違いでも消える（粗い一致）
-        s.forget([E("存在", "😀")]) // 文字 ID が無い ruby
+        s.update([a]); s.forget([E("テスト", "テスト", cid: 1288)])
+        s.forget([E("存在", "😀")])
         s.forget([E("存在しない", "ネコ")])
         s.save()
     }
@@ -448,7 +434,7 @@ private func scenarios() -> [(name: String, builder: Builder)] {
         s.update([b]); s.save()
         s.writeFile(".pause", [])
         s.restart()
-        s.config() // ここで復旧
+        s.config()
         s.update([c]); s.save()
     }
     scenario("pause-recovery-base-missing") { s in
@@ -468,7 +454,7 @@ private func scenarios() -> [(name: String, builder: Builder)] {
         s.deleteFile("memory.louds.2")
         s.writeFile(".pause", [])
         s.restart()
-        s.config() // 復旧に失敗する
+        s.config()
         s.update([c]); s.save()
         s.update([d]); s.save()
     }
@@ -476,7 +462,6 @@ private func scenarios() -> [(name: String, builder: Builder)] {
         s.config()
         s.update([a]); s.save()
         s.update([b]); s.save()
-        // base を古い内容へ戻し、.pause を置く（.2 が新しい）
         s.writeFile("memory.memorymetadata", [0, 0, 0, 0])
         s.writeFile(".pause", [])
         s.restart()
@@ -488,7 +473,7 @@ private func scenarios() -> [(name: String, builder: Builder)] {
         s.update([a]); s.save()
         s.writeFile(".pause", [])
         for name in ["memory.louds.2", "memory.loudschars2.2", "memory.memorymetadata.2", "memory0.loudstxt3.2"] { s.deleteFile(name) }
-        s.update([b]); s.save() // 実行中の merge で復旧を試みて失敗する
+        s.update([b]); s.save()
         s.restart()
         s.config()
     }
@@ -498,7 +483,7 @@ private func scenarios() -> [(name: String, builder: Builder)] {
         s.writeFile("memory7.loudstxt3.2", [9, 9, 9])
         s.writeFile(".pause", [])
         s.restart()
-        s.config() // `.loudstxt3.2` を列挙して全部コピーする
+        s.config()
         s.update([b]); s.save()
     }
     for (label, bytes) in [
@@ -522,7 +507,6 @@ private func scenarios() -> [(name: String, builder: Builder)] {
     scenario("metadata-truncated-every-length") { s in
         s.config(max: 64)
         s.update([a]); s.update([b]); s.update([c]); s.save()
-        // 保存直後の metadata を、短くしながら更新を繰り返す
         for length in [30, 20, 17, 9, 6, 5, 4, 3, 1, 0] {
             s.truncateFile("memory.memorymetadata", length)
             s.update([d]); s.save()
@@ -560,8 +544,8 @@ private func scenarios() -> [(name: String, builder: Builder)] {
         s.save()
         s.update([a, E("テ\tスト", "テスト"), a]); s.save()
         s.update([a]); s.save()
-        s.update([E("絵", "😀")]); s.save() // 文字 ID が無い
-        s.update([E("が", "ガ"), E("ガ", "ガ"), E("ガ", "ガ")])  // word == ruby（正規等価）
+        s.update([E("絵", "😀")]); s.save()
+        s.update([E("が", "ガ"), E("ガ", "ガ"), E("ガ", "ガ")])
         s.save()
     }
     scenario("canonical-equivalence") { s in
@@ -672,8 +656,6 @@ private func scenarios() -> [(name: String, builder: Builder)] {
     return list.map { ($0.0, $0.1) }
 }
 
-// MARK: - モード
-
 func runMemory(_ outPath: String, _ dictPath: String) throws {
     let dictURL = URL(fileURLWithPath: dictPath, isDirectory: true)
     var out: [MScenario] = []
@@ -691,7 +673,6 @@ func runMemory(_ outPath: String, _ dictPath: String) throws {
             do {
                 result = try runner.run(op)
             } catch {
-                // ファイル操作の失敗は記録しない（シナリオの作り間違い）。
                 fatalError("scenario \(name) op \(index) \(op.op) failed: \(error)")
             }
             steps.append(runner.step(index, result: result))

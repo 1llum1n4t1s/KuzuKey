@@ -44,7 +44,6 @@ fn key(intention: &str, input: &str, modifiers: &[Modifier]) -> InputPiece {
 #[test]
 fn test_to_hiragana() {
     let table = InputStyleManager::shared().table(&InputTableID::DefaultRomanToKana);
-    // xtsu -> っ
     assert_eq!(table.applied(&characters(""), &piece("x")), characters("x"));
     assert_eq!(
         table.applied(&characters("x"), &piece("t")),
@@ -59,7 +58,6 @@ fn test_to_hiragana() {
         characters("っ")
     );
 
-    // kanto -> かんと
     assert_eq!(table.applied(&characters(""), &piece("k")), characters("k"));
     assert_eq!(
         table.applied(&characters("k"), &piece("a")),
@@ -78,20 +76,17 @@ fn test_to_hiragana() {
         characters("かんと")
     );
 
-    // zl -> →
     assert_eq!(table.applied(&characters(""), &piece("z")), characters("z"));
     assert_eq!(
         table.applied(&characters("z"), &piece("l")),
         characters("→")
     );
 
-    // TT -> TT
     assert_eq!(
         table.applied(&characters("T"), &piece("T")),
         characters("TT")
     );
 
-    // n<any> -> ん<any>
     assert_eq!(
         table.applied(&characters("n"), &piece("。")),
         characters("ん。")
@@ -109,7 +104,6 @@ fn test_to_hiragana() {
         characters("ん")
     );
 
-    // nyu
     assert_eq!(
         table.applied(&characters("ny"), &piece("u")),
         characters("にゅ")

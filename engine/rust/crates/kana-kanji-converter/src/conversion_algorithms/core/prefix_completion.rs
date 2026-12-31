@@ -27,12 +27,10 @@ impl Kana2Kanji {
     ) -> (LatticeNodeRef, Lattice) {
         let input_count = input_data.input().len();
         let surface_count = swift_utils::characters(input_data.convert_target()).len();
-        // TODO（元のコメント）: 実際にはもっとチェックが必要。具体的には、input/convertTarget両方のsuffixが一致する必要がある
         let converted_input_count = previous_result.0.input().len() as isize - input_count as isize;
         let converted_surface_count = swift_utils::characters(previous_result.0.convert_target())
             .len() as isize
             - surface_count as isize;
-        // (1)
         let start = RegisteredNode::from_last_candidate(completed_data);
         let index_map = LatticeDualIndexMap::new(input_data);
         let lattice_indices = index_map.indices(input_count, surface_count);
@@ -46,13 +44,11 @@ impl Kana2Kanji {
             for node in &node_array {
                 let mut node = node.lock();
                 node.prevs.clone_from(&prevs);
-                // inputRangeを確定した部分のカウント分ずらす
                 node.range = node
                     .range
                     .offseted(-converted_input_count, -converted_surface_count);
             }
         }
-        // (2)
         let result = LatticeNode::eos_node();
 
         for (is_head, node_array) in lattice.indexed_nodes(&lattice_indices) {
@@ -65,10 +61,8 @@ impl Kana2Kanji {
                     if self.dicdata_store.should_be_removed_node(&guard) {
                         continue;
                     }
-                    // 生起確率を取得する。
                     let w_value: PValue = guard.data.value();
                     let lcid = guard.data.lcid;
-                    // valuesを更新する
                     let values: Vec<PValue> = if is_head {
                         guard
                             .prevs
@@ -89,7 +83,6 @@ impl Kana2Kanji {
                     guard.values = values;
                     guard.range.end_index()
                 };
-                // 変換した文字数
                 let next_index = index_map.dual_index(end_index);
                 if next_index.input_index() == Some(input_count)
                     || next_index.surface_index() == Some(surface_count)

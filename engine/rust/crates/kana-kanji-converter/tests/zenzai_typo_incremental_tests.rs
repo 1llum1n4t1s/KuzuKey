@@ -155,6 +155,7 @@ fn test_incremental_checkpoint_matches_full_search_exactly() {
         let mut full_config = config.clone();
         full_config.uses_incremental_checkpoint = false;
         let mut composing_text = ComposingText::default();
+        let mut found = false;
         for (typed_count, character) in characters(input).iter().enumerate() {
             composing_text.insert_str_at_cursor_position(character.as_str(), input_style);
             let incremental = ZenzaiTypoCandidateGenerator::generate(
@@ -173,11 +174,7 @@ fn test_incremental_checkpoint_matches_full_search_exactly() {
                 &full_config,
                 &mut full_cache,
             );
-            // Candidate generation ranks only by score. Candidates with exactly equal scores
-            // may therefore exchange positions when Dictionary's randomized iteration order
-            // differs between the incremental and full-search caches. Preserve the meaningful
-            // contract here: identical score ranks and identical candidate contents, including
-            // multiplicity, while allowing permutations only within equal-score ranks.
+            found = !full.is_empty();
             assert_equivalent_candidate_ranking(
                 &incremental,
                 &full,
@@ -191,5 +188,6 @@ fn test_incremental_checkpoint_matches_full_search_exactly() {
                 ),
             );
         }
+        assert!(found, "{input}");
     }
 }

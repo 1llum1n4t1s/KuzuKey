@@ -58,7 +58,6 @@ pub fn spell_out(n: i64) -> Option<String> {
         out.push_str(DIGITS.first().copied().unwrap_or(""));
         return Some(out);
     }
-    // 4 桁ごとに分け、上の位から並べる
     let mut groups: Vec<u32> = Vec::new();
     let mut rest = magnitude;
     while rest > 0 {

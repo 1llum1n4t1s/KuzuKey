@@ -282,7 +282,6 @@ impl ZenzaiCache {
             &characters(new_input_data.convert_target()),
             &characters(self.input_data.convert_target()),
         ) {
-            // hasEOSの場合は落とすために改めて作り直す
             PrefixConstraint::from_bytes(self.prefix_constraint.constraint.clone())
         } else {
             PrefixConstraint::from_bytes(Vec::new())
@@ -302,7 +301,6 @@ impl ZenzaiCache {
             return None;
         };
 
-        // 同じComposingTextなら既存のlatticeをそのまま返す
         if new_input_data.input() == cached_lattice_input_data.input()
             && new_input_data.convert_target() == cached_lattice_input_data.convert_target()
         {
@@ -310,7 +308,6 @@ impl ZenzaiCache {
             return Some(cached_lattice.clone());
         }
 
-        // 逐次入力の場合は差分更新でlatticeを構築
         Some(kana_kanji.build_lattice_with_incremental_cache(
             new_input_data,
             new_input_data.input().len(),
@@ -417,7 +414,6 @@ pub fn word_split_by_model(draft: &Candidate, carried: &Candidate) -> Option<Str
         {
             let restored = format!("{text}{word}");
             let original: String = carried.data.iter().map(|item| item.word.as_str()).collect();
-            // 表記が変わらないなら戻さない（戻すと同じ候補を作り直し続ける）
             if !original.starts_with(&restored) {
                 return Some(restored);
             }
@@ -512,7 +508,6 @@ impl Kana2Kanji {
             .input()
             .last()
             .map_or(InputStyle::Direct, |element| element.input_style.clone());
-        // ローマ字の打ちかけが残る打鍵は、推論せず、前の打鍵の先頭の候補を表示に使って結果を引き継ぐ（ADR-051）
         if defer_pending_input
             && personalization_mode.is_none()
             && let Some(zenzai_cache) = zenzai_cache
@@ -596,19 +591,11 @@ impl Kana2Kanji {
         };
         let mut inference_limit = inference_limit;
         let mut draft_iteration: usize = 0;
-        // 英字やカタカナが日本語の語を途中で切っていないかを確かめるための比べる相手（ADR-034、ADR-041）。
-        // そういう語がある候補が出たときだけ作る
         let mut unconstrained_draft: Option<Candidate> = None;
-        // 前の推論の後に採った戻し。戻しは推論の回数を減らさないので、同じものは次の推論まで採らない
         let mut restored_since_inference: Vec<Vec<u8>> = Vec::new();
-        // Only reuse an evaluated prefix within this search. Prediction can evaluate the
-        // same reading under a different constraint using the same model context.
         let mut previous_evaluation_prompt: Option<String> = None;
 
-        // 元の `defer { eosNode.prevs = insertedCandidates.map(\.0) }` は、ここから先の全ての return で実行される。
         let cache: ZenzaiCache = 'search: loop {
-            // 学習・ユーザ辞書・personalizationの影響がなく、入力と制約が完全一致する
-            // 初回draftだけを共有する。後続draftは直前の探索状態に依存するため対象外。
             let draft_cache_key: Option<ZenzDraftConversionCacheKey> = if draft_iteration == 0
                 && !request_rich_candidates
                 && personalization_mode.is_none()
@@ -631,11 +618,9 @@ impl Kana2Kanji {
             let preprocessed_lattice: Option<Lattice> = if cached_draft.is_some() {
                 None
             } else if !lattice.is_empty() {
-                // 今回の`all_zenzai`の呼び出し内部で使われているキャッシュ（lattice）が存在する場合はそちらを優先する
                 lattice.reset_node_states();
                 Some(lattice.clone())
             } else {
-                // latticeがまだemptyの場合、zenzaiCache側に存在するキャッシュの活用を試みる
                 zenzai_cache.and_then(|cache| {
                     cache.get_preprocessed_lattice(&lattice_input_data, self, dicdata_store_state)
                 })
@@ -649,8 +634,6 @@ impl Kana2Kanji {
                         .lock()
                         .prevs
                         .clone_from(&cached_draft.result_prevs);
-                    // processResultが参照する先頭ノードだけを復元しているため、
-                    // 後続draftのpreprocessed latticeとしては利用できない。
                     lattice_is_complete = false;
                     (cached_result, cached_lattice)
                 } else if constraint.is_empty() {
@@ -662,8 +645,6 @@ impl Kana2Kanji {
                         dicdata_store_state,
                     )
                 } else {
-                    // rich候補を要求しない通常モードでは最良経路しか消費しない。
-                    // rich候補用の代替制約探索では従来どおり3-bestを保持する。
                     let constrained_n_best = if request_rich_candidates { 3 } else { 1 };
                     self.kana2lattice_all_with_prefix_constraint(
                         &lattice_input_data,
@@ -685,7 +666,6 @@ impl Kana2Kanji {
                 );
             }
             if lattice.is_empty() {
-                // 初回のみ
                 lattice = draft_lattice;
             }
             let mut draft_prevs: Vec<RegisteredNode> = draft_result.lock().prevs.clone();
@@ -709,8 +689,6 @@ impl Kana2Kanji {
             draft_iteration += 1;
             let Some((mut index, mut candidate)) = best else {
                 swift_utils::debug!("best was not found!");
-                // Emptyの場合
-                // 制約が満たせない場合は無視する
                 break 'search make_cache(
                     &lattice,
                     lattice_is_complete,
@@ -721,17 +699,11 @@ impl Kana2Kanji {
             };
 
             'review: loop {
-                // 下書きのキャッシュから戻したラティスには先頭の語しか無く、カタカナの語を切る英字を
-                // 見分けられないので、全体を作り直す（ADR-034）
                 if !lattice_is_complete && candidate.data.iter().any(is_katakana_word) {
                     lattice = Lattice::new();
                     lattice_is_complete = true;
                     continue 'search;
                 }
-                // 前の打鍵から引き継いだ語も、モデルが今回求めた語も比べる。モデルが推論で同じ表記を求め直しても
-                // 戻す。停止は、推論の回数に限りがあることと、推論の間に同じ戻しを二度採らないことで保証する
-                // 最後の語は、比べる相手の語の終わりより先に終わらない（`word_split_by_model` の `end < word_end`）
-                // ので、最後の語だけが当たるときは、制約なしの変換を作らない
                 let may_split_word = candidate
                     .data
                     .split_last()
@@ -774,8 +746,6 @@ impl Kana2Kanji {
                     }
                     continue 'search;
                 }
-                // resultsを更新
-                // ここでN-Bestも並び変えていることになる
                 inserted_candidates
                     .insert(0, (at_ref(&draft_prevs, index).clone(), candidate.clone()));
                 if inference_limit == 0 {
@@ -784,7 +754,6 @@ impl Kana2Kanji {
                         candidate.text.clone(),
                         "is used for excuse"
                     );
-                    // When inference occurs more than maximum times, then just return result at this point
                     break 'search make_cache(
                         &lattice,
                         lattice_is_complete,
@@ -794,11 +763,6 @@ impl Kana2Kanji {
                     );
                 }
                 if defers_evaluation_for_pending_input {
-                    // ローマ字表で未確定のsuffixは、次のキーでかなへ置換される。
-                    // モデルが未確定ASCIIを評価しても結果を再利用できないため、
-                    // かな列が確定するまで評価を省略する。未評価のdraftは制約へ
-                    // 昇格させず、現在の入力にも適用できた直前のLM承認候補だけを
-                    // stable prefixとして引き継ぐ。
                     let evaluated_candidate = if constraint.is_empty() {
                         None
                     } else {
@@ -833,10 +797,8 @@ impl Kana2Kanji {
                         alternative_constraints,
                         satisfied,
                     } => {
-                        // 元は `case .return(let constraint, ...)` で外側の `constraint` を隠す
                         let constraint = returned_constraint;
                         if request_rich_candidates {
-                            // alternativeConstraintsに従い、insertedCandidatesにデータを追加する
                             for alternative_constraint in alternative_constraints
                                 .iter()
                                 .rev()
@@ -849,7 +811,6 @@ impl Kana2Kanji {
                                         false,
                                         None,
                                     );
-                                // constructed candidatesのうちalternativeConstraint.prefixConstraintを満たすものを列挙する
                                 let mut most_likely_candidate: Option<&(
                                     RegisteredNode,
                                     Candidate,
@@ -860,7 +821,6 @@ impl Kana2Kanji {
                                         &normalized_alternative_constraint,
                                     )
                                 }) {
-                                    // `max { $0.1.value < $1.1.value }`: 同点は先に出たもの
                                     match most_likely_candidate {
                                         Some(current) if current.1.value < item.1.value => {
                                             most_likely_candidate = Some(item);
@@ -871,11 +831,9 @@ impl Kana2Kanji {
                                 }
                                 if let Some(most_likely_candidate) = most_likely_candidate.cloned()
                                 {
-                                    // 0番目は最良候補
                                     let at = 1.min(inserted_candidates.len());
                                     inserted_candidates.insert(at, most_likely_candidate);
                                 } else if alternative_constraint.probability_ratio > 0.5 {
-                                    // 十分に高い確率の場合、変換器を実際に呼び出して候補を作ってもらう
                                     lattice.reset_node_states();
                                     let (alt_result, _alt_lattice) = self
                                         .kana2lattice_all_with_prefix_constraint(
@@ -1079,7 +1037,6 @@ impl Kana2Kanji {
     ) -> NextAction {
         match review_result {
             CandidateEvaluationResult::Error => {
-                // 何らかのエラーが発生
                 swift_utils::debug!("error");
                 NextAction::Return {
                     constraint: constraint.clone(),
@@ -1091,7 +1048,6 @@ impl Kana2Kanji {
                 score,
                 alternative_constraints,
             } => {
-                // 合格
                 swift_utils::debug!("passed:", score);
                 NextAction::Return {
                     constraint: constraint.clone(),
@@ -1140,7 +1096,6 @@ impl Kana2Kanji {
         new_constraint: PrefixConstraint,
         kind: &str,
     ) -> NextAction {
-        // 同じ制約が2回連続で出てきたら諦める
         if *constraint == new_constraint {
             if !constraint.ignore_memory_and_user_dictionary
                 && at_ref(candidates, candidate_index)
@@ -1148,7 +1103,6 @@ impl Kana2Kanji {
                     .iter()
                     .any(is_user_word)
             {
-                // `ignoreMemoryAndUserDictionary`でない場合、学習候補がモデルにリジェクトされた可能性を検討する
                 swift_utils::debug!(
                     "same constraint (",
                     kind,
@@ -1159,7 +1113,6 @@ impl Kana2Kanji {
                 return Self::retry_candidate(candidate_index, candidates, &new_constraint)
                     .map_or(NextAction::Continue, NextAction::Retry);
             }
-            // それ以外の場合で同じ制約が2回連続で出てきたら諦める
             swift_utils::debug!(
                 "same constraint (",
                 kind,
@@ -1172,19 +1125,15 @@ impl Kana2Kanji {
                 satisfied: false,
             };
         }
-        // 制約が得られたので、更新する
         let is_incremental_update = new_constraint
             .constraint
             .starts_with(&constraint.constraint);
         *constraint = new_constraint.clone();
         swift_utils::debug!("update constraint:", format!("{constraint:?}"));
-        if is_incremental_update {
-            // もし制約を満たす候補があるならそれを使って再レビューチャレンジを戦うことで、推論を減らせる
-            // この処理の正当性は、prefix constraintが漸進的に更新され、candidatesの構築時に可能な候補がすべて確認されたことに由来する
-            // このため、学習候補などが最終ドラフトとして採択され、prefix constraintが漸進的更新になっていない場合（!isIncrementalUpdate）この処理は行わない
-            if let Some(i) = Self::retry_candidate(candidate_index, candidates, &new_constraint) {
-                return NextAction::Retry(i);
-            }
+        if is_incremental_update
+            && let Some(i) = Self::retry_candidate(candidate_index, candidates, &new_constraint)
+        {
+            return NextAction::Retry(i);
         }
         NextAction::Continue
     }
@@ -1219,7 +1168,6 @@ impl Kana2Kanji {
         ignore_memory_and_user_dictionary: bool,
         fixed_prefix: Option<FixedPrefix>,
     ) -> PrefixConstraint {
-        // fixedPrefixの byte 数をそのまま引き継げるのは、ZenzCandidateEvaluator.evaluate が結果の先頭に固定された表記を戻すため
         if let Some(prefix) = Self::prefix_before_alignment_separator(constraint_bytes) {
             return PrefixConstraint::new(
                 prefix,
@@ -1265,7 +1213,6 @@ impl Kana2Kanji {
 
     /// リトライの候補に対して恣意的なバリデーションを実施する
     fn heuristic_retry_validation(text: &str) -> bool {
-        // 合成濁点・半濁点
         !text.chars().any(|c| c == '\u{3099}' || c == '\u{309A}')
     }
 }

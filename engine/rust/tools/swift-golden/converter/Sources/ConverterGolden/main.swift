@@ -1,5 +1,3 @@
-// ConversionAlgorithms の golden を作る。使い方は ../../README.md（converter の節）。
-// 入力: [{"id","text","style"}]（style は "direct" か "roman"）。出力: 入力ごとの変換結果（候補の文字列・値のビット・ruby・順序）。
 @testable import KanaKanjiConverterModule
 import Foundation
 import SwiftUtils
@@ -139,14 +137,12 @@ func rangeString(_ r: Lattice.LatticeRange) -> String {
 }
 
 func lattice(_ l: Lattice) -> ListJ<String> {
-    // ノードの集合（順序は照合しない）。読み・表記・範囲・値。文字列を並べ替えてバイト列のハッシュを取る
     var out: [String] = []
     for nodes in l {
         for node in nodes {
             out.append("\(node.data.word)\t\(node.data.ruby)\t\(rangeString(node.range))\t\(node.data.value().bitPattern)\t\(node.data.lcid)\t\(node.data.rcid)\t\(node.data.mid)")
         }
     }
-    // Swift の String の < は正規等価で比べるので使わず、UTF-8 のバイト列で並べる
     let sortedBytes = out.map { Array($0.utf8) }.sorted { $0.lexicographicallyPrecedes($1) }
     var h: UInt64 = 0xcbf2_9ce4_8422_2325
     for bytes in sortedBytes {
@@ -179,13 +175,11 @@ for input in inputs {
         records.append(record)
         continue
     }
-    // (a) 全文変換
     let all = kana2kanji.kana2lattice_all(ct, N_best: 10, needTypoCorrection: false, dicdataStoreState: state)
     record.all = candidates(kana2kanji, all.result)
     record.latticeNodes = lattice(all.lattice)
     record.allTypo = candidates(kana2kanji, kana2kanji.kana2lattice_all(ct, N_best: 10, needTypoCorrection: true, dicdataStoreState: state).result)
 
-    // (b) 1 文字ずつ入力
     do {
         let chars = Array(input.text)
         var current = makeText(String(chars[0]), style: input.style)
@@ -216,7 +210,6 @@ for input in inputs {
     }
     let topCandidate = kana2kanji.processClauseCandidate(top)
 
-    // (c) 接頭辞制約
     do {
         let topChars = Array(topCandidate.text)
         let half = String(topChars.prefix(max(1, topChars.count / 2)))
@@ -225,7 +218,6 @@ for input in inputs {
         record.prefixEos = candidates(kana2kanji, kana2kanji.kana2lattice_all_with_prefix_constraint(ct, N_best: 10, constraint: Kana2Kanji.PrefixConstraint(Array(topCandidate.text.utf8), hasEOS: true), dicdataStoreState: state).result)
     }
 
-    // (d) 増分キャッシュ付きの辞書引き
     do {
         let chars = Array(input.text)
         if chars.count >= 2 {
@@ -243,7 +235,6 @@ for input in inputs {
         }
     }
 
-    // (e) 変換中の予測変換（KanaKanjiConverter.getPredictionCandidates と同じ呼び方）
     do {
         var prepart = top
         var lastpart: CandidateData.ClausesUnit?
@@ -284,11 +275,9 @@ for input in inputs {
         }
     }
 
-    // (f) 確定後の予測変換とゼロヒント予測
     record.post = shapeP(kana2kanji.getPredictionCandidates(prepart: topCandidate, N_best: 15, dicdataStoreState: state).map(postJ))
     record.zero = shapeP(kana2kanji.getZeroHintPredictionCandidates(preparts: [topCandidate], N_best: 10).map(postJ))
 
-    // (g) 文節確定の後（先頭の文節を確定して残りを再変換）
     if top.clauses.count >= 2, let first = top.clauses.first {
         var count = 0
         var str = ""

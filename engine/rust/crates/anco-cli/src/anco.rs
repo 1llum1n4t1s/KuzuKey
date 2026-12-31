@@ -261,7 +261,6 @@ fn completion_request(io: &mut Io<'_>, split: &SplitArguments) -> Outcome {
 }
 
 pub fn main(args: &[String], env: &Environment, io: &mut Io<'_>) -> Outcome {
-    // シェル補完の内部プロトコル（`---completion`）は、元でも常に内部の誤りになる
     if args.first().is_some_and(|a| a == "---completion") {
         io.print_error(&validation_text(
             "Internal error. Invalid state while parsing command-line arguments.",
@@ -278,7 +277,6 @@ pub fn main(args: &[String], env: &Environment, io: &mut Io<'_>) -> Outcome {
         return completion_request(io, &split);
     }
 
-    // 下り解析: 子のコマンド名が先頭にあれば降りる。無ければ単独の組み込みフラグ、それから既定のサブコマンド。
     let mut node = Node::Root;
     while !node.children().is_empty() {
         if let Some(name) = peek_first_value(&split)
@@ -306,7 +304,6 @@ pub fn main(args: &[String], env: &Environment, io: &mut Io<'_>) -> Outcome {
     };
     remove_used(&mut split, &used);
     match check_for_built_in_flags(&split, false) {
-        // `help` には help の名前が無いので、`--help-hidden` は未知のオプションとして残る。
         BuiltInFlag::Help if node != Node::Help => return show_text(io, node.help()),
         BuiltInFlag::DumpHelp => return show_text(io, node.dump()),
         BuiltInFlag::Help | BuiltInFlag::None => {}

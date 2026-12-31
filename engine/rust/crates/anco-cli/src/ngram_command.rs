@@ -18,7 +18,6 @@ pub fn run_train(
     _env: &Environment,
     _io: &mut Io<'_>,
 ) -> Result<(), CliError> {
-    // 元は先に `print("Saving for ...")` するが、停止（`fatalError`）すると、パイプの標準出力に溜まった分は出ない。
     let target = values.string("target").unwrap_or("");
     let output_dir = values.string("output_dir").unwrap_or("./");
     train_ngram_from_file(

@@ -70,9 +70,7 @@ impl Kana2Kanji {
             }
             Lattice::with_raw_nodes(input_count, surface_count, raw_nodes)
         };
-        // 「i文字目から始まるnodes」に対して
         for (is_head, node_array) in lattice.indexed_nodes(&lattice_indices) {
-            // それぞれのnodeに対して
             for node in &node_array {
                 let end_index = {
                     let mut guard = node.lock();
@@ -82,10 +80,8 @@ impl Kana2Kanji {
                     if self.dicdata_store.should_be_removed_node(&guard) {
                         continue;
                     }
-                    // 生起確率を取得する。
                     let w_value: PValue = guard.data.value();
                     let lcid = guard.data.lcid;
-                    // valuesを更新する
                     let values: Vec<PValue> = if is_head {
                         guard
                             .prevs
@@ -106,9 +102,7 @@ impl Kana2Kanji {
                     guard.values = values;
                     guard.range.end_index()
                 };
-                // 後続ノードのindex（正規化する）
                 let next_index = index_map.dual_index(end_index);
-                // 文字数がcountと等しい場合登録する
                 if next_index.surface_index() == Some(surface_count) {
                     self.update_result_node(node, &result);
                 } else {
@@ -139,7 +133,6 @@ impl Kana2Kanji {
         next_nodes: &LatticeNodeArray,
         n_best: usize,
     ) {
-        // 後続が無ければ、写し元を作らない
         if next_nodes.iter().next().is_none() {
             return;
         }
@@ -147,7 +140,6 @@ impl Kana2Kanji {
         let cc_latter = self.dicdata_store.get_cc_latter(node.data.rcid);
         let values: Vec<PValue> = node.values.clone();
         let role = node.role();
-        // prev ごとの経路は先に 1 回だけ作り、挿入するときは得点だけを替える
         let registered: Vec<RegisteredNode> = (0..node.prevs.len())
             .map(|index| node.get_registered_node(index, 0.0, None))
             .collect();
@@ -157,16 +149,13 @@ impl Kana2Kanji {
                 continue;
             }
             let next_role = next.role();
-            // クラスの連続確率を計算する。
             let cc_value: PValue = cc_latter.get(super::super::trap::to_index(next.data.lcid))
                 + self.dicdata_store.get_neighbor_value(role, next_role);
-            // nodeの持っている全てのprevnodeに対して
             for (index, &value) in values.iter().enumerate() {
                 let template = super::super::trap::at_ref(&registered, index);
                 let left = &template.left_words();
                 let mut new_value: PValue =
                     cc_value + value + self.dicdata_store.get_affinity_value(left, next_role);
-                // 離れた語の得点は減点だけなので、足す前から入らないものは引かない
                 if next
                     .prevs
                     .get(n_best.wrapping_sub(1))
@@ -174,7 +163,6 @@ impl Kana2Kanji {
                 {
                     new_value += self.dicdata_store.get_far_value(left, next.homophone());
                 }
-                // 追加すべきindexを取得する
                 let lastindex: usize = next
                     .prevs
                     .iter()
@@ -184,11 +172,9 @@ impl Kana2Kanji {
                     continue;
                 }
                 let newnode = template.with_total_value(new_value);
-                // カウントがオーバーしている場合は除去する
                 if next.prevs.len() >= n_best {
                     next.prevs.pop();
                 }
-                // removeしてからinsertした方が速い (insertはO(N)なので)
                 next.prevs.insert(lastindex, newnode);
             }
         }

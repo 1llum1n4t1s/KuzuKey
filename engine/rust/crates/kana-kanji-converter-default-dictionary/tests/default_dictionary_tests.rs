@@ -73,14 +73,11 @@ impl Drop for TempDir {
     }
 }
 
-// ---- 資源バンドルの探し方（Swift で実測。BundleGolden の A〜F） ----
-
 /// 実測 B: 実行ファイルの隣に `.bundle` があれば採用し、辞書は `<バンドル>/Dictionary`、
 /// 絵文字は `<バンドル>/EmojiDictionary/emoji_all_E16.0.txt`。
 #[test]
 fn locates_bundle_next_to_main_bundle_directory() {
     let temp = TempDir::new("b");
-    // 配布物のフォルダー名は元と同じ
     let bundle = temp
         .path()
         .join("AzooKeyKanaKanjiConverter_KanaKanjiConverterModuleWithDefaultDictionary.bundle");
@@ -166,8 +163,6 @@ fn default_resolution_returns_errors_instead_of_aborting() {
             .is_err()
     );
 }
-
-// ---- 辞書のフォルダーを引数で受け取る形（実辞書を直接指す） ----
 
 fn request_options() -> ConvertRequestOptions {
     ConvertRequestOptions::new(

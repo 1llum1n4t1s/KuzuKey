@@ -51,7 +51,6 @@ fn test_memorize_rejects_unrepresentable_text() {
         ("", "テスト"),
     ] {
         let element = element(word, ruby, CIDData::一般名詞, -10.0, 0.0);
-        // Supply IDs even for tab so rejection does not depend on the character map.
         trie.memorize(&element, &[1, 2, 3], DAY);
         assert!(trie.is_empty());
         assert!(trie.perfect_match(&[1, 2, 3]).is_empty());
@@ -128,10 +127,8 @@ fn test_coarse_forget() {
     trie.memorize(&element1, &char_ids, DAY);
     trie.memorize(&element2, &char_ids, DAY);
 
-    // 単語としては2種類存在
     assert_eq!(trie.perfect_match(&char_ids).len(), 2);
 
-    // forgetする場合、両方が同時に削除される（表層形の一致で判断＝粗い一致）
     assert!(trie.forget(&element1, &char_ids));
     assert!(trie.perfect_match(&char_ids).is_empty());
 }

@@ -50,7 +50,6 @@ fn run_parallel(count: usize, task: impl Fn(usize) -> io::Result<()> + Sync) -> 
     };
     std::thread::scope(|scope| {
         for _ in 1..SAVE_THREADS.min(count) {
-            // 作れないときは、呼んだスレッドが残りを処理する
             let _ = std::thread::Builder::new().spawn_scoped(scope, work);
         }
         work();
@@ -131,10 +130,8 @@ struct MetadataBlock {
 impl MetadataBlock {
     fn make_binary(&self) -> Vec<u8> {
         let mut data = Vec::new();
-        // エントリのカウントを1byteでエンコード
         data.push(to_u8(self.metadata.len()));
         for element in &self.metadata {
-            // `lastUpdatedDay` は `lastUsedDay` と同じにして書く（`MetadataElement(day:count:)`）。
             data.extend_from_slice(&element.last_used_day.to_ne_bytes());
             data.extend_from_slice(&element.last_used_day.to_ne_bytes());
             data.push(element.count);
@@ -237,11 +234,8 @@ impl LongTermLearningMemory {
     /// - `from_url`: 上書きする内容を持ったファイル。消去はされない。
     /// - `to_url`: 上書きされるファイル。元あったファイルは消去され、`from_url`の中身になる。
     fn overwrite(from_url: &Path, to_url: &Path) -> io::Result<()> {
-        // これは成功してもしなくても良い（`try?`）
         let _ = Self::remove_item(to_url);
-        // `copyItem` は先にファイルがあると失敗する。`.2`ファイルは残したままreplaceを実施する。
         crate::file_system::copy_item(from_url, to_url)?;
-        // `.pause`を消す前に、コピーした中身をディスクへ確定させる
         crate::file_system::sync_file(to_url)
     }
 
@@ -277,9 +271,7 @@ impl LongTermLearningMemory {
                 .filter(|c| matches!(c, 'ァ'..='ヴ' | 'ｦ'..='ﾝ'))
                 .count()
         };
-        // まだ保存していない語は、検索の結果に同じものが 2 つ入る
         let mut seen = HashSet::new();
-        // 読みごとの、語と確定した回数。同じ表記を別の品詞で覚えたものは、1 度の確定で両方に入るので分けて数える
         let mut words: HashMap<&str, Vec<(&DicdataElement, f64)>> = HashMap::new();
         for &data in learned {
             if !seen.insert((data, data.base_value.to_bits(), data.adjust.to_bits())) {
@@ -310,7 +302,8 @@ impl LongTermLearningMemory {
 
     /// シャードが減った後に残る `memory{N}.loudstxt3` と `memory{N}.loudstxt3.2` を消す（本家に無い。ADR-052）。
     /// 保存とは別に呼ぶ。`.pause` があるとき（前の保存が終わっていない）と、今のシャード数を
-    /// 書いた内容から確かめられないときは、何も消さない。消したファイルがあれば true を返す。
+    /// 書いた内容から確かめられないときは、シャードを消さない。シャードを消したら true を返す。
+    /// 書き出しの途中で止まって残った一時ファイル（`<名前>.<pid>.<連番>.tmp`）は、`.pause` が無ければ消す。
     ///
     /// # Errors
     /// フォルダーを読めないとき、またはファイルを消せないとき（残りは消してから返す）。
@@ -318,12 +311,18 @@ impl LongTermLearningMemory {
         if Self::file_exist(&Self::pause_file_url(directory_url)) {
             return Ok(false);
         }
+        let files = Self::contents_of_directory(directory_url)?;
+        let temporaries = Self::remove_files(
+            files
+                .iter()
+                .filter(|file| Self::is_leftover_temporary(file)),
+        );
         let Some(entry_count) = Self::written_entry_count(directory_url) else {
-            return Ok(false);
+            return temporaries.map(|()| false);
         };
         let shard_count = entry_count.div_ceil(Self::TXT_FILE_SPLIT);
         let mut stale = Vec::new();
-        for file in Self::contents_of_directory(directory_url)? {
+        for file in files {
             let number = file
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -341,20 +340,46 @@ impl LongTermLearningMemory {
                 stale.push(file);
             }
         }
-        // 余りはほとんど無いので、全シャードを読む確認は、あるときだけにする
         if stale.is_empty() || !Self::shards_match(directory_url, entry_count) {
-            return Ok(false);
+            return temporaries.map(|()| false);
         }
-        let mut removed = Ok(true);
-        for file in stale {
-            match fs::remove_file(&file) {
+        temporaries.and(Self::remove_files(&stale))?;
+        Ok(true)
+    }
+
+    /// ファイルを消す。1 つ消せなくても残りを消してから、最初の失敗を返す。無いのは失敗にしない。
+    fn remove_files<'a>(files: impl IntoIterator<Item = &'a PathBuf>) -> io::Result<()> {
+        let mut result = Ok(());
+        for file in files {
+            match Self::remove_item(file) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                    removed = removed.and(Err(error));
+                    result = result.and(Err(error));
                 }
                 _ => {}
             }
         }
-        removed
+        result
+    }
+
+    /// 学習のファイルの名前か
+    fn is_memory_file(name: &str) -> bool {
+        const SUFFIXES: [&str; 4] = [".loudstxt3", ".loudschars2", ".memorymetadata", ".louds"];
+        let written = name.strip_suffix(".2").unwrap_or(name);
+        SUFFIXES.iter().any(|suffix| written.ends_with(suffix))
+            || name.ends_with("learningMemory.txt")
+    }
+
+    /// `file_system::write_atomically` が学習のファイルを書く途中で止まって残した、一時ファイルか
+    fn is_leftover_temporary(file: &Path) -> bool {
+        let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        file.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("memory")?.strip_suffix(".tmp"))
+            .and_then(|name| name.rsplit_once('.'))
+            .and_then(|(name, count)| Some((name.rsplit_once('.')?, count)))
+            .is_some_and(|((name, process), count)| {
+                is_number(process) && is_number(count) && Self::is_memory_file(name)
+            })
     }
 
     /// `memory.memorymetadata` に書いてある件数
@@ -383,38 +408,16 @@ impl LongTermLearningMemory {
     /// フォルダーやファイルが無いのは失敗にしない。
     pub fn reset(directory_url: &Path) -> io::Result<()> {
         let files = match Self::contents_of_directory(directory_url) {
-            // まだ何も覚えていない
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             files => files?,
         };
-        // `.pause` を残して `.2` を消すと、復旧も保存もできなくなるので、先に消す（ADR-054）
         match Self::remove_item(&Self::pause_file_url(directory_url)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        // 全削除する。1 つ消せなくても、入力した語を含むほかのファイルは残さない
-        let mut result = Ok(());
-        for file in files {
-            let path = file.to_string_lossy();
-            if path.ends_with(".loudstxt3")
-                || path.ends_with(".loudschars2")
-                || path.ends_with(".memorymetadata")
-                || path.ends_with(".louds")
-                || path.ends_with(".loudstxt3.2")
-                || path.ends_with(".loudschars2.2")
-                || path.ends_with(".memorymetadata.2")
-                || path.ends_with(".louds.2")
-                || path.ends_with("learningMemory.txt")
-            {
-                match Self::remove_item(&file) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                        result = result.and(Err(error));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        result
+        Self::remove_files(files.iter().filter(|file| {
+            Self::is_memory_file(&file.to_string_lossy()) || Self::is_leftover_temporary(file)
+        }))
     }
 
     /// ファイルが無ければ `None`
@@ -441,14 +444,12 @@ impl LongTermLearningMemory {
         char2_u8: &HashMap<Character, u8>,
         today: impl FnOnce() -> Option<u16>,
     ) -> Result<(), LearningMemoryError> {
-        // MARK: `.pause`ファイルが存在する場合、`merge`を行う前に`.2`ファイルの復活を試み、失敗した場合は`merge`を諦める。
         if Self::file_exist(&Self::pause_file_url(directory_url)) {
             swift_utils::debug!(
                 "LongTermLearningMemory merge collapsion detected, trying recovery..."
             );
             Self::overwrite_temp_files(directory_url, None, None, None, None, true)?;
         }
-        // 文字表を読めていないと全項目を捨て、空の学習を書いてしまう（ADR-054）
         if char2_u8.is_empty() {
             return Err(LearningMemoryError::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -456,17 +457,11 @@ impl LongTermLearningMemory {
             )));
         }
 
-        // MARK: ここで、前回のファイルの更新は問題なく成功していることが確認できる
         let today = today();
         let mut new_trie = temp_trie;
-        // 構造:
-        // dataCount(UInt32), count, data*count, count, data*count, ...
-        // MARK: 読み出しは、`metadataFile`が存在しなかった場合（学習が一切ない場合）に失敗する。
-        // 無い以外の失敗を空とみなすと、続く書き出しで長期の学習が消える（本家と違う。ADR-054）
         let lt_metadata = Self::read_if_exists(&Self::metadata_file_url(false, directory_url))?
             .unwrap_or_else(|| vec![0, 0, 0, 0]);
         let mut metadata_offset = 0_usize;
-        // 最初の4byteはentry countに対応する
         let entry_count = match lt_metadata.first_chunk::<4>() {
             Some(bytes) => u32::from_ne_bytes(*bytes),
             None => 0,
@@ -474,26 +469,20 @@ impl LongTermLearningMemory {
         metadata_offset += 4;
         let entry_count = entry_count as usize;
 
-        // 忘却対象の表層形（`Set<String>`: 正規等価で比べる）
         let forget_target_words: HashSet<String> = forget_targets
             .iter()
             .map(|element| nfc(&element.word).into_owned())
             .collect();
         let split = Self::TXT_FILE_SPLIT;
-        // それぞれのloudstxt3ファイルに対して処理を行う
         'shards: for loudstxt_index in 0..entry_count.div_ceil(split) {
             let url = Self::loudstxt3_file_url(loudstxt_index, false, directory_url);
             let loudstxt_data = Self::read_if_exists(&url)?.unwrap_or_default();
-            // Advance metadata even for a missing or malformed shard so subsequent
-            // shards retain their correspondence with the metadata stream.
             let count = split.min(entry_count - loudstxt_index * split);
             let has_valid_header = Louds::loudstxt3_entry_count(&loudstxt_data) == Some(count);
             for i in 0..count {
                 if metadata_offset >= lt_metadata.len() {
                     break 'shards;
                 }
-                // メタデータの読み取り
-                // 1byteで項目数
                 let item_count = lt_metadata
                     .get(metadata_offset)
                     .copied()
@@ -511,12 +500,10 @@ impl LongTermLearningMemory {
                 if !has_valid_header {
                     continue;
                 }
-                // バイナリ内部でのindex
                 let elements = Louds::parse_loudstxt3_binary(
                     &loudstxt_data,
                     &[i64::try_from(i).unwrap_or(i64::MAX)],
                 );
-                // 該当部分を取り出してメタデータに従ってフィルター、trieに追加
                 if elements.len() != metadata.len() {
                     continue;
                 }
@@ -529,7 +516,6 @@ impl LongTermLearningMemory {
                 let mut new_dicdata: Vec<DicdataElement> = Vec::new();
                 let mut new_metadata: Vec<MetadataElement> = Vec::new();
                 for (dicdata_element, metadata_element) in elements.into_iter().zip(metadata) {
-                    // 忘却対象である場合は弾く（粗いチェック）
                     if forget_target_words.contains(nfc(&dicdata_element.word).as_ref())
                         && (!same_reading
                             || forget_targets.iter().any(|target| {
@@ -543,26 +529,20 @@ impl LongTermLearningMemory {
                         continue;
                     }
                     let mut metadata_element = metadata_element;
-                    // 今日を表せないか、時計が記録より過去のときは、期限と半減を見ずに日付と回数を残す
-                    // （本家は今日・回数 1 に置き換えるので、時計が直ると消える。ADR-059）
                     let today = today.filter(|&today| {
                         today >= metadata_element.last_updated_day
                             && today >= metadata_element.last_used_day
                     });
                     if let Some(today) = today {
                         if today - metadata_element.last_used_day >= 128 {
-                            // 128日以上使っていない単語は除外
                             continue;
                         }
-                        // 最後に使った日から 32 日を超えるたびに半減する。保存する日付は最後に使った日なので、
-                        // 使うまでは次の保存でもまた半減する（本家と同じ）
                         while today - metadata_element.last_updated_day > 32 {
                             metadata_element.count >>= 1;
                             metadata_element.last_updated_day += 32;
                         }
                     }
                     let mut dicdata_element = dicdata_element;
-                    // カウントがゼロになる場合除外
                     if metadata_element.count == 0 {
                         continue;
                     }
@@ -573,12 +553,10 @@ impl LongTermLearningMemory {
                 }
                 new_trie.append(new_dicdata, &chars, new_metadata);
             }
-            // メモリ数上限を超過した場合、長いものから捨てる
             if i64::try_from(new_trie.dicdata.len()).unwrap_or(i64::MAX) > max_memory_count {
                 break;
             }
         }
-        // newTrieのデータからLOUDSを作り書き出す
         Self::update(&new_trie, directory_url)
     }
 
@@ -615,12 +593,10 @@ impl LongTermLearningMemory {
         trie: &TemporalLearningMemoryTrie,
         directory_url: &Path,
     ) -> Result<(), LearningMemoryError> {
-        // MARK: `.pause`の存在を確認し、存在していれば失敗させる
         if Self::file_exist(&Self::pause_file_url(directory_url)) {
             return Err(LearningMemoryError::PauseFileExist);
         }
 
-        // MARK: 各ファイルを`.2`で書き出す
         let mut nodes2_characters: Vec<u8> = vec![0x0, 0x0];
         let mut dicdata: Vec<DataBlock> = vec![DataBlock::new(&[]), DataBlock::new(&[])];
         let mut metadata: Vec<MetadataBlock> = vec![
@@ -670,7 +646,6 @@ impl LongTermLearningMemory {
         )?;
         let metadata_file_temp = Self::metadata_file_url(true, directory_url);
         {
-            // エントリ数をUInt32でマップ
             let mut result = to_u32(metadata.len()).to_ne_bytes().to_vec();
             for block in &metadata {
                 result.extend(block.make_binary());
@@ -679,7 +654,6 @@ impl LongTermLearningMemory {
         }
 
         let loudstxt3_file_count = {
-            // Build sequential entries for loudstxt3
             let entries: Vec<(String, Vec<Row>)> = dicdata
                 .into_iter()
                 .map(|line| (line.ruby, line.data))
@@ -689,7 +663,6 @@ impl LongTermLearningMemory {
             })?
         };
 
-        // MARK: `.pause`を作る前に、`.2`の中身をディスクへ確定させる
         let mut temporary_files = vec![
             louds_file_temp.clone(),
             louds_chars_file_temp.clone(),
@@ -704,10 +677,8 @@ impl LongTermLearningMemory {
                 .map_or(Ok(()), |file| crate::file_system::sync_file(file))
         })?;
 
-        // MARK: `.pause`ファイルを書き出す
         let pause = Self::pause_file_url(directory_url);
         crate::file_system::write_data(&pause, &[])
-            // MARK: 各`.2`のファイルで元のファイルを上書きする
             .and_then(|()| {
                 Self::overwrite_temp_files(
                     directory_url,
@@ -715,7 +686,6 @@ impl LongTermLearningMemory {
                     Some(&louds_chars_file_temp),
                     Some(&metadata_file_temp),
                     Some(loudstxt3_file_count),
-                    // MARK: 成功の場合、`.pause`ファイルも削除する
                     true,
                 )
             })
@@ -766,7 +736,6 @@ impl LongTermLearningMemory {
                     .map_or(Ok(()), |(from, to)| Self::overwrite(from, to))
             })?;
         } else {
-            // 復旧は 1 つずつ
             for (from, to) in &copies {
                 Self::overwrite(from, to)?;
             }
@@ -777,7 +746,6 @@ impl LongTermLearningMemory {
                 }
             }
         }
-        // 読み出し側で最初に読み出されるのは`.louds`なので、これを最後に書き出す方が安全
         let default_louds = Self::louds_file_url(true, directory_url);
         Self::overwrite(
             louds_file_temp.unwrap_or(&default_louds),
@@ -884,7 +852,6 @@ impl TemporalLearningMemoryTrie {
                 Self::same_dicdata_if_ruby_is_equal(at_ref(&self.dicdata, i), &dicdata_element)
             });
             if let Some(data_index) = found {
-                // すでにnodes[index]に同じデータが存在している場合、カウントを加算し、最後に使った日を後の方に変更する
                 let current = at_mut(&mut self.metadata, data_index);
                 current.last_used_day = current.last_used_day.max(metadata_element.last_used_day);
                 current.last_updated_day = current
@@ -894,11 +861,9 @@ impl TemporalLearningMemoryTrie {
                 let updated = *current;
                 let target = at_mut(&mut self.dicdata, data_index);
                 *target = dicdata_element;
-                // valueを更新する
                 target.base_value = LongTermLearningMemory::value_for_data(&updated, target);
                 target.metadata = DicdataElementMetadata::IS_LEARNED;
             } else {
-                // まだnodes[index]に同じデータが存在していない場合、data末尾に新しい要素を追加してnodes[index]を更新する
                 let data_index = self.dicdata.len();
                 let mut dicdata_element = dicdata_element;
                 dicdata_element.metadata = DicdataElementMetadata::IS_LEARNED;
@@ -916,11 +881,9 @@ impl TemporalLearningMemoryTrie {
 
     /// `memorize(dicdataElement:chars:)`。`day` は元が `LearningManager.today` から読む「今日」。
     pub fn memorize(&mut self, dicdata_element: &DicdataElement, chars: &[u8], day: u16) {
-        // Reject before creating nodes or metadata, including synthesized phrase entries.
         if !Loudstxt3Builder::is_valid_text(&dicdata_element.ruby, &dicdata_element.word) {
             return;
         }
-        // 前の版でも読めるように、足した品詞は元の品詞に直して保存する（ADR-035）
         let dicdata_element = &DicdataElement {
             lcid: CIDData::base(dicdata_element.lcid),
             rcid: CIDData::base(dicdata_element.rcid),
@@ -935,7 +898,6 @@ impl TemporalLearningMemoryTrie {
             current.count += (u8::MAX - current.count).min(1);
             current.last_used_day = day;
             let updated = *current;
-            // adjustを更新する
             let target = at_mut(&mut self.dicdata, data_index);
             target.adjust = LongTermLearningMemory::value_for_data(&updated, dicdata_element)
                 - dicdata_element.base_value;
@@ -944,7 +906,6 @@ impl TemporalLearningMemoryTrie {
             let data_index = self.dicdata.len();
             let mut dicdata_element = dicdata_element.clone();
             let metadata_element = MetadataElement::new(day, 1);
-            // adjustを更新する
             dicdata_element.adjust =
                 LongTermLearningMemory::value_for_data(&metadata_element, &dicdata_element)
                     - dicdata_element.base_value;
@@ -962,12 +923,9 @@ impl TemporalLearningMemoryTrie {
             if let Some(&next_index) = self.node(index).children.get(char) {
                 index = next_index;
             } else {
-                // 存在しない場合
                 return false;
             }
         }
-        // 存在する場合
-        // 判定を緩めにする（表層形が一致すればすべて削除する）
         let dicdata = &self.dicdata;
         let node = at_mut(&mut self.nodes, index);
         node.data_indices
@@ -1235,7 +1193,6 @@ impl LearningManager {
         if !seconds.is_finite() {
             return None;
         }
-        // `as i64` は範囲外を端の値にするので、下の変換で `None` になる
         u16::try_from(seconds.trunc() as i64 / 86_400)
             .ok()?
             .checked_sub(19_000)
@@ -1268,16 +1225,13 @@ impl LearningManager {
 
     /// `updateConfig(_:)`。元の戻り値（キャッシュを捨てるべきか）は常に `false`。
     pub fn update_config(&mut self, new_config: LearningConfig) -> bool {
-        // 更新の必要がなければ何もしない
         if !new_config.learning_type.need_using_memory() {
             self.config = new_config;
             return false;
         }
-        // ここで更新
         self.reading_values.clear();
         self.config = new_config.clone();
 
-        // 学習の壊れ状態を確認
         let Some(memory_url) = new_config.memory_url.as_deref() else {
             return false;
         };
@@ -1361,11 +1315,9 @@ impl LearningManager {
             return;
         }
         self.reading_values.clear();
-        // 日付を表せない時計では、何も覚えない（ADR-060）
         let Some(day) = self.today() else {
             return;
         };
-        // 単語単位
         for datum in update_part {
             if !DicdataStore::need_w_value_memory(datum) {
                 continue;
@@ -1379,7 +1331,6 @@ impl LearningManager {
         if data.len() + update_part.len() == 1 {
             return;
         }
-        // 文節単位bigram
         let mut last_pair = None;
         {
             let mut first_clause: Option<DicdataElement> = None;
@@ -1388,13 +1339,10 @@ impl LearningManager {
                 if let Some(mut new_first_clause) = first_clause.clone() {
                     if let Some(mut new_second_clause) = second_clause.clone() {
                         if DicdataStore::is_clause(new_first_clause.rcid, datum.lcid) {
-                            // 更新対象のindexでなければcontinueする
                             if data.len() > index {
                                 continue;
                             }
-                            // firstClauseとsecondClauseがあって文節境界である場合, bigramを作って学習に入れる
                             let element = Self::joined(&new_first_clause, &new_second_clause);
-                            // firstClauseを押し出す
                             first_clause = second_clause.take();
                             second_clause = Some(datum.clone());
                             let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8)
@@ -1403,7 +1351,6 @@ impl LearningManager {
                             };
                             self.temporary_memory.memorize(&element, &chars, day);
                         } else {
-                            // firstClauseとsecondClauseがあって文節境界でない場合, secondClauseをアップデート
                             new_second_clause.word.push_str(&datum.word);
                             new_second_clause.ruby.push_str(&datum.ruby);
                             new_second_clause.rcid = datum.rcid;
@@ -1414,10 +1361,8 @@ impl LearningManager {
                             second_clause = Some(new_second_clause);
                         }
                     } else if DicdataStore::is_clause(new_first_clause.rcid, datum.lcid) {
-                        // firstClauseがあって文節境界である場合, secondClauseを作る
                         second_clause = Some(datum.clone());
                     } else {
-                        // firstClauseがあって文節境界でない場合, firstClauseをアップデート
                         new_first_clause.word.push_str(&datum.word);
                         new_first_clause.ruby.push_str(&datum.ruby);
                         new_first_clause.rcid = datum.rcid;
@@ -1439,7 +1384,6 @@ impl LearningManager {
                 }
             }
         }
-        // 全体
         let all: Vec<&DicdataElement> = data.iter().chain(update_part).collect();
         let mut value: PValue = 0.0;
         for element in &all {
@@ -1462,10 +1406,8 @@ impl LearningManager {
             0.0,
             DicdataElementMetadata::EMPTY,
         );
-        // 文節の組として覚えたものと同じなら、1 度の確定を 2 度と数えない（ADR-040）
         if self.counts_once
             && last_pair.is_some_and(|pair| {
-                // 覚えるときと同じく、足した品詞は元の品詞に直して比べる
                 pair.ruby == element.ruby
                     && same_string(&pair.word, &element.word)
                     && CIDData::base(pair.lcid) == CIDData::base(element.lcid)
@@ -1522,7 +1464,6 @@ impl LearningManager {
             return Ok(());
         }
         self.reading_values.clear();
-        // 1. temporary memoryを削除する
         for element in data {
             let Some(chars) = Self::key_to_chars(&element.ruby, &self.char2_u8) else {
                 continue;
@@ -1532,7 +1473,6 @@ impl LearningManager {
         let Some(memory_url) = self.config.memory_url.clone() else {
             return Ok(());
         };
-        // 2. longterm memoryを削除する
         let result = LongTermLearningMemory::merge(
             self.temporary_memory.clone(),
             data,
@@ -1542,12 +1482,9 @@ impl LearningManager {
             &self.char2_u8,
             || self.today(),
         );
-        // マージが済んだので、temporaryMemoryを空にする。`.2`にそろった後の失敗も、残すと
-        // 復旧の後に同じ分をもう一度足してしまうので空にする（ADR-054）
         if matches!(result, Ok(()) | Err(LearningMemoryError::Interrupted(_))) {
             self.temporary_memory = TemporalLearningMemoryTrie::new();
         }
-        // 状態を更新する
         self.memory_collapsed = LongTermLearningMemory::memory_collapsed(&memory_url);
         result
     }
@@ -1565,7 +1502,6 @@ impl LearningManager {
         else {
             return Ok(false);
         };
-        // 前の保存が途中で終わっていれば、新しい学習が無くても復旧する
         if self.temporary_memory.is_empty() && !self.memory_collapsed {
             return Ok(false);
         }
@@ -1579,18 +1515,15 @@ impl LearningManager {
             &self.char2_u8,
             || self.today(),
         );
-        // マージが済んだので、temporaryMemoryを空にする。`.2`にそろった後の失敗も、残すと
-        // 復旧の後に同じ分をもう一度足してしまうので空にする（ADR-054）
         if matches!(result, Ok(()) | Err(LearningMemoryError::Interrupted(_))) {
             self.temporary_memory = TemporalLearningMemoryTrie::new();
         }
-        // 状態を更新する
         self.memory_collapsed = LongTermLearningMemory::memory_collapsed(&memory_url);
         result.map(|()| true)
     }
 
     /// 長期記憶の、使わなくなったシャードのファイルを消す（[`LongTermLearningMemory::remove_stale_shards`]）。
-    /// 学習を書かない設定のときは何もしない。消したファイルがあれば true を返す。
+    /// 学習を書かない設定のときは何もしない。シャードを消したら true を返す。
     ///
     /// # Errors
     /// フォルダーを読めないとき、またはファイルを消せないとき。
@@ -1614,7 +1547,6 @@ impl LearningManager {
             return Ok(());
         };
         let result = LongTermLearningMemory::reset(memory_url);
-        // 状態を更新する
         self.memory_collapsed = LongTermLearningMemory::memory_collapsed(memory_url);
         result
     }

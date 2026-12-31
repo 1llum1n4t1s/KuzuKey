@@ -31,7 +31,7 @@ $R = 'D:\Dev\Kuzukey\engine\rust\crates'
 | `segmentation` | `run.ps1 segmentation <出力>` | `swift-utils\tests\golden\segmentation.json` | 同上（書記素分割・NFC・NFD の代表列） |
 | `replace` | `run.ps1 replace <出力>` | `swift-utils\tests\golden\replace.json` | `swift_golden.rs` の `replacing_occurrences_matches_swift` |
 | `dictionary` | `run.ps1 dictionary <出力> <Dictionary フォルダー>` | `kana-kanji-converter\tests\golden\dictionary.json` | `kana-kanji-converter\tests\data_structure_golden.rs`（DictionaryBuilder の出力のバイト同一・実辞書 221 識別子の LOUDS の引き結果・`String.contains("\t")`。`copy-sources.ps1` が Entry と DataStructure を `Sources/DictionaryData/` へコピーする） |
-| `heap` | `run.ps1 heap <出力>` | `kana-kanji-converter\tests\golden\heap.json` | `kana-kanji-converter\tests\zenzai_fixed_size_heap_tests.rs`（swift-collections 1.7.7 の `Heap` の同点時の挙動。Collections を依存に足した） |
+| `heap` | `run.ps1 heap <出力>` | `kana-kanji-converter\tests\golden\heap.json` | `kana-kanji-converter\tests\zenzai_fixed_size_heap_tests.rs`（swift-collections 1.7.8 の `Heap` の同点時の挙動。Collections を依存に足した） |
 
 `strings` は入力の文字列の一覧を、既存の `swift_utils.json` から読み、戻り値だけを Swift で計算し直す
 （入力のコーパスを作った最初のコードは残っていない。入力はこの JSON が正本）。同じ入力から、複数スカラーの

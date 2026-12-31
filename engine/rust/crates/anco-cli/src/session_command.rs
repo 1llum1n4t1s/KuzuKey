@@ -240,7 +240,6 @@ pub fn run(values: &ParsedValues, env: &Environment, io: &mut Io<'_>) -> Result<
         io.print(&bold(PROMPT));
 
         let raw_input = match &mut replay {
-            // 最後の `:q` の後には来ない
             Some(inputs) => match inputs.next() {
                 Some(line) => line,
                 None => return Ok(()),

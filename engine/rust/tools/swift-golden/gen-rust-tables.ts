@@ -1,5 +1,3 @@
-// `GoldenGen unicode` の出力（全 Unicode スカラーの実測表）から、swift-utils が同梱する Rust のソースを作る。
-// 使い方: bun --no-env-file gen-rust-tables.ts <unicode.json> <出力する .rs>
 import { readFileSync, writeFileSync } from "node:fs";
 
 const [input, output] = process.argv.slice(2);

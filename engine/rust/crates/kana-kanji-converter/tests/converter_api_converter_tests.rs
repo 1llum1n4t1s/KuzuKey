@@ -55,10 +55,8 @@ fn request_options() -> ConvertRequestOptions {
     request_options_with(PathBuf::new())
 }
 
-// 変換されてはいけないケースを示す
 #[test]
 fn test_must_not_cases() {
-    // 改行文字に対して本当に改行が入ってしまうケース
     let mut converter = KanaKanjiConverter::with_dictionary_url(&dictionary_url(), false);
     let mut c = ComposingText::default();
     c.insert_str_at_cursor_position("\\n", &InputStyle::Direct);
@@ -86,7 +84,6 @@ fn load_char_ids(dict_url: &Path) -> HashMap<Character, u8> {
 
 #[test]
 fn test_user_shortcuts_exact_match_conversion() {
-    // 1) Export user_shortcuts using exportDictionary with system charID mapping
     let user_dir = std::env::temp_dir().join(format!(
         "AzooKeyTests-user-shortcuts-{}-{}",
         std::process::id(),
@@ -117,7 +114,6 @@ fn test_user_shortcuts_exact_match_conversion() {
     )
     .expect("export");
 
-    // 2) Wire converter with DictionaryMock and point sharedContainerURL to userDir
     let mut converter = KanaKanjiConverter::with_dictionary_url(&dictionary_url(), false);
     let mut c = ComposingText::default();
     c.insert_str_at_cursor_position("よろ", &InputStyle::Direct);
@@ -134,7 +130,6 @@ fn test_user_shortcuts_exact_match_conversion() {
         );
     }
     {
-        // 「よろし」には反応させない
         c.insert_str_at_cursor_position("し", &InputStyle::Direct);
 
         let results = converter.request_candidates(&c, &opts);

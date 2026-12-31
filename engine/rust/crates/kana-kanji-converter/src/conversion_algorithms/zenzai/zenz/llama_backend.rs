@@ -80,7 +80,6 @@ impl VocabOverride {
         match self {
             Self::Int(value) => Some(ParamOverrideValue::Int(value)),
             Self::Str(text) => {
-                // llama.cpp の文字列の上書きは 128 バイト（終端の NUL を含む）
                 let mut buffer = [0 as c_char; 128];
                 if text.len() >= buffer.len() {
                     return None;
@@ -97,13 +96,9 @@ impl VocabOverride {
 impl Model {
     pub fn load(path: &str, cpu_only: bool) -> Option<Self> {
         let backend = llama_backend()?;
-        // `LlamaModel::load_from_file` は存在しないパスで debug_assert を落とす。元は NULL を返すだけ。
         if !Path::new(path).exists() {
             return None;
         }
-        // まず元と同じに読む。fork 専用の pre-tokenizer の GGUF（Zenz）は上流では読めないので、
-        // 失敗したときだけ、語彙の扱いを fork と同じに読み替えて読み直す。
-        // 上流が後からこの pre-tokenizer を知って読めた場合も、特殊トークンの ID が fork と違う（GGUF は bos=1・eos=2）ので、読み替えて読み直す。
         match Self::load_with(backend, path, cpu_only, false) {
             Some(model) if !model.has_fork_pre_tokenizer() => Some(model),
             _ => Self::load_with(backend, path, cpu_only, true),
@@ -127,7 +122,6 @@ impl Model {
             params = params
                 .with_n_gpu_layers(0)
                 .with_split_mode(LlamaSplitMode::None);
-            // 元は CPU のデバイスが無ければ NULL（読み込み失敗）
             let cpu = list_llama_ggml_backend_devices()
                 .into_iter()
                 .find(|device| device.device_type == LlamaBackendDeviceType::Cpu)?;
@@ -260,7 +254,6 @@ impl Context {
         let Ok(end) = u32::try_from(end) else {
             return;
         };
-        // 元は戻り値のない `llama_memory_seq_cp`
         let _ = self.cell.with_dependent_mut(|_, context| {
             context.kv_cache_seq_cp(source, destination, Some(0), Some(end))
         });

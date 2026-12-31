@@ -1,6 +1,3 @@
-// ConverterAPI の golden を作る。使い方は ../../README.md（converter の節）。
-// モード: `template <出力> <入力 JSON>`（DateFormatter の書式）、`width <出力>`（applyingTransform(.fullwidthToHalfwidth) の対応表）、
-// `api <出力> <入力 JSON> <Dictionary フォルダー> <絵文字辞書のファイル>`（requestCandidates の最終候補一覧）。
 @testable import KanaKanjiConverterModule
 import Foundation
 import SwiftUtils
@@ -41,8 +38,6 @@ func runTemplate(out: String, input: String) throws {
     print("template: \(results.count) cases, tz=\(TimeZone.current.identifier)")
 }
 
-// MARK: - eras
-
 struct EraJ: Codable {
     var unixDay: Int
     var index: Int
@@ -66,7 +61,6 @@ func runEras(out: String) throws {
     }
     var result: [EraJ] = []
     var last = Int.min
-    // 西暦 600 年（-1.1e11 秒付近）から 1900 年まで
     var day = -506_000
     while day < -25_000 {
         let date = Date(timeIntervalSince1970: Double(day) * 86400)
@@ -82,8 +76,6 @@ func runEras(out: String) throws {
     try enc.encode(result).write(to: URL(fileURLWithPath: out))
     print("eras: \(result.count)")
 }
-
-// MARK: - width
 
 struct WidthJ: Codable {
     var forward: [[String]]
@@ -106,7 +98,6 @@ func runWidth(out: String) throws {
         if f != s { forward.append([s, f]) }
         if r != s { reverse.append([s, r]) }
     }
-    // 半角カナ + 濁点・半濁点 / 結合濁点・結合半濁点（連続）
     var reversePairs: [[String]] = []
     var forwardPairs: [[String]] = []
     let marks: [UInt32] = [0xFF9E, 0xFF9F, 0x3099, 0x309A, 0x309B, 0x309C]
@@ -128,8 +119,6 @@ func runWidth(out: String) throws {
     try enc.encode(WidthJ(forward: forward, reverse: reverse, forwardPairs: forwardPairs, reversePairs: reversePairs)).write(to: URL(fileURLWithPath: out))
     print("width: forward \(forward.count), reverse \(reverse.count), forwardPairs \(forwardPairs.count), reversePairs \(reversePairs.count)")
 }
-
-// MARK: - api
 
 struct ApiCaseJ: Codable {
     var id: String

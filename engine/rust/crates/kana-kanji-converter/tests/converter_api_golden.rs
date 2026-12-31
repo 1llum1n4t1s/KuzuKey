@@ -47,8 +47,6 @@ fn read<T: for<'de> Deserialize<'de>>(name: &str) -> T {
     serde_json::from_str(&text).expect("parse golden")
 }
 
-// MARK: - template
-
 #[derive(Deserialize)]
 struct TemplateCaseJ {
     format: String,
@@ -102,8 +100,6 @@ fn test_date_formatter_matches_swift() {
     );
 }
 
-// MARK: - width
-
 #[derive(Deserialize)]
 struct WidthJ {
     forward: Vec<Vec<String>>,
@@ -133,7 +129,6 @@ fn test_width_transform_matches_swift() {
         );
         changed_reverse.insert(pair[0].clone());
     }
-    // 表に無い文字は変わらない
     for v in 0_u32..0x3_0000 {
         let Some(c) = char::from_u32(v) else { continue };
         let s = c.to_string();
@@ -145,8 +140,6 @@ fn test_width_transform_matches_swift() {
         }
     }
 }
-
-// MARK: - api
 
 #[derive(Deserialize)]
 struct ApiCaseJ {
@@ -484,7 +477,6 @@ fn test_request_candidates_matches_swift() {
             ];
             let mut checks = checks;
             if let Some(variant) = variants.get(&case.id) {
-                // 揺れるケース: main・prediction は観測した結果のどれかに一致すればよい（first・english は揺れない）
                 if matches_any_variant(&variant.main, &rust.main) {
                     checks[0] = None;
                 }

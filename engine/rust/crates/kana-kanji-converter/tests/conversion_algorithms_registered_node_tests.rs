@@ -80,7 +80,7 @@ fn test_get_candidate_data() {
         LatticeRange::Input { from: 0, to: 0 },
         LatticeRange::Input { from: 0, to: 4 },
         LatticeRange::Input { from: 4, to: 5 },
-    ]; // (0, 0) はBOSのためのダミー
+    ];
     clause1.mid = 1;
 
     let mut clause2 = ClauseDataUnit::new();

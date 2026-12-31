@@ -1,8 +1,3 @@
-// heap モード: swift-collections 1.7.7 の `Heap`（min-max ヒープ）の同点時の挙動の golden。
-// 同点の多い操作列（insert・replaceMin・replaceMax・popMin・popMax）を実機の `Heap` に実行させ、1 操作ごとに
-// 戻り値・`unordered`・`max`・`min` を記録する。要素は比較キー `key` だけで `<` が決まり（`id` は識別用）、
-// 同点のとき `id` でどの要素が選ばれたかが分かる。Rust の手移植（zenzai/zenz/heap.rs）は同じ操作列で全ステップ一致させる。
-// 使い方は ../../README.md。
 import Collections
 import Foundation
 
@@ -60,7 +55,6 @@ func runHeap(_ out: String) throws {
         var ops: [HeapOp] = []
         var steps: [HeapStep] = []
         for _ in 0 ..< config.length {
-            // 空に近いときは insert を多くする
             let roll = rng.next(100)
             let kind: String
             if heap.count == 0 {

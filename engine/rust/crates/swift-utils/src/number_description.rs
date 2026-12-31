@@ -85,7 +85,6 @@ pub fn float_description(value: f32) -> String {
     let magnitude = value.abs();
     let (digits, exponent10) =
         shortest_digits(&format!("{magnitude:e}"), |p| format!("{magnitude:.p$e}"));
-    // 2^24
     let exponential = exponent10 < -4 || magnitude > 16_777_216_f32;
     describe(negative, &digits, exponent10, exponential)
 }
@@ -106,7 +105,6 @@ pub fn double_description(value: f64) -> String {
     let magnitude = value.abs();
     let (digits, exponent10) =
         shortest_digits(&format!("{magnitude:e}"), |p| format!("{magnitude:.p$e}"));
-    // 2^53
     let exponential = exponent10 < -4 || magnitude > 9_007_199_254_740_992_f64;
     describe(negative, &digits, exponent10, exponential)
 }

@@ -249,7 +249,6 @@ fn test_user_word_continuations_marks_tokens_inside_user_words() {
     );
     let trailing_element = element("と", "ト", CIDData::一般名詞, DicdataElementMetadata::EMPTY);
 
-    // 桐 / 谷奏 / と / 莉 / 央
     let result = ZenzCandidateEvaluator::user_word_continuations(
         &[user_word.clone(), trailing_element, learned_word],
         "桐谷奏と莉央",
@@ -258,7 +257,6 @@ fn test_user_word_continuations_marks_tokens_inside_user_words() {
     );
     assert_eq!(result, vec![false, true, false, false, true]);
 
-    // 単語の表記を連結したものが候補の表記と一致しない場合は判定しない
     let mismatched = ZenzCandidateEvaluator::user_word_continuations(
         &[user_word],
         "←桐谷奏",

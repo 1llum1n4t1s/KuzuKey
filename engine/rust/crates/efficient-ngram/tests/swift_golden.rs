@@ -156,8 +156,6 @@ fn whole_text_encoding_of_tricky_inputs_matches_swift() {
     );
 }
 
-// 以下は、実測の記録に無い入力の確認。
-
 #[test]
 fn decode_drops_out_of_range_ids() {
     let tokenizer = ZenzTokenizer::new(true).expect("data");

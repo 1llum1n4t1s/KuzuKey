@@ -51,7 +51,6 @@ impl Scoring {
             return Self::default();
         };
         Self::parse(&json, dictionary, wait).unwrap_or_else(|| {
-            // `affinity.bin` を読めなかったときは、壊れてはいない
             if failures == crate::file_system::read_failures() {
                 eprintln!("scoring.json is broken; using the default scoring");
             }

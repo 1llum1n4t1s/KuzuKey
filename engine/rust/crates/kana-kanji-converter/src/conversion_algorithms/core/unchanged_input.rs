@@ -23,7 +23,6 @@ impl Kana2Kanji {
     ) -> (LatticeNodeRef, Lattice) {
         let input_count = previous_result.0.input().len();
         let surface_count = swift_utils::characters(previous_result.0.convert_target()).len();
-        // (1)
         let result = LatticeNode::eos_node();
 
         for node_array in previous_result.1.iter() {
@@ -47,7 +46,6 @@ impl Kana2Kanji {
             }
         }
 
-        // (2)
         (result, previous_result.1.clone())
     }
 }

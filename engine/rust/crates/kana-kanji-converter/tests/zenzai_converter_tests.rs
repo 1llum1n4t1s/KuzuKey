@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 
 use kana_kanji_converter::conversion_algorithms::Kana2Kanji;
 use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
+use kana_kanji_converter::dictionary_management::entry::{
+    CIDData, DicdataElement, DicdataElementMetadata, MIDData,
+};
 use kana_kanji_converter::input_management::{ComposingText, InputStyle, InputTableID};
 use swift_utils::array_utils::has_prefix;
 use swift_utils::characters;
@@ -112,5 +115,56 @@ fn test_incremental_lattice_matches_full_rebuild_for_roman_and_azik_tail_rewrite
     }
     if let Some((old, new)) = &azik {
         assert_incremental_matches_full(&mut kana_kanji, &mut state, old, new);
+    }
+}
+
+/// 20 打鍵を超えても、かなで 20 字以内の語は、1 打鍵ずつ打っても一括と同じく引ける（ADR-066）
+#[test]
+fn test_long_roman_words_survive_typing_one_key_at_a_time() {
+    let dictionary: &Path = &dictionary_url();
+    let mut kana_kanji = Kana2Kanji::new(DicdataStore::new(dictionary, true));
+    let mut state = kana_kanji.dicdata_store.prepare_state();
+    let word = DicdataElement::new(
+        "ＡＡＡ",
+        "ヨロシクオネガイイタシマス",
+        CIDData::固有名詞.cid(),
+        CIDData::固有名詞.cid(),
+        MIDData::一般.mid(),
+        -5.0,
+        0.0,
+        DicdataElementMetadata::EMPTY,
+    );
+    state.import_dynamic_user_dictionary(vec![word], Vec::new());
+    for sequence in [
+        "yorosikuonegaiitasimasu",
+        "watashihayorosikuonegaiitasimasutokakimasita",
+    ] {
+        let style = InputStyle::Roman2Kana;
+        let mut keys = characters(sequence).into_iter();
+        let mut current = ComposingText::default();
+        current.insert_str_at_cursor_position(keys.next().unwrap().as_str(), &style);
+        let mut step = kana_kanji.kana2lattice_all(&current, 10, false, None, &mut state);
+        for key in keys {
+            let previous = current.clone();
+            current.insert_str_at_cursor_position(key.as_str(), &style);
+            let difference = current.difference_suffix(&previous);
+            step = kana_kanji.kana2lattice_changed(
+                &current,
+                10,
+                difference,
+                (&previous, &step.1),
+                false,
+                &mut state,
+            );
+        }
+        let (full, _) = kana_kanji.kana2lattice_all(&current, 10, false, None, &mut state);
+        let [typed, full] = [&step.0, &full].map(|result| {
+            let data = result.lock().get_candidate_data();
+            data.iter()
+                .map(|data| kana_kanji.process_clause_candidate(data).text)
+                .collect::<Vec<_>>()
+        });
+        assert!(full.iter().any(|text| text.contains("ＡＡＡ")), "{full:?}");
+        assert_eq!(typed, full);
     }
 }

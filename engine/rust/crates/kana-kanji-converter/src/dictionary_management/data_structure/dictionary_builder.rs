@@ -45,17 +45,14 @@ impl DictionaryBuilder {
         char2u8: &HashMap<Character, u8>,
         custom_shard_shift: Option<u32>,
     ) -> io::Result<()> {
-        // タブは loudstxt3 の欄の区切りで、保存する文字列には入れられない。
         let entries: Vec<&DicdataElement> = entries
             .iter()
             .filter(|e| Loudstxt3Builder::is_valid_text(&e.ruby, &e.word))
             .collect();
         let shard_shift = custom_shard_shift.unwrap_or(Self::SHARD_SHIFT);
-        // Swift の `1 << n`（スマートシフト）: n が 64 以上なら 0。
         let entries_per_shard = 1_i64.checked_shl(shard_shift).unwrap_or(0);
         let local_mask = entries_per_shard - 1;
         if shard_by_first_character {
-            // `Dictionary(grouping:)`: 先頭の文字（正規等価）ごとに、出てきた順で入れる。
             let mut groups: Vec<(Character, Vec<&DicdataElement>)> = Vec::new();
             let mut group_index: HashMap<Character, usize> = HashMap::new();
             for e in &entries {
@@ -79,7 +76,6 @@ impl DictionaryBuilder {
                 let chars_url = directory.join(format!("{id}.loudschars2"));
                 let (bits, chars) = Self::build_louds(group, char2u8);
                 Self::write_louds(&bits, &chars, &louds_url, &chars_url)?;
-                // loudstxt3 のシャードを LOUDS のノード番号にそろえる
                 let words = Self::make_louds_words(&bits);
                 let louds = Louds::new(words, &chars);
                 Self::write_loudstxt3_shards_aligned(
@@ -195,7 +191,6 @@ impl DictionaryBuilder {
             }
         }
         if idx_in_unit != 0 {
-            // 余りは 1 で埋める（既存の書き出しと同じ）
             while idx_in_unit < unit {
                 value |= 1 << (unit - idx_in_unit - 1);
                 idx_in_unit += 1;
@@ -265,7 +260,6 @@ impl DictionaryBuilder {
         entries_per_shard: i64,
         local_mask: i64,
     ) -> io::Result<()> {
-        // ruby ごとにまとめ（正規等価、出てきた順）、LOUDS のノード番号を求めて (index >> shardShift) でシャードに分ける。
         let mut groups: Vec<(&str, Vec<&DicdataElement>)> = Vec::new();
         let mut group_index: HashMap<String, usize> = HashMap::new();
         for e in entries {
@@ -281,7 +275,6 @@ impl DictionaryBuilder {
         }
         let mut shards: BTreeMap<i64, Vec<Loudstxt3Item>> = BTreeMap::new();
         for (ruby, elems) in &groups {
-            // ruby を文字 ID に直す
             let mut ids: Vec<u8> = Vec::new();
             let mut ok = true;
             for ch in characters(ruby) {
@@ -296,9 +289,7 @@ impl DictionaryBuilder {
                 continue;
             };
             let node_index = node_index as i64;
-            // Swift の `>>`（スマートシフト）: 64 以上なら 0。
             let shard = node_index.checked_shr(shard_shift).unwrap_or(0);
-            // node_index は非負なので、マスクしても非負（local_mask が -1 でも node_index のまま）。
             let local = (node_index & local_mask) as usize;
             let rows = elems
                 .iter()
@@ -330,7 +321,6 @@ impl DictionaryBuilder {
     ) -> (Vec<bool>, Vec<u8>) {
         #[derive(Default)]
         struct Node {
-            // 元は OrderedDictionary だが、あとで必ずキーでソートするので挿入順は結果に影響しない。
             children: BTreeMap<u8, Node>,
         }
 
@@ -441,7 +431,6 @@ impl Loudstxt3Builder {
         let mut text = ruby.to_owned();
         for row in &rows {
             text.push('\t');
-            // `$0.word == ruby`: Swift の String の == は正規等価。
             if !(row.word == ruby || nfc(&row.word) == nfc(ruby)) {
                 text.push_str(&row.word);
             }
@@ -458,9 +447,7 @@ impl Loudstxt3Builder {
             .iter()
             .map(|(ruby, rows)| Self::make_entry_binary(ruby, rows))
             .collect();
-        // header count (UInt16)
         let mut result = to_u16(lc as i64).to_le_bytes().to_vec();
-        // header offsets (UInt32)。lc 個すべてを累積で書く
         let mut offset: u32 = 2 + to_u32(lc) * 4;
         for payload in &payloads {
             result.extend(offset.to_le_bytes());
@@ -481,7 +468,6 @@ impl Loudstxt3Builder {
         url: &Path,
         entries_per_shard: usize,
     ) -> io::Result<()> {
-        // 空の枠も読めるよう、件数 0（2 バイト）で初期化する。
         let mut payloads: Vec<Vec<u8>> = vec![0u16.to_le_bytes().to_vec(); entries_per_shard];
         for (local, ruby, rows) in items {
             if let Some(slot) = payloads.get_mut(*local) {

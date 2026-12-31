@@ -33,7 +33,6 @@ impl Work {
 
 impl Drop for Work {
     fn drop(&mut self) {
-        // 読み取り専用が残っていても消えるように、先に属性を外す。
         let _ = Command::new("attrib")
             .args(["-R", "/S", "/D"])
             .arg(self.0.join("*"))
@@ -57,7 +56,6 @@ fn text(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
 
-// 実測: 読み取り専用のファイルを含むフォルダーも中身ごと消える。
 #[test]
 fn remove_item_removes_dir_containing_readonly_file() {
     let work = Work::new("rm-dir");
@@ -70,7 +68,6 @@ fn remove_item_removes_dir_containing_readonly_file() {
     assert!(!d.exists());
 }
 
-// 実測: 読み取り専用属性のフォルダー（空・中身あり）も消える。
 #[test]
 fn remove_item_removes_readonly_attribute_dirs() {
     let work = Work::new("rm-rodir");
@@ -90,7 +87,6 @@ fn remove_item_removes_readonly_attribute_dirs() {
     assert!(!full.exists());
 }
 
-// 実測: 存在しない対象の removeItem はエラー（NSCocoaErrorDomain Code=4）。
 #[test]
 fn remove_item_missing_is_error() {
     let work = Work::new("rm-missing");
@@ -98,7 +94,6 @@ fn remove_item_missing_is_error() {
     assert_eq!(error.map(|e| e.kind()), Some(ErrorKind::NotFound));
 }
 
-// 実測: copyItem は宛先が既にあるとエラー（Code=516）。読み取り専用の宛先でも、中身は変わらない。
 #[test]
 fn copy_item_to_existing_is_error_and_keeps_destination() {
     let work = Work::new("cp-exist");
@@ -119,7 +114,6 @@ fn copy_item_to_existing_is_error_and_keeps_destination() {
     assert_eq!(text(&t4), "old");
 }
 
-// 実測: 宛先がフォルダーでも copyItem はエラー（Code=513）。
 #[test]
 fn copy_item_onto_directory_is_error() {
     let work = Work::new("cp-dir");
@@ -129,8 +123,6 @@ fn copy_item_onto_directory_is_error() {
     assert!(copy_item(&s, &d).is_err());
 }
 
-// 実測: `LearningMemory.overwrite`（`try? removeItem` のあと `copyItem`）は、読み取り専用の宛先でも成功し、
-// 宛先は新しい中身になる。属性は元に従い、通常の元なら読み取り専用でなくなる。
 #[test]
 fn overwrite_pattern_replaces_readonly_destination() {
     let work = Work::new("overwrite");
@@ -149,7 +141,6 @@ fn overwrite_pattern_replaces_readonly_destination() {
     assert!(is_readonly(&t6));
 }
 
-// 実測: `Data.write(to:)`（通常）は読み取り専用のファイルへ書けない（Code=513）。空の `.pause` でも同じ。
 #[test]
 fn write_data_onto_readonly_is_permission_denied() {
     let work = Work::new("write-ro");
@@ -168,8 +159,6 @@ fn write_data_onto_readonly_is_permission_denied() {
     assert_eq!(text(&pause), "old");
 }
 
-// 実測: 存在しないフォルダーへの書き込みはエラー（Code=4）、フォルダーへの書き込みもエラー（Code=513）。
-// 読み取り専用属性のフォルダーの中に新しいファイルは書ける。
 #[test]
 fn write_data_directory_cases() {
     let work = Work::new("write-dir");
@@ -189,8 +178,6 @@ fn write_data_directory_cases() {
     assert!(write_data(&ro_dir.join("n.txt"), b"x").is_ok());
 }
 
-// 実測: `Data.write(to:options: .atomic)` と `String.write(to:atomically:)` は、読み取り専用のファイルへも
-// 成功し、結果は新しい中身で読み取り専用でなくなる。
 #[test]
 fn write_atomically_replaces_readonly_file() {
     let work = Work::new("atomic");
@@ -202,7 +189,6 @@ fn write_atomically_replaces_readonly_file() {
     let fresh = work.0.join("w5.txt");
     assert!(write_atomically(&fresh, b"fresh").is_ok());
     assert_eq!(text(&fresh), "fresh");
-    // 成功した後に一時ファイルが残らない（w2.txt と w5.txt の 2 つだけ）。
     assert_eq!(fs::read_dir(&work.0).map(Iterator::count).ok(), Some(2));
 }
 
@@ -218,8 +204,6 @@ fn cat(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
-// 実測 `String(contentsOf:encoding: .utf8)`: 先頭の BOM は 1 個取り除く。BOM だけなら空文字列。
-// 2 個あれば 1 個残り（EF BB BF 61 62）、途中・末尾の BOM は残る。空ファイルは空文字列。
 #[test]
 fn read_string_strips_exactly_one_leading_bom() {
     let work = Work::new("bom");
@@ -261,7 +245,6 @@ fn read_string_strips_exactly_one_leading_bom() {
     );
 }
 
-// 実測: UTF-8 として不正なバイト列（BOM の後ろでも）と UTF-16 の BOM つきは読めずエラー（Code=259）。
 #[test]
 fn read_string_rejects_invalid_utf8_and_utf16() {
     let work = Work::new("bom-invalid");

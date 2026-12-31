@@ -37,7 +37,6 @@ mod louds_tests {
 
     #[test]
     fn test_search_node_index() {
-        // データリソースの場所を指定する
         let resource = resource_url();
         let louds = Louds::load("シ", &resource);
         assert!(louds.is_some());
@@ -76,7 +75,6 @@ fn test_malformed_user_louds_is_rejected() {
     let check = || Louds::check_user_files(&dir, "user").expect("check");
     assert_eq!(check(), LoudsFiles::Missing);
 
-    // ノード 3 つ（根の 2 つと子 1 つ）
     let bits = DictionaryBuilder::make_louds_data(&[true, false, true, false, false]);
     std::fs::write(&louds, &bits).expect("louds");
     std::fs::write(&chars, [0, 0, 1]).expect("chars");

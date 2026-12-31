@@ -52,7 +52,6 @@ fn is_joshi_boundaries() {
 fn value_is_capped_at_zero() {
     assert!((element("a", -3.5, -1.0).value() + 4.5).abs() < f32::EPSILON);
     assert_eq!(element("a", 2.0, 1.0).value().to_bits(), 0.0f32.to_bits());
-    // Swift の `min(.zero, x)` は `x < 0 ? x : 0`。負のゼロと NaN は +0.0 になる。
     assert_eq!(element("a", -0.0, -0.0).value().to_bits(), 0.0f32.to_bits());
     assert_eq!(
         element("a", f32::NAN, 0.0).value().to_bits(),
@@ -71,7 +70,6 @@ fn equality_ignores_value_and_hash_ignores_mid() {
     assert_eq!(a, b);
     assert_eq!(hash_of(&a), hash_of(&b));
 
-    // `==` は mid を比べるが、Hash は mid を使わない（元のまま）。
     let mut c = element("あ", -1.0, 0.0);
     c.mid = 99;
     assert_ne!(a, c);
@@ -119,7 +117,6 @@ fn roman_table_order_and_lookup() {
     assert_eq!(first_key, &keys("a"));
     assert_eq!(first_value, &values("あ"));
     assert_eq!(map.get(&keys("kya")), Some(values("きゃ").as_slice()));
-    // 表の件数ぶんのあとに additionalMapping が先に宣言した順で並ぶ
     let tail: Vec<_> = map.entries()[292..]
         .iter()
         .map(|(k, _)| k.clone())
@@ -147,7 +144,6 @@ fn roman_table_order_and_lookup() {
 
 #[test]
 fn azik_and_us_tables_have_separator_rule_last() {
-    // 元の表の件数 + additionalMapping の新規キー
     assert_eq!(default_roman_to_kana_piece_map().len(), 292 + 3);
     assert_eq!(default_azik_piece_map().len(), 611 + 1);
     assert_eq!(default_kana_jis_piece_map().len(), 121 + 2);
@@ -190,7 +186,6 @@ fn tables_match_swift_source_entry_by_entry() {
                 break;
             }
             let code = line.split("//").next().unwrap_or("").trim();
-            // `"key": "value",`（キー・値にエスケープや引用符は無い）
             let parts: Vec<&str> = code.split('"').collect();
             if parts.len() >= 5
                 && parts.first() == Some(&"")
@@ -224,8 +219,6 @@ fn construct_piece_map_prefers_base_over_additional_and_rejects_duplicate_keys()
     .expect("ok");
     assert_eq!(map.get(&[piece("a")]), Some(values("あ").as_slice()));
     assert_eq!(map.len(), 2);
-    // Swift の `OrderedDictionary(uniqueKeysWithValues:)` はキーが重なると停止する。Rust は Err。
     assert!(construct_piece_map(&[("a", "あ"), ("a", "い")], vec![]).is_err());
-    // 正規等価なキーも重なる扱い
     assert!(construct_piece_map(&[("が", "x"), ("か\u{3099}", "y")], vec![]).is_err());
 }

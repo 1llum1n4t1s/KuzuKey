@@ -147,7 +147,6 @@ fn exported_user_dictionary_is_found_by_the_converter() {
     assert!(directory.0.join("user_shortcuts.louds").exists());
     converter.update_user_dictionary_url(&directory.0, true);
 
-    // 変換候補: ユーザー辞書の語として出る
     let result = request(&mut converter, "ぞるげふ", &directory.0);
     let candidate = result
         .main_results
@@ -165,7 +164,6 @@ fn exported_user_dictionary_is_found_by_the_converter() {
             .any(|candidate| candidate.text == "ZORUGE2")
     );
 
-    // 短縮よみ: 完全一致で出る
     let result = request(&mut converter, "ぞる", &directory.0);
     assert!(
         result
@@ -174,7 +172,6 @@ fn exported_user_dictionary_is_found_by_the_converter() {
             .any(|candidate| candidate.text == "ZORUSHORT")
     );
 
-    // 予測: 前方一致の語が出る
     let result = request(&mut converter, "ぞるげ", &directory.0);
     assert!(
         result
@@ -195,20 +192,17 @@ fn user_shard_is_read_once_and_dropped_on_reload() {
     assert!(shard.exists());
 
     let mut state = store.prepare_state();
-    // URL が無い間は引けない
     assert!(state.user_dictionary_shard("user0").is_none());
     state.update_user_dictionary_url(&directory.0, false);
     let first = state.user_dictionary_shard("user0").expect("read shard");
     assert!(!first.is_empty());
 
-    // 一度引いたあとは、ファイルが消えても引ける
     fs::remove_file(&shard).expect("remove shard");
     let second = state
         .user_dictionary_shard("user0")
         .expect("cached shard survives");
     assert_eq!(*first, *second);
 
-    // 読み込み直しを求めると捨てる
     state.update_user_dictionary_url(&directory.0, true);
     assert!(state.user_dictionary_shard("user0").is_none());
 }

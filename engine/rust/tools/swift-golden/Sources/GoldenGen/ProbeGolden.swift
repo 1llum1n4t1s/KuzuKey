@@ -1,5 +1,3 @@
-// probe モード: Double(String)・Float/Double の nan(payload)・components(separatedBy: .newlines)・JSONDecoder の文字コード判定の実測。
-// 入力は float_parse.json（[入力, bitPattern?] の列）。出力は 1 つの JSON（キーごとに Rust 側の golden へ分ける）。
 import Foundation
 
 struct ProbeGolden: Encodable {
@@ -123,7 +121,6 @@ func runProbe(_ outPath: String, _ inPath: String) throws {
         return [.string(name), .string(hexString), decoded.map { .string($0) } ?? .null]
     }
 
-    // BOM 付きの UTF-16・UTF-32 で長さに端数のバイトがあるとき
     let oddCases: [(String, [UInt8])] = [
         ("bom16le-odd1", bom16le + u16le + [0x20]), ("bom16be-odd1", bom16be + u16be + [0x20]),
         ("bom16le-odd-nul", bom16le + u16le + [0x00]), ("bom16be-odd-nul", bom16be + u16be + [0x00]),

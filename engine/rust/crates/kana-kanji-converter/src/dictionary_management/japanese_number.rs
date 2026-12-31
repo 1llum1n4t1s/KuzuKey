@@ -213,7 +213,6 @@ fn parse_literal(input: &str) -> Vec<JapaneseNumber> {
                     let _ = scalars.next();
                     tokens.push(J::Nana);
                 } else {
-                    // 「シ」だけで四。後続文字は次のループで処理する。
                     tokens.push(J::Yon);
                 }
             }
@@ -363,7 +362,6 @@ fn parse_tokens(tokens: &[JapaneseNumber]) -> Vec<Stack> {
             }
             J::Owari | J::Man | J::Oku | J::Chou => {
                 stack.3 = curnum.unwrap_or(Number::Zero);
-                // `.おわり`・`.まん`・`.おく`・`.ちょう` は必ず `maxDigit` を持つ。
                 let token_digit = token.max_digit().unwrap_or(0);
                 if let Some(max_digit) = max_digits {
                     if max_digit <= token_digit {
@@ -444,7 +442,6 @@ impl DicdataStore {
         };
         let head_count = characters(head).len();
         let roman_count = characters(&roman).len();
-        // `-17 + PValue(head.count) / 3` と `-16 + 4 / PValue(roman.count)`（PValue は f32）
         let (head_value, roman_value) = (
             -17.0_f32 + head_count as f32 / 3.0,
             -16.0_f32 + 4.0 / roman_count as f32,

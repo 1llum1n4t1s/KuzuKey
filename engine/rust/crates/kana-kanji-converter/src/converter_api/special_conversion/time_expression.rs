@@ -3,8 +3,8 @@
 use swift_utils::characters;
 
 use super::super::util::{
-    drop_first, element, is_ascii_digit_character, join, parse_int, prefix_string, suffix_string,
-    to_isize, unwrap_or_trap,
+    element, is_ascii_digit_character, parse_int, prefix_string, suffix_string, to_isize,
+    unwrap_or_trap,
 };
 use super::super::{Candidate, KanaKanjiConverter};
 use crate::dictionary_management::entry::{CIDData, MIDData};
@@ -18,7 +18,6 @@ impl KanaKanjiConverter {
         let mut candidates: Vec<Candidate> = Vec::new();
         let number_string = input_data.convert_target();
 
-        // Check if all chars are digit.
         let chars = characters(number_string);
         if chars.iter().any(|c| !is_ascii_digit_character(c)) {
             return Vec::new();
@@ -53,7 +52,6 @@ impl KanaKanjiConverter {
                 candidates.push(make(format!("{first_two_digits:02}:{last_two_digits:02}")));
             }
         }
-        let _ = (drop_first, join);
         candidates
     }
 }

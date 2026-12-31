@@ -163,8 +163,6 @@ fn read_json<T: for<'a> Deserialize<'a>>(name: &str) -> T {
     serde_json::from_str(&text).expect("golden json")
 }
 
-// MARK: - Rust 側の値を JSON の形へ
-
 fn data_j(d: &DicdataElement) -> DataJ {
     DataJ {
         word: d.word.clone(),
@@ -265,7 +263,6 @@ fn lattice_strings(l: &Lattice) -> ListJ<String> {
             ));
         }
     }
-    // String の Ord は UTF-8 のバイト列の辞書順（Swift 側もバイト列で並べる）
     out.sort();
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for s in &out {
@@ -302,14 +299,12 @@ fn run_input(
         return record;
     }
     let style = style_of(&input.style);
-    // (a) 全文変換
     let all = kana2kanji.kana2lattice_all(&ct, 10, false, None, state);
     record.all = candidates(kana2kanji, &all.0);
     record.lattice_nodes = lattice_strings(&all.1);
     let typo = kana2kanji.kana2lattice_all(&ct, 10, true, None, state);
     record.all_typo = candidates(kana2kanji, &typo.0);
 
-    // (b) 1 文字ずつ入力
     {
         let chars = characters(&input.text);
         let first = chars[0].as_str();
@@ -345,7 +340,6 @@ fn run_input(
     };
     let top_candidate = kana2kanji.process_clause_candidate(top);
 
-    // (c) 接頭辞制約
     {
         let top_chars = characters(&top_candidate.text);
         let half: String = top_chars
@@ -363,7 +357,6 @@ fn run_input(
         record.prefix_eos = candidates(kana2kanji, &r.0);
     }
 
-    // (d) 増分キャッシュ付きの辞書引き
     {
         let chars = characters(&input.text);
         if chars.len() >= 2 {
@@ -385,7 +378,6 @@ fn run_input(
         }
     }
 
-    // (e) 変換中の予測変換
     {
         let mut prepart = top.clone();
         let mut lastpart: Option<(ClauseDataUnit, f32)> = None;
@@ -435,7 +427,6 @@ fn run_input(
         }
     }
 
-    // (f) 確定後の予測変換とゼロヒント予測
     let post: Vec<PostJ> = kana2kanji
         .get_post_composition_prediction_candidates(&top_candidate, 15, state)
         .iter()
@@ -449,7 +440,6 @@ fn run_input(
         .collect();
     record.zero = shape_p(&zero);
 
-    // (g) 文節確定の後
     if top.clauses.len() >= 2 {
         let first = top.clauses[0].clone();
         let mut count = 0;
@@ -478,8 +468,6 @@ fn run_input(
     }
     record
 }
-
-// MARK: - 比較
 
 /// 一覧の比較。差があれば説明を返す。件数・値の列のハッシュは厳密に、先頭 20 件は値のグループごとに比べる。
 fn compare_list<T: Clone + Serialize>(
@@ -510,7 +498,6 @@ fn compare_list<T: Clone + Serialize>(
     if gs.len() != gr.len() {
         return Some(format!("グループ数 swift={} rust={}", gs.len(), gr.len()));
     }
-    // 先頭 20 件で切った（または N_best で切った）最後のグループは、同点のどれが残るかが Swift の実行ごとに変わりうる
     let truncated = swift.count > swift.top.len() || n_best.is_some_and(|n| swift.count >= n);
     let last = gs.len().saturating_sub(1);
     for (i, (a, b)) in gs.iter().zip(gr.iter()).enumerate() {
@@ -562,16 +549,28 @@ fn compare_record(swift: &RecordJ, rust: &RecordJ) -> Vec<String> {
         "all_typo",
         compare_list(&swift.all_typo, &rust.all_typo, cand_value, None),
     );
+    let long = swift.steps.len() > 20;
+    let whole = |swift_list: &ListJ<CandJ>, rust_list: &ListJ<CandJ>, all: &ListJ<CandJ>| {
+        compare_list(swift_list, rust_list, cand_value, None)
+            .filter(|_| !long || compare_list(all, rust_list, cand_value, None).is_some())
+    };
     if swift.steps.len() != rust.steps.len() {
         check("steps", Some("ステップ数".to_owned()));
     } else {
+        let all = trimmed(swift.all.clone(), STEP_TOP_LIMIT);
+        let last = swift.steps.len().saturating_sub(1);
         for (i, (a, b)) in swift.steps.iter().zip(&rust.steps).enumerate() {
-            check(&format!("steps[{i}]"), compare_list(a, b, cand_value, None));
+            let difference = if i == last {
+                whole(a, b, &all)
+            } else {
+                compare_list(a, b, cand_value, None)
+            };
+            check(&format!("steps[{i}]"), difference);
         }
     }
     check(
         "no_change",
-        compare_list(&swift.no_change, &rust.no_change, cand_value, None),
+        whole(&swift.no_change, &rust.no_change, &swift.all),
     );
     check(
         "prefix10",

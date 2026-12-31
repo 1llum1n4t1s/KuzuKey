@@ -38,7 +38,6 @@ impl Louds {
     /// `init(bytes:nodeIndex2ID:)`
     #[must_use]
     pub fn new(bytes: Vec<u64>, node_index2id: &[u8]) -> Self {
-        // どの char がどれだけの長さの nodeIndices を持つかを数え、累積和にする。
         let mut index_counts = [0usize; 256];
         for &value in node_index2id {
             *at_mut(&mut index_counts, usize::from(value)) += 1;
@@ -47,7 +46,6 @@ impl Louds {
             let sum = at(&index_counts, i - 1) + at(&index_counts, i);
             *at_mut(&mut index_counts, i) = sum;
         }
-        // 開始位置は index_counts で分かるので、もう一度 counts を数えながら index を入れていく。
         let mut counts = [0usize; 256];
         let mut flat_char2node_indices = vec![0u32; node_index2id.len()];
         for (i, &value) in node_index2id.iter().enumerate() {
@@ -64,7 +62,6 @@ impl Louds {
 
         let mut rank_large = vec![0u32; bytes.len() + 1];
         for (i, byte) in bytes.iter().enumerate() {
-            // UInt32(unit &- nonzeroBitCount) は 0...64 で収まる。`&+` なので折り返す。
             let zeros = (UNIT as u32).wrapping_sub(byte.count_ones());
             let next = at(&rank_large, i).wrapping_add(zeros);
             *at_mut(&mut rank_large, i + 1) = next;
@@ -80,7 +77,6 @@ impl Louds {
     /// `parentNodeIndex` 個の 0 を探索し、その次から 1 個増えるまでの Index を返す。
     #[must_use]
     pub fn child_node_indices(&self, parent_node_index: usize) -> Range<usize> {
-        // 探索パート①: startIndex が含まれる bits の index `i` を二分探索で探す。
         let parent = parent_node_index as i64;
         let mut left = (parent_node_index >> U_EXP) as i64;
         let mut right = (self.rank_large.len() - 1) as i64;
@@ -95,31 +91,25 @@ impl Louds {
         if to_index(left) == self.rank_large.len() {
             return 0..0;
         }
-        // left == 0（parentNodeIndex == 0）の `left - 1` は Swift でも範囲外の添字になる。
         let i = to_index(left - 1);
-        // 探索パート②: parentNodeIndex 番目の 0 の位置 `k` を見つける。
         let byte = at(&self.bits, i);
         let mut k: usize = 0;
         let remaining = parent - i64::from(at(&self.rank_large, i));
-        // Swift の `0 ..< n` は n < 0 で停止する。
         let remaining = to_index(remaining);
         for _ in 0..remaining {
             k = leading_zeros_of_inverted_shift(byte, k) + k + 1;
         }
         let start = ((i as i64) << U_EXP) + k as i64 - parent + 1;
-        // ちょうど parentNodeIndex 個の 0 が i 番目にあるかどうか。
         if i64::from(at(&self.rank_large, i + 1)) == parent {
             let mut j = i + 1;
             while at(&self.bits, j) == u64::MAX {
                 j += 1;
             }
-            // 最初の 0 を探す。反転して先頭から 0 の数を数える。
             let byte2 = at(&self.bits, j);
             let a = (!byte2).leading_zeros() as usize % UNIT;
             let end = ((j as i64) << U_EXP) + a as i64 - parent + 1;
             make_range(start, end)
         } else {
-            // k 番目以降の初めての 0 を発見する。
             let a = (leading_zeros_of_inverted_shift(byte, k) + k) % UNIT;
             let end = ((i as i64) << U_EXP) + a as i64 - parent + 1;
             make_range(start, end)
@@ -129,7 +119,6 @@ impl Louds {
     /// `charIndex` を取得する。
     #[must_use]
     pub fn search_char_node_index(&self, parent_node_index: usize, char: u8) -> Option<usize> {
-        // char2nodeIndices には単調増加性があるので二分探索が成立する。
         let child = self.child_node_indices(parent_node_index);
         let index = &self.flat_char2node_indices_index;
         let range_end = at(index, usize::from(char)) as usize;
@@ -189,8 +178,6 @@ impl Louds {
         if depth == max_depth {
             return child_node_indices;
         }
-        // `for index in childNodeIndices` は最初の配列の写しを巡る（途中で足した分は巡らない）。
-        // 最初の範囲そのものを巡れば同じ（`Range` は軽い値）。
         for index in children {
             if child_node_indices.len() as i64 > max_count {
                 break;
@@ -227,7 +214,6 @@ impl Louds {
                 return Vec::new();
             }
         }
-        // 完全一致するノードを優先して確保した上で、その子孫も返す。
         let mut result: Vec<usize> = matching_nodes
             .iter()
             .copied()
@@ -300,19 +286,15 @@ impl<'a> MovingTowardPrefixSearchHelper<'a> {
         for (i, &char) in target.iter().enumerate() {
             if let Some(&(_, stack_char)) = self.stack.get(i) {
                 if stack_char == char {
-                    // すでに探索済み
                     available_max_index = i;
                     continue;
                 }
-                // 異なる文字が見つかったら、その時点でそこから先の stack を破棄
                 self.stack.truncate(i);
             }
-            // ここに到達する場合、stack[i] は存在しない。
             debug_assert!(
                 i >= self.stack.len(),
                 "stack[{i}] must not exist for logical reason."
             );
-            // 直前の stack を取り出し、その nodeIndex から次の char を探索する
             let parent = self.stack.last().map_or(1, |&(node_index, _)| node_index);
             if let Some(node_index) = self.louds.search_char_node_index(parent, char) {
                 self.indices.push((i, node_index));
@@ -320,7 +302,6 @@ impl<'a> MovingTowardPrefixSearchHelper<'a> {
                 available_max_index = i;
                 self.stack.push((node_index, char));
             } else {
-                // 見つからなかった場合、打ち切る
                 break;
             }
         }

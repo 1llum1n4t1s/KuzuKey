@@ -149,7 +149,6 @@ fn parse_int(text: &str) -> Option<i64> {
 }
 
 fn is_skipped(ruby: &str) -> bool {
-    // `Set<Character>` の比較は正規等価（スキップ文字はどれも NFC の 1 スカラー）
     characters(ruby)
         .iter()
         .any(|c| SKIP_CHARACTERS.contains(&c.nfc().as_ref()))
@@ -171,7 +170,6 @@ fn build(work: &str, gitkeep: bool, clean: bool, log: &mut Log) -> Result<(), Cl
     ));
     let mut entries: Vec<DicdataElement> = Vec::new();
     for target in target_chars() {
-        // ASCII英字は大小文字を区別しないファイルシステムでも衝突しない名前を使う。
         let filename =
             if target.chars().count() == 1 && target.chars().all(|c| c.is_ascii_alphabetic()) {
                 DictionaryBuilder::escaped_identifier(&target)
@@ -213,7 +211,6 @@ fn build(work: &str, gitkeep: bool, clean: bool, log: &mut Log) -> Result<(), Cl
         }
     }
     let char2u8 = char_map();
-    // 辞書の書き出しは、元が停止する入力（値が範囲外など）で panic する。元と同じく停止として扱う。
     let exported = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         DictionaryBuilder::export_dictionary(&entries, &target_dir, "", true, &char2u8, None)
     }))
@@ -278,7 +275,6 @@ fn build_if_c(work: &str, cid: i64) -> Result<(), CliError> {
     for line in split_newlines(&text) {
         let components: Vec<&str> = line.split(',').collect();
         let (Some(first), Some(second)) = (components.first(), components.get(1)) else {
-            // 元は `components[1]` の範囲外で停止する（行にカンマが無い）。
             return Err(CliError::Crash(
                 "Fatal error: Index out of range".to_owned(),
             ));

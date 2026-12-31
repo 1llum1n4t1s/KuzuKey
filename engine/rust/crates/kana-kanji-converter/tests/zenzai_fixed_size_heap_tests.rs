@@ -22,8 +22,6 @@ fn test_insert_if_possible_keeps_top_k_elements() {
     assert_eq!(unordered, HashSet::from([2, 3, 4]));
 }
 
-// MARK: - Heap の golden
-
 #[derive(Clone, Copy, Debug)]
 struct Element {
     key: i64,

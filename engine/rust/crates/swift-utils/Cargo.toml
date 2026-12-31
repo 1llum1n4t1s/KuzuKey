@@ -7,7 +7,6 @@ publish.workspace = true
 license.workspace = true
 
 [features]
-# Swift の `#if DEBUG` に当たる。有効なときだけ `debug!` が標準出力へ書く。
 debug = []
 
 [dependencies]

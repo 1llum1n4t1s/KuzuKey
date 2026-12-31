@@ -44,10 +44,6 @@ fn line_set(tsv: &str) -> HashSet<&str> {
 
 #[test]
 fn test_export_table_encodes_characters_and_tokens() -> TestResult {
-    // Build a table with: "ka" -> "か",
-    // "n" + any1 -> "ん" + any1,
-    // "n" + composition-separator -> "ん",
-    // "{" "}" -> "{" "}"
     let table = InputTable::from_pairs([
         (vec![kp("k"), kp("a")], vec![vc("か")]),
         (
@@ -64,7 +60,6 @@ fn test_export_table_encodes_characters_and_tokens() -> TestResult {
     let tsv = InputStyleManager::export_table(&table).map_err(|e| format!("{e:?}"))?;
     let lines = line_set(&tsv);
 
-    // Expect braces to be tokenized, and any1/composition-separator encoded.
     let expected: HashSet<&str> = [
         "ka\tか",
         "n{any character}\tん{any character}",
@@ -80,8 +75,6 @@ fn test_export_table_encodes_characters_and_tokens() -> TestResult {
 
 #[test]
 fn test_export_table_encodes_shift_keys() -> TestResult {
-    // key: "k" then Shift+0 → value: "X"
-    // key: Shift+_ → value: "Y"
     let table = InputTable::from_pairs([
         (vec![kp("k"), kk("0", "0")], vec![vc("X")]),
         (vec![kk("_", "_")], vec![vc("Y")]),
@@ -97,10 +90,8 @@ fn test_export_table_encodes_shift_keys() -> TestResult {
 
 #[test]
 fn test_export_table_throws_on_unsupported_key() -> TestResult {
-    // Unsupported key: Shift+A (only Shift+0 and Shift+_ are supported)
     let table = InputTable::from_pairs([(vec![kk("A", "A")], vec![vc("Z")])])?;
 
-    // Verify the error type is ExportError.unsupportedKeyElement
     let result = InputStyleManager::export_table(&table);
     assert!(matches!(result, Err(ExportError::UnsupportedKeyElement(_))));
     Ok(())
@@ -126,7 +117,6 @@ fn test_keeping_original_order() -> TestResult {
 fn test_default_table_export() -> TestResult {
     let table = InputTable::default_roman_to_kana();
     let tsv = InputStyleManager::export_table(&table).map_err(|e| format!("{e:?}"))?;
-    // 表の順（元の対の順）のあとに、末尾の規則が 3 つ続く
     let mut expected: Vec<String> = default_roman_to_kana_map()
         .iter()
         .map(|(key, value)| format!("{key}\t{value}"))

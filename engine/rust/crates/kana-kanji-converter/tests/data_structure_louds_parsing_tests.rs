@@ -115,7 +115,6 @@ mod louds_parsing_tests {
 
     #[test]
     fn test_valid_utf8_bytes_are_preserved() {
-        // Decomposed characters, embedded NUL and a genuine U+FFFD are valid UTF-8.
         let ruby = "カ\u{3099}\u{0000}\u{fffd}";
         let word = "か\u{3099}\u{0000}\u{fffd}";
         let parsed = Louds::parse_binary(&payload(1, &format!("{ruby}\t{word}")));

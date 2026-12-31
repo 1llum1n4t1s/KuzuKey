@@ -43,7 +43,6 @@ fn scores_are_given_only_to_recorded_pairs() {
     fs::write(&path, &bytes).expect("write");
     let affinity = Affinity::load(&path, WEIGHTS).expect("load");
 
-    // 送り仮名の違う形も同じ語として引ける
     assert!(is_near(
         affinity.bonus(
             &after(&[Role::Content(key("傘"))]),
@@ -51,19 +50,16 @@ fn scores_are_given_only_to_recorded_pairs() {
         ),
         3.0
     ));
-    // ハッシュがぶつかって隣の枠に入った組も見つかる
     for left in 1..=200 {
         assert!(is_near(
             affinity.bonus(&after(&[Role::Content(left)]), Role::Content(left + 1000)),
             2.0
         ));
     }
-    // 上限
     assert_eq!(
         affinity.bonus(&after(&[Role::Content(5)]), Role::Content(6)),
         5.0
     );
-    // 表に無い組・左の語が無いとき・内容語でないとき
     assert_eq!(
         affinity.bonus(
             &after(&[Role::Content(key("神"))]),
@@ -80,7 +76,6 @@ fn scores_are_given_only_to_recorded_pairs() {
         0.0
     );
 
-    // 隣り合う組は減点にもなる。内容語どうし・助詞どうしの組は見ない
     assert!(is_near(
         affinity.neighbor(Role::Content(1), Role::Function(2)),
         1.5
@@ -93,9 +88,7 @@ fn scores_are_given_only_to_recorded_pairs() {
     assert_eq!(affinity.neighbor(Role::Function(1), Role::Function(2)), 0.0);
     assert_eq!(affinity.neighbor(Role::Content(1), Role::Break), 0.0);
 
-    // 形式の違うもの、途中で切れたもの、表の数が違うもの、空きの無いものは読まない
     let full = [&bytes[..8], &[1, 0, 0, 0], &[1; 4]].concat();
-    // 余ったバイトがあるものと、長さが残りより大きいものも読まない
     let extra = [&bytes[..], &[0]].concat();
     let too_long = [&bytes[..8], &[0xff; 4]].concat();
     for broken in [&bytes[1..], &bytes[..bytes.len() - 1], &extra, &too_long] {

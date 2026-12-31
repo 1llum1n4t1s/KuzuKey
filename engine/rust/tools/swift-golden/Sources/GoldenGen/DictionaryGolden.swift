@@ -1,12 +1,6 @@
-// dictionary モード: DataStructure（LOUDS・DictionaryBuilder）の golden。
-// (a) 元の DictionaryBuilder で作った辞書ファイルのバイト列（合成した入力と、実辞書から読み戻した入力）
-// (b) 元の LOUDS 読み込みで実辞書の全ファイルを引いた結果（ハッシュと代表の抜き取り）
-// 使い方は ../../README.md。
 import Foundation
 import SwiftUtils
 @testable import DictionaryData
-
-// MARK: - ハッシュ（FNV-1a 64）。Rust 側の `Fnv` と同じ並べ方
 
 private struct FnvHasher {
     var h: UInt64 = 0xcbf29ce484222325
@@ -27,8 +21,6 @@ private struct FnvHasher {
         return String(repeating: "0", count: 16 - s.count) + s
     }
 }
-
-// MARK: - JSON の形
 
 private struct EntryJSON: Codable {
     var ruby: String
@@ -103,8 +95,6 @@ private struct DictionaryGoldenJSON: Codable {
     var containsTab: [[String]]
 }
 
-// MARK: - 補助
-
 private func fileJSON(_ name: String, _ data: Data, withBody: Bool) -> FileJSON {
     var hasher = FnvHasher()
     hasher.add(bytes: data)
@@ -163,8 +153,6 @@ private func buildCase(
     return BuildCase(name: name, baseName: baseName, shardByFirstCharacter: sharded, shardShift: shift, chars: chars, ids: ids, entries: entries, files: files)
 }
 
-// MARK: - (a) 合成した入力
-
 private func syntheticCases() throws -> [BuildCase] {
     var cases: [BuildCase] = []
     let sample: [EntryJSON] = [
@@ -175,7 +163,6 @@ private func syntheticCases() throws -> [BuildCase] {
     cases.append(try buildCase(name: "sample-user", sharded: false, chars: ["あ", "い", "か"], entries: sample))
     cases.append(try buildCase(name: "sample-sharded", sharded: true, chars: ["あ", "い", "か"], entries: sample))
 
-    // 乱数（Rust 側は入力を JSON から読むので、生成の再現は要らない）
     var lcg: UInt64 = 0x1234_5678_9abc_def0
     func rnd(_ n: Int) -> Int {
         lcg = 6364136223846793005 &* lcg &+ 1442695040888963407
@@ -198,7 +185,6 @@ private func syntheticCases() throws -> [BuildCase] {
     cases.append(try buildCase(name: "random-sharded-shift4", sharded: true, shift: 4, chars: alphabet, entries: random))
     cases.append(try buildCase(name: "random-default-shift", baseName: "memory", sharded: false, chars: alphabet, entries: random))
 
-    // 先頭が非 BMP の文字・複数スカラーの Character
     let wide = ["😀", "🇯🇵", "あ", "e\u{301}", "x"]
     let wideEntries: [EntryJSON] = [
         entry("笑", "😀", 1, 1, -1), entry("日本", "🇯🇵", 2, 2, -2), entry("あ", "あ", 3, 3, -3),
@@ -208,7 +194,6 @@ private func syntheticCases() throws -> [BuildCase] {
     cases.append(try buildCase(name: "wide-chars-sharded", sharded: true, shift: 4, chars: wide, entries: wideEntries))
     cases.append(try buildCase(name: "wide-chars-user", sharded: false, shift: 4, chars: wide, entries: wideEntries))
 
-    // 正規等価（が と か + 濁点）・先頭の Character の表現の違い
     let canon = ["が", "か", "ア"]
     let canonEntries: [EntryJSON] = [
         entry("が", "か\u{3099}", 1, 1, -1), entry("か\u{3099}", "が", 2, 2, -2), entry("x", "が", 3, 3, -3),
@@ -219,7 +204,6 @@ private func syntheticCases() throws -> [BuildCase] {
     cases.append(try buildCase(name: "canonical-sharded", sharded: true, shift: 4, chars: canon, entries: canonEntries))
     cases.append(try buildCase(name: "canonical-sharded-reversed", sharded: true, shift: 4, chars: canon, entries: canonEntries.reversed()))
 
-    // タブ（単独・結合文字つき）・空の ruby・マップに無い文字・値の端
     let tabChars = ["ア", "イ", "\t", "ウ"]
     let tabEntries: [EntryJSON] = [
         entry("愛", "アイ", 1, 1, -1), entry("あ\tい", "アイ", 2, 2, -2), entry("藍", "ア\tイ", 3, 3, -3),
@@ -232,10 +216,8 @@ private func syntheticCases() throws -> [BuildCase] {
     cases.append(try buildCase(name: "tab-edge-user", sharded: false, shift: 4, chars: tabChars, entries: tabEntries))
     cases.append(try buildCase(name: "tab-edge-sharded", sharded: true, shift: 4, chars: tabChars, entries: tabEntries))
 
-    // 空の入力
     cases.append(try buildCase(name: "empty-user", sharded: false, shift: 3, chars: ["あ"], entries: []))
     cases.append(try buildCase(name: "empty-sharded", sharded: true, shift: 3, chars: ["あ"], entries: []))
-    // 64 ビットを超える LOUDS（ちょうど 64 の倍数のビット数になる入力も含める）
     for n in [20, 21, 22, 31, 32, 33] {
         var es: [EntryJSON] = []
         for i in 0 ..< n { es.append(entry("w\(i)", String(repeating: "あ", count: 1) + alphabet[i % 8], 1, 1, -Float(i))) }
@@ -243,8 +225,6 @@ private func syntheticCases() throws -> [BuildCase] {
     }
     return cases
 }
-
-// MARK: - (b) 実辞書
 
 private func loadCharIDs(_ loudsDir: URL) throws -> [Character: UInt8] {
     let string = try String(contentsOf: loudsDir.appendingPathComponent("charID.chid", isDirectory: false), encoding: .utf8)
@@ -300,7 +280,6 @@ private func analyze(id: String, dictURL: URL, charIDs: [Character: UInt8], samp
         }
         shard += 1
     }
-    // 全分割を一括で読んだ結果も、1 つずつの結果と同じになる
     var bulkTotal = 0
     for s in 0 ..< shardCount {
         let data = try Data(contentsOf: loudsDir.appendingPathComponent("\(id)\(s).loudstxt3"))
@@ -416,7 +395,6 @@ func runDictionary(_ outPath: String, _ dictPath: String) throws {
         && LOUDS.load("[30B7]x", dictionaryURL: dictURL) == nil
     let graphemeInputs = ["\t\u{301}", "ア\t\u{301}イ", "\r\n", "\n\u{301}", "\u{0}\u{301}", "\t", "ア\u{301}", "\u{7f}\u{301}", "\t\u{903}", "\t\u{200D}", "\t\u{FE0F}", "x\t", "\ta", "a\tb\t\u{301}", "\t\u{301}\t", "\t\u{1F3FB}", "\t\u{3099}"]
     let graphemes = graphemeInputs.map { s in [s, String(s.count), hex(s.unicodeScalars)] + s.map { hex($0.unicodeScalars) } }
-    // `String.contains("\t")` の結果も、書記素の違いが届くかを見るために記録する
     let containsTab = graphemeInputs.map { [$0, $0.contains("\t") ? "1" : "0"] }
     try writeJSON(DictionaryGoldenJSON(build: build, realBuild: realBuild, real: real, samples: samples, missingLoadIsNil: missing, graphemes: graphemes, containsTab: containsTab), outPath)
     print("dictionary build \(build.count) real \(real.count) samples \(samples.count)")

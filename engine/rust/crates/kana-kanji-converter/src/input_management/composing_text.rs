@@ -234,7 +234,6 @@ impl ComposingText {
         for (current_input_index, element) in self.input.iter().enumerate() {
             let previous_element_count = converting.len();
             let previous_tail_count = converting.last().map_or(0, |e| e.string.len());
-            // 現在の文字を入力した際に関連(依存)した文字列の長さ
             let deleted_count = Self::update_convert_target_elements(&mut converting, element);
 
             let previous_converted_length = converted_length;
@@ -242,20 +241,15 @@ impl ComposingText {
             if converting.len() == previous_element_count {
                 converted_length += current_tail_count as isize - previous_tail_count as isize;
             } else {
-                // 入力方式が変わり、新しい独立した末尾要素が追加された。
                 converted_length += current_tail_count as isize;
             }
 
-            // 今回の文字入力による変換が、前の暫定独立セグメントの文字を含むローマ字テーブルエントリによって
-            // 行われた場合、入力は前のセグメントに依存しているので、前のセグメントとの境界を消す。
             while let Some(last) = boundaries.pop() {
                 if last.surface_index <= previous_converted_length - deleted_count as isize {
-                    // deletedCount以上前の文字には依存していないので一度消した境界を戻す
                     boundaries.push(last);
                     break;
                 }
             }
-            // 現在の終端をセグメント境界と仮定する
             boundaries.push(IndexPair {
                 input_index: current_input_index + 1,
                 surface_index: converted_length,
@@ -276,7 +270,6 @@ impl ComposingText {
         }
 
         let mut boundaries = self.get_independent_segment_boundaries();
-        // カーソルが含まれるセグメントの始点と終点
         let mut cursor_segment_end = IndexPair {
             input_index: self.input.len(),
             surface_index: surface_len,
@@ -286,23 +279,18 @@ impl ComposingText {
             surface_index: 0,
         };
 
-        // カーソルが含まれる独立セグメントを探す
         while let Some(independent_start) = boundaries.pop() {
             if independent_start.surface_index == target_surface_index {
-                // カーソルが独立セグメントの間にあり置換処理が必要ないので inputIndex をそのまま返す
                 return independent_start.input_index;
             } else if independent_start.surface_index < target_surface_index {
                 cursor_segment_start = independent_start;
                 break;
             }
-            // セグメントの surface が空でない場合、現在のセグメントの開始は次に処理するセグメントの終端になる
             if independent_start.surface_index < cursor_segment_end.surface_index {
                 cursor_segment_end = independent_start;
             }
         }
 
-        // targetSurfaceIndex が含まれる独立セグメント全体をひらがなで置換する。
-        // この結果として生じるひらがなの文字は、`frozen` で処理する。
         let all_chars = characters(&self.convert_target);
         let frozen_elements: Vec<InputElement> = chars_range(
             &all_chars,
@@ -317,7 +305,6 @@ impl ComposingText {
             frozen_elements,
         );
 
-        // targetSurfaceIndex に相当する input の位置を計算
         to_index(
             target_surface_index - cursor_segment_start.surface_index
                 + cursor_segment_start.input_index as isize,
@@ -327,7 +314,6 @@ impl ComposingText {
     /// `diff(from:to:)`: 共通の先頭を除いた、消す文字数と足す文字列。
     fn diff(old: &[Character], new: &str) -> (isize, String) {
         let new_chars = characters(new);
-        // ここの共通接頭辞は Foundation の `commonPrefix(with:)`。書記素ごとに正規等価で比べる近似。
         let common = old
             .iter()
             .zip(new_chars.iter())
@@ -354,11 +340,9 @@ impl ComposingText {
         }
         let mut input_cursor_position =
             self.force_get_input_cursor_position(self.convert_target_cursor_position);
-        // カーソルが右端にない場合、右側に変換の影響が及ぶのを防ぐため elements 終端に frozen の compositionSeparator を足す
         if !self.is_at_end_index() {
             elements.push(InputElement::frozen_separator());
         }
-        // すでに compositionSeparator が左にあるときは削除して inputCursorPosition を更新
         if let Some(left_input_index) = input_cursor_position.checked_sub(1)
             && let Some(left_element) = self.input.get(left_input_index)
             && left_element.piece == InputPiece::CompositionSeparator
@@ -367,7 +351,6 @@ impl ComposingText {
             self.input.remove(left_input_index);
             input_cursor_position = left_input_index;
         }
-        // input, convertTarget, convertTargetCursorPosition の3つを更新する
         let inserted = elements.len();
         self.input
             .splice(input_cursor_position..input_cursor_position, elements);
@@ -377,13 +360,11 @@ impl ComposingText {
         let new_convert_target =
             Self::get_convert_target(self.input.iter().take(input_cursor_position + inserted));
         let (delete, input) = Self::diff(old_convert_target, &new_convert_target);
-        // convertTarget を更新
         let remaining = all_chars
             .get(to_index(self.convert_target_cursor_position)..)
             .map(join)
             .unwrap_or_default();
         self.convert_target = format!("{new_convert_target}{remaining}");
-        // convertTargetCursorPosition を更新
         self.convert_target_cursor_position -= delete;
         self.convert_target_cursor_position += count_of(&input);
     }
@@ -408,15 +389,11 @@ impl ComposingText {
         if count == 0 {
             return;
         }
-        // この2つの値はこの順で計算する。
-        // これから行く位置
         let mut target_cursor_position =
             self.force_get_input_cursor_position(self.convert_target_cursor_position - count);
-        // 現在の位置
         let mut input_cursor_position =
             self.force_get_input_cursor_position(self.convert_target_cursor_position);
 
-        // compositionSeparator が左にあるときは削除して targetCursorPosition と inputCursorPosition を更新
         if let Some(target_cursor_position_left) = target_cursor_position.checked_sub(1)
             && let Some(left_element) = self.input.get(target_cursor_position_left)
             && left_element.piece == InputPiece::CompositionSeparator
@@ -426,22 +403,17 @@ impl ComposingText {
             target_cursor_position = target_cursor_position_left;
             input_cursor_position -= 1;
         }
-        // input を更新する
         if target_cursor_position == 0 || input_cursor_position == self.input.len() {
             self.input
                 .drain(target_cursor_position..input_cursor_position);
         } else {
-            // 削除範囲が先頭または終端に位置しない場合、削除の結果新しい変換が起きないように
-            // .frozen の compositionSeparator と置換する
             self.input.splice(
                 target_cursor_position..input_cursor_position,
                 [InputElement::frozen_separator()],
             );
         }
-        // カーソルを更新する
         self.convert_target_cursor_position -= count;
 
-        // convertTarget を更新する
         self.convert_target = Self::get_convert_target(self.input.iter());
     }
 
@@ -460,19 +432,15 @@ impl ComposingText {
             ComposingCount::InputCount(corresponding_count) => {
                 let corresponding_count = (*corresponding_count).min(self.input.len() as isize);
                 self.input.drain(..to_index(corresponding_count));
-                // convertTarget を更新する
                 let new_convert_target = Self::get_convert_target(self.input.iter());
-                // カーソルの位置は、消す文字数の分削除する
                 let cursor_delta = count_of(&self.convert_target) - count_of(&new_convert_target);
                 self.convert_target = new_convert_target;
                 self.convert_target_cursor_position -= cursor_delta;
-                // もしも左端にカーソルが位置していたら、文頭に移動させる
                 if self.convert_target_cursor_position == 0 {
                     self.convert_target_cursor_position = count_of(&self.convert_target);
                 }
             }
             ComposingCount::SurfaceCount(corresponding_count) => {
-                // 先頭 correspondingCount を削除する操作に相当する。カーソルを移動する
                 let index = self.force_get_input_cursor_position(*corresponding_count);
                 self.input.drain(..index);
                 let chars = characters(&self.convert_target);
@@ -481,7 +449,6 @@ impl ComposingText {
                     .map(join)
                     .unwrap_or_default();
                 self.convert_target_cursor_position -= *corresponding_count;
-                // もしも左端にカーソルが位置していたら、文頭に移動させる
                 if self.convert_target_cursor_position == 0 {
                     self.convert_target_cursor_position = count_of(&self.convert_target);
                 }
@@ -512,7 +479,6 @@ impl ComposingText {
         if self.has_identity_input_surface_index_mapping() {
             return (0..=self.input.len()).map(|i| (i, i)).collect();
         }
-        // 同じ input の位置が複数あるときは後のものを採る。
         self.get_independent_segment_boundaries()
             .into_iter()
             .map(|b| (b.input_index, to_index(b.surface_index)))
@@ -534,7 +500,6 @@ impl ComposingText {
     }
 }
 
-// MARK: 部分領域の計算のためのAPI
 impl ComposingText {
     pub fn get_convert_target<'a>(elements: impl IntoIterator<Item = &'a InputElement>) -> String {
         let mut convert_target_elements: Vec<ConvertTargetElement> = Vec::new();
@@ -637,7 +602,6 @@ impl ComposingText {
     }
 }
 
-// MARK: 差分計算用のAPI
 impl ComposingText {
     /// 2つの `ComposingText` のデータを比較し、差分を計算する。
     /// `convertTarget` との整合性をとるため、`convertTarget` に合わせた上で比較する。

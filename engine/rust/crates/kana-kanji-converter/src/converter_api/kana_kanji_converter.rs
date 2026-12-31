@@ -552,7 +552,6 @@ impl KanaKanjiConverter {
                     swift_utils::debug!("zenz model unavailable");
                     return Vec::new();
                 };
-                // 元の `ZenzaiTypoGenerationCache` は参照型。取り出して使い、戻す。
                 let mut cache = self.take_zenzai_typo_cache();
                 let result = zenz.generate_typo_candidates(
                     left_side_context,
@@ -726,7 +725,6 @@ impl KanaKanjiConverter {
         }
         composing_text.insert_str_at_cursor_position(&remaining_ruby, &InputStyle::Direct);
 
-        // 前のキー入力の予測は先頭を決める前の文脈のものなので捨てる
         self.invalidate_stable_prediction_candidate_cache();
         self.update_current_session_state(|state| {
             state.zenzai_cache = Some(state.zenzai_cache.as_ref().map_or_else(

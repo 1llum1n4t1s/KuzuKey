@@ -223,11 +223,9 @@ fn write_atomically_with(
     use std::io::Write;
     use std::sync::atomic::Ordering;
 
-    // ファイル名が無いと、Swift の書き込みも失敗する。
     let name = url
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    // 一時ファイル名は一意にする（Foundation も一意の名前を使うので、既存の `<名前>.tmp` を上書き・削除しない）。
     let mut attempts = 0;
     let (temp, mut file) = loop {
         let mut temp_name = name.to_os_string();
@@ -251,8 +249,6 @@ fn write_atomically_with(
         return Err(error);
     }
     drop(file);
-    // Windows では、置き換え先が読み取り専用だと `rename` が `PermissionDenied` になる。
-    // Foundation は成功する（置き換え先の属性は引き継がない）ので、先に置き換え先を消してからやり直す。
     match ops.rename(&temp, url) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied && url.is_file() => {
@@ -260,7 +256,6 @@ fn write_atomically_with(
                 let _ = fs::remove_file(&temp);
                 return Err(error);
             }
-            // 元のファイルを消したあとの失敗では、新しい中身が残る唯一の場所なので一時ファイルを残す。
             ops.rename(&temp, url)
         }
         Err(error) => {
@@ -282,7 +277,6 @@ pub fn decode_json_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
         Utf16(bool),
         Utf32(bool),
     }
-    // true は little endian
     let (enc, skip) = match data {
         [0, 0, 0xFE, 0xFF, ..] => (Enc::Utf32(false), 4),
         [0xFF, 0xFE, ..] => (Enc::Utf16(true), 2),
@@ -298,7 +292,6 @@ pub fn decode_json_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
     match enc {
         Enc::Utf8 => Ok(body.to_vec()),
         Enc::Utf16(little) => {
-            // 端数のバイトは無視される（Swift の実測）。
             let (pairs, _) = body.as_chunks::<2>();
             let units: Vec<u16> = pairs
                 .iter()
@@ -315,7 +308,6 @@ pub fn decode_json_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
                 .map_err(|e| e.to_string())
         }
         Enc::Utf32(little) => {
-            // 端数のバイトは無視される（Swift の実測）。
             let mut out = String::new();
             let (quads, _) = body.as_chunks::<4>();
             for bytes in quads {
@@ -402,7 +394,6 @@ mod tests {
             assert_eq!(pair[1], pair[0] + 1);
         }
         assert_eq!(fs::read(&url).ok().as_deref(), Some(b"new".as_slice()));
-        // 一時ファイルは残らない。
         assert_eq!(fs::read_dir(&dir.0).map(Iterator::count).ok(), Some(1));
     }
 
@@ -452,7 +443,6 @@ mod tests {
         let error = write_atomically_with(&ops, &AtomicU64::new(0), &url, b"new").err();
         assert_eq!(error.map(|e| e.kind()), Some(io::ErrorKind::Other));
         assert_eq!(*ops.calls.borrow(), 2);
-        // 元のファイルは消え、新しい中身が一時ファイルに残る。
         assert!(!url.exists());
         let names: Vec<_> = fs::read_dir(&dir.0)
             .map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect())

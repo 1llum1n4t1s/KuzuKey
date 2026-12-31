@@ -77,7 +77,6 @@ impl ZenzInputTextGenerator {
             let mut token_to_penalty_weight: HashMap<NeuralToken, f32> = HashMap::new();
             let prompt_count = prompt_tokens.len();
             for (index, token) in prompt_tokens.iter().enumerate() {
-                // 現在位置から遠いほど減衰させる
                 *token_to_penalty_weight.entry(*token).or_insert(0.0) +=
                     2.0 / (prompt_count - index) as f32;
             }

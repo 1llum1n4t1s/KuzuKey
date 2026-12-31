@@ -204,7 +204,6 @@ pub(crate) fn is_roman_character(character: &Character) -> bool {
     character.as_str().only_roman_alphabet()
 }
 
-// 変換中の予測変換に関する実装
 impl Kana2Kanji {
     /// `resolvePredictiveInputSource(composingText:inputStyle:)`
     #[must_use]
@@ -236,7 +235,6 @@ impl Kana2Kanji {
             return PredictiveInputSource {
                 base_convert_target: suffix_info.base_convert_target,
                 possible_nexts: suffix_info.possible_nexts,
-                // 元の `Int` は負にもなれるが、`base` は `convertTarget` の接頭辞なので負にならない
                 dropped_suffix_count: usize::try_from(dropped).unwrap_or(0),
             };
         }
@@ -347,8 +345,6 @@ impl Kana2Kanji {
             last_candidate.composing_count.clone(),
             ComposingCount::SurfaceCount(last_ruby_count as isize),
         );
-        // `prepart` の値には、捨てた文節の先頭の語への接続と相性が入っているので、どちらも引く
-        // 前の部分が空なら、左の文の分は `get_left_value` で足す
         let before = if datas.is_empty() {
             LeftWords::EMPTY
         } else {
@@ -419,7 +415,6 @@ impl Kana2Kanji {
             }
         };
 
-        // 読み全体が覚えた語 1 つなら、選んだ表記をそのまま先頭に出す
         if !datas.is_empty() {
             dicdata.retain(|data| !self.dicdata_store.overrides_sentence(data, &last_ruby));
         }
@@ -435,21 +430,18 @@ impl Kana2Kanji {
             };
             let cc_value: PValue = cc_latter.get(to_index(data.lcid))
                 + affinity_value(&self.dicdata_store, data)
-                // 前の部分が空なら、確定した文の続きになる
                 + if datas.is_empty() {
                     self.dicdata_store.get_left_value(data)
                 } else {
                     0.0
                 }
                 + self.dicdata_store.get_eos_value(data.rcid);
-            // 文字数差をペナルティとする
             let penalty: PValue = -(characters(&data.ruby).len().wrapping_sub(last_ruby_count)
                 as isize as PValue)
                 * 1.0;
             let w_value: PValue = data.value();
             let new_value: PValue =
                 last_candidate.value + mm_value + cc_value + w_value + penalty - ignore_cc_value;
-            // 追加すべきindexを取得する
             let lastindex: usize = result
                 .iter()
                 .rposition(|candidate| candidate.value >= new_value)
@@ -470,11 +462,9 @@ impl Kana2Kanji {
                 },
                 nodedata,
             );
-            // カウントがオーバーしそうな場合は除去する
             if result.len() >= n_best {
                 result.pop();
             }
-            // removeしてからinsertした方が速い (insertはO(N)なので)
             result.insert(lastindex, candidate);
         }
 

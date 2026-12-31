@@ -384,7 +384,6 @@ impl TemplateLiteralProtocol for DateTemplateLiteral {
 
 /// 時間帯（この環境の時間帯）の、その時刻での UTC との差（秒）
 fn local_utc_offset(unix_seconds: f64) -> i64 {
-    // 扱える範囲の外は、近い端の差にする
     let edge = if unix_seconds < 0.0 {
         Timestamp::MIN
     } else {
@@ -513,14 +512,12 @@ impl RandomTemplateLiteral {
                 let splited = split_characters(&value_string, ",", true);
                 let from = parse_double(splited.first()?)?;
                 let to = parse_double(splited.get(1)?)?;
-                // NaN・無限・逆順と、幅があふれる範囲は乱数を引けない
                 if !(from <= to && (to - from).is_finite()) {
                     return None;
                 }
                 RandomValue::Double { from, to }
             }
             ValueType::String => {
-                // `components(separatedBy: ",")`: 空の要素も残す
                 RandomValue::String(value_string.split(',').map(str::to_owned).collect())
             }
         };

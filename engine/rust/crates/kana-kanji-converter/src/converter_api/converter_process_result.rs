@@ -79,10 +79,8 @@ impl KanaKanjiConverter {
         } else {
             None
         };
-        // テンプレート候補の `text` は表示用に展開済みなので、ラティスや辞書候補との比較には元の表記を使う。
         let prefix_text: Option<String> = prefix_candidate.as_ref().map(Self::prefix_text_of);
         let prefix_text_ref = prefix_text.as_deref();
-        // 比較的大きい配列（〜1000、2000程度の候補が含まれることがある）
         let clause_result: Vec<CandidateData> = result.0.lock().get_candidate_data();
         if clause_result.is_empty() {
             self.invalidate_stable_prediction_candidate_cache();
@@ -93,12 +91,10 @@ impl KanaKanjiConverter {
                 ),
                 prefix_text_ref,
             );
-            return ConversionResult::new(candidates.clone(), Vec::new(), Vec::new(), candidates); // アーリーリターン
+            return ConversionResult::new(candidates.clone(), Vec::new(), Vec::new(), candidates);
         }
 
-        // 予測変換用のベスト候補
         let mut best_candidate_data_for_prediction: Option<CandidateData> = None;
-        // 文章全体を変換した場合の候補上位5件を作る
         let whole_sentence_unique_candidates: Vec<Candidate>;
         if options.require_japanese_prediction.is_enabled() {
             let clause_result_candidates: Vec<Candidate> = clause_result
@@ -141,7 +137,6 @@ impl KanaKanjiConverter {
                 &HashSet::new(),
             );
         }
-        // ユーザショートカット（全文一致のみ）候補を抽出
         let user_shortcuts_candidates: Vec<Candidate> = {
             let ruby = input_data.convert_target().to_katakana();
             if ruby.is_empty() {
@@ -191,9 +186,7 @@ impl KanaKanjiConverter {
             sort_by_less(&mut merged, |a, b| a.value > b.value);
             return ConversionResult::new(merged, Vec::new(), Vec::new(), Vec::new());
         }
-        // モデル重みを統合
         let best_five_sentence_candidates: Vec<Candidate> = if options.zenzai_mode.enabled {
-            // candidateのvalueをZenzaiの出力順に書き換えることで、このあとのrerank処理で騙されてくれるようになっている
             let mut first5: Vec<Candidate> = whole_sentence_unique_candidates
                 .iter()
                 .take(5)
@@ -217,7 +210,6 @@ impl KanaKanjiConverter {
         let mut english_prediction_results: Vec<Candidate> = Vec::new();
         let full_candidates: Vec<Candidate>;
         {
-            // 予測変換を最大3件作成する（必要な場合のみsumsを構築）
             let best_three_prediction_candidates: Vec<Candidate>;
             let mut stable_prediction_candidates: Vec<Candidate> = Vec::new();
             if options.require_japanese_prediction.is_enabled()
@@ -256,7 +248,6 @@ impl KanaKanjiConverter {
                 self.invalidate_stable_prediction_candidate_cache();
                 best_three_prediction_candidates = Vec::new();
             }
-            // 英単語の予測変換。appleのapiを使うため、処理が異なる。
             let mut foreign_candidates: Vec<Candidate> = Vec::new();
             if options.require_english_prediction.is_enabled() {
                 let mut english_candidates: Vec<Candidate> = Vec::new();
@@ -271,10 +262,8 @@ impl KanaKanjiConverter {
                     foreign_candidates.extend(english_candidates);
                 }
             }
-            // その他のトップレベル変換（先頭に表示されうる変換候補）
             let top_level_additional_candidates =
                 self.get_top_level_additional_candidate(input_data, options);
-            // best8、foreign_candidates、zeroHintPrediction_candidates、toplevel_additional_candidate、user_shortcuts を混ぜて上位5件を取得する
             let mixed_candidates = Self::candidates_matching_prefix(
                 Self::get_unique_candidate(
                     best_five_sentence_candidates
@@ -298,7 +287,6 @@ impl KanaKanjiConverter {
                 full_candidates = min_count(mixed_candidates, 5, |a, b| a.value > b.value);
             }
         }
-        // 文節のみ変換するパターン（上位5件）
         let unique_first_clause_candidates = Self::candidates_matching_prefix(
             Self::get_unique_candidate(
                 clause_result
@@ -332,10 +320,8 @@ impl KanaKanjiConverter {
             5,
             less_by_ruby_count_then_value,
         );
-        // 重複のない変換候補を作成するための集合
         let mut seen_candidate: HashSet<String> =
             Self::text_set(full_candidates.iter().map(|c| c.text.as_str()));
-        // 文節のみ変換するパターン（上位5件）
         let first_clause_candidates = min_count(
             Self::get_unique_candidate(unique_first_clause_candidates, &seen_candidate),
             5,
@@ -344,9 +330,7 @@ impl KanaKanjiConverter {
         for c in &first_clause_candidates {
             seen_candidate.insert(super::util::key_of(&c.text));
         }
-        // 文字列の長さごとに並べ、かつその中で評価の高いものから順に並べる。
         let word_candidates: Vec<Candidate> = {
-            // 最初の辞書データ
             let dic_candidates: Vec<Candidate> = result
                 .1
                 .at(DualIndex::BothIndex {
@@ -365,7 +349,6 @@ impl KanaKanjiConverter {
                     )
                 })
                 .collect();
-            // その他辞書データに追加する候補
             let additional_candidates = Self::get_additional_candidate(input_data, options);
             let mut candidates = Self::candidates_matching_prefix(
                 Self::get_unique_candidate(
@@ -386,7 +369,6 @@ impl KanaKanjiConverter {
             for c in &candidates {
                 seen_candidate.insert(super::util::key_of(&c.text));
             }
-            // 賢く変換するパターン（任意件数）
             let wise_candidates = Self::candidates_matching_prefix(
                 Self::get_unique_candidate(
                     self.get_special_candidate(input_data, options),
@@ -394,7 +376,6 @@ impl KanaKanjiConverter {
                 ),
                 prefix_text_ref,
             );
-            // 途中でwise_candidatesを挟む
             let at = candidates.len().min(5);
             let tail = candidates.split_off(at);
             candidates.extend(wise_candidates);
@@ -409,7 +390,6 @@ impl KanaKanjiConverter {
         );
 
         let mut result_candidates = full_candidates;
-        // 3番目までに最低でも1つ、（誤り訂正ではなく）入力に完全一致する候補が入るようにする
         let target_ruby = input_data.convert_target().to_katakana();
         let check_ruby = |candidate: &Candidate| -> bool {
             same_string(&Self::ruby_of_data(&candidate.data), &target_ruby)
@@ -422,7 +402,6 @@ impl KanaKanjiConverter {
                 .find(|(_, candidate)| check_ruby(candidate))
                 .map(|(index, _)| index)
             {
-                // 3番目以降にある場合は順位を入れ替える
                 let candidate = result_candidates.remove(candidate_index);
                 let at = result_candidates.len().min(2);
                 result_candidates.insert(at, candidate);
@@ -482,7 +461,6 @@ impl KanaKanjiConverter {
             return None;
         }
 
-        // FIXME（元のコメント）: enable cache based zenzai
         if zenzai_mode.enabled
             && let Some(model) = self.get_model(&zenzai_mode.weight_url)
         {
@@ -535,7 +513,6 @@ impl KanaKanjiConverter {
             .map(|state| state.lattice.clone())
             .unwrap_or_default();
 
-        // 完全一致の場合
         if previous_input_data == *input_data {
             let result = self
                 .converter
@@ -546,7 +523,6 @@ impl KanaKanjiConverter {
             return Some((result, false));
         }
 
-        // 文節確定の後の場合
         let completed_data = self
             .current_session_state()
             .and_then(|state| state.completed_data.clone());
@@ -567,7 +543,6 @@ impl KanaKanjiConverter {
             return Some((result, false));
         }
 
-        // TODO（元のコメント）: 元々はsuffixになっていないが、文節確定の後であるケースで、確定された文節を考慮できるようにする
         let diff = input_data.difference_suffix(&previous_input_data);
 
         let result = self.converter.kana2lattice_changed(
@@ -658,7 +633,6 @@ impl KanaKanjiConverter {
             .take(reading_characters.len() - roman.len())
             .map(Character::as_str)
             .collect();
-        // かなが 1 字も無いうちは出さない
         if prefix.is_empty() {
             return (Vec::new(), true);
         }
@@ -679,7 +653,6 @@ impl KanaKanjiConverter {
         options: &ConvertRequestOptions,
     ) -> ConversionResult {
         swift_utils::debug!("requestCandidates");
-        // 変換対象が無の場合
         if input_data.convert_target().is_empty() {
             return Self::empty_result();
         }
@@ -711,15 +684,12 @@ impl KanaKanjiConverter {
                 need_typo_correction,
             )
             .map_or_else(Self::empty_result, |(result, used_zenzai)| {
-                // Zenzai では、モデルに見せる前に選び直している
                 if !used_zenzai {
                     self.converter.add_respelled(&result.0, &result.1);
                 }
                 self.process_result(input_data, result, options)
             });
-        // ほかの呼び出し（確定後の予測など）には効かせない
         self.converter.dicdata_store.clear_left();
-        // 辞書を読めなかった変換の途中結果は、次の打鍵で使い回さない（ADR-062）
         if read_failures != crate::file_system::read_failures() {
             self.discard_cached_conversions();
         }
@@ -761,14 +731,12 @@ impl KanaKanjiConverter {
     ) -> Vec<PostCompositionPredictionCandidate> {
         self.reread_startup_files();
         let _reads = crate::file_system::ConversionReads::begin();
-        // ゼロヒント予測変換に基づく候補を列挙
         let mut zero_hint_results = Self::get_unique_post_composition_prediction_candidate(
             self.converter
                 .get_zero_hint_prediction_candidates(std::slice::from_ref(left_side_candidate), 15),
             &HashSet::new(),
         );
         {
-            // 助詞は最大3つに制限する
             let mut joshi_count = 0;
             let mut results: Vec<PostCompositionPredictionCandidate> = Vec::new();
             for candidate in zero_hint_results {
@@ -790,13 +758,11 @@ impl KanaKanjiConverter {
             zero_hint_results = results;
         }
 
-        // 予測変換に基づく候補を列挙
         let prediction_results = self.converter.get_post_composition_prediction_candidates(
             left_side_candidate,
             15,
             &mut self.dicdata_store_state,
         );
-        // 絵文字を追加
         let replacer = &options.text_replacer;
         let mut emoji_candidates: Vec<PostCompositionPredictionCandidate> = Vec::new();
         for data in &left_side_candidate.data {
@@ -837,7 +803,6 @@ impl KanaKanjiConverter {
         for c in &last_emojis {
             seen_candidates.insert(super::util::key_of(&c.text));
         }
-        // 残りの半分。ただしzeroHintResultsが足りない場合は全部で10個になるようにする。
         let results_count = to_isize(results.len());
         let predictions_count =
             ((10 - results_count) / 2).max(10 - results_count - to_isize(zero_hint_results.len()));

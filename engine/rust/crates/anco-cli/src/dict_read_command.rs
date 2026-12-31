@@ -118,7 +118,6 @@ fn reversed_repeat(expr: &Expr) -> Option<(usize, usize)> {
 fn whole_match_regex(pattern: &str) -> Result<Regex, CliError> {
     let pattern = translate_pattern(pattern)?;
     let pattern = pattern.as_str();
-    // fancy-regex 0.19 以降は上下限が逆の `{2,1}` を受け付けるので、ここで誤りにする。
     if let Ok(tree) = Expr::parse_tree(pattern)
         && let Some((lo, hi)) = reversed_repeat(&tree.expr)
     {
@@ -126,7 +125,6 @@ fn whole_match_regex(pattern: &str) -> Result<Regex, CliError> {
             "range lower bound '{lo}' must be less than or equal to upper bound '{hi}'"
         )));
     }
-    // 末尾に改行を足す形は、`(?x)` の後ろの `#` コメントが閉じ括弧を飲むときのため。
     let candidates = [
         format!("\\A(?:{pattern})\\z"),
         format!("\\A(?:{pattern}\n)\\z"),
@@ -182,7 +180,6 @@ pub fn run(values: &ParsedValues, _env: &Environment, io: &mut Io<'_>) -> Result
         ));
         return Ok(());
     };
-    // ありったけ取り出す
     let node_indices = louds.prefix_node_indices(&[], i64::MAX, i64::MAX);
     let store = DicdataStore::new(Path::new(directory), false);
     let result = store.get_dicdata_from_loudstxt3(target, &node_indices, &store.prepare_state());
@@ -209,7 +206,6 @@ pub fn run(values: &ParsedValues, _env: &Environment, io: &mut Io<'_>) -> Result
         match sort {
             "value" => sort_by(&mut filtered, |a, b| a.value() < b.value()),
             "word" => sort_by(&mut filtered, |a, b| string_less(&a.word, &b.word)),
-            // 狭義弱順序ではない比較（元のまま）
             _ => sort_by(&mut filtered, |a, b| {
                 string_less(&a.ruby, &b.ruby) || character_count(&a.ruby) < character_count(&b.ruby)
             }),
@@ -248,7 +244,6 @@ mod tests {
     fn matches_the_whole_string_only() {
         assert!(matches("ヰ", "ヰ"));
         assert!(!matches("ヰ", "ヰザ"));
-        // 交替は、全体に当たる枝まで戻って試す
         assert!(matches("ヰ|ヰザ", "ヰザ"));
         assert!(matches(".*", ""));
     }

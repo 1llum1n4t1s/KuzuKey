@@ -60,7 +60,6 @@ impl NGramContext {
     }
 
     fn normalize_log_probs(values: &[f32]) -> Vec<f32> {
-        // `values.max()`: 空なら nil。NaN の扱いは Swift の `max()`（`<` による比較）と同じ。
         let Some(first) = values.first() else {
             return values.to_vec();
         };
@@ -126,7 +125,6 @@ impl ZenzCompatibleInputLanguageModelContext for NGramContext {
             .iter()
             .map(|probability| {
                 let value = *probability as f32;
-                // `max(Float($0), 1e-20)`: 比較は Swift の `max` と同じ（等しければ後ろ）
                 let clamped = if value > 1e-20_f32 { value } else { 1e-20_f32 };
                 clamped.ln()
             })

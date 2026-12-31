@@ -289,9 +289,6 @@ impl KanaKanjiConverter {
         options: &ConvertRequestOptions,
         prefix_text: Option<&str>,
     ) -> Vec<Candidate> {
-        // 予測変換は次の方針で行う。
-        // prepart: 前半文節 lastPart: 最終文節とする。
-        // まず、lastPartがnilであるところから始める
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut prepart = best_candidate_data_for_prediction;
         let mut lastpart: Option<(ClauseDataUnit, PValue)> = None;
@@ -304,7 +301,6 @@ impl KanaKanjiConverter {
                 break;
             }
             if let Some(old_last_part) = lastpart.clone() {
-                // 現在の最終分節をもう1つ取得
                 let last_unit = unwrap_or_trap(prepart.clauses.pop());
                 let mut new_unit = last_unit.0.clone();
                 new_unit.merge(&old_last_part.0);
@@ -318,16 +314,13 @@ impl KanaKanjiConverter {
                     &mut self.dicdata_store_state,
                 );
                 lastpart = Some(new_last_part);
-                // 結果がemptyでなければ
                 if !predictions.is_empty() {
                     candidates.extend(predictions);
                     count += 1;
                 }
             } else {
-                // 最終分節を取得
                 lastpart = prepart.clauses.pop();
                 let last = unwrap_or_trap(lastpart.as_ref());
-                // 予測変換を受け取る
                 let predictions = self.converter.get_prediction_candidates(
                     composing_text,
                     &prepart,
@@ -335,14 +328,12 @@ impl KanaKanjiConverter {
                     5,
                     &mut self.dicdata_store_state,
                 );
-                // 結果がemptyでなければ
                 if !predictions.is_empty() {
                     candidates.extend(predictions);
                     count += 1;
                 }
             }
         }
-        // 入力全体を使って予測候補を作る
         if !prepart.is_empty()
             && let Some(lastpart) = &lastpart
         {
@@ -360,11 +351,9 @@ impl KanaKanjiConverter {
                 5,
                 &mut self.dicdata_store_state,
             );
-            // 入力中の本文と候補なので、debug feature のときだけ出す
             swift_utils::debug!(full_clause.text, format!("{:?}", predictions));
             candidates.extend(predictions);
         }
-        // 辞書の予測は最後の文節を読みで引き直すため、先頭の表記を含まない候補が出る。それは除く
         if let Some(prefix_text) = prefix_text {
             candidates.retain(|candidate| has_prefix_string(&candidate.text, prefix_text));
         }
@@ -415,7 +404,6 @@ impl KanaKanjiConverter {
         let mut fallback_options = options.clone();
         fallback_options.require_japanese_prediction = PredictionMode::Disabled;
         fallback_options.require_english_prediction = PredictionMode::Disabled;
-        // 別セッションで変換候補を生成
         let predicted_result = self.with_scratch_session(|this| {
             this.request_candidates(&predicted_composing_text, &fallback_options)
         });
@@ -454,7 +442,6 @@ impl KanaKanjiConverter {
     /// `getKatakanaScore(_:)`: 部分がカタカナである可能性を調べる。小さいほどよい。
     pub(crate) fn get_katakana_score(katakana: &str) -> PValue {
         let mut score: PValue = 1.0;
-        // テキスト分析によってこれらのカタカナが入っている場合カタカナ語である可能性が高いと分かった。
         for c in characters(katakana) {
             if character_in(&c, "プヴペィフ") {
                 score *= 0.5;
@@ -477,7 +464,6 @@ impl KanaKanjiConverter {
         let composing_count =
             ComposingCount::InputCount(super::util::to_isize(input_data.input().len()));
         {
-            // カタカナ
             let value = -14.0 * Self::get_katakana_score(&string);
             let data = element_from_ruby(
                 string.as_str(),
@@ -495,7 +481,6 @@ impl KanaKanjiConverter {
         }
         let hiragana_string = string.to_hiragana();
         {
-            // ひらがな
             let data = element(
                 hiragana_string.as_str(),
                 string.as_str(),
@@ -512,7 +497,6 @@ impl KanaKanjiConverter {
             ));
         }
         {
-            // 大文字
             let word = swift_uppercased(&string);
             let data = element(
                 word.as_str(),
@@ -530,7 +514,6 @@ impl KanaKanjiConverter {
             ));
         }
         if options.full_width_roman_candidate {
-            // 全角英数字
             let word = super::width_transform::fullwidth_to_halfwidth(&string, true);
             let data = element(
                 word.as_str(),
@@ -548,7 +531,6 @@ impl KanaKanjiConverter {
             ));
         }
         if options.half_width_kana_candidate {
-            // 半角カタカナ
             let word = super::width_transform::fullwidth_to_halfwidth(&string, false);
             let data = element(
                 word.as_str(),

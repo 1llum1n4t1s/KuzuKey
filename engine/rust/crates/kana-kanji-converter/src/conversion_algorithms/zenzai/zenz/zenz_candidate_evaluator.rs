@@ -260,8 +260,6 @@ impl ZenzCandidateEvaluator {
         memoization_cache: &ZenzaiMemoizationCache,
         previous_evaluation_prompt: &mut Option<String>,
     ) -> CandidateEvaluationResult {
-        // 固定された部分は、表記を左文脈に移し、読みを入力から除いて、残りだけを評価する。
-        // モデルは固定された表記が読みを消費したことを知らないので、残したまま評価すると続きの判断がずれる。
         let input_chars = characters(input);
         let Some(fixed_prefix) = prefix_constraint.fixed_prefix.filter(|fixed_prefix| {
             candidate.text.len() >= fixed_prefix.byte_count
@@ -380,8 +378,6 @@ impl ZenzCandidateEvaluator {
             .as_deref()
             .is_some_and(|previous| same_string(previous, &normalized_prompt))
             && !request_rich_candidates;
-        // A cache hit must produce the same subsequent incremental-evaluation state
-        // as a model evaluation.（元の `defer`）
         let result = Self::evaluate_body(
             context,
             input,
@@ -494,7 +490,6 @@ impl ZenzCandidateEvaluator {
             .copied()
             .collect();
         let has_user_word = candidate.data.iter().any(is_user_word);
-        // 学習・ユーザ辞書の単語は先頭のtokenで採否を判断し、以降のtokenは表記のまま残す
         let user_word_continuations: Option<Vec<bool>> = if has_user_word {
             let token_byte_counts: Vec<usize> = candidate_tokens
                 .iter()
@@ -509,7 +504,6 @@ impl ZenzCandidateEvaluator {
         } else {
             None
         };
-        // 候補の token の番号と、そこから始まるカタカナの語
         let mut kept_words_by_token: HashMap<usize, &KeptKatakanaWord> = HashMap::new();
         if !kept_katakana_words.is_empty() {
             let mut byte_offset = 0_usize;
@@ -702,8 +696,6 @@ impl ZenzCandidateEvaluator {
                 {
                     let piece = context.token_to_piece(max_item.token);
                     if word.refuses(&piece) {
-                        // カタカナの語を途中で切る英字には従わず、残りの token から選び直す。
-                        // 英字の候補は下位に残す
                         let refused = max_item;
                         let mut maximum: Option<TokenAndLogit> = None;
                         for vocab_index in 0..n_vocab {
@@ -764,7 +756,6 @@ impl ZenzCandidateEvaluator {
                                 .copied()
                                 .unwrap_or(0.0)
                         });
-                    // softmaxの正規化項は両辺で相殺されるため、logitのまま比較できる。
                     let token_index = usize::try_from(token_id).unwrap_or(0);
                     let prefer_learned_token = learned_priority > 0.0
                         && max_item.logit
@@ -795,8 +786,6 @@ impl ZenzCandidateEvaluator {
                         });
                     }
                 }
-                // この値は順位付けには使われない。正規化項の全語彙走査を避けるため、
-                // 等価な順位を持つ未正規化logitを蓄積する。
                 score += max_item.logit;
             }
             None
@@ -804,8 +793,6 @@ impl ZenzCandidateEvaluator {
 
         let first_token_index = start_offset + 1;
         if first_token_index < tokens.len() {
-            // token i の判定に必要なのは token i - 1 のlogitsまでなので、
-            // 最終候補token自体はdecodeしない。
             let evaluation_tokens = tokens.get(..tokens.len() - 1).unwrap_or_default();
             let Some(logits) = context.evaluation_logits(evaluation_tokens, start_offset) else {
                 swift_utils::debug!("logits unavailable");
@@ -968,8 +955,6 @@ impl ZenzCandidateEvaluator {
     }
 
     fn learning_priority(data: &DicdataElement) -> f32 {
-        // 文字数の長い候補ほど優先的に適用されるようにする
-        // 積極的な複合語化の効果を期待
         let count = characters(&data.ruby).len();
         if (1..=4).contains(&count) {
             (count + 2) as f32

@@ -38,8 +38,6 @@ use kana_kanji_converter::dictionary_management::spell_out::spell_out;
 use serde::Deserialize;
 use swift_utils::{characters, nfc};
 
-// MARK: - 補助
-
 fn engine_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -150,8 +148,6 @@ impl Drop for TmpDir {
     }
 }
 
-// MARK: - memory.json の形
-
 #[derive(Deserialize, Clone)]
 struct MElement {
     word: String,
@@ -236,8 +232,6 @@ struct MScenario {
     tail_files: Vec<MFileFull>,
     steps: Vec<MStep>,
 }
-
-// MARK: - 実行
 
 const BASE_DAY: i64 = 20000;
 
@@ -357,7 +351,6 @@ impl MemoryRunner {
                 self.manager.update_with_part(&data, &part);
                 None
             }
-            // 本家の `save()` は、失敗しても保存を試みたら true
             "save" => Some(!matches!(self.manager.save(), Ok(false))),
             "forget" => {
                 let _ = self
@@ -558,8 +551,6 @@ fn assert_step(scenario: &str, expected: &MStep, actual: &MStep) {
     assert_eq!(expected.temp, actual.temp, "{scenario} op {op}: temp");
 }
 
-// MARK: - テスト
-
 /// (a) 同じ操作列で、Rust が書くファイルが Swift とバイト単位で同じ（41 通り、全操作）。
 #[test]
 fn memory_golden_replay_writes_identical_files() {
@@ -569,8 +560,6 @@ fn memory_golden_replay_writes_identical_files() {
     for scenario in &scenarios {
         let mut runner = MemoryRunner::new(&scenario.name, &dictionary_mock());
         let mut tail_files: Vec<(String, String)> = Vec::new();
-        // 時計が過去へ戻るシナリオは、op 5 の保存から本家と違う（ADR-059）。その手前で打ち切り、
-        // tail のファイルも照合しない
         let cut = (scenario.name == "clock-backwards").then_some(5);
         for (index, op) in scenario.ops.iter().enumerate() {
             if Some(index) == cut {
@@ -588,7 +577,6 @@ fn memory_golden_replay_writes_identical_files() {
             assert_step(&scenario.name, &scenario.steps[index], &step);
             steps_total += 1;
         }
-        // tail の直前に Rust が書いていたファイル全体が Swift のものと同一（Swift に読ませるファイルの照合）
         let expected: Vec<(String, String)> = scenario
             .tail_files
             .iter()
@@ -770,8 +758,6 @@ fn dicdata_golden_japanese_number() {
 
 #[test]
 fn dicdata_golden_character_is_number() {
-    // `Character.isNumber`（先頭のスカラーの numericType）の範囲表は、Swift が返した範囲そのもの。
-    // 範囲が昇順・重なりなしで、`getWiseDicdata` の直前・直後の数字判定に使われることを確かめる。
     let golden = dicdata_golden();
     assert!(!golden.numeric_ranges.is_empty());
     let mut previous_end = None;
@@ -788,7 +774,6 @@ fn dicdata_golden_character_is_number() {
     for [from, to] in &golden.numeric_ranges {
         samples.extend(char::from_u32(*from));
         samples.extend(char::from_u32(*to));
-        // 範囲のすぐ外
         samples.extend(char::from_u32(from.saturating_sub(1)));
         samples.extend(char::from_u32(to + 1));
     }
@@ -799,7 +784,6 @@ fn dicdata_golden_character_is_number() {
             .any(|[from, to]| *from <= u32::from(c) && u32::from(c) <= *to)
     };
     for c in samples {
-        // 直前が数字なら、数の候補（`Int(convertTarget)` による漢数字「一」）は付かない。
         let text = format!("{c}1");
         let chars = characters(&text);
         if chars.len() != 2 {

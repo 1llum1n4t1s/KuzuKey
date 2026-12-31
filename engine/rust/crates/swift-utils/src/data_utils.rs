@@ -38,7 +38,6 @@ mod tests {
 
     #[test]
     fn truncates_trailing_bytes_like_swift() {
-        // Swift 実測: Data([1..7]) -> UInt16: [513, 1027, 1541], UInt32: [67305985], UInt8: 全部, Data([1]) -> UInt16: []
         let d = [1u8, 2, 3, 4, 5, 6, 7];
         assert_eq!(to_array::<u16>(&d), [513, 1027, 1541]);
         assert_eq!(to_array::<u32>(&d), [67_305_985]);

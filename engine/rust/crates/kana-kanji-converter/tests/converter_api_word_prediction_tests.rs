@@ -78,7 +78,6 @@ fn predicts_longer_words_within_the_depth_limit() {
             assert!(ruby.starts_with(prefix), "{ruby}");
             assert!(length > keys.chars().count() && length <= longest, "{ruby}");
         }
-        // 点の高い順
         assert!(found.windows(2).all(|pair| pair[0].value >= pair[1].value));
     }
 }
@@ -88,7 +87,6 @@ fn finds_frequent_words_from_one_character_and_repeats_them() {
     let mut converter = converter();
     let first = predict(&mut converter, "げ", InputStyle::Direct, 8);
     assert!(texts(&first).contains(&"現在"), "{:?}", texts(&first));
-    // 2 回目は覚えた分から、同じ語を返す
     let second = predict(&mut converter, "げ", InputStyle::Direct, 8);
     assert_eq!(texts(&first), texts(&second));
 }
@@ -103,7 +101,6 @@ fn widens_a_trailing_roman_letter() {
         || readings(c).starts_with("ゲンズ")
         || readings(c).starts_with("ゲンゼ")
         || readings(c).starts_with("ゲンゾ")));
-    // かなが 1 字も無いうちは出さない
     assert!(predict(&mut converter, "g", InputStyle::Roman2Kana, 16).is_empty());
     assert!(predict(&mut converter, "", InputStyle::Direct, 16).is_empty());
 }

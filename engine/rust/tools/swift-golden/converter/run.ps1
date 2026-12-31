@@ -1,10 +1,6 @@
-# 使い方: pwsh -NoProfile -File converter\run.ps1 <出力ファイル> <入力一覧 JSON> <Dictionary フォルダー> [build]
-# ConversionAlgorithms の golden を Swift 6.4.3 で作る。環境の整え方は ..\run.ps1 と同じ。
-# ConverterAPI の golden（ApiGolden）: pwsh -NoProfile -File converter\run.ps1 -Target ApiGolden -ApiArgs template,<出力>,<入力 JSON>
-#   / width,<出力> / api,<出力>,<入力 JSON>,<Dictionary フォルダー>,<絵文字辞書のファイル>
 param([string]$Out = 'build', [string]$In = '', [string]$Dict = '', [string]$Build = '', [string]$Target = 'ConverterGolden', [string[]]$ApiArgs = @())
 $ErrorActionPreference = 'Stop'
-$ApiArgs = @($ApiArgs | ForEach-Object { $_ -split ',' })   # -File では配列が 1 つの文字列で来るので、カンマで分ける
+$ApiArgs = @($ApiArgs | ForEach-Object { $_ -split ',' })
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 $env:SDKROOT = [Environment]::GetEnvironmentVariable('SDKROOT', 'User')

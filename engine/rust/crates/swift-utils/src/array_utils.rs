@@ -80,7 +80,6 @@ mod tests {
         assert_eq!(suffix_while(&v, |x| *x > 0), v);
         assert!(suffix_while(&v, |x| *x > 5).is_empty());
         assert!(suffix_while(&Vec::<i32>::new(), |_| true).is_empty());
-        // 条件は末尾から見て最初に外れた所で止まる（途中の要素が満たしても続かない）。
         assert_eq!(suffix_while(&[5, 1, 5, 5], |x| *x == 5), [5, 5]);
     }
 

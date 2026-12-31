@@ -14,7 +14,6 @@ fn url_is_nil(text: &str) -> bool {
 
 pub fn run(values: &ParsedValues, env: &Environment, io: &mut Io<'_>) -> Result<(), CliError> {
     parse_input_file(values.string("input_file").unwrap_or_default())?;
-    // 元はここで辞書を読む。バンドルが無ければ同じく失敗させる。
     env.dictionary_directory()?;
     if url_is_nil(values.string("zenz").unwrap_or_default()) {
         return Err(CliError::Failure(

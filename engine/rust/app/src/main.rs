@@ -29,8 +29,6 @@ fn bundle_directory() -> PathBuf {
 }
 
 fn main() -> ExitCode {
-    // The original stops on an argument that is not valid Unicode (access violation, ADR-027);
-    // here a lone surrogate becomes U+FFFD and the command runs.
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
@@ -49,7 +47,6 @@ fn main() -> ExitCode {
     };
     match outcome {
         Outcome::Exit(code) => ExitCode::from(code),
-        // 元が停止するときの終了コードは `ExitCode`（`u8`）に収まらない。出力は `run` の中で flush 済み。
         Outcome::Crash(code) => std::process::exit(code),
     }
 }

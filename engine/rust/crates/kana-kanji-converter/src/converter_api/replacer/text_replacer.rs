@@ -39,7 +39,6 @@ impl EmojiGroup {
 /// `struct TextReplacer`
 #[derive(Clone, Debug, Default)]
 pub struct TextReplacer {
-    // 複製と中身を共有する。読み直せた辞書は、どの複製からも引ける
     data: Arc<OnceLock<EmojiData>>,
     unread: Option<Arc<Unread>>,
 }
@@ -47,7 +46,6 @@ pub struct TextReplacer {
 /// 絵文字辞書の中身
 #[derive(Debug, Default)]
 struct EmojiData {
-    // キーは `String` の `==`（正規等価）に合わせて NFC にそろえる
     emoji_search_dict: HashMap<String, Vec<String>>,
     emoji_groups: Vec<EmojiGroup>,
     non_base_emojis: HashSet<String>,
@@ -134,14 +132,12 @@ impl TextReplacer {
             Err(error) if is_transient(&error) => {
                 *reread_after = Some(Instant::now() + REREAD_INTERVAL);
             }
-            // 無くなった・中身が壊れたものは、空のまま
             Err(_) => return Some(self.data.get_or_init(EmojiData::default)),
         }
         None
     }
 
     fn parse(string: &str) -> EmojiData {
-        // `nonBaseEmojis` は元でも `self` のプロパティで、途中の失敗でもそこまでの内容が残る
         let mut data = EmojiData::default();
         for line in components_by_newlines(string) {
             if line.is_empty() {
@@ -154,7 +150,6 @@ impl TextReplacer {
             };
             let base = base.clone();
             let variations: Vec<String> = split_characters(variations, ",", true);
-            // 検索クエリを登録
             for query in split_characters(queries, ",", true) {
                 let entry = data.emoji_search_dict.entry(key_of(&query)).or_default();
                 entry.push(base.clone());
@@ -176,7 +171,6 @@ impl TextReplacer {
         target: &[ReplacementTarget],
         ignore_non_base_emoji: bool,
     ) -> Vec<SearchResultItem> {
-        // 正規化する
         let query = swift_lowercased(query).to_hiragana();
         let mut results: Vec<SearchResultItem> = Vec::new();
         let Some(data) = self.data() else {
@@ -224,7 +218,6 @@ impl TextReplacer {
                 None
             };
             if let Some(item) = center_group {
-                // 選択部分の置換
                 for emoji in item.all().filter(|emoji| !same_string(emoji, center)) {
                     results.push(ReplacementCandidate {
                         target: center.to_owned(),
@@ -238,7 +231,6 @@ impl TextReplacer {
                 .map(|c| join(std::slice::from_ref(c)))
                 && let Some(item) = data.emoji_groups.iter().find(|group| group.contains(&last))
             {
-                // 左側の置換
                 for emoji in item.all().filter(|emoji| !same_string(emoji, &last)) {
                     results.push(ReplacementCandidate {
                         target: last.clone(),

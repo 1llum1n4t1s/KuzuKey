@@ -65,7 +65,6 @@ fn test_key_specific_rule_beats_character_rule() -> TestResult {
 
 #[test]
 fn test_key_rule_only() -> TestResult {
-    // {shift 0} のみがある場合、.key は一致、.character は素通り
     let table = InputTable::from_pairs([(vec![kk("0", "0")], vec![vc("A")])])?;
 
     assert_eq!(
@@ -78,7 +77,6 @@ fn test_key_rule_only() -> TestResult {
 
 #[test]
 fn test_character_rule_only() -> TestResult {
-    // 0 のみがある場合、.key も .character も一致
     let table = InputTable::from_pairs([(vec![kp("0")], vec![vc("Z")])])?;
     assert_eq!(
         table.applied(&characters(""), &shift_key("0", "0")),
@@ -90,7 +88,6 @@ fn test_character_rule_only() -> TestResult {
 
 #[test]
 fn test_any_character_captures_key_intention() -> TestResult {
-    // {any character} は .key(intention: c) にも一致し、c を代入できる
     let table = InputTable::from_pairs([(
         vec![kp("n"), KeyElement::Any1],
         vec![vc("ん"), ValueElement::Any1],
@@ -106,13 +103,11 @@ fn test_any_character_captures_key_intention() -> TestResult {
 fn test_key_at_tail_matches() -> TestResult {
     let table = InputTable::from_pairs([(vec![kp("k"), kk("0", "0")], vec![vc("か")])])?;
 
-    // buffer に 'k' があり、追加入力が .key(intention: "0", [.shift]) の場合に一致
     assert_eq!(
         table.applied(&characters("k"), &shift_key("0", "0")),
         characters("か")
     );
 
-    // 単なる文字 '0' では一致せず、素通り
     assert_eq!(
         table.applied(&characters("k"), &piece("0")),
         characters("k0")
@@ -122,18 +117,15 @@ fn test_key_at_tail_matches() -> TestResult {
 
 #[test]
 fn test_key_at_tail_priority_over_character() -> TestResult {
-    // k{shift 0} と k0 の両方があり、.key を優先
     let table = InputTable::from_pairs([
         (vec![kp("k"), kk("0", "0")], vec![vc("か")]),
         (vec![kp("k"), kp("0")], vec![vc("こ")]),
     ])?;
 
-    // .key は k{shift 0} に一致
     assert_eq!(
         table.applied(&characters("k"), &shift_key("0", "0")),
         characters("か")
     );
-    // 文字 '0' は k0 に一致
     assert_eq!(
         table.applied(&characters("k"), &piece("0")),
         characters("こ")
@@ -143,7 +135,6 @@ fn test_key_at_tail_priority_over_character() -> TestResult {
 
 #[test]
 fn test_composing_text_with_key() -> TestResult {
-    // ComposingText 上でも .key 入力が適用されること
     let table = InputTable::from_pairs([
         (vec![kk("0", "0")], vec![vc("が")]),
         (vec![kp("0")], vec![vc("お")]),
@@ -152,11 +143,9 @@ fn test_composing_text_with_key() -> TestResult {
     InputStyleManager::register_input_style(table, name);
     let style = InputStyle::Mapped(InputTableID::TableName(name.to_owned()));
     let mut c = ComposingText::default();
-    // カスタムテーブルに対して .key を1要素入力
     c.insert_at_cursor_position(vec![InputElement::new(shift_key("0", "0"), style.clone())]);
     assert_eq!(c.convert_target(), "が");
 
-    // 文字としての "0" は文字変換側に一致
     c.insert_str_at_cursor_position("0", &style);
     assert_eq!(c.convert_target(), "がお");
     Ok(())

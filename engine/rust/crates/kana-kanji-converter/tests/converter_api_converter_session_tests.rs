@@ -138,7 +138,6 @@ fn test_nested_session_selection_restores_outer_session() {
             converter
                 .with_session(&inner.0, |_| {})
                 .expect("inner session");
-            // 内側を抜けた後のリセットは、外側のセッションに効く
             converter.stop_composition();
         })
         .expect("outer session");

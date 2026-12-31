@@ -1,9 +1,3 @@
-// dicdata モード: DicdataStore の静的な部分と、数の変換の golden。
-// - `NumberFormatter`（spellOut・ja-JP）の結果（`getWiseDicdata` の漢数字）
-// - `applyingTransform(.fullwidthToHalfwidth)`（記号の半角・全角の表）
-// - wordTypes・penaltyRatio・predictionUsable・needWValueMemory・isClause・includeMMValueCalculation
-// - JapaneseNumber.swift（`getJapaneseNumberDicdata`）
-// 使い方は ../../README.md。
 import Foundation
 import SwiftUtils
 @testable import DictionaryData
@@ -111,7 +105,6 @@ func runDicdata(_ outPath: String, _ unused: String) throws {
         }
     }
 
-    // JapaneseNumber
     let tokens = [
         "イチ", "イッ", "ニ", "サン", "ヨン", "シ", "シチ", "ナナ", "ゴ", "ロク", "ロッ", "ハチ", "ハッ", "キュウ", "ク", "ゼロ", "レイ", "マル",
         "ジュウ", "ジュッ", "ヒャク", "ビャク", "ピャク", "セン", "ゼン", "マン", "オク", "チョウ", "ア", "ー", "ン"

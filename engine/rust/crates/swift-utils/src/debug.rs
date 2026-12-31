@@ -7,7 +7,6 @@
 #[macro_export]
 macro_rules! debug {
     ($($item:expr),+ $(,)?) => {{
-        // feature の判定は swift-utils 側の関数で行う（呼び出し側の crate の feature には左右されない）。
         if $crate::debug::is_enabled() {
             let items: ::std::vec::Vec<::std::string::String> =
                 ::std::vec![$(::std::format!("{}", $item)),+];

@@ -44,7 +44,6 @@ fn every_accepted_small_pattern_can_be_searched() {
         let accepted = (0..1_u32 << length)
             .filter(|pattern| use_if_accepted(words(length, |i| pattern >> i & 1 == 1), nodes))
             .count();
-        // 根のある N-1 節の順序木の数（カタラン数。節 0 は超根）
         let catalan = [1, 1, 2, 5, 14, 42, 132, 429];
         assert_eq!(Some(&accepted), catalan.get(nodes - 2), "{nodes}");
     }
@@ -60,7 +59,6 @@ fn accepted_long_patterns_can_be_searched() {
     };
     for round in 0..3_000 {
         let nodes = 2 + random(400);
-        // 幅を変えて、節を順に書き出す
         let width = 1 + round % 7;
         let mut bits = vec![true, false];
         let mut declared = 1;

@@ -67,7 +67,6 @@ fn parse_bits(s: &str, fmt: Format) -> Option<u64> {
         return parse_hex(hex, fmt).map(|bits| bits | sign_bit);
     }
     if is_decimal(body.as_bytes()) {
-        // 文法は上で確かめた。丸めは標準ライブラリの正確な（最近接偶数の）実装に任せる。
         return if fmt.mant_bits == F32.mant_bits {
             s.parse::<f32>().ok().map(|v| u64::from(v.to_bits()))
         } else {
@@ -82,7 +81,6 @@ fn parse_special(body: &str, fmt: Format) -> Option<u64> {
     if body.eq_ignore_ascii_case("inf") || body.eq_ignore_ascii_case("infinity") {
         return Some(fmt.inf());
     }
-    // 名前は大文字小文字を区別しない。括弧の中身はそのまま読む。
     let head = |name: &str| {
         let (h, r) = (body.get(..name.len())?, body.get(name.len()..)?);
         h.eq_ignore_ascii_case(name).then_some(r)
@@ -97,7 +95,6 @@ fn parse_special(body: &str, fmt: Format) -> Option<u64> {
     }
     let payload = rest.strip_prefix('(')?.strip_suffix(')')?;
     let value = parse_nan_payload(payload)?;
-    // ペイロードは下位の一部だけが残る（実測。桁あふれは 64 ビットで丸める）。
     Some(base | (value & fmt.payload_mask))
 }
 
@@ -225,12 +222,10 @@ fn round_to_bits(mant: u64, sticky: bool, exp: i64, fmt: Format) -> u64 {
     let min_exp = 1 - fmt.bias();
     let lz = i64::from(mant.leading_zeros());
     let normalized = u128::from(mant << lz);
-    // 値の最上位ビットの 2 のべき指数。
     let top = exp - lz + 63;
     if top > fmt.bias() {
         return fmt.inf();
     }
-    // 残す有効ビット数（非正規数では減る）。
     let precision = (top - (min_exp - mant_bits) + 1).min(mant_bits + 1);
     let drop = 64 - precision;
     if drop > 100 {

@@ -201,7 +201,7 @@ Swift のソース → Rust（`src/conversion_algorithms/zenzai/`）: `Zenzai/ze
 | FixedSizeHeapTests.testInsertIfPossibleKeepsTopKElements | `zenzai_fixed_size_heap_tests.rs`::test_insert_if_possible_keeps_top_k_elements |
 | ZenzaiTests.testIncrementalLatticeMatchesFullRebuildForRomanAndAZIKTailRewrites | `zenzai_converter_tests.rs`::test_incremental_lattice_matches_full_rebuild_for_roman_and_azik_tail_rewrites |
 
-追加の Rust テスト（Swift に対応なし）: `zenzai_fixed_size_heap_tests.rs`::heap_matches_swift_collections_with_many_ties（`tests/golden/heap.json` の照合。swift-collections 1.7.7 の `Heap` の同点時の挙動）。
+追加の Rust テスト（Swift に対応なし）: `zenzai_fixed_size_heap_tests.rs`::heap_matches_swift_collections_with_many_ties（`tests/golden/heap.json` の照合。swift-collections 1.7.8 の `Heap` の同点時の挙動）。
 
 移していないもの: ZenzaiTests の残り 14 件と ZenzaiTypoFingerprintTests の 1 件。全体が `#if Zenzai || ZenzaiCPU` の中で、zenz のモデル（`zenz.gguf` など）・n-gram のファイル・環境変数が要る（モデルは取得しない方針）。名前は `zenzai_converter_tests.rs` の先頭に書いてある。モデルが要る確認（実推論・上位候補の一致）は未実施。
 
@@ -307,7 +307,7 @@ Swift 6.4.3 の Unicode は Rust 側より古い版と新しい版が混ざり�
 
 `tools/swift-golden/converter/`（別パッケージ。`engine` を path 依存にして本物の `KanaKanjiConverterModule` を `@testable import` し、`Kana2Kanji` の変換本体を動かす。README に手順）: モード `ConverterGolden <出力> <入力一覧> <Dictionary フォルダー>`（`run.ps1 <出力> <入力一覧> <辞書>`、約 2 分）。`conversion_inputs.json`（579 件）の各入力について、全文変換・1 文字ずつの入力・`no_change`・接頭辞制約・増分キャッシュ・変換中の予測・確定後の予測・ゼロヒント予測・文節確定後の結果を `conversion_algorithms.json` に書く。照合は `crates/kana-kanji-converter/tests/conversion_algorithms_golden.rs`。親の `swift-golden` の既存モードは変えていない。
 
-`heap` モード（`tools/swift-golden`。`run.ps1 heap <出力>`、出力先は `kana-kanji-converter\tests\golden\heap.json`、使うテストは `tests\zenzai_fixed_size_heap_tests.rs`）: swift-collections 1.7.7 の `Heap` に、同点の多い値（キーと通し番号の組を、キーだけで比べる）を insert・replaceMin・replaceMax・popMin・popMax の操作列で与え、1 操作ごとの戻り値・unordered・max・min を記録する。10 ケース・3200 操作。Rust の `zenz/heap.rs`（手移植）がすべて一致する。既存のモードは変えていない。
+`heap` モード（`tools/swift-golden`。`run.ps1 heap <出力>`、出力先は `kana-kanji-converter\tests\golden\heap.json`、使うテストは `tests\zenzai_fixed_size_heap_tests.rs`）: swift-collections 1.7.8 の `Heap` に、同点の多い値（キーと通し番号の組を、キーだけで比べる）を insert・replaceMin・replaceMax・popMin・popMax の操作列で与え、1 操作ごとの戻り値・unordered・max・min を記録する。10 ケース・3200 操作。Rust の `zenz/heap.rs`（手移植）がすべて一致する。既存のモードは変えていない。
 
 `tools/swift-golden/converter` の `ApiGolden` ターゲット（`run.ps1 -Target ApiGolden -ApiArgs <モード>,<引数>...`。既存の `ConverterGolden` は変えていない）: `api <出力> <入力> <辞書> <絵文字ファイル>`（`KanaKanjiConverter.requestCandidates` の最終候補。`tests/golden/api_inputs.json` → `api_golden.json`）、`template <出力> <入力>`（`DateFormatter`。GMT 固定で秒と UTC との差を引数に取る。`template_inputs.json` → `template_golden.json`）、`width <出力>`（全角半角の変換表。`api_width.json`）、`eras <出力>`（和暦の元号表。`api_eras.json`）。
 

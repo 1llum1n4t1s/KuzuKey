@@ -75,7 +75,6 @@ impl TypoCorrectionGenerator {
                     .collect()
             })
             .collect();
-        // 深さ優先で列挙する
         let mut left_convert_target_elements: Vec<ConvertTargetElement> = Vec::new();
         for element in sub(inputs, 0..range.left_index) {
             ComposingText::update_convert_target_elements(
@@ -128,14 +127,11 @@ impl TypoCorrectionGenerator {
     /// `check(_:isPrefixOf:)`
     fn check(left: &[ConvertTargetElement], right: &[ConvertTargetElement]) -> bool {
         if left.len() > right.len() {
-            // 常に不成立
             false
         } else if left.len() == right.len() {
             let Some(last_index) = left.len().checked_sub(1) else {
-                // この場合、両者emptyの配列なのでtrueを返す。
                 return true;
             };
-            // 最後の1つのエレメントがprefixの関係にあれば成立
             for (lhs, rhs) in sub(left, 0..last_index)
                 .iter()
                 .zip(sub(right, 0..last_index))
@@ -151,7 +147,6 @@ impl TypoCorrectionGenerator {
             }
             has_prefix(&right_last.string, &left_last.string)
         } else {
-            // leftConvertTargetElementsのインデックスの範囲ですべて一致していればprefixが成立
             for (lhs, rhs) in left.iter().zip(sub(right, 0..left.len())) {
                 if lhs != rhs {
                     return false;
@@ -179,13 +174,11 @@ impl TypoCorrectionGenerator {
         let mut matched = 0;
 
         for item in convert_target_elements {
-            // Determine how many characters of `item.string` are stable
             let s = &item.string;
             let mut stable_count = s.len();
             match &item.input_style {
                 InputStyle::Direct => {}
                 InputStyle::Roman2Kana | InputStyle::Mapped(_) => {
-                    // Use cached table when available to avoid repeated lookups
                     let table: std::sync::Arc<InputTable> = if let Some(cached) = &item.cached_table
                     {
                         std::sync::Arc::clone(cached)
@@ -196,11 +189,9 @@ impl TypoCorrectionGenerator {
                     };
                     if !s.is_empty() && table.max_unstable_suffix_length() > 0 {
                         let max_len = table.max_unstable_suffix_length().min(s.len());
-                        // Find the longest unstable suffix; subtract its length
                         let mut remove = 0;
                         let mut idx = max_len;
                         while idx >= 1 {
-                            // Construct a tiny suffix array for set membership; lengths are small
                             let tail: Vec<Character> = sub(s, s.len() - idx..s.len()).to_vec();
                             if table.unstable_suffixes().contains(&tail) {
                                 remove = idx;
@@ -214,30 +205,24 @@ impl TypoCorrectionGenerator {
             }
 
             if stable_count > 0 {
-                // Compare only up to remaining target length and stable chars
                 let need = stable_count.min(target.len() - matched);
                 if need > 0 {
-                    // Fast element-wise compare; bail on first mismatch
                     for i in 0..need {
                         if at_ref(s, i) != at_ref(target, matched + i) {
-                            // Mismatch before covering target → keep (reachable)
                             return false;
                         }
                     }
                     matched += need;
                     if matched >= target.len() {
-                        // Stable part fully covers target prefix → unreachable → remove
                         return true;
                     }
                 }
             }
 
-            // If we encountered an unstable tail (stableCount < s.count), we stop extending here.
             if stable_count < s.len() {
                 break;
             }
         }
-        // Did not fully match target with stable prefix → keep
         false
     }
 
@@ -279,14 +264,12 @@ impl TypoCorrectionGenerator {
                     ));
                 }
             }
-            // エスケープ
             if self.nodes.len() <= count {
                 if let Some(result) = result {
                     return Some(result);
                 }
                 continue;
             }
-            // 訂正数上限(3個)
             if penalty >= self.max_penalty {
                 let element = at_ref(&self.inputs, self.range.left_index + count);
                 let correct = match &element.piece {
@@ -302,7 +285,6 @@ impl TypoCorrectionGenerator {
                     ),
                     InputPiece::CompositionSeparator => element.clone(),
                 };
-                // +1 for `correct`
                 if count + 1 > self.nodes.len() {
                     if let Some(result) = result {
                         return Some(result);
@@ -317,7 +299,6 @@ impl TypoCorrectionGenerator {
                 self.stack
                     .push((convert_target_elements, count + 1, penalty));
             } else {
-                // ノード数は高々1, 2なので、for loopを回す方が効率が良い
                 let nodes = at_ref(&self.nodes, count);
                 for node in nodes {
                     if count + node.input_elements.len() > self.nodes.len() {
@@ -337,7 +318,6 @@ impl TypoCorrectionGenerator {
                     ));
                 }
             }
-            // このループで出力すべきものがある場合は出力する（yield）
             if let Some(result) = result {
                 return Some(result);
             }
@@ -410,7 +390,6 @@ impl TypoCorrectionGenerator {
                 let key = key();
                 let mut result = Self::lookup(Self::direct_possible_typo(), &key);
                 if characters(&key).len() == 1 {
-                    // そのまま
                     result.push(TypoCandidate {
                         input_elements: characters(&key)
                             .into_iter()
@@ -425,7 +404,6 @@ impl TypoCorrectionGenerator {
                 let key = key();
                 let mut result = Self::lookup(Self::roman2kana_possible_typo(), &key);
                 if characters(&key).len() == 1 {
-                    // そのまま
                     result.push(TypoCandidate {
                         input_elements: characters(&key)
                             .into_iter()
@@ -437,7 +415,6 @@ impl TypoCorrectionGenerator {
                 result
             }
             InputStylesType::None | InputStylesType::Other => {
-                // `.mapped`や、混ざっているケースでここに到達する
                 if elements.len() == 1 {
                     vec![TypoCandidate {
                         input_elements: elements.to_vec(),

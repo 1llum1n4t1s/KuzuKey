@@ -25,7 +25,6 @@ struct Style {
 }
 
 const STYLES: [Style; 13] = [
-    // 𝐁𝐎𝐋𝐃
     Style {
         upper: 119_743,
         lower: 119_737,
@@ -34,7 +33,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: false,
     },
-    // 𝐼𝑇𝐴𝐿𝐼𝐶
     Style {
         upper: 119_795,
         lower: 119_789,
@@ -43,7 +41,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[('h', "ℎ")],
         only_alphabet: true,
     },
-    // 𝑩𝑶𝑳𝑫𝑰𝑻𝑨𝑳𝑰𝑪
     Style {
         upper: 119_847,
         lower: 119_841,
@@ -52,7 +49,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: true,
     },
-    // 𝒮𝒸𝓇𝒾𝓅𝓉
     Style {
         upper: 119_899,
         lower: 119_893,
@@ -70,7 +66,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[('e', "ℯ"), ('g', "ℊ"), ('o', "ℴ")],
         only_alphabet: true,
     },
-    // 𝓑𝓸𝓵𝓭𝓢𝓬𝓻𝓲𝓹𝓽
     Style {
         upper: 119_951,
         lower: 119_945,
@@ -79,7 +74,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: true,
     },
-    // 𝔉𝔯𝔞𝔨𝔱𝔲𝔯
     Style {
         upper: 120_003,
         lower: 119_997,
@@ -88,7 +82,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: true,
     },
-    // 𝕕𝕠𝕦𝕓𝕝𝕖𝕊𝕥𝕣𝕦𝕔𝕜
     Style {
         upper: 120_055,
         lower: 120_049,
@@ -105,7 +98,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: false,
     },
-    // 𝕭𝖔𝖑𝖉𝕱𝖗𝖆𝖐𝖙𝖚𝖗
     Style {
         upper: 120_107,
         lower: 120_101,
@@ -114,7 +106,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: true,
     },
-    // 𝖲𝖺𝗇𝗌𝖲𝖾𝗋𝗂𝖿
     Style {
         upper: 120_159,
         lower: 120_153,
@@ -123,7 +114,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: false,
     },
-    // 𝗦𝗮𝗻𝘀𝗦𝗲𝗿𝗶𝗳𝗕𝗼𝗹𝗱
     Style {
         upper: 120_211,
         lower: 120_205,
@@ -132,7 +122,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: false,
     },
-    // 𝘚𝘢𝘯𝘴𝘚𝘦𝘳𝘪𝘧𝘐𝘵𝘢𝘭𝘪𝘤
     Style {
         upper: 120_263,
         lower: 120_257,
@@ -141,7 +130,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: true,
     },
-    // 𝙎𝙖𝙣𝙨𝙎𝙚𝙧𝙞𝙛𝘽𝙤𝙡𝙙𝙄𝙩𝙖𝙡𝙞𝙘
     Style {
         upper: 120_315,
         lower: 120_309,
@@ -150,7 +138,6 @@ const STYLES: [Style; 13] = [
         lower_exceptions: &[],
         only_alphabet: true,
     },
-    // 𝙼𝚘𝚗𝚘𝚜𝚙𝚊𝚌𝚎
     Style {
         upper: 120_367,
         lower: 120_361,

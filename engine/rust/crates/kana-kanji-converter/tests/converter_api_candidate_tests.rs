@@ -18,7 +18,6 @@ fn element(word: &str, ruby: &str, cid: i64, mid: i64, value: f32) -> DicdataEle
     )
 }
 
-// テンプレートのパース
 #[test]
 fn test_parse_template() {
     {
@@ -30,7 +29,6 @@ fn test_parse_template() {
             5,
             vec![element(text, "サイコロ", 0, 5, -40.0)],
         );
-        // ランダムなので繰り返し実行しておく
         for _ in 0..10 {
             let mut candidate2 = candidate.clone();
             candidate2.parse_template();

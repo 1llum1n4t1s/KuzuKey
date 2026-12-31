@@ -160,7 +160,6 @@ impl Character {
             return self.clone();
         }
         let shifted = if up { value + delta } else { value - delta };
-        // 範囲内の値を 96 動かした先はすべて有効なスカラー（かな）なので、失敗しない。
         char::from_u32(shifted).map_or_else(|| self.clone(), Self::from_char)
     }
 }

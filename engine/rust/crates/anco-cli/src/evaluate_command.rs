@@ -155,7 +155,6 @@ impl EvaluateResult {
     }
 
     fn to_json(&self) -> Json {
-        // `stat` は丸める前の `max_rank` から作るが、`max_rank` は丸めで変わらない
         let mut ranks: Vec<(i64, i64)> = Vec::new();
         for item in &self.items {
             match ranks.iter_mut().find(|(rank, _)| *rank == item.max_rank) {
@@ -222,7 +221,6 @@ impl EvaluateResult {
 
 /// `parseInputFile()`
 pub fn parse_input_file(path: &str) -> Result<Vec<EvaluationInputItem>, CliError> {
-    // `URL(fileURLWithPath: "")` は作業フォルダーを指す
     let target = if path.is_empty() { "." } else { path };
     let data = std::fs::read(target).map_err(|error| {
         CliError::Failure(cocoa_error_description(
@@ -246,7 +244,6 @@ pub fn run(values: &ParsedValues, env: &Environment, io: &mut Io<'_>) -> Result<
     let mut result_items = Vec::new();
     for item in input_items {
         let start = Instant::now();
-        // セットアップ
         let user_dictionary = item
             .user_dictionary
             .iter()
@@ -264,7 +261,6 @@ pub fn run(values: &ParsedValues, env: &Environment, io: &mut Io<'_>) -> Result<
             })
             .collect();
         converter.import_dynamic_user_dictionary(user_dictionary, Vec::new());
-        // 変換
         let mut composing_text = ComposingText::default();
         composing_text.insert_str_at_cursor_position(&item.query, &InputStyle::Direct);
         let request_options = options.make_evaluate_request_options(
@@ -297,7 +293,6 @@ pub fn run(values: &ParsedValues, env: &Environment, io: &mut Io<'_>) -> Result<
             outputs,
         ));
         execution_time += start.elapsed().as_secs_f64();
-        // Explicitly reset state
         converter.stop_composition();
     }
     let mut result = EvaluateResult::new(options.config_n_best, execution_time, result_items);

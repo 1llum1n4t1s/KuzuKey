@@ -252,7 +252,6 @@ pub struct ConvertRequestOptions {
     pub require_japanese_prediction: PredictionMode,
     pub require_english_prediction: PredictionMode,
     pub keyboard_language: KeyboardLanguage,
-    // KeyboardSettingのinjection用途
     pub english_candidate_in_roman2kana_input: bool,
     pub full_width_roman_candidate: bool,
     pub half_width_kana_candidate: bool,
@@ -261,7 +260,6 @@ pub struct ConvertRequestOptions {
     pub should_reset_memory: bool,
     /// 変換用
     pub text_replacer: TextReplacer,
-    // ディレクトリなど
     pub memory_directory_url: PathBuf,
     pub shared_container_url: PathBuf,
     /// providers to generate "special" candidates such as Unicode conversion.
@@ -272,7 +270,6 @@ pub struct ConvertRequestOptions {
     pub experimental_zenzai_predictive_input: bool,
     /// 通常の変換リクエストで classic typo correction をどう扱うかの設定。
     pub typo_correction_mode: TypoCorrectionMode,
-    // メタデータ
     pub metadata: Option<Metadata>,
     /// プライベートAPI
     pub request_query: RequestQuery,

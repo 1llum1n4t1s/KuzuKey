@@ -130,8 +130,6 @@ fn single_scalar_grapheme_behaviour_matches_swift() {
             diffs.push(format!("U+{v:X}: c alone rust not-one {one}"));
         }
     }
-    // 既知の差（MAP.md「Unicode の版の差」）: unicode-segmentation（Unicode 17 系）が Extend とみる 37 スカラーを、
-    // Swift 6.4.3 は Extend とみない。それ以外の差は無いことを固定する。
     assert!(
         diffs
             .iter()
@@ -161,8 +159,6 @@ fn grapheme_clusters_of_representative_sequences_match_swift() {
             (rust != r[1]).then(|| format!("{:?}: rust {rust} swift {}", r[0], r[1]))
         })
         .collect();
-    // 既知の差（MAP.md「Unicode の版の差」）: 直前に子音の無い Virama（U+094D・U+09CD・U+1B44）の直後に子音が続く列で、
-    // Rust は 1 つの書記素にまとめ、Swift は分ける。それ以外の列は全部一致する。
     let virama_only = g.seg.iter().all(|r| {
         let rust: String = r[0]
             .graphemes(true)

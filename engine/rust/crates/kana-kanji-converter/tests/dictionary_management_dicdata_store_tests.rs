@@ -38,7 +38,6 @@ fn dictionary_mock_url() -> PathBuf {
 
 #[test]
 fn test_export_user_dictionary_and_read_via_dicdata_store() {
-    // 1) Prepare sample user entries and export via DictionaryBuilder.exportDictionary
     let user_dir =
         std::env::temp_dir().join(format!("AzooKeyTests-user-export-{}", std::process::id()));
     let _ = fs::remove_dir_all(&user_dir);
@@ -77,22 +76,18 @@ fn test_export_user_dictionary_and_read_via_dicdata_store() {
     DictionaryBuilder::export_dictionary(&entries, &user_dir, "user", false, &cmap, None)
         .expect("export");
 
-    // 2) Wire DicdataStore with DictionaryMock as system dictionary, but point user URL to our export
     let mut store = DicdataStore::new(&dictionary_mock_url(), false);
     let mut state = store.prepare_state();
     state.update_user_dictionary_url(&user_dir, false);
 
-    // 3) Load LOUDS for user via store and get node index using the same char-map used to export
     let Some(louds) = store.load_louds("user", &mut state) else {
         panic!("Failed to load LOUDS for user");
     };
-    // Perfect match for ruby "あ"
     let ids_a = to_ids("あ", &cmap);
     let Some(index_a) = louds.search_node_index(&ids_a) else {
         panic!("searchNodeIndex failed for user ruby 'あ'");
     };
 
-    // 4) Fetch dicdata via DicdataStore API and validate entries + metadata
     let got = store.get_dicdata_from_loudstxt3("user", &[index_a], &state);
     let words_a: HashSet<String> = got
         .iter()
@@ -101,13 +96,11 @@ fn test_export_user_dictionary_and_read_via_dicdata_store() {
         .collect();
     let expected: HashSet<String> = ["亜".to_string(), "阿".to_string()].into_iter().collect();
     assert!(words_a.is_superset(&expected));
-    // User dictionary entries should carry isFromUserDictionary metadata
     assert!(got.iter().all(|d| {
         d.metadata
             .contains(DicdataElementMetadata::IS_FROM_USER_DICTIONARY)
     }));
 
-    // 5) Also check ruby "か"
     if let Some(index_k) = louds.search_node_index(&to_ids("か", &cmap)) {
         let v = store.get_dicdata_from_loudstxt3("user", &[index_k], &state);
         assert!(v.iter().any(|d| d.ruby == "か" && d.word == "蚊"));

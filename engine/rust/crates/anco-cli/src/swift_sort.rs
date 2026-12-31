@@ -15,7 +15,6 @@ fn minimum_merge_run_length(count: usize) -> usize {
     if count < (1 << BITS_TO_USE) {
         return count;
     }
-    // `Int.bitWidth - bitsToUse - c.leadingZeroBitCount`
     let offset = (usize::BITS - BITS_TO_USE) - count.leading_zeros();
     let mask = (1_usize << offset) - 1;
     (count >> offset) + usize::from(count & mask != 0)
@@ -141,7 +140,6 @@ fn merge_top_runs<T: Clone>(
         fn count(runs: &[Range<usize>], i: usize) -> usize {
             runs[i].end - runs[i].start
         }
-        // 元は「3つ前が後ろの2つの和以下」と「2つ前が後ろの2つの和以下」で、同じ処理になる
         if (last_index >= 3
             && count(runs, last_index - 3)
                 <= count(runs, last_index - 2) + count(runs, last_index - 1))
@@ -153,7 +151,6 @@ fn merge_top_runs<T: Clone>(
                 last_index -= 1;
             }
         } else if count(runs, last_index - 1) <= count(runs, last_index) {
-            // そのまま併合する
         } else {
             break;
         }

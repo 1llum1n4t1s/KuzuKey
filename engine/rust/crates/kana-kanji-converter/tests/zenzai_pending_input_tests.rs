@@ -78,7 +78,6 @@ fn test_pending_input_shows_the_previous_top_and_keeps_the_cache() {
         let Some((eos, _, next)) = deferred else {
             return;
         };
-        // 結果は 1 件で、前の先頭の候補に打ちかけが続く
         let candidates = candidates_of(&kana_kanji, &eos);
         assert_eq!(candidates.len(), 1, "{keys}");
         let text = candidates
@@ -90,7 +89,6 @@ fn test_pending_input_shows_the_previous_top_and_keeps_the_cache() {
             text.ends_with(keys.trim_start_matches("kyou")),
             "{keys}: {text}"
         );
-        // キャッシュは前の打鍵のまま（次の打鍵は、打ちかけがなかった場合と同じになる）
         assert_eq!(next.input_data, cache.input_data);
         assert_eq!(next.prefix_constraint, cache.prefix_constraint);
         assert_eq!(
@@ -109,10 +107,8 @@ fn test_pending_input_falls_back_when_the_cache_does_not_continue() {
     let (mut kana_kanji, mut state) = converter();
     let (cache, _) = settled_cache(&mut kana_kanji, &mut state, "kyou");
     for (keys, reason) in [
-        // 打ちかけが残っていない
         ("kyouha", "かなが確定した"),
         ("kyou", "同じ入力"),
-        // 打ちかけを除いた読みが、前の打鍵の読みと違う
         ("kyouhak", "前のキャッシュより 1 字以上先"),
         ("kyounk", "n と子音で「ん」が確定した"),
         ("kyouhh", "子音の重ねで「っ」が確定した"),
@@ -128,7 +124,6 @@ fn test_pending_input_falls_back_when_the_cache_does_not_continue() {
         );
     }
 
-    // 打ちかけを除いた読みが、キャッシュを作った入力の読みと同じときだけ引き継ぐ
     let cache = ZenzaiCache::new(
         ComposingText::new(0, Vec::new(), "きょうは".to_string()),
         PrefixConstraint::from_bytes(Vec::new()),
@@ -142,9 +137,7 @@ fn test_pending_input_falls_back_when_the_cache_does_not_continue() {
     };
     assert!(continues("きょうはk", 1));
     assert!(continues("きょうはky", 2));
-    // 打ちかけが無ければ、読み全体を比べる
     assert!(continues("きょうは", 0));
-    // 「ん」「っ」が確定した、1 字以上先へ進んだ、削除で戻った
     assert!(!continues("きょうはんk", 1));
     assert!(!continues("きょうはっk", 1));
     assert!(!continues("きょうはかk", 1));
@@ -156,7 +149,6 @@ fn test_pending_input_falls_back_when_the_cache_does_not_continue() {
 fn test_pending_input_falls_back_when_no_draft_satisfies_the_constraint() {
     let (mut kana_kanji, mut state) = converter();
     let (mut cache, _) = settled_cache(&mut kana_kanji, &mut state, "kyou");
-    // 辞書の語のどれとも合わない表記を、前の先頭の候補にする
     let word = DicdataElement::with_cid(
         "ほげほげ",
         "キョウ",

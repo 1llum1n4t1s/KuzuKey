@@ -55,7 +55,6 @@ fn sequential_input(c: &mut ComposingText, sequence: &str, input_style: &InputSt
 fn test_insert_at_cursor_position() {
     let direct = InputStyle::Direct;
     let roman = InputStyle::Roman2Kana;
-    // ダイレクト
     {
         let mut c = ComposingText::default();
         c.insert_str_at_cursor_position("あ", &direct);
@@ -73,7 +72,6 @@ fn test_insert_at_cursor_position() {
             )
         );
     }
-    // ローマ字
     {
         let input_style = &roman;
         let mut c = ComposingText::default();
@@ -106,7 +104,6 @@ fn test_insert_at_cursor_position() {
             )
         );
     }
-    // ローマ字で一気に入力
     {
         let input_style = &roman;
         let mut c = ComposingText::default();
@@ -124,7 +121,6 @@ fn test_insert_at_cursor_position() {
         assert_eq!(c.convert_target(), "あかふぁ");
         assert_eq!(c.convert_target_cursor_position(), 4);
     }
-    // ローマ字の特殊ケース(促音)
     {
         let mut c = ComposingText::default();
         sequential_input(&mut c, "itte", &roman);
@@ -140,7 +136,6 @@ fn test_insert_at_cursor_position() {
         assert_eq!(c.convert_target(), "いって");
         assert_eq!(c.convert_target_cursor_position(), 3);
     }
-    // ローマ字の特殊ケース(撥音)
     {
         let mut c = ComposingText::default();
         sequential_input(&mut c, "anta", &roman);
@@ -156,7 +151,6 @@ fn test_insert_at_cursor_position() {
         assert_eq!(c.convert_target(), "あんた");
         assert_eq!(c.convert_target_cursor_position(), 3);
     }
-    // ミックス
     {
         let mut c = ComposingText::default();
         c.insert_str_at_cursor_position("a", &direct);
@@ -186,8 +180,6 @@ fn test_insert_at_cursor_position() {
 fn test_moving_cursor_and_insert() {
     let roman = InputStyle::Roman2Kana;
     let fz = frozen();
-    // Note: 末尾以外の位置で入力すると、入力+{cs}が入力される。
-    // {cs}{cs}は{cs}に置換されるので、2つ以上が並ぶことはない
     {
         let mut c = ComposingText::default();
         sequential_input(&mut c, "nana", &roman);
@@ -210,7 +202,6 @@ fn test_moving_cursor_and_insert() {
         assert_eq!(c.convert_target_cursor_position(), 3);
     }
     {
-        // {cs}が2つ並ぶことはない
         let mut c = ComposingText::default();
         sequential_input(&mut c, "nana", &roman);
         _ = c.move_cursor_from_cursor_position(-1);
@@ -278,7 +269,7 @@ fn test_moving_cursor_and_insert() {
             c.input(),
             [el("k", &roman), cs(&fz), el("y", &roman), el("a", &roman)]
         );
-        assert_eq!(c.convert_target(), "kや"); // 「きゃ」にはならない
+        assert_eq!(c.convert_target(), "kや");
         assert_eq!(c.convert_target_cursor_position(), 2);
     }
 }
@@ -288,13 +279,11 @@ fn test_delete_forward() -> TestResult {
     let direct = InputStyle::Direct;
     let roman = InputStyle::Roman2Kana;
     let fz = frozen();
-    // ダイレクト
     {
         let mut c = ComposingText::default();
-        c.insert_str_at_cursor_position("あいうえお", &direct); // あいうえお|
-        _ = c.move_cursor_from_cursor_position(-3); // あい|うえお
-        // 「う」を消す
-        c.delete_forward_from_cursor_position(1); // あい|えお
+        c.insert_str_at_cursor_position("あいうえお", &direct);
+        _ = c.move_cursor_from_cursor_position(-3);
+        c.delete_forward_from_cursor_position(1);
         assert_eq!(
             c.input(),
             [
@@ -309,13 +298,11 @@ fn test_delete_forward() -> TestResult {
         assert_eq!(c.convert_target_cursor_position(), 2);
     }
 
-    // ローマ字（危険なケース）
     {
         let mut c = ComposingText::default();
-        c.insert_str_at_cursor_position("akafa", &roman); // あかふぁ|
-        _ = c.move_cursor_from_cursor_position(-1); // あかふ|ぁ
-        // 「ぁ」を消す
-        c.delete_forward_from_cursor_position(1); // あかふ
+        c.insert_str_at_cursor_position("akafa", &roman);
+        _ = c.move_cursor_from_cursor_position(-1);
+        c.delete_forward_from_cursor_position(1);
         assert_eq!(
             c.input(),
             [
@@ -328,7 +315,6 @@ fn test_delete_forward() -> TestResult {
         assert_eq!(c.convert_target(), "あかふ");
         assert_eq!(c.convert_target_cursor_position(), 3);
     }
-    // カスタム (危険なケース)
     {
         let table = InputTable::from_pairs([
             (vec![kp("o")], vec![vc("お"), vc("は")]),
@@ -340,10 +326,9 @@ fn test_delete_forward() -> TestResult {
         InputStyleManager::register_input_style(table, "denowb");
         let style = mapped("denowb");
         let mut c = ComposingText::default();
-        sequential_input(&mut c, "oy", &style); // おはよう|
-        _ = c.move_cursor_from_cursor_position(-3); // お|はよう
-        // 「は」を消す
-        c.delete_forward_from_cursor_position(1); // お|よう
+        sequential_input(&mut c, "oy", &style);
+        _ = c.move_cursor_from_cursor_position(-3);
+        c.delete_forward_from_cursor_position(1);
         assert_eq!(
             c.input(),
             [el("お", &fz), cs(&fz), el("よ", &fz), el("う", &fz)]
@@ -351,7 +336,6 @@ fn test_delete_forward() -> TestResult {
         assert_eq!(c.convert_target(), "およう");
         assert_eq!(c.convert_target_cursor_position(), 1);
     }
-    // カスタム (循環を含むケース)
     {
         let table = InputTable::from_pairs([
             (vec![kp("a")], vec![vc("あ")]),
@@ -362,10 +346,9 @@ fn test_delete_forward() -> TestResult {
         InputStyleManager::register_input_style(table, "custom_delete2");
         let style = mapped("custom_delete2");
         let mut c = ComposingText::default();
-        sequential_input(&mut c, "eaiu", &style); // えあ|
-        _ = c.move_cursor_from_cursor_position(-1); // え|あ
-        // 「あ」を消す
-        c.delete_forward_from_cursor_position(1); // え|
+        sequential_input(&mut c, "eaiu", &style);
+        _ = c.move_cursor_from_cursor_position(-1);
+        c.delete_forward_from_cursor_position(1);
         assert_eq!(c.input(), [el("e", &style)]);
         assert_eq!(c.convert_target(), "え");
         assert_eq!(c.convert_target_cursor_position(), 1);
@@ -377,8 +360,6 @@ fn test_delete_forward() -> TestResult {
 fn test_moving_cursor_and_delete_forward() {
     let roman = InputStyle::Roman2Kana;
     let fz = frozen();
-    // Note: 先端・末尾を含まない範囲を削除すると、削除位置に{cs}が入力される
-    // {cs}{cs}は{cs}に置換されるので、2つ以上が並ぶことはない
     {
         let mut c = ComposingText::default();
         sequential_input(&mut c, "txsu", &roman);
@@ -400,7 +381,6 @@ fn test_moving_cursor_and_delete_forward() {
         assert_eq!(c.convert_target_cursor_position(), 3);
     }
     {
-        // {cs}が2つ並ぶことはない
         let mut c = ComposingText::default();
         sequential_input(&mut c, "huransu", &roman);
         assert_eq!(c.convert_target(), "ふらんす");
@@ -437,7 +417,7 @@ fn test_moving_cursor_and_delete_forward() {
             c.input(),
             [el("a", &roman), el("t", &roman), cs(&fz), el("t", &roman)]
         );
-        assert_eq!(c.convert_target(), "あtt"); // 「あっt」にはならない
+        assert_eq!(c.convert_target(), "あtt");
         assert_eq!(c.convert_target_cursor_position(), 3);
     }
 }
@@ -470,31 +450,29 @@ fn test_difference_suffix() {
 #[test]
 fn test_index_map() -> TestResult {
     let roman = InputStyle::Roman2Kana;
-    // ローマ字
     {
         let mut c = ComposingText::default();
         sequential_input(&mut c, "kyouhaiitenkida", &roman);
         let map = c.input_index_to_surface_index_map();
         let at = |i: usize| map.get(&i).copied();
 
-        assert_eq!(at(0), Some(0)); // ""
-        assert_eq!(at(1), None); // k
-        assert_eq!(at(2), None); // y
-        assert_eq!(at(3), Some(2)); // o
-        assert_eq!(at(4), Some(3)); // u
-        assert_eq!(at(5), None); // h
-        assert_eq!(at(6), Some(4)); // a
-        assert_eq!(at(7), Some(5)); // i
-        assert_eq!(at(8), Some(6)); // i
-        assert_eq!(at(9), None); // t
-        assert_eq!(at(10), Some(7)); // e
-        assert_eq!(at(11), None); // n
-        assert_eq!(at(12), None); // k
-        assert_eq!(at(13), Some(9)); // i
-        assert_eq!(at(14), None); // d
-        assert_eq!(at(15), Some(10)); // a
+        assert_eq!(at(0), Some(0));
+        assert_eq!(at(1), None);
+        assert_eq!(at(2), None);
+        assert_eq!(at(3), Some(2));
+        assert_eq!(at(4), Some(3));
+        assert_eq!(at(5), None);
+        assert_eq!(at(6), Some(4));
+        assert_eq!(at(7), Some(5));
+        assert_eq!(at(8), Some(6));
+        assert_eq!(at(9), None);
+        assert_eq!(at(10), Some(7));
+        assert_eq!(at(11), None);
+        assert_eq!(at(12), None);
+        assert_eq!(at(13), Some(9));
+        assert_eq!(at(14), None);
+        assert_eq!(at(15), Some(10));
     }
-    // ローマ字 (composition-separatorがあるケース)
     {
         let mut c = ComposingText::default();
         sequential_input(&mut c, "aka", &roman);
@@ -502,13 +480,12 @@ fn test_index_map() -> TestResult {
         let map = c.input_index_to_surface_index_map();
         let at = |i: usize| map.get(&i).copied();
 
-        assert_eq!(at(0), Some(0)); // ""
-        assert_eq!(at(1), Some(1)); // a
-        assert_eq!(at(2), None); // k
-        assert_eq!(at(3), Some(2)); // a
-        assert_eq!(at(4), Some(2)); // {cs}
+        assert_eq!(at(0), Some(0));
+        assert_eq!(at(1), Some(1));
+        assert_eq!(at(2), None);
+        assert_eq!(at(3), Some(2));
+        assert_eq!(at(4), Some(2));
     }
-    // カスタム (循環を含むケース)
     {
         let table = InputTable::from_pairs([
             (vec![kp("a")], vec![vc("あ")]),
@@ -523,17 +500,16 @@ fn test_index_map() -> TestResult {
         let map = c.input_index_to_surface_index_map();
         let at = |i: usize| map.get(&i).copied();
 
-        assert_eq!(at(0), Some(0)); // ""
-        assert_eq!(at(1), None); // a
-        assert_eq!(at(2), None); // i
-        assert_eq!(at(3), Some(1)); // u
-        assert_eq!(at(4), None); // a
-        assert_eq!(at(5), None); // i
-        assert_eq!(at(6), Some(2)); // u
-        assert_eq!(at(7), Some(3)); // e
+        assert_eq!(at(0), Some(0));
+        assert_eq!(at(1), None);
+        assert_eq!(at(2), None);
+        assert_eq!(at(3), Some(1));
+        assert_eq!(at(4), None);
+        assert_eq!(at(5), None);
+        assert_eq!(at(6), Some(2));
+        assert_eq!(at(7), Some(3));
     }
     {
-        // ローマ字
         InputStyleManager::register_input_style(
             InputTable::from_pairs([
                 (vec![kp("k"), kp("i")], vec![]),
@@ -548,11 +524,10 @@ fn test_index_map() -> TestResult {
         assert_eq!(c.input().len(), 2);
         let map = c.input_index_to_surface_index_map();
         let at = |i: usize| map.get(&i).copied();
-        assert_eq!(at(0), Some(0)); // ""
-        assert_eq!(at(1), None); // k
-        assert_eq!(at(2), Some(0)); // i
+        assert_eq!(at(0), Some(0));
+        assert_eq!(at(1), None);
+        assert_eq!(at(2), Some(0));
     }
-    // 逆引き
     {
         let mut c = ComposingText::default();
         sequential_input(&mut c, "sakujoshori", &roman);

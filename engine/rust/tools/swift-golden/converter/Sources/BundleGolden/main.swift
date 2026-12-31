@@ -1,9 +1,3 @@
-// `Bundle.module`（SwiftPM が作る resource_bundle_accessor）が Windows で指す場所を実測する。
-// 使い方は ../../README.md（converter の節）。モード:
-//   `resolve [出力]`: 実行ファイルの場所・`Bundle.main`・`withDefaultDictionary()` が使った辞書フォルダー・
-//                     絵文字辞書の有無を JSON で書く（出力を省くと標準出力）。
-// `Bundle.module` は対象の内側でだけ見える internal なので、`DicdataStore` の private な `dictionaryURL` を
-// Mirror で読んで、解決の結果を調べる（`@testable import` と `-enable-testing` が要る）。
 @testable import KanaKanjiConverterModule
 import Foundation
 import KanaKanjiConverterModuleWithDefaultDictionary

@@ -218,7 +218,6 @@ impl DicdataStore {
                 continue;
             };
             let words = if index == 0 {
-                // 読み全体の長さの語だけは、学習を使わずに引く
                 let mut words = if count > 1 {
                     self.words_from(&text, 0, Some(0..count - 1), state)
                 } else {
@@ -288,16 +287,11 @@ impl DicdataStore {
         let is_usable = |data: &DicdataElement| {
             use_learned || !data.metadata.contains(DicdataElementMetadata::IS_LEARNED)
         };
-        // 終わりの数語だけを作り直す
         let mut split = words.len();
         let mut count = 0;
         for word in words.iter().rev() {
             let length = character_count(&word.ruby);
-            if length == 0
-                || word.word.is_empty()
-                // 最後の語は、長くても作り直す（文をまとめて覚えた語のことがある）
-                || (count > 0 && count + length > RUBY_LIMIT)
-            {
+            if length == 0 || word.word.is_empty() || (count > 0 && count + length > RUBY_LIMIT) {
                 break;
             }
             split -= 1;
@@ -314,10 +308,8 @@ impl DicdataStore {
         let ruby: String = tail.iter().map(|word| word.ruby.as_str()).collect();
         let ruby = ruby.to_hiragana();
 
-        // 位置（読みの文字数・表記のバイト数）ごとの並び。前から順に伸ばす
         let mut positions: BTreeMap<(usize, usize), Vec<Path>> = BTreeMap::new();
         positions.insert((0, 0), vec![start]);
-        // 確定した単語の並びは、辞書に無い単語（覚えた語など）があっても必ず入れる
         let mut committed = BTreeMap::new();
         let mut at = (0, 0);
         for word in tail {
@@ -365,14 +357,12 @@ impl DicdataStore {
         }
 
         let mut ends = positions.remove(&(count, surface.len()))?;
-        // 句点を打たずに文が終わっていて、読みは次の文かもしれない
         for path in ends.clone() {
             let value = path.value + self.get_eos_value(path.rcid);
             push_path(
                 &mut ends,
                 Path {
                     value,
-                    // 文が変わっても、離れた語は忘れない
                     left: path.left.followed_by(Role::Break),
                     ..Path::START
                 },
@@ -443,7 +433,6 @@ impl DicdataStore {
                 };
                 let ruby = characters(&data.ruby);
                 let ruby = join(ruby.get(count - index..).unwrap_or_default());
-                // 左に入る分を除いた残りの品詞。終わりが助詞などなら分からないので、名詞とみなす
                 let lcid = if matches!(role(word, data.rcid), Role::Content(_)) {
                     data.rcid
                 } else {
@@ -453,7 +442,6 @@ impl DicdataStore {
                 part.word = word.to_owned();
                 part.ruby = ruby;
                 part.lcid = lcid;
-                // 意味は左の語も含めた 1 語のものなので、左とのつながりは見ない
                 part.mid = MIDData::Eos.mid();
                 part.metadata = DicdataElementMetadata::EMPTY;
                 let value = value - self.get_cc_value(CIDData::Bos.cid(), lcid);

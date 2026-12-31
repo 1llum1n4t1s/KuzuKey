@@ -59,17 +59,11 @@ fn is_user_word(data: &DicdataElement) -> bool {
 /// つながり方の近い品詞の組
 fn class(cid: i64) -> i64 {
     match CIDData::base(cid) {
-        // 形容詞
         11..=146 => 11,
-        // 助詞
         147..=368 => 147,
-        // 助動詞
         369..=554 => 369,
-        // 接続詞・接頭詞・連体詞
         555..=560 | 1315 => 555,
-        // 動詞
         561..=1280 => 561,
-        // 副詞・名詞
         1281..=1314 => 1281,
         other => other,
     }
@@ -83,7 +77,6 @@ fn fits(
     single: bool,
 ) -> bool {
     if single {
-        // 1 語どうしは、自立語か付属語かだけを見る（「よく」と「良く」のように、品詞は表記で違うため）
         kind(learned.lcid) == kind(first.lcid) && kind(learned.rcid) == kind(last.rcid)
     } else {
         class(learned.lcid) == class(first.lcid) && class(learned.rcid) == class(last.rcid)
@@ -109,7 +102,6 @@ fn spelling(
 ) -> Spelling {
     let mut value = data.value();
     if data.metadata.contains(DicdataElementMetadata::IS_LEARNED) {
-        // 覆う単語の数で足すので、同じ範囲を 1 語で替えても、分けて替えても、足す点は同じになる
         value += learned * (end - start) as PValue;
     }
     Spelling {
@@ -147,7 +139,6 @@ impl DicdataStore {
         lattice: &Lattice,
         constraint: &PrefixConstraint,
     ) -> Option<RegisteredNode> {
-        // 本家の辞書では変えない
         if self.learned == 0.0 {
             return None;
         }
@@ -196,7 +187,6 @@ impl DicdataStore {
             return None;
         }
         let starts = match self.left() {
-            // 左の文の続き。部分確定の続きなら、`head` が確定した語の品詞を持つ
             Some(left) if head.data().rcid == CIDData::Bos.cid() => left.ends.clone(),
             _ => vec![Path {
                 rcid: head.data().rcid,
@@ -241,7 +231,6 @@ impl DicdataStore {
                     continue;
                 }
                 let words = words.entry(node.range).or_default();
-                // 覚えた直後の語は、ラティスに同じものが何度も入る
                 if !words.iter().any(|other| is_same_word(other, data)) {
                     words.push(data.clone());
                 }

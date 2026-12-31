@@ -70,7 +70,6 @@ impl Kana2Kanji {
         while count <= prepart.data.len().min(3)
             && let Some(element) = prefix_candidate_data.pop()
         {
-            // prefixCandidateを更新する
             {
                 prefix_candidate.value -= element.value();
                 prefix_candidate.value -= self.dicdata_store.get_cc_value(
@@ -136,7 +135,6 @@ impl Kana2Kanji {
                 };
                 let w_value = data.value();
                 let new_value = prefix_candidate.value + mm_value + cc_value + w_value;
-                // 追加すべきindexを取得する
                 let lastindex: usize = result
                     .iter()
                     .rposition(|candidate| candidate.value >= new_value)
@@ -144,11 +142,9 @@ impl Kana2Kanji {
                 if lastindex == n_best {
                     continue;
                 }
-                // カウントがオーバーしている場合は除去する
                 if result.len() >= n_best {
                     result.pop();
                 }
-                // 共通接頭辞を切り落とす
                 let word_chars = characters(&data.word);
                 let text: String = word_chars
                     .iter()
@@ -200,7 +196,6 @@ impl Kana2Kanji {
                     let w_value = data.value();
                     let new_value = candidate.value + mm_value + cc_value + w_value;
 
-                    // 追加すべきindexを取得する
                     let last_index: usize = result
                         .iter()
                         .rposition(|candidate| candidate.value >= new_value)
@@ -208,7 +203,6 @@ impl Kana2Kanji {
                     if last_index == n_best {
                         continue;
                     }
-                    // カウントがオーバーしている場合は除去する
                     if result.len() >= n_best {
                         result.pop();
                     }

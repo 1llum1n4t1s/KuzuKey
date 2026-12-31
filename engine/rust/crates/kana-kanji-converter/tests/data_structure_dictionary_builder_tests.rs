@@ -55,7 +55,7 @@ fn shard_components(node_index: usize) -> (usize, usize) {
 
 fn char_map(chars: &[Character]) -> HashMap<Character, u8> {
     let mut map: HashMap<Character, u8> = HashMap::new();
-    let mut next: u8 = 1; // 0 is reserved in LOUDS
+    let mut next: u8 = 1;
     for c in chars {
         if !map.contains_key(c) {
             map.insert(c.clone(), next);
@@ -94,7 +94,6 @@ fn sorted_ruby_chars(entries: &[DicdataElement]) -> Vec<Character> {
     chars
 }
 
-// loudstxt3 header helpers
 fn header_count(data: &[u8]) -> usize {
     usize::from(data[0]) | (usize::from(data[1]) << 8)
 }
@@ -184,8 +183,6 @@ mod dictionary_builder_tests {
 
     #[test]
     fn test_escaped_identifier_filenames() {
-        // Verify that shards for special first characters are escaped in filenames.
-        // and that loading via DicdataStore with the raw character succeeds.
         let parent = TmpDir::new("escaped-id");
         let louds_dir = parent.path().join("louds");
         fs::create_dir_all(&louds_dir).expect("create louds dir");
@@ -199,16 +196,13 @@ mod dictionary_builder_tests {
         DictionaryBuilder::export_dictionary(&entries, &louds_dir, "ignored", true, &cmap, None)
             .expect("export");
 
-        // Files exist with escaped identifiers
-        let escaped_space = DictionaryBuilder::escaped_identifier(" "); // [0020]
-        let escaped_slash = DictionaryBuilder::escaped_identifier("/"); // [002F]
+        let escaped_space = DictionaryBuilder::escaped_identifier(" ");
+        let escaped_slash = DictionaryBuilder::escaped_identifier("/");
         assert_exists(&louds_dir.join(format!("{escaped_space}.louds")));
         assert_exists(&louds_dir.join(format!("{escaped_slash}.louds")));
-        // At least shard 0 should exist for both
         assert_exists(&louds_dir.join(format!("{escaped_space}0.loudstxt3")));
         assert_exists(&louds_dir.join(format!("{escaped_slash}0.loudstxt3")));
 
-        // Loading via DicdataStore with raw identifiers should resolve using escape mapping
         let mut store = DicdataStore::new(parent.path(), false);
         let mut state = store.prepare_state();
         let Some(louds_space) = store.load_louds(" ", &mut state) else {
@@ -218,7 +212,6 @@ mod dictionary_builder_tests {
             panic!("Failed to load LOUDS for slash via DicdataStore");
         };
 
-        // Search both entries
         let Some(i) = louds_space.search_node_index(&to_ids(" ", &cmap)) else {
             panic!("space ruby not found in LOUDS");
         };

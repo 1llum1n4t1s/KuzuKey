@@ -162,7 +162,6 @@ impl TrieNode {
             KeyElement::Piece(InputPiece::Key {
                 input, modifiers, ..
             }) => {
-                // 元のとおり、規則側の署名は `intention` を使わず `input` で作る。
                 let sig = KeySignature {
                     input: input.clone(),
                     modifiers: modifiers.clone(),
@@ -493,7 +492,6 @@ impl InputTable {
             let Some(piece) = piece_at(top.depth) else {
                 continue;
             };
-            // 1) 具体的な辺
             match &piece {
                 InputPiece::Character(c) => {
                     if let Some(next) = top.node.char_children.get(c) {
@@ -527,7 +525,6 @@ impl InputTable {
                     modifiers,
                 } => {
                     let ch = intention.as_ref().unwrap_or(input);
-                    // 実際の入力の文字の規則を先に、次に key の規則を試す。
                     if let Some(next) = top.node.char_children.get(ch) {
                         consider(
                             next,
@@ -557,7 +554,6 @@ impl InputTable {
                 }
             }
 
-            // 2) `.any1` の代替（解決済みの文字と同じときだけ）
             if top.state.resolved_any1.as_ref().unwrap_or(&piece) == &piece
                 && let Some(next_any) = top.node.any1_child.as_deref()
             {
@@ -596,7 +592,6 @@ impl InputTable {
         {
             let delete_count = best.depth.saturating_sub(1);
             if delete_count > 0 {
-                // best.depth - 1 <= buffer.len() は pieceAt が保証する。
                 buffer.truncate(buffer.len() - delete_count);
             }
             buffer.extend(kana);

@@ -1,13 +1,3 @@
-# 元の Swift エンジン（engine/）を Windows で動かすための環境を整えて swift を呼ぶ。
-# 例: pwsh -NoProfile -File engine\rust\tools\swift.ps1 build -c release --product CliTool
-#     pwsh -NoProfile -File engine\rust\tools\swift.ps1 test -c release
-# 必要なもの: Swift 6.4.3（winget Swift.Toolchain）、Visual Studio Build Tools 2026（C++）。
-# - VS の開発環境が無いと link が見つからない。
-# - SDKROOT はユーザー環境変数にあるが、新しいプロセスに入っていないことがあるので読み直す。
-# - 開発者モードが無効だと git がシンボリックリンクを作れないので core.symlinks=false にする。
-#   swift-argument-parser の Plugins/*/GenerateCommon はリンクの代わりにテキストになるので、
-#   `swift test` の前に ../GenerateCommon フォルダーの実体へ置き換える（下で自動で行う）。
-# - 実行時は Swift の Runtimes\6.4.3\usr\bin が PATH に要る。無いと終了コード 53 で何も出さずに終わる。
 $ErrorActionPreference = 'Stop'
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 $env:SDKROOT = [Environment]::GetEnvironmentVariable('SDKROOT', 'User')

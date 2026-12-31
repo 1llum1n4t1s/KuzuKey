@@ -35,7 +35,6 @@ pub struct DicdataStoreState {
     /// ユーザー辞書のシャードのバイト列。`user_dictionary_louds` と同じ寿命で捨てる。
     user_dictionary_shards: Mutex<HashMap<String, Arc<[u8]>>>,
 
-    // user_shortcuts 辞書
     user_shortcuts_has_loaded: bool,
     user_shortcuts_louds: Option<Arc<Louds>>,
 
@@ -303,7 +302,6 @@ impl DicdataStoreState {
         for name in user_dictionary_files {
             match user_dictionary_url.join(name).try_exists() {
                 Ok(exists) => has_user_dictionary_file |= exists,
-                // あるかどうかを調べられないときは、共有せず、答えも覚えない
                 Err(_) => return false,
             }
         }
@@ -326,7 +324,6 @@ impl DicdataStoreState {
     /// 保存できないとき。
     pub fn save_memory(&mut self) -> Result<(), LearningMemoryError> {
         let saved = self.learning_memory_manager.save();
-        // 失敗しても、ファイルは書き換わっていることがある
         if !matches!(saved, Ok(false)) {
             self.reset_memory_louds_cache();
         }
@@ -338,10 +335,11 @@ impl DicdataStoreState {
     /// # Errors
     /// 消せないとき。
     pub fn remove_stale_learning_files(&mut self) -> std::io::Result<()> {
-        if self.learning_memory_manager.remove_stale_files()? {
+        let removed = self.learning_memory_manager.remove_stale_files();
+        if !matches!(removed, Ok(false)) {
             self.reset_memory_louds_cache();
         }
-        Ok(())
+        removed.map(|_| ())
     }
 
     /// `resetMemory()`
@@ -385,13 +383,11 @@ impl DicdataStoreState {
         candidate: &Candidate,
         previous: Option<&DicdataElement>,
     ) {
-        // 学習対象外の候補は無視
         if !candidate.is_learning_target {
             return;
         }
         if let Some(previous) = previous {
             if self.learning_memory_manager.counts_once {
-                // 前の語はもう覚えているので、つないで覚えるときにだけ使う
                 self.learning_memory_manager
                     .update_with_part(std::slice::from_ref(previous), &candidate.data);
                 return;
@@ -411,7 +407,6 @@ impl DicdataStoreState {
         candidate: &Candidate,
         prediction_candidate: &PostCompositionPredictionCandidate,
     ) {
-        // 学習対象外の候補は無視
         if !candidate.is_learning_target {
             return;
         }
@@ -424,7 +419,6 @@ impl DicdataStoreState {
                 target_data,
                 replacement_data,
             } => {
-                // `dropLast(k)` は k が要素数より大きければ空になる
                 let keep = candidate.data.len().saturating_sub(target_data.len());
                 let kept: Vec<DicdataElement> = candidate.data.iter().take(keep).cloned().collect();
                 self.learning_memory_manager

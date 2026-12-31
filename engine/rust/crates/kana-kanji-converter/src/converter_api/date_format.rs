@@ -87,7 +87,6 @@ fn civil_at(unix_seconds: f64, utc_offset: i64) -> Civil {
 
 /// `(元号の添字, 元号の年)`
 fn japanese_era(civil: &Civil) -> Option<(usize, i64)> {
-    // 大化（添字 0）より前も大化として数える（実測。開始は 645 年）
     let mut found = Some((0, civil.year - 644));
     for (index, &(start_days, _, _, _)) in JAPANESE_ERAS.iter().enumerate().skip(1) {
         if civil.days >= start_days {
@@ -253,7 +252,6 @@ impl DateFormatter {
                 if han && self.calendar == CalendarIdentifier::Japanese && ja && year == 1 {
                     out.push('元');
                 } else if han && ja && self.calendar == CalendarIdentifier::Japanese {
-                    // 和暦で「年」が続くときは桁をそろえない（実測）
                     out.push_str(&year.to_string());
                 } else if count == 2 {
                     out.push_str(&pad(year % 100, 2));

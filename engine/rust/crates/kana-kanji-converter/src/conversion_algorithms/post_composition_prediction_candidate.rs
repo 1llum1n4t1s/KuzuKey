@@ -74,7 +74,6 @@ impl PostCompositionPredictionCandidate {
                 target_data,
                 replacement_data,
             } => {
-                // `removeLast(_:)` は個数が足りないと停止する
                 let kept = unwrap_or_trap(candidate.data.len().checked_sub(target_data.len()));
                 candidate.data.truncate(kept);
                 candidate.data.extend(replacement_data.iter().cloned());

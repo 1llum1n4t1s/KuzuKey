@@ -41,7 +41,6 @@ pub fn construct_piece_map(
 }
 
 fn piece_character(s: &str) -> KeyElement {
-    // 呼び出しはすべて 1 文字のリテラルなので、`Character::new` は失敗しない。
     KeyElement::Piece(InputPiece::Character(character(s)))
 }
 

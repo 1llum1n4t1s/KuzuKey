@@ -166,7 +166,6 @@ fn test_azik_full_conversion() {
         {
             let mut converter = with_default_dictionary();
             let mut c = ComposingText::default();
-            // ： -> ー, sk -> しん, dq → だい, kf -> き, ds: です
             c.insert_str_at_cursor_position("azu：ki：haskzidqnokf：bo：doapurids", &azik);
             assert_eq!(
                 c.convert_target(),
@@ -180,7 +179,6 @@ fn test_azik_full_conversion() {
         {
             let mut converter = with_default_dictionary();
             let mut c = ComposingText::default();
-            // yp -> よう, xp -> しょう, kf -> き, kr -> から, kyh -> きゅう, rk -> りん, kd -> けん, pp -> ぽう, ： -> ー, kw -> けい, gr -> がら, ； -> っ, kp -> こう, dq -> だい, sz -> さん, kk -> きん, tq -> たい, zq -> ざい, tw -> てい
             c.insert_str_at_cursor_position("ypxpkfkrtenisusuieiyakyhxprkzikdppnadosamazamanasupo：tuwokwkdsinagrsodatixpga；kpzidqharoszzerusukkkpnitqzqsiteorigoruhuyatenisuwonara；twta", &azik);
             assert_eq!(c.convert_target(), LONG_KANA);
             assert_eq!(
@@ -191,7 +189,6 @@ fn test_azik_full_conversion() {
     }
 }
 
-// 1文字ずつ変換する
 #[test]
 fn test_gradual_conversion() {
     let mut converter = with_default_dictionary();
@@ -207,13 +204,11 @@ fn test_gradual_conversion() {
     }
 }
 
-// 1文字ずつ変換する
 #[test]
 fn test_roman2_kana_gradual_conversion() {
     let mut converter = with_default_dictionary();
     let mut c = ComposingText::default();
     let text = LONG_ROMAN;
-    // 許容される変換結果
     let possibles = [
         "幼少期からテニス水泳野球少林寺拳法など様々なスポーツを経験しながら育ち小学校時代はロサンゼルス近郊に滞在しておりゴルフやテニスを習っていた",
         "幼少期からテニス水泳野球少林寺拳法など様々なスポーツを経験しながら育ち小学校時代はロサンゼルス近郊に滞在しておりゴルフやテニスをならっていた",
@@ -229,17 +224,14 @@ fn test_roman2_kana_gradual_conversion() {
     }
 }
 
-// 2,3文字ずつ変換する
 #[test]
 fn test_semi_gradual_conversion() {
     let mut converter = with_default_dictionary();
     let mut c = ComposingText::default();
     let chars = characters(LONG_KANA);
     let mut left_index = 0_usize;
-    // Swift の `Int.random(in: 1 ... 5)` の代わりの擬似乱数（結果は乱数に依存しない）
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
 
-    // ランダムに1~5文字ずつ追加していく
     while left_index != chars.len() {
         state ^= state << 13;
         state ^= state >> 7;
@@ -261,13 +253,11 @@ fn test_semi_gradual_conversion() {
     }
 }
 
-// memo: このケースで単漢字変換などの結果が得られない問題があった
 #[test]
 fn test_kimi_and_then_delete() {
     let mut converter = with_default_dictionary();
     let mut c = ComposingText::default();
     let text = "kimi";
-    // 許容される変換結果
     let possibles = ["君", "気味", "黄身"];
     for ch in characters(text) {
         c.insert_str_at_cursor_position(ch.as_str(), &InputStyle::Roman2Kana);
@@ -277,19 +267,16 @@ fn test_kimi_and_then_delete() {
             assert!(possibles.contains(&first.as_str()));
         }
     }
-    // 1文字削除
     c.delete_backward_from_cursor_position(1);
     let results = texts(&mut converter, &c, &request_options(false));
     assert!(results.iter().any(|t| t == "黄"));
 }
 
-// memo: このケースでfatalErrorが発生する不具合が生じることがあった
 #[test]
 fn test_itta_and_then_delete() {
     let mut converter = with_default_dictionary();
     let mut c = ComposingText::default();
     let text = "itta";
-    // 許容される変換結果
     let possibles = ["いった", "行った", "言った"];
     for ch in characters(text) {
         c.insert_str_at_cursor_position(ch.as_str(), &InputStyle::Roman2Kana);
@@ -299,14 +286,11 @@ fn test_itta_and_then_delete() {
             assert!(possibles.contains(&first.as_str()));
         }
     }
-    // 1文字削除
     c.delete_backward_from_cursor_position(1);
     let results = texts(&mut converter, &c, &request_options(false));
     assert!(results.iter().any(|t| t == "言っ"));
 }
 
-// 1文字ずつ入力するが、時折削除を行う
-// memo: 内部実装としてはdeleted_last_nのテストを意図している
 #[test]
 fn test_gradual_conversion_with_delete() {
     let mut converter = with_default_dictionary();
@@ -338,7 +322,6 @@ fn test_gradual_conversion_with_delete() {
         }
     }
 
-    // 全文を入れてから、空になるまで 1 文字ずつ削除する
     converter.stop_composition();
     let mut c = ComposingText::default();
     c.insert_str_at_cursor_position(LONG_KANA, &InputStyle::Direct);
@@ -470,14 +453,12 @@ fn test_input_table_edge_cases() -> TestResult {
 type Case = (&'static str, &'static str);
 
 fn run_cases(cases: &[Case], input_style: &InputStyle, options: &ConvertRequestOptions) {
-    // full input
     for (input, expect) in cases {
         let mut converter = with_default_dictionary();
         let mut c = ComposingText::default();
         sequential_input(&mut c, input, input_style);
         assert_eq!(first_text(&mut converter, &c, options), s(expect));
     }
-    // gradual input
     for (input, expect) in cases {
         let mut converter = with_default_dictionary();
         let mut c = ComposingText::default();
@@ -492,10 +473,8 @@ fn run_cases(cases: &[Case], input_style: &InputStyle, options: &ConvertRequestO
     }
 }
 
-// 必ず正解すべきテストケース
 #[test]
 fn test_must_cases() {
-    // ダイレクト入力
     {
         let cases: [Case; 6] = [
             ("つかっている", "使っている"),
@@ -509,7 +488,6 @@ fn test_must_cases() {
         options.require_japanese_prediction = PredictionMode::Disabled;
         run_cases(&cases, &InputStyle::Direct, &options);
     }
-    // ローマ字入力
     {
         let cases: [Case; 3] = [
             ("tukatteiru", "使っている"),
@@ -520,7 +498,6 @@ fn test_must_cases() {
         options.require_japanese_prediction = PredictionMode::Disabled;
         run_cases(&cases, &InputStyle::Roman2Kana, &options);
     }
-    // typo訂正アリ
     {
         let cases: [Case; 3] = [
             ("たいかくせい", "大学生"),
@@ -569,7 +546,7 @@ fn accuracy_run(name: &str, cases: &[(&str, &[&str])], disable_japanese_predicti
         "{name} Result: accuracy {accuracy}, score {score}, count {}",
         cases.len()
     );
-    assert!(accuracy > 0.7); // 0.7 < acuracy
+    assert!(accuracy > 0.7);
 }
 
 const ACCURACY_CASES: &[(&str, &[&str])] = &[
@@ -929,14 +906,11 @@ const MEANING_CASES: &[(&str, &str)] = &[
     ("かんぶん、こぶん", "漢文、古文"),
 ];
 
-// 変換結果が比較的一意なテストケースを無数に持ち、一定の割合を正解することを要求する
-// 辞書を更新した結果性能が悪化したら気付ける
 #[test]
 fn test_accuracy() {
     accuracy_run("test_accuracy", ACCURACY_CASES, false);
 }
 
-// 口語表現を中心にテストする
 #[test]
 fn test_verbal_accuracy() {
     accuracy_run("test_verbal_accuracy", VERBAL_CASES, false);
@@ -976,5 +950,5 @@ fn test_meaning_based_conversion_accuracy() {
         "test_meaning_based_conversion_accuracy Result: accuracy {accuracy}, score {score}, count {}",
         MEANING_CASES.len()
     );
-    assert!(accuracy > 0.7); // 0.7 < accuracy
+    assert!(accuracy > 0.7);
 }

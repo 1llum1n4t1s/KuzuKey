@@ -95,7 +95,6 @@ fn test_tabs_are_not_learned_as_words_or_combined_entries() {
 
     manager.update(&[valid.clone(), invalid_word, valid.clone()]);
     assert!(manager.save().expect("save"));
-    // Re-merge the saved data to check numeric rows and metadata stay aligned.
     manager.update(std::slice::from_ref(&valid));
     assert!(manager.save().expect("save"));
     let data = fs::read(dir.path().join("memory0.loudstxt3")).expect("read");
@@ -210,15 +209,12 @@ fn test_pause_file_is_cleared_on_init() {
     manager.update(&[element]);
     manager.save().expect("save");
 
-    // ポーズファイルを設置
     let pause_url = dir.path().join(".pause");
     fs::write(&pause_url, []).expect("create pause file");
     assert!(LongTermLearningMemory::memory_collapsed(dir.path()));
 
-    // ここで副作用が発生
     let _ = manager.update_config(config);
 
-    // 学習の破壊状態が回復されていることを確認
     assert!(!LongTermLearningMemory::memory_collapsed(dir.path()));
     let _ = fs::remove_file(&pause_url);
 }
@@ -332,10 +328,8 @@ fn test_memory_shard_cache_is_refreshed_by_save_and_forget() {
             .iter()
             .any(|d| d.word == target.word && d.ruby == target.ruby)
     };
-    // シャードを読み込ませる。
     assert!(has(&learned(&mut dicdata_store, &mut state, &ids), &first));
 
-    // 保存のあとに、新しい語が見える。
     let second = element("テスト二", "テスト", CIDData::一般名詞, -10.0);
     state
         .learning_memory_manager
@@ -345,7 +339,6 @@ fn test_memory_shard_cache_is_refreshed_by_save_and_forget() {
     assert!(has(&dicdata, &first));
     assert!(has(&dicdata, &second));
 
-    // 忘れたあとに、その語が見えなくなる。
     state
         .forget_memory(&forget_candidate(&second))
         .expect("forget");
@@ -370,7 +363,6 @@ fn test_unsaved_word_ending_at_the_new_character_is_looked_up() {
 
     let mut composing_text = ComposingText::default();
     composing_text.insert_str_at_cursor_position("てすと", &InputStyle::Direct);
-    // 「てす」までは前の打鍵で引いてあり、今回は 3 字目で終わる語だけを引く
     let nodes = dicdata_store.lookup_dicdata(
         &composing_text,
         None,
@@ -419,7 +411,6 @@ fn test_forget_memory_of_reading_keeps_other_readings() {
 
 #[test]
 fn test_coarse_forget_memory() {
-    // ForgetMemoryは「粗い」チェックを行うため、品詞が異なっていても同時に忘却される
     let dir = TmpDir::new("LearningManagerPersistence");
     let mut dicdata_store = DicdataStore::new(&resource_url(), false);
 
@@ -509,7 +500,6 @@ fn shrunk(name: &str) -> TmpDir {
 fn test_remove_stale_shards_after_shrinking() {
     let dir = shrunk("LearningMemoryShrink");
     let mut expected = file_names(dir.path());
-    // 保存だけでは、本家と同じく余りが残る。
     assert!(expected.iter().any(|name| name == "memory1.loudstxt3"));
     assert!(expected.iter().any(|name| name == "memory1.loudstxt3.2"));
     expected.retain(|name| name != "memory1.loudstxt3" && name != "memory1.loudstxt3.2");
@@ -526,6 +516,77 @@ fn test_remove_stale_shards_after_shrinking() {
         dir.path(),
     );
     assert_eq!(words.first().map(|word| word.word.as_str()), Some("語5"));
+}
+
+/// 書き出しの途中で止まると残る一時ファイルと、名前が似ているだけのファイルを置く。
+fn leave_temporaries(dir: &Path) -> [&'static str; 3] {
+    for name in [
+        "memory0.loudstxt3.2.123.4.tmp",
+        "memory.louds.2.123.5.tmp",
+        "memory.memorymetadata.123.6.tmp",
+    ] {
+        fs::write(dir.join(name), []).expect("write");
+    }
+    let unrelated = [
+        "memory0.loudstxt3.2.tmp",
+        "memory.txt.123.4.tmp",
+        "user.louds.1.2.tmp",
+    ];
+    for name in unrelated {
+        fs::write(dir.join(name), []).expect("write");
+    }
+    unrelated
+}
+
+/// 使用中で消せない一時ファイルがあっても、余りのシャードは消す
+#[cfg(windows)]
+#[test]
+fn test_stale_shards_are_removed_when_a_temporary_is_in_use() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = shrunk("LearningMemoryBusyTemporary");
+    leave_temporaries(dir.path());
+    let temporary = dir.path().join("memory0.loudstxt3.2.123.4.tmp");
+    let busy = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&temporary)
+        .expect("open");
+    assert!(LongTermLearningMemory::remove_stale_shards(dir.path()).is_err());
+    drop(busy);
+    let left = file_names(dir.path());
+    assert!(temporary.exists());
+    assert!(!left.iter().any(|name| name == "memory1.loudstxt3"));
+}
+
+#[test]
+fn test_leftover_temporaries_are_removed() {
+    let dir = TmpDir::new("LearningMemoryTemporaries");
+    write_words(dir.path(), 10);
+    let mut expected = file_names(dir.path());
+    let unrelated = leave_temporaries(dir.path());
+    expected.extend(unrelated.map(Into::into));
+    expected.sort();
+
+    let pause = dir.path().join(".pause");
+    fs::write(&pause, []).expect("write");
+    let before = file_names(dir.path());
+    LongTermLearningMemory::remove_stale_shards(dir.path()).expect("remove");
+    assert_eq!(file_names(dir.path()), before);
+    fs::remove_file(&pause).expect("remove");
+
+    LongTermLearningMemory::remove_stale_shards(dir.path()).expect("remove");
+    let mut left = file_names(dir.path());
+    left.sort();
+    assert_eq!(left, expected);
+
+    leave_temporaries(dir.path());
+    LongTermLearningMemory::reset(dir.path()).expect("reset");
+    let mut left = file_names(dir.path());
+    left.sort();
+    let mut unrelated = unrelated.to_vec();
+    unrelated.sort_unstable();
+    assert_eq!(left, unrelated);
 }
 
 #[test]
@@ -643,14 +704,12 @@ fn test_reset_keeps_everything_when_the_pause_file_is_locked() {
     let old = element("テスト", "テスト", CIDData::一般名詞, -10.0);
     manager.update(std::slice::from_ref(&old));
     assert!(manager.save().expect("save"));
-    // 保存の後も残る `.2` に `.pause` が加わると、更新が途中で終わった状態になる
     let pause = dir.path().join(".pause");
     fs::write(&pause, []).expect("write");
     let lock = lock_file(&pause);
     assert!(manager.reset_memory().is_err());
     drop(lock);
 
-    // 掴みが解ければ、保存も消去もできる
     let new = element("テスター", "テスター", CIDData::一般名詞, -12.0);
     manager.update(std::slice::from_ref(&new));
     assert!(manager.save().expect("save"));
@@ -681,7 +740,6 @@ fn test_interrupted_save_is_counted_once_after_recovery() {
         assert!(manager.save().expect("save"));
         manager.update(std::slice::from_ref(&word));
         if interrupted {
-            // `.louds` は最後にコピーするので、`.pause` を作った後に失敗する
             let lock = lock_file(&dir.path().join("memory.louds"));
             assert!(manager.save().is_err());
             drop(lock);
@@ -760,13 +818,11 @@ fn test_clock_going_backwards_keeps_learned_words() {
 #[test]
 fn test_save_keeps_the_most_recent_words_of_one_reading() {
     let dir = TmpDir::new("LearningMemoryManyWords");
-    // 2025-01-01（日付は 1089）
     let seconds = Arc::new(AtomicUsize::new(1_735_689_600));
     let mut manager = manager_with_clock(&seconds, dir.path());
     let ids: Vec<u8> = LearningManager::key_to_chars("テスト", &manager.char2_u8).expect("chars");
     let mut trie = TemporalLearningMemoryTrie::new();
     for i in 0..300 {
-        // どちらも、次の保存で半減しない日
         let day = if i < 100 { 1060 } else { 1080 };
         let word = format!("語{i}");
         trie.memorize(
@@ -783,7 +839,6 @@ fn test_save_keeps_the_most_recent_words_of_one_reading() {
         assert!(words.iter().any(|word| word == newest), "{newest}");
         assert!(words.iter().any(|word| word == "語299"));
         assert!(!words.iter().any(|word| word == "語99"));
-        // 件数（4 バイト）、根の 2 ノードと途中の 2 ノードの 0 件の後に、この読みの件数がある
         let metadata = fs::read(dir.path().join("memory.memorymetadata")).expect("metadata");
         assert_eq!(metadata.get(8), Some(&255), "{newest}");
     };
@@ -803,7 +858,6 @@ fn test_truncated_memory_louds_is_rewritten_by_the_next_save() {
     let _ = manager.update_config(get_config_for_memory_test(dir.path()));
     manager.update(&[element("テスト", "テスト", CIDData::一般名詞, -10.0)]);
     assert!(manager.save().expect("save"));
-    // 根の 2 ノードだけのビット列に切り詰める（子を探すと範囲外になる形）
     let path = dir.path().join("memory.louds");
     fs::write(&path, DictionaryBuilder::make_louds_data(&[true, false])).expect("truncate");
 

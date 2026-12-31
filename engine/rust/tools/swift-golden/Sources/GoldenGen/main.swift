@@ -1,11 +1,7 @@
-// golden データ生成。元の SwiftUtils・EfficientNGram のソースをそのまま使い、Swift 6.4.3 での実測値を JSON で書く。
-// 使い方は ../../README.md。
 @_spi(_Unicode) import Swift
 import EfficientNGram
 import Foundation
 @testable import SwiftUtils
-
-// MARK: - 共通
 
 func writeJSON(_ value: some Encodable, _ path: String) throws {
     let encoder = JSONEncoder()
@@ -48,8 +44,6 @@ func ranges(_ values: [UInt32]) -> String {
 func allScalars() -> [Unicode.Scalar] {
     (UInt32(0) ... 0x10FFFF).compactMap { Unicode.Scalar($0) }
 }
-
-// MARK: - strings: SwiftUtils の関数（StringUtils・CharacterUtils・Float/Double の description）
 
 struct StringsGolden: Codable {
     var strings: [[String]]
@@ -117,8 +111,6 @@ func runStrings(_ outPath: String, _ inPath: String) throws {
     try writeJSON(StringsGolden(strings: base.strings.map { stringRow($0[0]) }, chars: chars, f32: f32, f64: f64), outPath)
     print("strings \(base.strings.count) chars \(chars.count) f32 \(f32.count)")
 }
-
-// MARK: - tokenizer
 
 struct TokenizerGolden: Codable {
     var enc: [[AnyCodable]]
@@ -228,7 +220,6 @@ func runSlowExtra(_ outPath: String) throws {
         cases += ["a" + sp + "b", sp + "a", "a" + sp, sp + sp + "a", " " + sp + "a", "a" + sp + sp, "あ" + sp + "い", sp + "1", "1" + sp + "2", sp + "!", sp + " " + sp]
     }
     cases += ["it's", "'s", "'S", "x'll", "can't've", "I'd", "'re", "'m'", "''s", "a'b", "ab12cd", "١٢٣", "Ⅷ", "²", "e\u{301}x", "a\u{301}", "\u{301}a", "1\u{301}", "!\u{301}", "  ", "   a", "a   b", "a  \nb", "\n\n", "\r\n", "a\r\nb", "x \u{301}", "<s> <s>", "<s><s>", "a</s>b[UNK]c[PAD]", "<s", "s>", "<", "[UNK", "あ<s>\n", "\n<s>"]
-    // added token の区切り位置が UTF-16 位置と書記素位置でずれる元の不具合（PreTokenizer.swift の split(by:)）
     cases += [
         "😀<s>abc", "\r\n<s>x", "か\u{3099}<s>yz", "🇯🇵<s>a", "👨\u{200D}👩\u{200D}👧</s>b[UNK]", "e\u{301}<s>", "<s>😀<s>😀<s>", "ab😀😀<s>cd</s>ef",
         "한국<s>", "\u{1100}\u{1161}<s>q", "x<s>\r\n<s>y", "😀😀😀<s>", "😀<s>", "<s>😀", "😀[UNK]😀[PAD]", "あ😀い<s>う😀え</s>お", "\u{10FFFF}<s>a",
@@ -241,24 +232,22 @@ func runSlowExtra(_ outPath: String) throws {
     print("slow-extra \(outs.count)")
 }
 
-// MARK: - unicode: 全スカラーの表
-
 struct UnicodeTables: Codable {
-    var lowercase: String // Character.isLowercase が真のスカラー
-    var uppercase: String // Character.isUppercase が真のスカラー
-    var lowercaseMap: [[String]] // [cp, String(sc).lowercased()]（変わるものだけ）
+    var lowercase: String
+    var uppercase: String
+    var lowercaseMap: [[String]]
     var uppercaseMap: [[String]]
-    var icuLetter: String // \p{L}
-    var icuNumber: String // \p{N}
-    var icuSeparator: String // \p{Z}
-    var icuSpace: String // \s
-    var replaceStop: String // 直後に置くと replacingOccurrences の一致を止めるスカラー
-    var nfd: [[String]] // 標準ライブラリの NFD（変わるものだけ）
+    var icuLetter: String
+    var icuNumber: String
+    var icuSeparator: String
+    var icuSpace: String
+    var replaceStop: String
+    var nfd: [[String]]
     var nfc: [[String]]
-    var stdlibNfdMismatch: [String] // stdlib の == が自分の NFD と一致しないスカラー（空のはず）
-    var xExtend: String // "x" + sc が 1 文字になるスカラー
-    var scX: String // sc + "x" が 1 文字になるスカラー
-    var singleNotOne: String // String(sc).count != 1 のスカラー（空のはず）
+    var stdlibNfdMismatch: [String]
+    var xExtend: String
+    var scX: String
+    var singleNotOne: String
 }
 
 func hasMatch(_ s: String, _ pattern: String) -> Bool {
@@ -287,7 +276,6 @@ func runUnicode(_ outPath: String) throws {
         if hasMatch(str, #"\p{Z}"#) { z.append(v) }
         if hasMatch(str, #"\s"#) { s.append(v) }
         if ("x," + str).replacingOccurrences(of: ",", with: "Q") == "x," + str { stop.append(v) }
-        // 標準ライブラリの正規化（`==`・ハッシュが使うもの）
         let d = String(String.UnicodeScalarView(str._nfd)), c = String(String.UnicodeScalarView(str._nfc))
         if d.unicodeScalars.map(\.value) != [v] { nfd.append([String(v, radix: 16), hex(d.unicodeScalars)]) }
         if c.unicodeScalars.map(\.value) != [v] { nfc.append([String(v, radix: 16), hex(c.unicodeScalars)]) }
@@ -300,11 +288,9 @@ func runUnicode(_ outPath: String) throws {
     print("unicode lower \(lower.count) upper \(upper.count) stop \(stop.count) nfd \(nfd.count) mismatch \(mismatch.count)")
 }
 
-// MARK: - segmentation: 書記素分割と NFC の代表的な列
-
 struct SegmentationGolden: Codable {
-    var seg: [[String]] // [text, 各書記素のスカラー数（カンマ区切り）]
-    var nfc: [[String]] // [text, 標準ライブラリの NFC（16 進）, NFD（16 進）]
+    var seg: [[String]]
+    var nfc: [[String]]
 }
 
 func runSegmentation(_ outPath: String) throws {
@@ -318,7 +304,6 @@ func runSegmentation(_ outPath: String) throws {
     for a in scalars { texts.append(a); for b in scalars { texts.append(a + b) } }
     let triple = Array(scalars.prefix(40).enumerated().filter { $0.offset % 2 == 0 || $0.offset > 28 }.map(\.element))
     for a in triple { for b in triple { for c in triple { texts.append(a + b + c) } } }
-    // 結合列・肌色・旗・家族・インドの合字など
     texts += [
         "\u{1F1EF}\u{1F1F5}\u{1F1EF}", "\u{1F1EF}\u{1F1F5}\u{1F1EF}\u{1F1F5}", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
         "\u{1F9D1}\u{1F3FB}\u{200D}\u{1F9B0}", "\u{2764}\u{FE0F}\u{200D}\u{1F525}", "\u{915}\u{94D}\u{937}", "\u{915}\u{94D}\u{200D}\u{937}", "\u{915}\u{94D}\u{94D}\u{937}",
@@ -326,7 +311,6 @@ func runSegmentation(_ outPath: String) throws {
         "\u{600}\u{600}\u{600}a", "\u{600}\r", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", "a\u{200D}b", "\u{1F600}\u{200D}\u{1F600}",
         "\u{2640}\u{FE0F}", "\u{1F468}\u{1F3FB}\u{200D}\u{1F469}\u{1F3FD}", "a\u{FF9E}", "\u{AD}\u{301}",
     ]
-    // NFC 用: 合成済み・分解済みの組
     var nfcTexts: [String] = texts
     nfcTexts += [
         "\u{E9}", "e\u{301}", "\u{1E0B}\u{323}", "d\u{323}\u{307}", "d\u{307}\u{323}", "\u{1100}\u{1161}", "\u{AC00}\u{11A8}", "\u{212B}", "\u{C5}", "A\u{30A}", "\u{212A}", "K", "\u{37E}", ";",
@@ -344,8 +328,6 @@ func runSegmentation(_ outPath: String) throws {
     try writeJSON(SegmentationGolden(seg: seg, nfc: nfc), outPath)
     print("segmentation seg \(seg.count) nfc \(nfc.count)")
 }
-
-// MARK: - replace: Foundation の replacingOccurrences
 
 func runReplace(_ outPath: String) throws {
     let items: [String] = [

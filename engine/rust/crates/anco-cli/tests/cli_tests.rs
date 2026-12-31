@@ -1,7 +1,7 @@
 //! `anco` の入口（引数の解析・文言・終了コード・辞書が無いときの扱い）の確認。
 //!
 //! 期待値は元の `CliTool.exe` の実出力（`app-cases/` の記録と同じ内容）。辞書の中身を使う変換そのものは、
-//! `rust-anything app replay` の 577 ケースで確かめている。
+//! `rust-anything app replay` の `app-cases/` の全ケースで確かめている。
 
 use std::io::Cursor;
 use std::path::PathBuf;

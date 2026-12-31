@@ -247,7 +247,6 @@ fn parse_individual_arg(arg: &str, position: usize) -> Result<Vec<Element>, Pars
                 }
             }
             2 => {
-                // `ParsedArgument(arg)`: 最初の `=` で分ける。値が空なら名前だけ。
                 let (base, value) = match arg.split_once('=') {
                     Some((base, value)) => (base, value),
                     None => (arg, ""),
@@ -737,7 +736,6 @@ pub fn lenient_parse(
                     used.insert(origin);
                 }
                 Kind::Option(value_type) => {
-                    // `.default` の解析戦略
                     let (origins, text): (Vec<Index>, String) = if let Some(value) = &parsed.value {
                         (vec![origin], value.clone())
                     } else if let Some((origin2, value)) =
@@ -764,7 +762,6 @@ pub fn lenient_parse(
         all_used.extend(used);
     }
 
-    // 位置引数
     let mut unused = split.clone();
     unused.remove_all(&all_used);
     let mut stack: Vec<Element> = unused
@@ -1074,7 +1071,6 @@ mod tests {
     #[test]
     fn split_arguments_groups_short_options() {
         let split = SplitArguments::new(&args(&["-nn", "x"])).map(|s| s.elements.len());
-        // `-nn` は全体と、`-n`・`-n` の 3 要素。`x` は値。
         assert_eq!(split.ok(), Some(4));
     }
 
@@ -1089,6 +1085,8 @@ mod tests {
     #[test]
     fn terminator_turns_the_rest_into_values() {
         let split = SplitArguments::new(&args(&["--", "-7", "--help"]));
-        assert!(split.is_ok_and(|s| s.elements.iter().skip(1).all(Element::is_value)));
+        assert!(split.is_ok_and(|s| {
+            s.elements.len() == 3 && s.elements.iter().skip(1).all(Element::is_value)
+        }));
     }
 }

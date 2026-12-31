@@ -41,7 +41,7 @@ fn panic_unexpected(errs: &[FormatError]) {
 
 #[test]
 fn test_invalid_tab_count() -> Result<(), String> {
-    let content = "a\t\tあ"; // tabが2個
+    let content = "a\t\tあ";
     let errs = invalid_lines(content)?;
     assert!(errs.contains(&err(0, FormatErrorCase::InvalidTabCount { found: 2 })));
     Ok(())
@@ -77,7 +77,7 @@ fn test_unknown_brace_token_value() -> Result<(), String> {
 
 #[test]
 fn test_unclosed_brace() -> Result<(), String> {
-    let content = "{shift 0\tか"; // 未閉鎖
+    let content = "{shift 0\tか";
     let errs = invalid_lines(content)?;
     assert!(errs.contains(&err(0, FormatErrorCase::UnclosedBrace)));
     Ok(())

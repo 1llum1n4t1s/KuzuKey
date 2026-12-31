@@ -167,7 +167,6 @@ fn left_context_of_a_failed_read_is_not_kept() {
 #[test]
 fn predictions_ranked_during_a_failed_read_are_not_kept() {
     let dir = small_dictionary();
-    // 予測の順位は、文頭からの連接で決める
     let cc = add_cc_line(&dir.0).with_file_name(format!("{}.binary", CIDData::Bos.cid()));
     fs::copy(
         cc.with_file_name(format!("{}.binary", CIDData::一般名詞.cid())),
@@ -210,11 +209,9 @@ fn locked_emoji_dictionary_is_read_again_later() {
             .get_search_result("かに", &[ReplacementTarget::Emoji], false)
             .len()
     };
-    // 使う側は複製を持つ
     let copy = replacer.clone();
     assert_eq!(search(&copy), 0);
     drop(lock);
-    // 直前に読み直して失敗したので、間を空けるまでは読まない
     assert_eq!(search(&replacer), 0);
     std::thread::sleep(std::time::Duration::from_millis(5_100));
     assert_eq!(search(&replacer), 1);
@@ -226,7 +223,6 @@ fn unreadable_user_dictionary_folder_is_not_taken_as_empty() {
     let dir = small_dictionary();
     let store = DicdataStore::new(&dir.0, false);
     let mut state = store.prepare_state();
-    // Windows では名前に使えない文字があると、有無を調べること自体が失敗する
     state.update_user_dictionary_url(&dir.0.join("a|b"), false);
     assert!(!state.can_share_static_conversion_results());
 }
@@ -244,7 +240,6 @@ fn character_table_and_meaning_table_are_read_again_later() {
     let mut converter = KanaKanjiConverter::with_dictionary_url(&dir.0, false);
     assert!(!found(&request(&mut converter, &dir.0)));
     drop(locks);
-    // 直前に読み直して失敗したので、間を空けるまでは読まない
     assert!(!found(&request(&mut converter, &dir.0)));
     std::thread::sleep(std::time::Duration::from_millis(5_100));
     assert!(found(&request(&mut converter, &dir.0)));

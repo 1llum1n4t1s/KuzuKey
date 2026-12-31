@@ -276,19 +276,16 @@ impl InputStyleManager {
     pub fn load_table(path: &Path) -> Result<InputTable, LoadTableError> {
         let bytes = std::fs::read(path).map_err(LoadTableError::Io)?;
         let content = String::from_utf8(bytes).map_err(LoadTableError::InvalidUtf8)?;
-        // 先頭の BOM は 1 個だけ読み飛ばす（`String(contentsOf:encoding: .utf8)` の実測どおり）。
         let content = crate::file_system::strip_leading_bom(content);
         let content = content.as_str();
         let tab = ch('\t');
         let mut map = InputTableMap::default();
         for line in components_by_newlines(content) {
-            // 空行は無視
             if line.chars().all(is_whitespace_set) {
                 continue;
             }
             let line_chars = characters(line);
             let cols = split_chars(&line_chars, &tab, None, true);
-            // 要素の無い行は無視
             let (Some(key), Some(value)) = (cols.first(), cols.get(1)) else {
                 continue;
             };
@@ -393,7 +390,6 @@ impl InputStyleManager {
             let mut encountered_shift = false;
             while let Some(c) = s.get(i) {
                 if *c == ch('{') {
-                    // 対応する '}' を探す
                     let Some(offset) = s.iter().skip(i).position(|x| *x == ch('}')) else {
                         errors.push(FormatError {
                             line: line_index,
@@ -403,7 +399,6 @@ impl InputStyleManager {
                     };
                     let end = i + offset;
                     let token = join(s.get(i + 1..end).unwrap_or_default());
-                    // token の中の入れ子の '{'
                     if characters(&token).contains(&ch('{')) {
                         errors.push(FormatError {
                             line: line_index,
@@ -428,7 +423,6 @@ impl InputStyleManager {
                             && (str_eq(&token, "shift 0") || str_eq(&token, "shift _"))
                         {
                             encountered_shift = true;
-                            // 部分文字列の末尾にあるときだけ有効
                             if end + 1 != s.len() {
                                 all_shift_at_tail = false;
                             }
@@ -444,17 +438,14 @@ impl InputStyleManager {
 
         let mut errors: Vec<FormatError> = Vec::new();
         let tab = ch('\t');
-        // 重複の検出（最初に出た行）
         let mut first_seen: HashMap<Vec<KeyElement>, usize> = HashMap::new();
 
         for (line_no, raw_line) in components_by_newlines(content).into_iter().enumerate() {
-            // 空行は無視
             if raw_line.chars().all(is_whitespace_set) {
                 continue;
             }
             let line = characters(raw_line);
 
-            // タブはちょうど 1 つのはず
             let tab_count = line.iter().filter(|c| **c == tab).count();
             if tab_count != 1 {
                 errors.push(FormatError {
@@ -469,7 +460,6 @@ impl InputStyleManager {
                 continue;
             };
 
-            // 波括弧とトークンの検査
             let (all_shift_at_tail, encountered_shift) =
                 scan_braces(key_str, Side::Key, line_no, &mut errors);
             scan_braces(value_str, Side::Value, line_no, &mut errors);
@@ -489,7 +479,6 @@ impl InputStyleManager {
                 });
             }
 
-            // 解釈したキーで重複を調べる
             let parsed_key = Self::parse_key(key_str);
             let _parsed_value = Self::parse_value(value_str);
             if let Some(&first_line) = first_seen.get(&parsed_key) {

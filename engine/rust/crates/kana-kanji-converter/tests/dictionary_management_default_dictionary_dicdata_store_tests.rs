@@ -159,7 +159,6 @@ fn test_must_words() {
         let c = composing(key, &InputStyle::Direct);
         let mut state = dicdata_store.prepare_state();
         let result = lookup_last(&mut dicdata_store, &c, false, &mut state);
-        // 冗長な書き方だが、こうすることで「どの項目でエラーが発生したのか」がはっきりするため、こう書いている。
         assert_eq!(
             result
                 .iter()
@@ -187,7 +186,6 @@ fn test_must_not_words() {
     for (key, word) in must_words {
         let c = composing(key, &InputStyle::Direct);
         let mut state = dicdata_store.prepare_state();
-        // 読み全体の語は無い読みもあるので、先頭の 1 字で終わる語から全体の語までを引く
         let (input_range, surface_range) = last_ranges(&c);
         let ends = |(start, end): IndexRange| (start, end.map(|end| 0..end.end));
         let result = dicdata_store.lookup_dicdata(
@@ -348,7 +346,6 @@ fn dynamic_element(word: &str, ruby: &str, value: f32) -> DicdataElement {
 fn test_dynamic_user_dict() {
     let mut dicdata_store = with_default_dictionary();
 
-    // 動的ユーザ辞書を設定
     let test_dynamic_user_dict = vec![
         dynamic_element("テスト単語", "テストタンゴ", -10.0),
         dynamic_element("カスタム変換", "カスタムヘンカン", -12.0),
@@ -357,7 +354,6 @@ fn test_dynamic_user_dict() {
     let mut state = dicdata_store.prepare_state();
     state.import_dynamic_user_dictionary(test_dynamic_user_dict, Vec::new());
 
-    // 完全一致テスト
     {
         let result = DicdataStore::get_match_dynamic_user_dict("テストタンゴ", &state);
         assert_eq!(result.len(), 1);
@@ -368,7 +364,6 @@ fn test_dynamic_user_dict() {
         );
     }
 
-    // 前方一致テスト
     {
         let result = DicdataStore::get_prefix_match_dynamic_user_dict("カスタム", &state);
         assert_eq!(result.len(), 1);
@@ -382,21 +377,18 @@ fn test_dynamic_user_dict() {
         );
     }
 
-    // 変換動作テスト
     {
         let c = composing("テストタンゴ", &InputStyle::Direct);
         let result = lookup_last(&mut dicdata_store, &c, false, &mut state);
         assert!(contains_word(&result, "テスト単語"));
     }
 
-    // 複数の動的ユーザ辞書エントリの変換テスト
     {
         let c = composing("ドウテキジショ", &InputStyle::Direct);
         let result = lookup_last(&mut dicdata_store, &c, false, &mut state);
         assert!(contains_word(&result, "動的辞書"));
     }
 
-    // 存在しないエントリのテスト
     {
         let result = DicdataStore::get_match_dynamic_user_dict("ソンザイシナイ", &state);
         assert_eq!(result.len(), 0);
@@ -435,7 +427,6 @@ fn test_dynamic_user_shortcuts() {
 fn test_dynamic_user_dict_with_conversion() {
     let mut dicdata_store = with_default_dictionary();
 
-    // 動的ユーザ辞書を設定
     let test_dynamic_user_dict = vec![
         dynamic_element("テストワード", "テストワード", -8.0),
         dynamic_element("特殊読み", "トクシュヨミ", -9.0),
@@ -443,7 +434,6 @@ fn test_dynamic_user_dict_with_conversion() {
     let mut state = dicdata_store.prepare_state();
     state.import_dynamic_user_dictionary(test_dynamic_user_dict, Vec::new());
 
-    // ローマ字入力での変換テスト
     {
         let mut c = ComposingText::new(0, Vec::new(), String::new());
         sequential_input(&mut c, "tesutowaーdo", &InputStyle::Roman2Kana);
@@ -458,7 +448,6 @@ fn test_dynamic_user_dict_with_conversion() {
         );
     }
 
-    // 動的ユーザ辞書の単語が通常の辞書よりも優先されることのテスト
     {
         let c = composing("トクシュヨミ", &InputStyle::Direct);
         let result = lookup_last(&mut dicdata_store, &c, false, &mut state);
@@ -474,14 +463,12 @@ fn test_dynamic_user_dict_with_conversion() {
 #[test]
 fn test_dynamic_user_dict_word_longer_than_dictionary_prefixes() {
     let mut dicdata_store = with_default_dictionary();
-    // 辞書の前方一致はキリタニ（桐谷）までで、その先に読みが続く単語
     let mut state = dicdata_store.prepare_state();
     state.import_dynamic_user_dictionary(
         vec![dynamic_element("桐谷奏", "キリタニカナデ", -5.0)],
         Vec::new(),
     );
 
-    // 終端を指定しない検索（Zenzaiのようにラティスを一括で構築する場合）でも見つかることのテスト
     let c = composing("キリタニカナデサン", &InputStyle::Direct);
     let result =
         dicdata_store.lookup_dicdata(&c, Some(&(0, None)), Some(&(0, None)), false, &mut state);

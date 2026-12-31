@@ -55,14 +55,11 @@ fn test_custom_table_loading_with_special_tokens() -> TestResult {
     let table = InputStyleManager::load_table(&url);
     std::fs::remove_file(&url)?;
     let table = table.map_err(|e| format!("{e:?}"))?;
-    // n<any> -> ん<any>
     assert_eq!(table.applied(&[ch("n")], &piece("a")), characters("んa"));
-    // n followed by end-of-text -> ん
     assert_eq!(
         table.applied(&[ch("n")], &InputPiece::CompositionSeparator),
         characters("ん")
     );
-    // "{" then "}" -> "{}"
     assert_eq!(table.applied(&[ch("{")], &piece("}")), characters("{}"));
     Ok(())
 }

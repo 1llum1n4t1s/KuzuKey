@@ -152,7 +152,6 @@ impl ScoreTable {
                     .map(u32::from_le_bytes),
             );
         }
-        // 空きが無い表は、表に無い組を引いたときに探し終わらない
         slots
             .contains(&0)
             .then_some(Self { slots })
@@ -259,7 +258,6 @@ fn read_tables<const N: usize>(
         remaining = remaining.checked_sub(4).ok_or_else(broken)?;
         read_exact(&mut reader, &mut length)?;
         let length = u32::from_le_bytes(length);
-        // 確保する前に、残りに収まるかを見る
         remaining = remaining
             .checked_sub(u64::from(length) * 4)
             .ok_or_else(broken)?;
@@ -304,7 +302,6 @@ impl Affinity {
 
     /// [`Self::load`] の、開けないときに待って開き直すか（`wait`）を選ぶ版
     pub(super) fn load_with(wait: bool, path: &Path, weights: Weights) -> Option<Self> {
-        // 開いてから読み終えるまでの失敗を数えて、読み直せるようにする（範囲ロックは読むときに失敗する）
         let [content, neighbor, far] = crate::file_system::retry_read(wait, || {
             let file = File::open(path)?;
             let length = file.metadata()?.len();
@@ -337,7 +334,6 @@ impl Affinity {
         if next == 0 {
             return 0.0;
         }
-        // 同じ語が何度も出ても、1 回と数える（表を数えるときと同じ）
         let words = left.far.iter().enumerate().filter(|(index, word)| {
             **word != 0 && !left.far.iter().take(*index).any(|other| other == *word)
         });

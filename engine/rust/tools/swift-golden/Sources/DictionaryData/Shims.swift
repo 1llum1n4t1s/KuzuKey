@@ -1,5 +1,3 @@
-// copy-sources.ps1 が `Learning/` へコピーする元のソース（LearningMemory.swift など）を、
-// ConverterAPI などを持ち込まずにコンパイルするための殻。
 import Foundation
 
 /// `LearningManager` が（使わずに）持つ型。中身は要らない。

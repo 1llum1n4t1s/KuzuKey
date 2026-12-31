@@ -52,7 +52,6 @@ fn template_data_with_bom_is_loaded_and_slash_is_escaped_on_save() {
     let text = fs::read_to_string(&path).unwrap_or_default();
     assert!(text.contains("\\/"), "{text}");
     assert!(!text.replace("\\/", "").contains('/'), "{text}");
-    // BOM 付きにしても読める（既定の一覧に戻らない）
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
     bytes.extend_from_slice(text.as_bytes());
     assert!(fs::write(&path, bytes).is_ok());
@@ -75,10 +74,8 @@ fn write_atomically_keeps_existing_tmp_file_and_rejects_nameless_path() {
         fs::read_to_string(&existing_tmp).unwrap_or_default(),
         "keep"
     );
-    // 一時ファイルは残らない
     let leftovers = fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
     assert_eq!(leftovers, 2);
-    // ファイル名が無い（`..` で終わる）パスには書かず、エラーにする
     assert!(write_atomically(&dir.join(".."), b"x").is_err());
     let _ = fs::remove_dir_all(&dir);
 }

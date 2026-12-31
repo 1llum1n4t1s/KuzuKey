@@ -120,7 +120,6 @@ fn test_forget_and_recovery_work_with_an_unrepresentable_date() {
     let dir = TmpDir::new("ReviewFixToday");
     save_one_word(dir.path());
     let before = metadata_of(dir.path());
-    // 保存の後も残る `.2` に `.pause` が加わると、更新が途中で終わった状態になる
     fs::write(dir.path().join(".pause"), []).expect("create pause file");
 
     let mut manager = manager_in_2021();
@@ -135,22 +134,18 @@ fn test_forget_and_recovery_work_with_an_unrepresentable_date() {
 #[test]
 fn test_forget_with_unrecoverable_pause_fails_before_reading_today() {
     let dir = TmpDir::new("ReviewFixToday");
-    // `.pause` があり、復旧に要る `memory.loudschars2.2` が無い。
     fs::write(dir.path().join(".pause"), []).expect("create pause file");
     let mut manager = manager_in_2021();
-    // 自動の merge は復旧に失敗して諦める（「今日」には届かない）。
     let _ = manager.update_config(config(dir.path()));
     assert!(LongTermLearningMemory::memory_collapsed(dir.path()));
 
     assert!(manager.forget_memory(&[noun("テスト", "テスト")]).is_err());
-    // 元と同じくエラーで抜け、壊れ状態のまま。
     assert!(LongTermLearningMemory::memory_collapsed(dir.path()));
 }
 
 #[test]
 fn test_get_mm_value_checks_only_the_combined_index() {
     let store = DicdataStore::new(&resource_url(), false);
-    // mmValue[1 * 502 + (-1)] = mmValue[501]
     assert_eq!(store.get_mm_value(1, -1), store.get_mm_value(0, 501));
 }
 
@@ -180,7 +175,6 @@ fn test_preloaded_louds_is_not_read_again() {
 #[test]
 fn test_prefix_search_returns_original_first_key() {
     let dir = TmpDir::new("ReviewFixKey");
-    // 標準辞書の代わりに、NFC の「ガ」の LOUDS だけを置く。
     let louds_dir = dir.path().join("louds");
     fs::create_dir_all(&louds_dir).expect("create louds dir");
     let ga = DicdataElement::new(
@@ -202,10 +196,8 @@ fn test_prefix_search_returns_original_first_key() {
 
     let mut store = DicdataStore::new(dir.path(), false);
     let mut state = store.prepare_state();
-    // NFC の「ガ」でキャッシュしておく（preload はしない）。
     assert!(store.load_louds("ガ", &mut state).is_some());
 
-    // 先頭が `カ` + 結合濁点（分解形）の入力。
     let decomposed = "カ\u{3099}";
     let mut composing = ComposingText::new(0, Vec::new(), String::new());
     composing.insert_str_at_cursor_position(decomposed, &InputStyle::Direct);
@@ -434,7 +426,6 @@ fn test_standard_shards_with_the_same_name_are_not_mixed_in() {
     fs::create_dir_all(&user_dir).expect("user dir");
     fs::create_dir_all(&memory_dir).expect("memory dir");
     let store = DicdataStore::new(dir.path(), false);
-    // 標準の辞書の側に、同じ名前のシャードを置く
     let standard = dir.path().join("louds");
     let other = [noun("標準", "ガ")];
     store

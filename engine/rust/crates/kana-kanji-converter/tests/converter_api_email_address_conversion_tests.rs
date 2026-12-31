@@ -55,7 +55,6 @@ fn testto_email_address_candidates() {
         assert!(contains(&result, "@i.softbank.jp"));
     }
 
-    // New tests for partial domain inputs
     {
         let converter = KanaKanjiConverter::without_dictionary();
         let input = make_direct_input("azooKey@g");

@@ -139,7 +139,6 @@ impl ZenzPromptBuilder {
         let enable_alignment_separator: bool;
         match version_dependent_config {
             ZenzaiVersionDependentMode::V2(mode) => {
-                // ユーザ辞書の条件はv2のみ。v3には対応するタグがなく、入力前の余分な文字列として扱われる
                 if !user_dictionary_prompt.is_empty() {
                     conditions.push(format!("辞書:{user_dictionary_prompt}"));
                 }

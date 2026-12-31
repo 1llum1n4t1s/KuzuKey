@@ -251,7 +251,6 @@ fn test_cfg_updates_session_state() {
         PredictionMode::ManualMix
     );
 
-    // 全体変換だけにすると、読みの一部だけの候補が消え、特殊変換も呼ばれない
     let readings = |session: &mut AncoSession| -> Vec<String> {
         session
             .execute(input("あずーきー"))

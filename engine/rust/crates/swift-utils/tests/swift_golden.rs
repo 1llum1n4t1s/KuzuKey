@@ -168,7 +168,5 @@ fn replacing_occurrences_matches_swift() {
         failures.len(),
         &failures[..failures.len().min(20)]
     );
-    // 残る差（MAP.md「replacing_occurrences の残る差」）: U+0344 を含む入力だけ、Foundation の一致が正規等価と一致しない
-    // （Foundation は U+0344 を U+0308 U+0301 と等価に扱わない）。この 3 件以外に差は無い。
     assert_eq!(known.len(), 3, "{known:#?}");
 }

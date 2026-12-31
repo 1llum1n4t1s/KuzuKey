@@ -185,8 +185,6 @@ impl<K: Clone + Eq + Hash, V: Clone + HasLatticeHead> SharedHeadLruCache<K, V> {
     fn insert(&self, value: V, key: K) {
         let mut value = value;
         let mut state = lock_ignoring_poison(&self.state);
-        // 逐次入力では最大辞書長を超えた後の先頭候補が同一になる。
-        // 不変配列を既存entryと共有し、prefixごとの重複保持を避ける。
         let shared_head = state
             .entries
             .values()
@@ -363,7 +361,6 @@ impl ZenzaiMemoizationCache {
                 access_index,
             },
         );
-        // `NSCache.countLimit`（0 は無制限）。超えたら最も古いものを捨てる。
         while cache.capacity > 0
             && isize::try_from(cache.entries.len()).is_ok_and(|count| count > cache.capacity)
         {
@@ -481,7 +478,6 @@ impl ZenzContext {
             .unwrap_or_default();
         let mut effective_prev_input = current_prev_input.clone();
 
-        // Try to copy KV cache from the other sequence if it gives a longer prefix match.
         let other_seq_id = if seq_id == Self::EVAL_SEQ_ID {
             Some(Self::INPUT_PREDICTION_SEQ_ID)
         } else if seq_id == Self::INPUT_PREDICTION_SEQ_ID {
@@ -508,7 +504,6 @@ impl ZenzContext {
             }
         }
 
-        // Manage KV cache: remove entries that differ from previous input
         let common_tokens = common_prefix(&effective_prev_input, tokens);
         swift_utils::debug!(
             "pos max:",
@@ -518,7 +513,6 @@ impl ZenzContext {
             "tokens count:",
             tokens.len()
         );
-        // Remove KV cache from position commonTokens.count onwards to recompute divergent part
         let prefix_cache_count = common_tokens.len().min(logits_start_index);
         self.context.remove_sequence(
             seq_id,
@@ -538,7 +532,6 @@ impl ZenzContext {
             logits_start_index - prefix_cache_count,
         ) else {
             swift_utils::debug!("Neural backend decode failed");
-            // KV は切り詰めた後なので、記録も合わせる。古い列のままだと次の位置が飛び、失敗し続ける（ADR-055）
             self.prev_input_by_seq.insert(
                 seq_id,
                 tokens
@@ -548,7 +541,6 @@ impl ZenzContext {
             );
             return None;
         };
-        // update cached input for next call (for KV cache management)
         self.prev_input_by_seq.insert(seq_id, tokens.to_vec());
         Some(logits)
     }
@@ -661,7 +653,6 @@ mod tests {
         let mut context = ZenzContext::create_context(&path).expect("context を作れない");
         let tokens = vec![243; 20];
         assert!(context.get_logits(&tokens[..10], 9, 0).is_some());
-        // 上限を超える長さは失敗する。KV は共通の先頭 4 トークンまで切り詰められる
         let too_long = [&tokens[..4], &[285; 600]].concat();
         assert!(context.get_logits(&too_long, 603, 0).is_none());
         assert!(context.get_logits(&tokens, 19, 0).is_some());

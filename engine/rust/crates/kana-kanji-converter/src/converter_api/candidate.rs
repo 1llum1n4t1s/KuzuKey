@@ -338,11 +338,9 @@ impl Candidate {
     /// `parseTemplate(_:)`: テンプレートをパースして、変換候補のテキストを生成する。
     #[must_use]
     pub fn parse_template_text(text: &str) -> String {
-        // Coarse Filtering: タグが入っていなければそもそも調べる必要なし
         if !text.contains('<') {
             return text.to_owned();
         }
-        // Fine Filtering: 正確にチェックする
         let new_text = replace_templates(text, &DATE_EXPRESSION, |template| {
             DateTemplateLiteral::import(template).map(|literal| literal.preview_string())
         });
@@ -353,11 +351,9 @@ impl Candidate {
 
     /// `parseTemplate()`: テンプレートをパースして、変換候補のテキストを生成し、反映する。
     pub fn parse_template(&mut self) {
-        // ここでCandidate.textとdata.map(\.word).join("")の整合性が壊れることに注意
         let new_text = Self::parse_template_text(&self.text);
         if !same_string(&self.text, &new_text) {
             self.text = new_text;
-            // テンプレートを適用する場合、学習の対象にはしない。
             self.is_learning_target = false;
         }
     }
@@ -371,14 +367,12 @@ impl Candidate {
         let mut last_mid: i64 = 501;
         let mut candidate_data: Vec<DicdataElement> = Vec::new();
         for item in data {
-            // 文節だったら
             if DicdataStore::is_clause(last_rcid, item.lcid) {
                 break;
             }
             text.push_str(&item.word);
             composing_count += isize::try_from(characters(&item.ruby).len()).unwrap_or(isize::MAX);
             last_rcid = item.rcid;
-            // 最初だった場合を想定している
             if item.mid != 500 && DicdataStore::include_mm_value_calculation(item) {
                 last_mid = item.mid;
             }

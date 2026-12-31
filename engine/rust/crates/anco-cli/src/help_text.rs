@@ -244,8 +244,6 @@ OPTIONS:
 
 "#;
 
-// ここから下は `assets/` のファイルを、元の `CliTool.exe` の実出力から生成して取り込む。
-
 pub const HELP: &str = include_str!("assets/help_help.txt");
 pub const DICT: &str = include_str!("assets/help_dict.txt");
 pub const DICT_READ: &str = include_str!("assets/help_dict_read.txt");

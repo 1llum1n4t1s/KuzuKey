@@ -52,12 +52,10 @@ impl KanaKanjiConverter {
         if same_string(string, "レイワガンネン") {
             return Some("2019年".to_owned());
         }
-        // ネンをdropする
         if !has_suffix_string(string, "ネン") {
             return None;
         }
         let string = drop_last(string, 2);
-        // (元号の読み, 読みの長さ, 足す値, 入力全体の長さの候補 2 つ)
         let eras: [(&str, usize, i64, [usize; 2]); 5] = [
             ("ショウワ", 4, 1925, [8, 7]),
             ("ヘイセイ", 4, 1988, [8, 7]),
@@ -67,7 +65,6 @@ impl KanaKanjiConverter {
         ];
         for (reading, reading_count, offset, counts) in eras {
             if has_prefix_string(&string, reading) {
-                // 元号をdropする。残るは数値部分のみ
                 let rest = drop_first(&string, reading_count);
                 for count in counts {
                     if katakana_string_count == count

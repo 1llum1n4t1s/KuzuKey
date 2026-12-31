@@ -51,7 +51,6 @@ pub(crate) fn random_double_in(lower: f64, upper: f64) -> f64 {
         // INFALLIBLE: Swift も `There is no uniform distribution on an infinite range` で停止する。
         panic!("There is no uniform distribution on an infinite range");
     }
-    // 53 ビットの一様な [0, 1]
     let unit = (next_u64() >> 11) as f64 / ((1_u64 << 53) as f64 - 1.0);
     lower + (upper - lower) * unit
 }

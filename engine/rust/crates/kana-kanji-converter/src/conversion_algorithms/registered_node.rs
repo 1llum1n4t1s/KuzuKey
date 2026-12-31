@@ -203,8 +203,6 @@ impl RegisteredNode {
     /// 文節単位の区切り情報を持った変換候補データを返す。
     #[must_use]
     pub fn get_candidate_data(&self) -> CandidateData {
-        // 再帰を避けて、prevを起点まで辿ってから前方向に一度だけ処理する
-        // 1) チェーンを収集（BOSまで）する
         let mut chain: Vec<&RegisteredNode> = Vec::with_capacity(8);
         let mut non_empty_count: usize = 0;
         let mut cursor: Option<&RegisteredNode> = Some(self);
@@ -215,24 +213,19 @@ impl RegisteredNode {
             }
             cursor = node.prev();
         }
-        // 逆順にして起点->現在の順番にする
         chain.reverse();
 
-        // 3) ローカル配列で構築して最後にCandidateDataへ格納
         let head = *at_ref(&chain, 0);
         let mut clauses: Vec<(ClauseDataUnit, PValue)> = Vec::with_capacity(non_empty_count + 1);
         let mut data: Vec<DicdataElement> = Vec::with_capacity(non_empty_count);
         let mut unit = ClauseDataUnit::new();
         unit.mid = head.data().mid;
         unit.ranges = vec![head.range()];
-        // 作業中の最後の文節と、その文節の値。文節が確定する（境界）か、最後に1回だけ `clauses` へ入れる。
         let mut last_clause = unit;
         let mut last_value: PValue = 0.0;
 
-        // 4) 前方向に一度だけ処理
         for i in 1..chain.len() {
             let node = *at_ref(&chain, i);
-            // もとの実装と同じく、空語はスキップ
             if node.data().word.is_empty() {
                 continue;
             }
@@ -241,7 +234,6 @@ impl RegisteredNode {
             if last_clause.text.is_empty()
                 || !DicdataStore::is_clause(prev_node.data().rcid, node.data().lcid)
             {
-                // 文節継続
                 last_clause.text.push_str(&node.data().word);
                 last_clause.ranges.push(node.range());
                 if (last_clause.mid == 500 && node.data().mid != 500)
@@ -253,7 +245,6 @@ impl RegisteredNode {
                 last_clause.data_end_index = data.len() as isize - 1;
                 last_value = node.total_value();
             } else {
-                // 文節境界
                 let mut new_unit = ClauseDataUnit::new();
                 new_unit.text.clone_from(&node.data().word);
                 new_unit.ranges.push(node.range());

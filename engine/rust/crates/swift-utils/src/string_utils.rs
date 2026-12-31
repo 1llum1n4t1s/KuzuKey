@@ -99,7 +99,6 @@ fn decompose_hangul(c: char) -> Option<Vec<char>> {
         0x1161 + (index % N_COUNT) / T_COUNT,
         0x11A7 + index % T_COUNT,
     ];
-    // 終声が 0（無し）のときは 2 つだけ。
     let used = if index % T_COUNT == 0 { 2 } else { 3 };
     parts
         .get(..used)?
@@ -158,7 +157,6 @@ fn decompose_with_origin(text: &str) -> (Vec<char>, Vec<usize>) {
             decompose_canonical(c, |d| scalars.push((d, i)));
         }
     }
-    // 結合クラスが 0 でない連続区間ごとに、クラスで安定整列する。
     let mut start = 0;
     while start < scalars.len() {
         let is_mark = |&(c, _): &(char, usize)| canonical_combining_class(c) != 0;
@@ -200,7 +198,6 @@ pub fn replacing_occurrences(text: &str, target: &str, replacement: &str) -> Str
     let (hay, origin) = decompose_with_origin(text);
     let (needle, _) = decompose_with_origin(target);
     let n = needle.len();
-    // 置換する元のスカラーの範囲 [first, last]
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut pos = 0;
     while pos + n <= hay.len() {
@@ -234,12 +231,10 @@ fn origin_span(origin: &[usize], pos: usize, n: usize) -> Option<(usize, usize)>
     let inside = origin.get(pos..pos + n)?;
     let first = *inside.iter().min()?;
     let last = *inside.iter().max()?;
-    // 範囲の外に、同じ元のスカラーから来た分解後のスカラーが残っていないこと。
     let outside_overlaps = origin
         .iter()
         .enumerate()
         .any(|(i, &o)| (i < pos || i >= pos + n) && (first..=last).contains(&o));
-    // 範囲の中は、元のスカラー first..=last をすべて含むこと（途中が抜けていない）。
     let covers = (first..=last).all(|o| inside.contains(&o));
     (!outside_overlaps && covers).then_some((first, last))
 }
@@ -277,7 +272,6 @@ impl StringUtils for str {
     }
 
     fn to_katakana(&self) -> String {
-        // カタカナは UTF-16 で常に 1 単位なので、スカラー単位で処理して同じ結果になる。
         self.chars()
             .map(|c| match u32::from(c) {
                 v @ 0x3041..=0x3096 => char::from_u32(v + 96).unwrap_or(c),
@@ -332,15 +326,11 @@ mod tests {
 
     #[test]
     fn match_followed_by_combining_mark_is_not_replaced() {
-        // Swift（Foundation）で実測した挙動
         assert_eq!(replacing_occurrences(",\u{301}", ",", "x"), ",\u{301}");
         assert_eq!(replacing_occurrences(",,\u{301}", ",", "x"), "x,\u{301}");
-        // 直前の文字は影響しない
         assert_eq!(replacing_occurrences("\u{301},", ",", "x"), "\u{301}x");
-        // ZWJ と SpacingMark は影響しない
         assert_eq!(replacing_occurrences(",\u{200D}", ",", "x"), "x\u{200D}");
         assert_eq!(replacing_occurrences(",\u{903}", ",", "x"), "x\u{903}");
-        // CRLF の LF は置換される
         assert_eq!(replacing_occurrences("a\r\nb", "\n", "\\n"), "a\r\\nb");
     }
 }
