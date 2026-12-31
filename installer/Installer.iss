@@ -1,5 +1,5 @@
 #define MyAppName "KuzuKey"
-#define MyAppVersion "1.1.6"
+#define MyAppVersion "1.1.7"
 #define MyAppPublisher "Kagayoi"
 #define MyAppURL "https://github.com/1llum1n4t1s/KuzuKey/"
 #define MyAppNumericVersion Copy(MyAppVersion, 1, Pos("-", MyAppVersion + "-") - 1)
