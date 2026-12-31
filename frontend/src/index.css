@@ -426,7 +426,6 @@
 .kz-preview-list li[data-selected] {
   background-color: var(--kz-accent);
   background-image: var(--kz-accent-image);
-  box-shadow: var(--kz-accent-outline);
   color: var(--kz-on-accent);
 }
 .kz-preview-list li[data-selected]::before {
@@ -457,6 +456,5 @@
     --kz-on-accent: HighlightText;
     forced-color-adjust: none;
     background: Highlight;
-    box-shadow: none;
   }
 }

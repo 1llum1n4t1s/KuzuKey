@@ -11,7 +11,6 @@
     --kz-note: light-dark(#0071E3, #4D94FF);
     --kz-surface-image: none;
     --kz-accent-image: none;
-    --kz-accent-outline: none;
     --kz-fade-image: none;
     --kz-frame: 1px;
     --kz-radius: 12px;
@@ -72,8 +71,7 @@
     --kz-shadow: rgba(100, 80, 150, 0.18);
     --kz-note: #6A4FA3;
     --kz-surface-image: linear-gradient(100deg, #F1FAFE, #FFFFFF 50%, #FFF3F8);
-    --kz-accent-image: linear-gradient(90deg, #BDE5F5, #FFFFFF 50%, #F7C5DA);
-    --kz-accent-outline: inset 0 0 0 1px var(--kz-hairline);
+    --kz-accent-image: linear-gradient(90deg, #BDE5F5, #F0ECFB 50%, #F7C5DA);
     --kz-fade-image: linear-gradient(90deg, #F4FBFE, #FFFFFF 50%, #FFF5F9);
 }
 :root[data-theme="xp"],
