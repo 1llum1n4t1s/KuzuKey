@@ -1,10 +1,9 @@
 [package]
 name = "dictionary"
-version = "1.1.5"
+version = "1.1.6"
 edition = "2021"
 
 [features]
-# 配布する辞書と相性の表を作る道具。配信物には入らないので、通常のビルドでは付けない。
 build = ["dep:kana-kanji-converter", "dep:crawdad", "dep:rayon"]
 
 [dependencies]

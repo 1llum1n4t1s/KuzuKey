@@ -37,9 +37,9 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 
 ## インストール
 
-インストーラー [kuzukey-setup-1.1.5.exe](https://kuzukey.kagayoi.com/1.1.5/kuzukey-setup-1.1.5.exe) をダウンロードして実行します。インストールした利用者の入力方式の一覧（日本語）に KuzuKey が追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
+インストーラー [kuzukey-setup-1.1.6.exe](https://kuzukey.kagayoi.com/1.1.6/kuzukey-setup-1.1.6.exe) をダウンロードして実行します。インストールした利用者の入力方式の一覧（日本語）に KuzuKey が追加され、アンインストール時に外されます（日本語が一覧に無ければ追加されます）。
 
-インストールした KuzuKey は、新しい版を自動で取得し、次のサインイン時に入れ替えます（設定アプリの「バージョン」で止められます。[docs/settings.md](docs/settings.md#自動アップデート)）。同じ画面の「アップデート確認」からは、自動アップデートが無効でも、管理者の許可を得てすぐに更新できます。
+インストールした KuzuKey は、新しい版を自動で取得し、サインインの直後に入れ替えます（設定アプリの「バージョン」で止められます。[docs/settings.md](docs/settings.md#自動アップデート)）。同じ画面の「アップデート確認」からは、自動アップデートが無効でも、管理者の許可を得てすぐに更新できます。
 
 ## ライセンス
 
@@ -48,7 +48,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - [azooKey-Windows](https://github.com/fkunn1326/azooKey-Windows) — MIT
 - [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) — MIT
 - 変換辞書: [Mozc](https://github.com/google/mozc) の辞書（IPAdic などを含む）— BSD 3-Clause、[azooKey の辞書](https://github.com/ensan-hcl/azooKey_dictionary_storage) — Apache 2.0、[日本語版 Wikipedia](https://ja.wikipedia.org/) と [FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)（ODC-By 1.0）から数えた単語と相性の点数 — **CC BY-SA 4.0**。インストーラーに同梱します
-- 片仮名の読みで引く英単語: [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project)・[FrequencyWords](https://github.com/hermitdave/FrequencyWords)・[SCOWL](http://wordlist.aspell.net/)・[e2k](https://github.com/Patchethium/e2k) から作ったデータ — **CC BY-SA 4.0**（SCOWL の条文は `Dictionary\LICENSE.txt`）。インストーラーに同梱します
+- 片仮名の読みで引く英単語: [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project)・[FrequencyWords](https://github.com/hermitdave/FrequencyWords)・[SCOWL](http://wordlist.aspell.net/)・[e2k](https://github.com/Patchethium/e2k) から作ったデータ — **CC BY-SA 4.0**（SCOWL の条文は、インストール先の `Dictionary-<版>\LICENSE.txt`）。インストーラーに同梱します
 - 片仮名の日本語名で引くゲームタイトル: [Wikidata](https://www.wikidata.org/) — CC0。インストーラーに同梱します
 - 苗字と下の名前: [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) から抜き出したデータ — **CC BY-SA 4.0**。インストーラーに同梱します
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT

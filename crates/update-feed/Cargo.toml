@@ -1,10 +1,9 @@
 [package]
 name = "update-feed"
-version = "1.1.5"
+version = "1.1.6"
 edition = "2021"
 
 [features]
-# 自動アップデートの試験用（配信元の差し替えを環境変数で受け付ける）。通常のビルドでは付けない。
 update-test = []
 
 [dependencies]

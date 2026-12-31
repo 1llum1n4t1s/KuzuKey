@@ -1,5 +1,3 @@
-# `english.ts` が使う、英単語を片仮名の読みにする道具。表を作り直すときだけ使うので、
-# 配布物の workspace には入れない
 [package]
 name = "english-readings"
 version = "0.0.0"

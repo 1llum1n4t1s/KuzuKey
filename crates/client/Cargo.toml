@@ -1,6 +1,6 @@
 [package]
 name = "kuzukey-windows"
-version = "1.1.5"
+version = "1.1.6"
 edition = "2021"
 resolver = "2"
 
@@ -39,25 +39,20 @@ features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
-    # 言い換えの通知の窓のクラス（WNDCLASSEXW）
     "Win32_Graphics_Gdi",
-    # 言い換えのボタンの角丸・IME の窓の通知・マウスが出たことの通知
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
-    # VARIANT の型。解放（VariantClear）は Variant・Com・Ole の 3 つがそろったときだけ有効になる
     "Win32_System_Variant",
     "Win32_System_Ole"
 ]
 
 [dev-dependencies]
 hyper-util = { version = "0.1.22", features = ["tokio"] }
-# テストの偽の stream
 tokio = { version = "1.54.2", features = ["sync"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"
 
-# 全アプリに読み込まれる DLL なので、panic につながる書き方を禁じる
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

@@ -1,6 +1,6 @@
 [package]
 name = "kuzukey-server"
-version = "1.1.5"
+version = "1.1.6"
 edition = "2021"
 resolver = "2"
 
@@ -22,8 +22,6 @@ swift-utils = { path = "../../engine/rust/crates/swift-utils" }
 
 [features]
 default = []
-# Zenzai（llama.cpp）は feature の転送だけ。既定は無効で、無効のビルドは常に ZenzaiMode::off()。
-# 言い換えの推論も同じ llama.cpp を使うので、ここで有効にする。
 zenzai = ["kana-kanji-converter/zenzai", "rewrite/llama"]
 zenzai-cpu = ["zenzai", "kana-kanji-converter/zenzai-cpu"]
 

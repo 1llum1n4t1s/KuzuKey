@@ -1,10 +1,9 @@
 [package]
 name = "launcher"
-version = "1.1.5"
+version = "1.1.6"
 edition = "2021"
 
 [features]
-# 自動アップデートの試験用（配信元の差し替えと未署名の許可を環境変数で受け付ける）。通常のビルドでは付けない。
 update-test = ["update-feed/update-test"]
 
 [dependencies]
@@ -20,6 +19,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_Security_WinTrust",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
