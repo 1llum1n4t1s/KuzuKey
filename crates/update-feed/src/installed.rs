@@ -39,7 +39,6 @@ pub fn uninstall_value(name: &str) -> Option<OsString> {
     if status != ERROR_SUCCESS {
         return None;
     }
-    // size は終端の NUL を含むバイト数。
     let length = (size as usize / 2).saturating_sub(1);
     Some(OsString::from_wide(buffer.get(..length)?))
 }

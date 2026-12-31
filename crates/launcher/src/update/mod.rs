@@ -1,7 +1,8 @@
 //! 自動アップデートと、設定アプリの「今すぐ更新」。
 //!
 //! 昇格した更新タスク（`launcher.exe --update`）が動かす。起動（サインイン）の直後と、動いている間は
-//! 1 日 1 回、配信元の版を確かめて、新しければインストーラーを取得・検証しておき、次の起動（サインイン）で静かに実行する。
+//! 1 日 1 回、配信元の版を確かめて、新しければインストーラーを取得・検証する。サインインから間もなければ続けて、
+//! そうでなければ次の起動（サインイン）で静かに実行する。
 //! どの失敗でも panic せず、IME の起動を妨げない。
 
 mod state;
@@ -20,7 +21,6 @@ use update_feed::installed::{self, may_install, needs_repair};
 use update_feed::manual::Outcome;
 use update_feed::version::Version;
 
-// workspace の feature 統合で、配信元の差し替えだけが混ざったビルドを作らせない
 #[cfg(not(feature = "update-test"))]
 const _: () = assert!(!update_feed::TEST_BUILD);
 
@@ -32,6 +32,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// 起動の直後に確かめられなかったとき（まだネットワークにつながっていないなど）に、最初にやり直すまで。
 /// やり直すたびに倍にして、`POLL_INTERVAL` まで延ばす。
 const STARTUP_RETRY: Duration = Duration::from_secs(60);
+/// サインインからこの時間までに取得できた版は、次のサインインを待たずに適用する（使っている最中には入れ替えない）。
+const APPLY_AFTER_SIGN_IN: Duration = Duration::from_secs(5 * 60);
 const STATE_FILE: &str = "state.json";
 /// インストーラーを起動してから、結果が出ていなくても実行中とみなす時間。
 const APPLY_GRACE_SECS: u64 = 10 * 60;
@@ -51,22 +53,18 @@ pub fn startup() -> Startup {
         return Startup::Continue;
     };
     let Some(dir) = system::update_dir().filter(|dir| dir.is_dir()) else {
-        // 置き場が無ければ、取得したものも無い。
         return Startup::Continue;
     };
     let Some(_lock) = system::lock(&dir) else {
         return Startup::Continue;
     };
     let state_path = dir.join(STATE_FILE);
-    // 読めないときは何も変えずに起動を続ける
     let Ok(mut state) = State::load(&state_path) else {
         return Startup::Continue;
     };
     let display = installed::display_version();
 
     match at_startup(current, display.as_deref(), auto_update(), &state, now()) {
-        // 適用を待つものが無いので、残っているインストーラーは要らない（自動アップデートを切っていても消す）。
-        // 取得はこのロックを持つ間にしか行われない。
         StartupAction::Nothing => remove_downloads(&dir),
         StartupAction::Keep => {}
         StartupAction::Conclude { installed } => {
@@ -119,8 +117,6 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
     let Some(pending) = state.pending.clone() else {
         return Startup::Continue;
     };
-    // このハンドルは、インストーラーを起動し終えるまで閉じない（検証と実行の間に差し替えさせない）。
-    // 開けない・読めないのは版の不具合ではないので、失敗にせず、適用の回数にも数えない（次の確認で取り直す）。
     let Some((file, hash)) = system::open_protected(&setup).ok().and_then(|mut file| {
         let hash = hash_file(&mut file).ok()?;
         Some((file, hash))
@@ -133,7 +129,6 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
         let _ = state.save(&state_path);
         return Startup::Continue;
     };
-    // 起動する（起動に失敗しても）1 回と数える
     let retry = Pending {
         stage: Stage::Ready,
         at: now(),
@@ -161,14 +156,12 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
         stage: Stage::Applying,
         ..retry.clone()
     });
-    // 結果を確かめられないまま何度も起動し直さないように、記録できないときは起動しない。
     if state.save(&state_path).is_err() {
         return Startup::Continue;
     }
     match system::spawn_installer(&setup, dir) {
         Ok(()) => Startup::Exit,
         Err(_) => {
-            // 版の不具合とは限らないので、取得したものを残して、次の起動でもう一度適用する。
             drop(file);
             state.pending = Some(retry);
             let _ = state.save(&state_path);
@@ -177,7 +170,8 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
     }
 }
 
-/// 確認と取得を繰り返す。起動の直後は、前の確認からの間隔を見ずに確かめる。置き場が無い（昇格していない・導入先でない）ときは戻る。
+/// 確認と取得を繰り返す。起動の直後は、前の確認からの間隔を見ずに確かめる。置き場が無い（昇格していない・導入先でない）ときと、
+/// インストーラーを起動したときは戻る。
 pub fn run() {
     let Some(current) = Version::parse(CURRENT) else {
         return;
@@ -186,13 +180,20 @@ pub fn run() {
         return;
     };
     let mut retry = STARTUP_RETRY;
-    while !check(&dir, current, true) {
+    loop {
+        match check(&dir, current, true) {
+            Checked::Done => break,
+            Checked::Exit => return,
+            Checked::Retry => {}
+        }
         std::thread::sleep(retry);
         retry = (retry * 2).min(POLL_INTERVAL);
     }
     loop {
         std::thread::sleep(POLL_INTERVAL);
-        check(&dir, current, false);
+        if check(&dir, current, false) == Checked::Exit {
+            return;
+        }
     }
 }
 
@@ -208,7 +209,6 @@ pub fn update_now() -> Outcome {
     let Some(_lock) = system::lock(&dir) else {
         return Outcome::Busy;
     };
-    // 手動の導入中に、重ねて走らせない
     if crate::setup_running() {
         return Outcome::Busy;
     }
@@ -224,8 +224,6 @@ pub fn update_now() -> Outcome {
     let Ok(mut state) = State::load(&state_path) else {
         return Outcome::Failed;
     };
-    // 前の適用の結果は、管理者の更新タスクが動くまで記録されないことがあるので、ここでも確かめる。
-    // 起動した直後で結果が出ていないうちは、重ねて始めない。入っていなければ、失敗にせず取り直して適用する。
     if let Some(pending) = state
         .pending
         .as_ref()
@@ -253,7 +251,6 @@ pub fn update_now() -> Outcome {
             let _ = state.save(&state_path);
             return Outcome::Rejected;
         }
-        // 前の適用の結果と確認した時刻は、取得できなくても残す
         Err(None) => {
             let _ = state.save(&state_path);
             return Outcome::Network;
@@ -272,32 +269,40 @@ pub fn update_now() -> Outcome {
     }
 }
 
-/// `at_startup` のときは、前の確認からの間隔を見ない。配信元の版を確かめられなかったときと、設定か状態を
-/// 読めなかったときは `false`（自動アップデートが無効のときと、まだ確かめなくてよいときは、やり直さなくてよいので
-/// `true`）。
-fn check(dir: &Path, current: Version, at_startup: bool) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Checked {
+    /// 確かめた。または、自動アップデートが無効か、まだ確かめなくてよい。
+    Done,
+    /// 配信元の版を確かめられなかったか、設定か状態を読めなかった。
+    Retry,
+    /// インストーラーを起動したので、launcher は終了する。
+    Exit,
+}
+
+/// `first`（起動の直後）のときは、前の確認からの間隔を見ない。
+fn check(dir: &Path, current: Version, first: bool) -> Checked {
     match auto_update() {
         Some(true) => {}
-        Some(false) => return true,
-        None => return false,
+        Some(false) => return Checked::Done,
+        None => return Checked::Retry,
     }
     if std::fs::create_dir_all(dir).is_err() {
-        return false;
+        return Checked::Retry;
     }
     let Some(_lock) = system::lock(dir) else {
-        return false;
+        return Checked::Retry;
     };
     let state_path = dir.join(STATE_FILE);
     let Ok(mut state) = State::load(&state_path) else {
-        return false;
+        return Checked::Retry;
     };
-    if !at_startup && !is_due(state.last_checked_at, now()) {
-        return true;
+    if !first && !is_due(state.last_checked_at, now()) {
+        return Checked::Done;
     }
 
     let base = http::base();
     let Ok(Some(feed)) = http::latest(&base) else {
-        return false;
+        return Checked::Retry;
     };
     state.last_checked_at = now();
 
@@ -318,11 +323,29 @@ fn check(dir: &Path, current: Version, at_startup: bool) -> bool {
         FeedAction::Download => {
             remove_downloads(dir);
             let result = download(dir, &base, &feed, current);
+            let downloaded = result.is_ok();
             record_download(&mut state, feed.version, result);
+            let display = installed::display_version();
+            if downloaded
+                && applies_now(system::since_sign_in(), crate::setup_running())
+                && at_startup(current, display.as_deref(), auto_update(), &state, now())
+                    == StartupAction::Apply(feed.version)
+            {
+                return match apply(dir, &mut state, current, feed.version) {
+                    Startup::Exit => Checked::Exit,
+                    Startup::Continue => Checked::Done,
+                };
+            }
         }
     }
     let _ = state.save(&state_path);
-    true
+    Checked::Done
+}
+
+/// 取得した版を、次のサインインを待たずに適用してよいか。サインインからの時間が分からなければ待つ。
+/// インストーラーもこの更新タスクを起動するので、launcher が起動してからの時間では決めない。
+fn applies_now(since_sign_in: Option<Duration>, setup_running: bool) -> bool {
+    !setup_running && since_sign_in.is_some_and(|since| since < APPLY_AFTER_SIGN_IN)
 }
 
 /// 取得の結果を記録する。取り直せなかったときは、同じ版の取得の記録を残す。
@@ -351,7 +374,6 @@ fn record_download(state: &mut State, version: Version, result: Result<String, O
                 now(),
             );
         }
-        // 通信やディスクの失敗は、確認した時刻だけを残して翌日に取り直す。
         Err(None) => state.pending = previous,
     }
 }
@@ -505,7 +527,6 @@ fn after_feed(
     downloaded: bool,
 ) -> FeedAction {
     let pending = state.pending.as_ref();
-    // 適用の結果は起動時に確かめるので、それまでは触らない。
     if pending.is_some_and(|pending| pending.stage == Stage::Applying) {
         return FeedAction::Keep;
     }
@@ -546,7 +567,6 @@ fn at_startup(
         if is_installed(&pending.version, current, display_version) {
             return StartupAction::Conclude { installed: true };
         }
-        // 中止したインストーラーもこの更新タスクを起動するので、すぐには適用し直さない
         if is_running(pending, now) {
             return StartupAction::Keep;
         }
@@ -556,7 +576,6 @@ fn at_startup(
     }
     let repair = needs_repair(current, display_version);
     match Version::parse(&pending.version) {
-        // 途中まで入った版（launcher だけが新しい）は、同じ版でも入れ直す
         Some(version) if may_install(version, current, repair) && !state.has_failed(version) => {
             match auto_update {
                 Some(true) => StartupAction::Apply(version),
@@ -599,6 +618,16 @@ mod tests {
     }
 
     #[test]
+    fn a_download_is_applied_at_once_only_right_after_signing_in() {
+        let just_before = APPLY_AFTER_SIGN_IN - Duration::from_secs(1);
+        assert!(applies_now(Some(Duration::ZERO), false));
+        assert!(applies_now(Some(just_before), false));
+        assert!(!applies_now(Some(APPLY_AFTER_SIGN_IN), false));
+        assert!(!applies_now(None, false));
+        assert!(!applies_now(Some(Duration::ZERO), true));
+    }
+
+    #[test]
     fn auto_update_is_on_unless_explicitly_disabled() {
         for on in [
             None,
@@ -618,7 +647,6 @@ mod tests {
         assert!(!auto_update_enabled(Some(
             br#"{"zenzai":1,"update":{"auto_update":false}}"#
         )));
-        // 共有を許さずに開かれている設定は読めないので、分からない
         use std::os::windows::fs::OpenOptionsExt as _;
         let path = std::env::temp_dir().join(format!("kuzukey-auto-{}.json", std::process::id()));
         std::fs::write(&path, "{}").unwrap();
@@ -668,7 +696,6 @@ mod tests {
         let applying = with_pending("0.1.1", Stage::Applying);
         assert_eq!(decide(Version(0, 1, 2), &applying, false), FeedAction::Keep);
 
-        // launcher だけが新しい版になって終わった導入は、同じ版を取り直して入れる
         let half = |display, state: &State| {
             after_feed(CURRENT_VERSION, CURRENT_VERSION, display, state, false)
         };
@@ -707,17 +734,14 @@ mod tests {
             );
         }
         assert_eq!(old(&applying(MAX_ATTEMPTS, 0), APPLY_GRACE_SECS), failed);
-        // 時計が戻っても、回数の上限で止まる
         assert_eq!(old(&applying(MAX_ATTEMPTS, 100), 0), failed);
         assert_eq!(old(&applying(1, 100), 0), StartupAction::Apply(NEXT));
-        // 入っていれば、時刻と回数に関わらず結果を記録する
         for now in [0, APPLY_GRACE_SECS] {
             assert_eq!(
                 decide(NEXT, "0.1.1", true, &applying(MAX_ATTEMPTS, 0), now),
                 StartupAction::Conclude { installed: true }
             );
         }
-        // launcher だけが新しい版になったときも、入れ直す
         assert_eq!(
             decide(NEXT, "0.1.0", true, &applying(1, 0), APPLY_GRACE_SECS),
             StartupAction::Apply(NEXT)
@@ -756,7 +780,6 @@ mod tests {
         apply_without_the_installer("offline", &mut state, MAX_ATTEMPTS + 2);
         let pending = state.pending.as_ref().unwrap();
         assert_eq!((pending.stage, pending.attempts), (Stage::Ready, 0));
-        // 取り直せないあいだも、回数は進まない
         record_download(&mut state, NEXT, Err(None));
         assert_eq!(state.pending.as_ref().unwrap().attempts, 0);
         assert_eq!(next_startup(&state), StartupAction::Apply(NEXT));
@@ -776,7 +799,6 @@ mod tests {
             next_startup(&state),
             StartupAction::Conclude { installed: false }
         );
-        // 別の版は数え直す
         record_download(&mut state, Version(0, 1, 2), Ok(String::new()));
         assert_eq!(state.pending.unwrap().attempts, 0);
     }
@@ -806,7 +828,6 @@ mod tests {
         );
         for old in ["0.1.0", "0.0.9", "broken"] {
             let state = with_pending(old, Stage::Ready);
-            // 記録も同じ版（そろって入っている）
             let decided = decide(Some("0.1.0"), true, &state);
             assert_eq!(decided, StartupAction::Discard, "{old}");
         }
@@ -819,7 +840,6 @@ mod tests {
         let installed = StartupAction::Conclude { installed: true };
         let not_installed = StartupAction::Conclude { installed: false };
         assert_eq!(decide(Some("0.1.0-alpha.1"), true, &done), installed);
-        // 適用の結果は、自動アップデートを切った後でも確かめる。
         assert_eq!(decide(Some("0.1.0"), false, &done), installed);
         assert_eq!(decide(Some("0.0.9"), true, &done), not_installed);
         assert_eq!(decide(None, true, &done), not_installed);

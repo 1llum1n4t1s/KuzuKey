@@ -43,7 +43,6 @@ mod tests {
         assert_eq!(Version::parse("0.1.0"), Some(Version(0, 1, 0)));
         assert_eq!(Version::parse("10.20.300"), Some(Version(10, 20, 300)));
         assert_eq!(Version(0, 1, 2).to_string(), "0.1.2");
-        // 大小は文字列ではなく数値で比べる
         assert!(Version(0, 10, 0) > Version(0, 9, 9));
         assert!(Version(1, 0, 0) > Version(0, 99, 99));
         assert!(Version(0, 1, 10) > Version(0, 1, 9));

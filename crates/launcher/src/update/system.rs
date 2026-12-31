@@ -8,6 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr::null_mut;
+use std::time::Duration;
 use update_feed::installed::uninstall_value;
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Security::{
@@ -15,6 +16,9 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfo, WTSINFOW, WTS_CURRENT_SESSION,
+};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
 
@@ -46,6 +50,39 @@ fn is_elevated() -> bool {
         CloseHandle(token);
         ok && elevation.TokenIsElevated != 0
     }
+}
+
+/// このセッションにサインインしてからの時間。分からなければ `None`。
+pub fn since_sign_in() -> Option<Duration> {
+    let mut buffer = null_mut();
+    let mut size = 0u32;
+    // SAFETY: 出力は自分の変数。成功したときだけ、大きさを確かめて読み、解放する。
+    let (logon, current) = unsafe {
+        if WTSQuerySessionInformationW(
+            null_mut(),
+            WTS_CURRENT_SESSION,
+            WTSSessionInfo,
+            &mut buffer,
+            &mut size,
+        ) == 0
+            || buffer.is_null()
+        {
+            return None;
+        }
+        let times = (size as usize >= std::mem::size_of::<WTSINFOW>()).then(|| {
+            let info = buffer.cast::<WTSINFOW>().read_unaligned();
+            (info.LogonTime, info.CurrentTime)
+        });
+        WTSFreeMemory(buffer.cast());
+        times?
+    };
+    elapsed(logon, current)
+}
+
+/// FILETIME（100 ナノ秒単位）の差。サインインの時刻が無い（0）ときと、時計が戻ったときは `None`。
+fn elapsed(from: i64, to: i64) -> Option<Duration> {
+    let ticks = u64::try_from(to.checked_sub(from)?).ok()?;
+    (from > 0).then(|| Duration::from_micros(ticks / 10))
 }
 
 fn running_from_install_dir() -> bool {
@@ -118,4 +155,16 @@ pub fn spawn_installer(setup: &Path, dir: &Path) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_needs_a_known_time_that_is_not_in_the_future() {
+        assert_eq!(elapsed(1, 10_000_001), Some(Duration::from_secs(1)));
+        assert_eq!(elapsed(0, 10_000_000), None);
+        assert_eq!(elapsed(2, 1), None);
+    }
 }

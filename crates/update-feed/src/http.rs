@@ -139,7 +139,6 @@ pub fn get(base: &Base, path: &str, limit: u64, sink: &mut dyn Write) -> io::Res
         check(WinHttpSetTimeouts(
             session.0, 30_000, 30_000, 30_000, 60_000,
         ))?;
-        // TLS 1.3 を知らない Windows では指定そのものが失敗するので、そのときは 1.2 だけにする。
         set_u32(
             &session,
             WINHTTP_OPTION_SECURE_PROTOCOLS,
@@ -213,7 +212,6 @@ mod tests {
 
     #[test]
     fn base_url_override_is_compiled_out_of_production_builds() {
-        // この変数を読むテストは他に無い。
         std::env::set_var("KUZUKEY_UPDATE_BASE_URL", "http://127.0.0.1:1");
         let base = base();
         assert!(base.secure);

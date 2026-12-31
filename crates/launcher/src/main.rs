@@ -46,7 +46,6 @@ fn main() {
         .and_then(OsStr::to_str)
     {
         Some("--update") => run_updater(),
-        // 常駐の更新係（--update）とは、置き場のロックで重ならないようにする
         Some("--update-now") => std::process::exit(update::update_now().code()),
         _ => run_resident(),
     }
@@ -57,21 +56,16 @@ fn run_updater() {
     let Ok(Some(_instance)) = single_instance("Local\\KuzuKeyUpdater") else {
         return;
     };
-    // 手動の導入中に、取得済みのインストーラーを重ねて走らせない
     wait_for_setup();
-    // 取得済みの版があれば、インストーラーへ引き継いで終了する
     if update::startup() == update::Startup::Continue {
         update::run();
     }
 }
 
 fn run_resident() {
-    // タスクは利用者ごとに並べて起動する（Parallel）ので、同じセッションでの重なり（インストーラーの /Run・
-    // 手で起動したもの）はここで防ぐ
     let Ok(Some(_instance)) = single_instance("Local\\KuzuKeyLauncher") else {
         return;
     };
-    // 昇格して動く更新係は記録しない（install.log と state.json がある）
     shared::log::start("launcher");
     wait_for_setup();
 
@@ -106,7 +100,6 @@ fn keep_ui_running(
         }
         let lived = started.elapsed();
         delay = restart_delay(delay, lived);
-        // すぐには起動しない。インストーラーとアンインストーラーは、ui に続けて launcher も止める
         let due = Instant::now() + delay;
         while Instant::now() < due || setup_running() || shutting_down() {
             if server_ended() {
@@ -172,7 +165,6 @@ fn reopen_settings() {
     if !recent {
         return;
     }
-    // 開いていなかった利用者のセッションでは開かない
     let (Ok(session), Ok(sessions)) = (shared::pipe::session_id(), std::fs::read_to_string(marker))
     else {
         return;
@@ -206,7 +198,6 @@ fn setup_running() -> bool {
     unsafe {
         let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, w!("Global\\KuzuKeySetup"));
         if handle.is_null() {
-            // 昇格したインストーラーの mutex は開けないことがある
             GetLastError() == ERROR_ACCESS_DENIED
         } else {
             CloseHandle(handle);
@@ -225,7 +216,6 @@ fn sibling(exe: &str) -> PathBuf {
 
 fn start_server() -> Child {
     let mut child = Command::new(sibling("kuzukey-server.exe"))
-        // 配信版の launcher はコンソールを持たないので、そのままでは server に新しいコンソールの窓ができる
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -238,7 +228,6 @@ fn start_server() -> Child {
     let stdout = child.stdout.take().expect("Failed to capture stdout");
     let stdout_reader = BufReader::new(stdout);
     thread::spawn(move || {
-        // 読めない行は飛ばして、読み続ける（読むのをやめると、子プロセスが書けなくなる）
         for line in stdout_reader.lines() {
             let Ok(line) = line else { continue };
             println!("[server]: {line}");
@@ -265,7 +254,6 @@ fn start_ui() -> Option<OwnedHandle> {
     let directory = wide(path.parent()?.as_os_str());
     // SAFETY: 文字列は NUL 終端で呼び出しの間生きている。構造体の残りは 0 でよい。
     unsafe {
-        // シェル拡張が起動に関わることがあるので、先に COM を初期化する
         CoInitializeEx(
             null(),
             (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
@@ -275,8 +263,6 @@ fn start_ui() -> Option<OwnedHandle> {
         info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
         info.lpFile = file.as_ptr();
         info.lpDirectory = directory.as_ptr();
-        // 開発ビルドの ui はコンソールアプリなので、コンソールの窓を隠して起動する。配信版は窓を持たない exe で、
-        // ここの値は ui が最初に窓を出すときの出し方の代わりに使われうるので、隠さず、入力先を奪わない出し方にする
         info.nShow = if cfg!(debug_assertions) {
             SW_HIDE
         } else {

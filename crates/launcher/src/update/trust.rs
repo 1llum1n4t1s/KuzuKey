@@ -90,7 +90,6 @@ fn signature_is_valid(path: &Path, file: &File) -> bool {
         hFile: file.as_raw_handle(),
         pgKnownSubject: null_mut(),
     };
-    // WINTRUST_ACTION_GENERIC_VERIFY_V2 {00AAC56B-CD44-11d0-8CC2-00C04FC295EE}
     let mut action = windows_sys::core::GUID::from_u128(0x00aac56b_cd44_11d0_8cc2_00c04fc295ee);
     // SAFETY: ゼロ初期化した構造体に必要な項目を設定して渡す。state は VERIFY の後に CLOSE で解放する。
     unsafe {
@@ -151,7 +150,6 @@ fn signer_common_name(path: &Path) -> Option<String> {
             {
                 return None;
             }
-            // CERT_INFO を指すポインタを含むため、8 バイト境界の領域に取る。
             let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
             if CryptMsgGetParam(
                 message,
@@ -232,7 +230,6 @@ fn version_resource(path: &Path) -> Option<(String, Version)> {
             u64::from(fixed.dwProductVersionLS >> 16),
         );
 
-        // Translation は（言語, コードページ）の組の並びで、長さはバイト数。
         let (value, length) = query("\\VarFileInfo\\Translation")?;
         let table = std::slice::from_raw_parts(value.cast::<u16>(), length / 2);
         let name = table.as_chunks::<2>().0.iter().find_map(|pair| {
@@ -240,7 +237,6 @@ fn version_resource(path: &Path) -> Option<(String, Version)> {
                 "\\StringFileInfo\\{:04x}{:04x}\\ProductName",
                 pair[0], pair[1]
             );
-            // 文字列の長さは文字数。Inno Setup は末尾を空白で埋める。
             let (value, length) = query(&key)?;
             let text = std::slice::from_raw_parts(value.cast::<u16>(), length);
             Some(
@@ -259,7 +255,6 @@ mod tests {
 
     #[test]
     fn unsigned_executable_is_rejected() {
-        // このテスト実行ファイル自身は未署名。
         let me = std::env::current_exe().unwrap();
         let file = File::open(&me).unwrap();
         assert_eq!(verify_signature(&me, &file), Err(Reason::Signature));
@@ -273,7 +268,6 @@ mod tests {
     #[cfg(not(feature = "update-test"))]
     #[test]
     fn unsigned_override_is_compiled_out_of_production_builds() {
-        // 環境変数を書き換えずに判定だけを見る（並行テストへ影響させない）。
         assert!(!unsigned_allowed());
     }
 }

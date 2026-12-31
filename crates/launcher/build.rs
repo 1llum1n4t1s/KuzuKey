@@ -1,4 +1,3 @@
-// 版の正本は設定アプリの tauri.conf.json。自動アップデートが今の版と比べるために埋め込む。
 use std::path::Path;
 
 fn main() {

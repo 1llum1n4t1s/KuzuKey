@@ -12,7 +12,7 @@ const MAX_FAILED: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
-    /// 取得と検証が済み、次の起動で入れ替える。
+    /// 取得と検証が済み、入れ替えを待っている（サインインの直後ならその場で、そうでなければ次の起動で入れ替える）。
     Ready,
     /// インストーラーを起動した。次の起動で結果を確かめる。
     Applying,
@@ -183,7 +183,6 @@ mod tests {
         assert_eq!(state.last_checked_at, 7);
         assert_eq!(state.pending.as_ref().unwrap().stage, Stage::Applying);
         assert_eq!(state.failed[0].reason, Reason::Publisher);
-        // 回数の無い（旧版が書いた）記録は 0 回
         assert_eq!(state.pending.as_ref().unwrap().attempts, 0);
         let mut counted = state.clone();
         counted.pending.as_mut().unwrap().attempts = 2;
@@ -198,10 +197,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
         state.save(&path).unwrap();
-        // 2 回目は、既にあるファイルを置き換える。
         state.save(&path).unwrap();
         let loaded = State::load(&path).unwrap();
-        // 読めないファイルは、既定値にしない
         let held = {
             use std::os::windows::fs::OpenOptionsExt as _;
             std::fs::OpenOptions::new()
