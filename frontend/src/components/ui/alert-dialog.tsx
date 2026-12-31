@@ -48,7 +48,6 @@ function AlertDialogContent({
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
-  // 開く前にフォーカスがあった要素。Radix はトリガーへしか戻さないので、トリガーの無いダイアログのために覚える
   const opener = React.useRef<Element | null>(null)
   return (
     <AlertDialogPortal>
@@ -64,7 +63,6 @@ function AlertDialogContent({
           onOpenAutoFocus?.(event)
         }}
         onCloseAutoFocus={(event) => {
-          // 呼び出し側が行き先を決めた（preventDefault した）ときは、そちらに従う
           onCloseAutoFocus?.(event)
           const target = opener.current
           if (

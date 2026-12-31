@@ -302,7 +302,6 @@ mod tests {
         let path = directory.join("settings.json");
         std::fs::write(&path, r#"{"dictionary_sync":{"enable":true,"folder":"x"}}"#).unwrap();
         assert_eq!(dictionary_sync_settings(Some(&path)).unwrap().folder, "x");
-        // 共有を許さずに開くと、ほかからは読めない
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
@@ -374,7 +373,6 @@ mod tests {
             dictionary_sync_settings_from(format!("\u{FEFF}{json}").as_bytes()),
             on
         );
-        // 項目が無い（古い設定ファイル）、型が違う、壊れている
         for json in [
             r#"{"version":"0.1.0"}"#,
             r#"{"dictionary_sync":{"enable":"yes","folder":3}}"#,
@@ -387,7 +385,6 @@ mod tests {
                 "{json}"
             );
         }
-        // 項目ごとに読む
         let partial =
             dictionary_sync_settings_from(br#"{"dictionary_sync":{"enable":true,"folder":5}}"#);
         assert!(partial.enable);
@@ -413,7 +410,6 @@ mod tests {
                 assert_eq!(read(&settings), value, "{json}");
             }
         }
-        // 覚えるまでの回数は 10 で頭打ち
         assert_eq!(
             applied(r#"{"learning":{"threshold":99}}"#).learning_threshold,
             10
@@ -433,7 +429,6 @@ mod tests {
         );
         assert_eq!(kinds(&settings), (false, true, false, true));
         assert_eq!(settings.charset, Charset::ShiftJis);
-        // 知らない範囲では、今の値を保つ
         settings.apply_json(br#"{"candidates":{"katakana":false,"charset":"x"}}"#);
         assert_eq!(kinds(&settings), (false, false, false, true));
         assert_eq!(settings.charset, Charset::ShiftJis);
@@ -445,7 +440,6 @@ mod tests {
         assert!(!settings.half_numbers);
         settings.apply_json(br#"{"candidates":{"number_width":"half"}}"#);
         assert!(settings.half_numbers);
-        // 知らない値では、今の値を保つ
         settings.apply_json(br#"{"candidates":{"number_width":"x"}}"#);
         assert!(settings.half_numbers);
         settings.apply_json(br#"{"candidates":{"number_width":"typed"}}"#);
@@ -490,7 +484,6 @@ mod tests {
             (settings.font_family.as_str(), settings.bold),
             ("Meiryo", true)
         );
-        // 共有を許さずに開かれている設定は、ある が読めない
         use std::os::windows::fs::OpenOptionsExt as _;
         let held = std::fs::OpenOptions::new()
             .read(true)

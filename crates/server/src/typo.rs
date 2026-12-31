@@ -18,7 +18,6 @@ pub fn is_suspicious(keys: &str, reading: &str) -> bool {
     if keys.chars().any(|c| c.is_ascii_uppercase()) {
         return false;
     }
-    // 打ちかけのローマ字は 2 文字まで（"ky" など）。それより長いのは英単語などとみなす
     if reading.len().saturating_sub(body(reading).len()) > 2 {
         return false;
     }
@@ -249,7 +248,6 @@ pub fn variant_kinds(keys: &str, start: usize, end: usize) -> Vec<Vec<String>> {
         }
     }
     let mut added = Vec::new();
-    // 同じ母音をあちこちに入れてから、次の母音へ（上限で、後ろの母音が落ちないように）
     for key in ['a', 'i', 'u', 'e', 'o', 'n'] {
         for at in start..=end {
             added.push(edited(&|copy| copy.insert(at.min(copy.len()), key)));
@@ -261,7 +259,6 @@ pub fn variant_kinds(keys: &str, start: usize, end: usize) -> Vec<Vec<String>> {
             copy.remove(at);
         }));
     }
-    // 子音の重ね忘れ（「kite」→「kitte」）
     let mut doubled = Vec::new();
     for (at, &key) in keys.iter().enumerate().take(end).skip(start) {
         if key.is_ascii_lowercase() && !matches!(key, 'a' | 'i' | 'u' | 'e' | 'o' | 'n') {
@@ -277,7 +274,6 @@ mod tests {
 
     #[test]
     fn variants_cover_the_four_kinds_of_mistakes() {
-        // 入れ替え、隣のキー、抜け、余計な 1 打
         assert!(variants("knonichiha", 2).contains(&"konnichiha".to_string()));
         assert!(variants("arigatpu", 6).contains(&"arigatou".to_string()));
         assert!(variants("knnichiha", 2).contains(&"konnichiha".to_string()));

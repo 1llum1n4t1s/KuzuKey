@@ -10,7 +10,6 @@ type SyncConfig = AppConfig["dictionary_sync"];
 
 const NOT_CONFIGURED: SyncConfig = { enable: false, folder: "", drive_account: "", drive_connection: "" };
 
-// server が書く同期の状態（crates/user-dictionary-sync の status）。語・コメント・パスは入らない
 type SyncStatus = {
     checked_at: number;
     last_success_at: number;
@@ -39,7 +38,6 @@ type Destination = {
     waiting: { message: string; cancel: () => void } | null;
 };
 
-// エラーの種別ごとの、決まった文。語やフォルダーの名前は入れない
 const ERRORS: Record<string, string> = {
     folder_missing: "同期のフォルダーが見つかりません。フォルダーを元の場所に戻すか、フォルダーを変更してください",
     folder_invalid: "選んだフォルダーは同期に使えません。フォルダーを変更してください",
@@ -65,17 +63,13 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     const [sync, setSync] = useState<SyncConfig | null>(null);
     const [status, setStatus] = useState<SyncStatus | null>(null);
     const [busy, setBusy] = useState(false);
-    // ログインの途中か。画面を開き直しても分かるように、Rust 側に尋ねる
     const [signingIn, setSigningIn] = useState(false);
-    // このビルドで Google ドライブを使えるか。使えなければ、ログインのボタンを出さない
     const [driveAvailable, setDriveAvailable] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
-    // 同期の状態が更新されたとき（今すぐ同期、別の PC の変更を取り込んだ定期の同期）に、一覧を読み直してもらう
     const onSyncedRef = useRef(onSynced);
     onSyncedRef.current = onSynced;
     const checkedAt = useRef<number | null>(null);
 
-    // 読めないときは「未設定」にしない（同期中でも、始める操作を出してしまうため）。読めていた値は残す
     const loadConfig = useCallback(() => {
         setLoadError(null);
         enqueue(() => invoke<AppConfig>("get_config"))
@@ -87,7 +81,6 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
         invoke<SyncStatus | null>("get_dictionary_sync_status")
             .then((next) => {
                 setStatus(next);
-                // 最初の読み込みでは読み直さない（ページが今読んだところ）。同期が 1 回進んだら読み直す
                 const at = next?.checked_at ?? 0;
                 if (checkedAt.current !== null && at !== checkedAt.current) onSyncedRef.current();
                 checkedAt.current = at;
@@ -110,7 +103,6 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
             .catch(() => setDriveAvailable(false));
     }, [loadConfig, loadStatus, loadSigningIn]);
 
-    // 開き直した画面でも、ログインが終わったら結果を読み直す
     useEffect(() => {
         if (!signingIn) return;
         const timer = window.setInterval(loadSigningIn, SIGN_IN_POLL_MS);
@@ -121,19 +113,17 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
         };
     }, [signingIn, loadSigningIn, loadConfig, loadStatus]);
 
-    // 同期が動いている間は、状態を時々読み直す
     useEffect(() => {
         if (!sync?.enable) return;
         const timer = window.setInterval(loadStatus, POLL_MS);
         return () => window.clearInterval(timer);
     }, [sync?.enable, loadStatus]);
 
-    // アカウントの名前が取れていなければ、同期に成功した後で取り直す
     const unnamed = !!sync?.drive_connection && sync.drive_account === "";
     const syncedAt = status && !status.error ? status.last_success_at : 0;
     useEffect(() => {
         if (!unnamed || syncedAt === 0) return;
-        enqueue(() => invoke<boolean>("refresh_google_drive_account"))
+        invoke<boolean>("refresh_google_drive_account")
             .then((saved) => saved && loadConfig())
             .catch(() => {});
     }, [unnamed, syncedAt, loadConfig]);
@@ -141,18 +131,16 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     const primaryRef = useRef<HTMLButtonElement>(null);
     const destinationsRef = useRef<HTMLDivElement>(null);
     const stopped = useRef(false);
-    // 停止で「同期を止める」が消えた後は、「同期を再開」へ、それも無ければ同期先の欄へフォーカスを移す
     useEffect(() => {
         if (!stopped.current || sync?.enable) return;
         stopped.current = false;
         if (document.activeElement === document.body) (primaryRef.current ?? destinationsRef.current)?.focus();
     }, [sync]);
 
-    // 操作は 1 つずつ行う。失敗は理由を出して、状態を読み直す
     const act = async (task: () => Promise<unknown>, failure: string) => {
         setBusy(true);
         try {
-            await enqueue(task);
+            await task();
         } catch (error) {
             toast(failure, { description: describeError(error) });
         } finally {
@@ -164,12 +152,16 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     };
 
     const choose = () =>
-        act(async () => {
-            const folder = await invoke<string | null>("choose_dictionary_sync_folder");
-            if (folder) toast("同期を始めました");
-        }, "同期を始められませんでした");
+        act(
+            () =>
+                enqueue(async () => {
+                    const folder = await invoke<string | null>("choose_dictionary_sync_folder");
+                    if (folder) toast("同期を始めました");
+                }),
+            "同期を始められませんでした",
+        );
 
-    const resume = () => act(() => invoke("resume_dictionary_sync"), "同期を再開できませんでした");
+    const resume = () => act(() => enqueue(() => invoke("resume_dictionary_sync")), "同期を再開できませんでした");
 
     const stop = () =>
         act(async () => {
@@ -182,8 +174,6 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
             });
         }, "同期を止められませんでした");
 
-    // ブラウザーでのログインを最大 5 分待つので、ほかの設定の保存を止める enqueue の外で呼ぶ。
-    // 待つ間もほかの操作はでき、操作するとこのログインの結果は捨てられる
     const signIn = async () => {
         setSigningIn(true);
         try {
@@ -199,12 +189,10 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
 
     const cancelSignIn = () => void invoke("cancel_google_drive_sign_in").then(loadSigningIn);
 
-    // 同期の完了を最大 30 秒待つので、ほかの操作を止める enqueue の外で呼ぶ（待つ間は busy で操作を止める）
     const now = async () => {
         setBusy(true);
         try {
             await invoke("sync_dictionary_now");
-            // 結果は、状態の表示に出る
         } catch (error) {
             toast("同期できませんでした", { description: describeError(error) });
         } finally {
@@ -227,7 +215,6 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     const drive = sync.drive_connection !== "";
     const started = drive || sync.folder !== "";
 
-    // 同期先を足すときは、ここに 1 つ足す（1 つが 1 行になる）
     const destinations: Destination[] = [
         {
             id: "google-drive",
@@ -300,7 +287,6 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
                 )}
                 {started && (
                     <div className="flex flex-wrap items-center gap-2">
-                        {/* 止めた後と再開した後にフォーカスが残るように、1 つのボタンにする */}
                         <Button
                             ref={primaryRef}
                             type="button"
@@ -386,7 +372,6 @@ function DestinationRow({
         >
             {(label) =>
                 (waiting || available) && (
-                    // 始めると同じボタンが取り消しになるので、二重クリックと Enter の押し続けは 1 回だけ受ける
                     <Button
                         type="button"
                         variant={waiting || started ? "outline" : "secondary"}

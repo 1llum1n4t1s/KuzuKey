@@ -33,7 +33,6 @@ impl Engine {
         if !reads_as(top, reading) {
             return;
         }
-        // 学習で覚えただけの表記（以前に確定した「見シテイ」など）は、文の中に入れない
         let converter = &mut self.converter;
         let is_word = |element: &DicdataElement| {
             !element
@@ -54,7 +53,6 @@ impl Engine {
             return;
         };
         let text = construct_candidate_string(&spliced, &characters(reading));
-        // `suggestions` と `last_candidates` は同じ順に並ぶ
         if let Some(index) = suggestions.iter().position(|s| s.text == text) {
             if let Some(front) = suggestions.get_mut(..=index) {
                 front.rotate_right(1);
@@ -166,8 +164,9 @@ fn is_unlikely(
     let score = |words: &[DicdataElement]| words.iter().map(DicdataElement::value).sum::<f32>();
     if (span.len() == 1 && words.len() == 1)
         || span.iter().any(chosen)
-        // 英字のつづり（「ATM」と「atm」）の選び分けは、ここでは変えない
-        || words.iter().any(|w| w.word.contains(|c: char| c.is_ascii_alphabetic()))
+        || words
+            .iter()
+            .any(|w| w.word.contains(|c: char| c.is_ascii_alphabetic()))
         || score(words) - score(span) <= UNLIKELY_SPLIT
     {
         return false;
@@ -180,7 +179,6 @@ fn is_unlikely(
         return words.iter().all(|w| w.ruby.chars().count() >= MIN_READING);
     }
     let has_name = span.iter().any(is_name);
-    // 「志手さん」のような、敬称の前の人名は残す
     if has_name && next.is_some_and(|next| next.lcid == NAME_SUFFIX) {
         return false;
     }
@@ -329,7 +327,6 @@ mod tests {
         let desktop = [("デスクトップ", "デスクトップ", 1285, -10.3)];
         let name = ("番野", "バンノ", 1290, -15.1);
         for (top, metadata, dictionary, expected) in [
-            // 人名と、助詞まで含む 1 語と、分けた片仮名の語は、辞書の区切りにする
             (vec![name], NONE, &edition[..], Some("版の")),
             (
                 vec![("イガイガ", "イガイガ", 1283, -12.5)],
@@ -347,7 +344,6 @@ mod tests {
                 &desktop[..],
                 Some("デスクトップ"),
             ),
-            // 敬称の前の人名、覚えた語、点数の差が小さい語、同じ助詞で終わる 1 語は変えない
             (
                 vec![name, ("さん", "サン", NAME_SUFFIX, -1.0)],
                 NONE,

@@ -140,7 +140,6 @@ impl Generator {
         };
         let vocab = self.model.vocab();
         let limit = (vocab.tokenize(text.as_bytes(), false, false).len() * 3 + 48).min(MAX_OUTPUT);
-        // 利用者の文章は、制御トークンとして読まない
         let mut tail = Vec::new();
         for piece in prompt::pieces(&prompt::user(style, text)) {
             tail.extend(vocab.tokenize(piece.as_bytes(), false, false));

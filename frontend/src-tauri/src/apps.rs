@@ -83,7 +83,6 @@ pub fn list() -> Vec<AppEntry> {
             .map_or_else(|| display_name(&path), |(_, name, _)| name);
         found.insert(app.to_lowercase(), (path, name, true));
     }
-    // 設定アプリ自身は、選ぶ相手にならない
     if let Some(own) = std::env::current_exe()
         .ok()
         .and_then(|path| exe_name(&path))
@@ -144,7 +143,6 @@ fn file_description(path: &Path) -> Option<String> {
         let found = unsafe { VerQueryValueW(data.as_ptr().cast(), key, &mut value, &mut length) };
         (found.as_bool() && !value.is_null() && length > 0).then_some((value, length as usize))
     };
-    // 言語とコードページの組。長さはバイト数
     let (languages, bytes) = query(w!("\\VarFileInfo\\Translation"))?;
     if bytes < 4 {
         return None;
@@ -209,11 +207,9 @@ fn class_name(window: HWND) -> String {
 /// 窓で文字を受け取るプロセスの exe。
 fn window_exe(window: HWND) -> Option<PathBuf> {
     match class_name(window).as_str() {
-        // コンソールの窓の持ち主は中のプログラム（cmd.exe など）と報告されるが、IME が動くのは conhost
         "ConsoleWindowClass" => {
             Some(PathBuf::from(std::env::var_os("SystemRoot")?).join(r"System32\conhost.exe"))
         }
-        // ストアのアプリの枠は ApplicationFrameHost が持ち、中身の窓がアプリのもの
         "ApplicationFrameWindow" => process_exe(core_window(window)?),
         _ => process_exe(window),
     }
@@ -276,7 +272,6 @@ fn start_menu_apps() -> Vec<(PathBuf, String)> {
 fn collect_links(folder: &Path, depth: usize, links: &mut Vec<PathBuf>) {
     for item in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = item.path();
-        // file_type はリンクをたどらないので、輪になったフォルダーにも入らない
         if item.file_type().is_ok_and(|kind| kind.is_dir()) {
             if depth < 4 {
                 collect_links(&path, depth + 1, links);
@@ -335,7 +330,6 @@ fn installed_target(link: &Path) -> Option<String> {
 /// ショートカットで動くアプリの exe。引数つき（文書やウェブアプリを開くものなど）は、別のアプリの名前で
 /// 並んでしまうので使わない。Squirrel で入れたアプリ（Discord など）は、起動役の引数にある本体を使う。
 fn link_exe(target: &str, arguments: &str) -> Option<PathBuf> {
-    // つながらない共有フォルダーを待たない
     if target.starts_with(r"\\") {
         return None;
     }
@@ -396,7 +390,6 @@ fn has_window(exe: &Path) -> bool {
             SHGFI_EXETYPE,
         )
     };
-    // 上位の 16 ビットは、窓を持つ exe のときだけ 0 でない
     kind >> 16 != 0
 }
 
@@ -468,7 +461,6 @@ fn icon(path: &Path) -> Option<String> {
 
 /// GDI の画素（BGRA。色は透明度を掛けた値）を、PNG の画素（RGBA）にする。
 fn to_rgba(pixels: &mut [u8]) {
-    // 透明度を持たない古いアイコンは、透明度がすべて 0 のまま描かれる
     let opaque = pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0);
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);

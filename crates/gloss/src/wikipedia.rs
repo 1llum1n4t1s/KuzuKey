@@ -31,13 +31,10 @@ pub fn extract_with_length(title: &str, wikitext: &str) -> Option<(String, usize
     {
         return None;
     }
-    // 最初の文が、載せていない一覧・表を指すだけ（`以下のいずれかを指す。`）なら、語釈にならない
-    // （言葉は `wikitext::POINTS_ELSEWHERE`。2 文目以降なら、下でそこで止める）
     if points_elsewhere(gloss) {
         return None;
     }
     let reading = kana_reading(title).or(reading).unwrap_or_default();
-    // 最初の文に続く、完結した文を足せるだけ足す。壊れた文に当たったら、そこで止める
     let mut body = shorten_to(gloss, MAX_LEAD_CHARS);
     let mut total = gloss.chars().count();
     let mut rest = &text[sentence.len()..];
@@ -46,7 +43,6 @@ pub fn extract_with_length(title: &str, wikitext: &str) -> Option<(String, usize
         let next = first_sentence(rest);
         rest = &rest[next.len()..];
         let next = next.trim();
-        // 載せていない部分（表・節）を指す文で止める
         if !is_whole_sentence(next) || next.chars().count() < 4 || points_elsewhere(next) {
             break;
         }
@@ -92,7 +88,6 @@ fn strip_urls(text: &str) -> String {
             })
             .unwrap_or(url.len());
         rest = &url[end..];
-        // 前が空白なら、後ろの空白も落として、空白を重ねない
         if out.ends_with(' ') {
             rest = rest.trim_start_matches(' ');
         }
@@ -202,7 +197,6 @@ fn split_subject(sentence: &str) -> (Option<String>, &str) {
             }
             'は' if depth == 0 && at > 0 => {
                 let rest = &sentence[next..];
-                // 「は」が題の一部（はと・はちみつ）のときは、読点か括弧の直後の「は」まで進む
                 let after_paren = sentence[..at]
                     .trim_end()
                     .ends_with(['）', ')', '」', '』', 'と']);
@@ -247,7 +241,6 @@ mod tests {
             extract("池坊", page).as_deref(),
             Some("いけのぼう\t名詞\t華道の家元。")
         );
-        // 題の中の「は」で切らない
         let page = "'''はちみつ'''とは、ミツバチが集めた蜜のこと。";
         assert_eq!(
             extract("はちみつ", page).as_deref(),
@@ -264,7 +257,6 @@ mod tests {
         assert_eq!(extract("一覧", "== 見出し ==\n* 項目\n"), None);
         assert_eq!(extract("壊", "{{壊れた"), None);
         assert_eq!(extract("空", ""), None);
-        // 複数行にまたがる脚注のテンプレートは、まるごと捨てる
         assert_eq!(
             extract(
                 "鎹",
@@ -273,7 +265,6 @@ mod tests {
             .as_deref(),
             Some("\t名詞\t金属製の釘をいう。")
         );
-        // 閉じていないテンプレートは、書き出しにしない
         assert_eq!(
             extract("鎹", "'''鎹'''は、金属製の釘をいう{{Cite web|和書\n"),
             None
@@ -287,7 +278,6 @@ mod tests {
             extract("東芝", page).as_deref(),
             Some("\t名詞\t日本の電機メーカーである。1875年に創業した。本社は東京にある。")
         );
-        // 導入の途中の、壊れた文（閉じていない括弧）から後ろは使わない
         let page = "'''東芝'''は、日本の企業である。次の文（括弧が閉じない。最後の文。\n";
         assert_eq!(
             extract("東芝", page).as_deref(),
@@ -297,19 +287,16 @@ mod tests {
 
     #[test]
     fn lead_noise_is_dropped() {
-        // カテゴリへのリンクと裸の URL は残さない
         let page = "'''映画'''は、[[:Category:中国映画]]を含む古い分野である。詳しくは http://example.com/a?b=1 を見よ。\n";
         assert_eq!(
             extract("映画", page).as_deref(),
             Some("\t名詞\tを含む古い分野である。詳しくは を見よ。")
         );
-        // 載せていない部分を指す 2 文目以降で止める
         let page = "'''語'''は、日本の町である。人口は下記の表のとおり。最後の文。\n";
         assert_eq!(
             extract("語", page).as_deref(),
             Some("\t名詞\t日本の町である。")
         );
-        // 最初の文が一覧を指すだけなら、語釈にしない
         assert_eq!(extract("語", "'''語'''は、以下のいずれかを指す。\n"), None);
         let page = "'''語'''は、日本の町である。人口は後述する。最後の文。\n";
         assert_eq!(
@@ -324,11 +311,9 @@ mod tests {
         let page = format!("'''語'''は、{}{}\n", sentence.repeat(20), "最後の文。");
         let (value, length) = extract_with_length("語", &page).expect("extracted");
         let gloss = value.splitn(3, '\t').nth(2).expect("gloss");
-        // 900 文字を超えない最後の文まで（100 文字の文を 9 つ）。切る前の長さは全部の文の合計
         assert_eq!(gloss.chars().count(), 900);
         assert!(gloss.ends_with('。') && !gloss.contains('…'));
         assert_eq!(length, 100 * 20 + 5);
-        // 最初の文が上限より長いときは、「…」で切って 1 文だけ
         let page = format!("'''語'''は、{}。続き。\n", "あ".repeat(1000));
         let value = extract("語", &page).expect("extracted");
         let gloss = value.splitn(3, '\t').nth(2).expect("gloss");

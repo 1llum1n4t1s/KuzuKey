@@ -41,7 +41,6 @@ fn lists_sentences_without_particles() {
             "{keys}: {:?}",
             texts(&suggestions)
         );
-        // 読み全体を確定する候補として返す
         let found = &suggestions[at.unwrap()];
         assert_eq!(found.corresponding_count as usize, keys.len());
     }

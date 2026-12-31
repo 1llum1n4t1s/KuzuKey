@@ -24,7 +24,6 @@ impl WindowController {
     }
 }
 
-// ウィンドウ操作コマンド
 #[derive(Debug, serde::Serialize)]
 pub enum WindowAction {
     Show,

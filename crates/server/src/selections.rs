@@ -112,7 +112,6 @@ mod tests {
     #[test]
     fn a_failed_save_is_tried_again() {
         let directory = test_directory("retry");
-        // 書きかけの名前にフォルダーを置いて、書けなくする
         let blocker = directory.join("selections.tmp");
         std::fs::create_dir(&blocker).unwrap();
 
@@ -137,7 +136,6 @@ mod tests {
         let directory = test_directory("unreadable");
         let path = directory.join(FILENAME);
         std::fs::write(&path, r#"[["カミ","紙",2]]"#).unwrap();
-        // 共有を許さずに開くと、ほかからは読めない
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
@@ -192,7 +190,6 @@ mod tests {
         let mut selections = Selections::new(Some(&directory));
         selections.forget("カミ", "紙");
         drop(held);
-        // 読めたら、忘れた語の回数は 0 から数え直し、ほかの語の回数は残る
         assert!(!selections.reaches("カミ", "紙", 2));
         assert!(selections.reaches("カミ", "髪", 2));
         selections.save();

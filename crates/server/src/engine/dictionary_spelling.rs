@@ -28,7 +28,6 @@ impl Engine {
             return;
         };
         let text = construct_candidate_string(&candidate, &characters(reading));
-        // `suggestions` と `last_candidates` は同じ順に並ぶ
         if let Some(index) = suggestions.iter().position(|s| s.text == text) {
             suggestions.remove(index);
             self.last_candidates.remove(index);
@@ -91,7 +90,6 @@ impl Engine {
         let best = |spelling: &str| {
             words
                 .iter()
-                // 大文字と小文字だけが違う表記は、同じ語とみなす
                 .filter(|word| word.word.eq_ignore_ascii_case(spelling))
                 .map(DicdataElement::value)
                 .max_by(f32::total_cmp)

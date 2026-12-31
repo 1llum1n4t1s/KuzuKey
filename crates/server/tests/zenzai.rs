@@ -47,14 +47,11 @@ fn zenzai_changes_conversion_with_the_real_model() {
         let (with_zenzai, seconds) = top(&mut on, romaji);
         eprintln!("{romaji} {seconds:.3}s {with_zenzai:?}");
         assert_eq!(with_zenzai.first().map(String::as_str), Some(expected));
-        // 1 入力ごとの変換は、CPU で人が打つ速さに十分間に合う（余裕を見て 1 秒）
         assert!(seconds < 1.0, "{romaji}: {seconds}s");
     }
-    // モデルが本当に使われていれば、候補の並びが Zenzai なしと変わる
     let homophones = "kisyanokisyagakisyadekisyasita";
     assert_ne!(top(&mut on, homophones).0, top(&mut off, homophones).0);
 
-    // 1 打鍵ずつ打っても、途中の読みで選んだ表記（「いいて」）に固定されない（ADR-032）
     on.clear_text();
     let mut typed = None;
     for key in "kyouhaiitenki".chars() {
@@ -66,18 +63,15 @@ fn zenzai_changes_conversion_with_the_real_model() {
     }
     assert_eq!(typed.map(|s| s.text).as_deref(), Some("今日はいい天気"));
 
-    // 英字の直後でも、「ランタイム」の前半だけを「LAN」にしない。語の切れ目どおりの英字は残す（ADR-034）
     for (keys, expected) in [
         ("ranntaimu", "ランタイム"),
         ("ranntaimufuyoudesu", "ランタイム不要です"),
         ("rannkeーburuwotunagu", "LANケーブルをつなぐ"),
-        // 「下ろす」と「おろす」は僅差で、並んで動くテストとモデルを共有すると入れ替わる。ここで見るのは「ATM」
         (
             "eーthiーemudeokanewoorosu",
             "ATMでお金を下ろす|ATMでお金をおろす",
         ),
         ("uxinndoー", "ウィンドー"),
-        // 「かみ」の同音の選び分けはモデル次第で、ここで見るのは「ランタイム」
         (
             "kamiwoherasutamenoranntaimu",
             "紙を減らすためのランタイム|上を減らすためのランタイム",
@@ -182,7 +176,6 @@ fn skips_inference_while_romaji_is_pending() {
         "ittekimasu",
     ] {
         engine.clear_text();
-        // 最後に推論した打鍵の読み全体と、その打鍵が打ちかけを持たなかったときの先頭の候補
         let mut inferred: Option<String> = None;
         let mut settled: Option<String> = None;
         for key in keys.chars() {
@@ -190,7 +183,6 @@ fn skips_inference_while_romaji_is_pending() {
             let composing = engine.append_text(&key.to_string());
             let inferences = evaluation_count() - before;
             let hiragana = composing.hiragana.clone();
-            // 末尾の打ちかけ（ローマ字）と、それを除いた読み
             let pending_count = hiragana
                 .chars()
                 .rev()
@@ -198,7 +190,6 @@ fn skips_inference_while_romaji_is_pending() {
                 .count();
             let (base, pending) = hiragana.split_at(hiragana.len() - pending_count);
             if !pending.is_empty() && inferred.as_deref() == Some(base) {
-                // 推論しない。先頭の候補に、打ちかけの英字が続く候補が出る（先頭は予測が来ることがある）
                 assert_eq!(inferences, 0, "{keys} {key}");
                 skipped_keys += 1;
                 if let Some(settled) = &settled {
@@ -228,8 +219,6 @@ fn skips_inference_while_romaji_is_pending() {
     }
     assert!(skipped_keys >= 10, "{skipped_keys}");
 
-    // 打ちかけを除いた読みが前の打鍵と違う打鍵は、打ちかけが残っていても推論する
-    // （n と子音で「ん」が、子音の重ねで「っ」が確定する）
     for (before_keys, key) in [("kyouhaiten", 'k'), ("kyouhaiit", 't')] {
         engine.clear_text();
         for typed in before_keys.chars() {

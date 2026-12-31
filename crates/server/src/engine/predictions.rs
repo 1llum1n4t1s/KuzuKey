@@ -47,7 +47,6 @@ impl Engine {
         let mut found = Vec::new();
         if self.learning_enabled() {
             let threshold = self.settings.learning_threshold;
-            // 打った読みそのもので、通常の候補にもある文は、予測に重ねて出さない
             let whole = typed
                 .strip_suffix('n')
                 .map_or_else(|| typed.clone(), |head| format!("{head}ん"));
@@ -140,7 +139,6 @@ impl Engine {
         reading: &str,
         text: &str,
     ) -> Result<bool, NotForgotten> {
-        // 履歴は打った幅のまま、学習の記憶は半角の数字で残っている
         let word = digits::half(text);
         let katakana = digits::half(&reading.to_katakana());
         let sentence = Candidate::new(
@@ -161,17 +159,14 @@ impl Engine {
             false,
             false,
         );
-        // 選んだのはこの読みの 1 件なので、読みの違う同じ表記は残す
         let result = self.converter.forget_memory_of_reading(&sentence);
         let done = self.memory_rewritten(result);
         self.stop_composition();
         self.correction = None;
         self.selections.forget(&katakana, &word);
         if !done {
-            // 履歴も残し、もう一度忘れられるようにする
             return Err(NotForgotten);
         }
-        // 選び直した記録も消す（残すと、読みを最後まで打ったときに、また先頭に出る）
         let chosen = self.choices.forget(reading, &word);
         self.unmark(&sentence.data);
         for prediction in &mut self.predictions {

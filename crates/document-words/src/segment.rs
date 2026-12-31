@@ -29,7 +29,6 @@ pub enum Kind {
 
 impl Kind {
     fn of(lcid: i64) -> Self {
-        // IPAdic の品詞番号。数・代名詞・非自立・副詞可能な名詞は、言葉の部品にしない
         match CIDData::base(lcid) {
             560 => Self::Prefix,
             1283..=1285 | 1287..=1294 => Self::Noun,
@@ -108,7 +107,6 @@ impl Segmenter {
         let count = CIDData::extended_count();
         let connections = (0..count)
             .map(|rcid| {
-                // 本家の表の予備の行。使う単語は無い
                 if rcid as i64 == CIDData::TOTAL_COUNT {
                     return Ok(vec![UNKNOWN_VALUE; count]);
                 }
@@ -210,7 +208,6 @@ impl Segmenter {
                     );
                 }
             }
-            // 辞書に無い並び。片仮名と英数字は続く限り、それ以外は 1 文字
             let same = |kind: fn(char) -> bool| {
                 start + chars[start..].iter().take_while(|(_, c)| kind(*c)).count()
             };
@@ -278,7 +275,6 @@ impl Segmenter {
                 sure: true,
             };
         }
-        // 辞書の英字の語には、読みが英字のままのものがある
         let known = row
             .map(|index| &self.rows[index])
             .filter(|row| row.ruby.chars().all(is_katakana));
@@ -296,7 +292,6 @@ impl Segmenter {
             .map(|index| &self.rows[index])
             .filter(|other| other.ruby != row.ruby)
             .all(|other| other.value + SURE_MARGIN < row.value);
-        // 記号と数、「ごと」のような仮名だけの接尾、「両方を」のような助詞まで含む名詞は、言葉の部品にしない
         let is_word =
             |c| is_hiragana(c) || is_katakana(c) || is_kanji(c) || c.is_ascii_alphabetic();
         let kind = match Kind::of(row.lcid) {

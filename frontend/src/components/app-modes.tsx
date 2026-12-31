@@ -1,4 +1,3 @@
-// アプリごとの入力モード（settings.json の `input.initial_mode`・`input.app_modes`）
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -105,7 +104,6 @@ function AppPicker({
             </DialogTrigger>
             <DialogContent
                 className="gap-4"
-                // 変換を取り消す Esc では閉じない
                 onEscapeKeyDown={(event) => {
                     if (event.isComposing || event.keyCode === 229) event.preventDefault();
                 }}
@@ -181,7 +179,6 @@ export function AppModes({
 }) {
     const [apps, setApps] = useState<AppEntry[] | null>(null);
     const [error, setError] = useState<string | null>(null);
-    // 一覧に無いアプリ（ファイルから選んだもの）の名前とアイコン
     const [picked, setPicked] = useState<AppEntry[]>([]);
 
     const refresh = () => {
@@ -190,7 +187,6 @@ export function AppModes({
             .then(setApps)
             .catch((cause) => setError(describeError(cause)));
     };
-    // 指定済みのアプリの名前とアイコンを出す
     const hasRules = input.app_modes.length > 0;
     useEffect(() => {
         if (hasRules && !apps) refresh();
@@ -205,7 +201,6 @@ export function AppModes({
 
     const add = (entry: AppEntry) => {
         setPicked((current) => [...current, entry]);
-        // 既定と同じモードでは追加する意味がないので、もう一方にしておく
         change((current) => ({
             app_modes: current.app_modes.some((rule) => sameApp(rule.app, entry.app))
                 ? current.app_modes
@@ -218,7 +213,6 @@ export function AppModes({
 
     const card = useRef<HTMLDivElement>(null);
     const addButton = useRef<HTMLButtonElement>(null);
-    // 押したボタンは行ごと消えるので、次の行の同じボタンへ、無ければ「アプリを追加」へ移る
     const remove = (app: string, row: number) => {
         flushSync(() => change((current) => ({ app_modes: without(current.app_modes, app) })));
         const next = card.current?.querySelectorAll<HTMLElement>("[data-remove-app]")[row];

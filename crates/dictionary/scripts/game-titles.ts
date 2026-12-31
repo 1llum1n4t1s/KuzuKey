@@ -1,9 +1,3 @@
-// 片仮名の日本語名で英語名を引くゲームタイトルの表 `data/game-titles.tsv` を作る。
-// 元は Wikidata（CC0）の、Steam のアプリ ID を持つ項目の日本語と英語のラベル。
-//
-//   bun --no-env-file crates/dictionary/scripts/game-titles.ts
-//
-// 取得日は `data/README.md`。
 import { join } from "node:path";
 
 const output = join(import.meta.dir, "../data/game-titles.tsv");
@@ -18,10 +12,8 @@ if (!response.ok) throw new Error(`Wikidata: HTTP ${response.status}`);
 const { results } = (await response.json()) as {
   results: { bindings: { ja: { value: string }; en: { value: string } }[] };
 };
-// 途中で切れた応答で表を作らない
 if (results.bindings.length < 3000) throw new Error(`Wikidata: only ${results.bindings.length} rows`);
 
-// 変換エンジンが 1 語として引ける読みの長さ（`dicdata_store.rs` の maxlength）
 const LONGEST = 20;
 const lines = new Set<string>();
 let matched = 0;

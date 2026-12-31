@@ -10,15 +10,12 @@ import { BUNDLED_FAMILY } from "@/lib/bundled-font";
 import { useFlushOnClose } from "@/lib/close";
 import { useConfig } from "@/lib/config";
 
-// 設定ファイルでは、同梱の IBM Plex Sans JP を空文字で表す（Select は空の値を持てないので、画面では別の値に置き換える）
 const BUNDLED_VALUE = "__bundled__";
 const DEFAULT_SIZE = 14;
-// ui.exe が受け付ける名前（crates/shared の AppearanceConfig::sanitized と同じ条件）。それ以外は選べても使われない
 const usableFontName = (name: string) =>
     [...name].length <= 100 && !/[\u0000-\u001f\u007f-\u009f"\\'<>;{}]/.test(name);
 const MIN_SIZE = 8;
 const MAX_SIZE = 48;
-// 見本の候補。1 ページの件数は crates/shared の CANDIDATE_PAGE_SIZE（5）と同じ
 const SAMPLES = [
     "今日はいい天気ですね",
     "今日は良い天気ですね",
@@ -34,7 +31,6 @@ export const Appearance = () => {
     const { config, error, reload, change } = useConfig();
     const windowTheme = useTheme();
     const [fonts, setFonts] = useState<string[]>([]);
-    // 文字の大きさの入力途中の値。null なら保存済みの値を表示する
     const [sizeDraft, setSizeDraft] = useState<string | null>(null);
 
     useEffect(() => {
@@ -42,12 +38,10 @@ export const Appearance = () => {
     }, []);
 
     const theme = config && (isTheme(config.appearance.theme) ? config.appearance.theme : "auto");
-    // 設定アプリの窓の配色を、表示中の値に合わせる（保存できずに戻ったときも）
     useEffect(() => {
         if (theme) windowTheme.setTheme(theme);
     }, [theme]);
 
-    // 入力の途中（空・範囲外）では保存せず、確定したときに範囲へ丸めて保存する
     const commitSize = () => {
         if (!config || sizeDraft === null) return;
         setSizeDraft(null);
@@ -57,7 +51,6 @@ export const Appearance = () => {
         if (next !== clampSize(config.appearance.font_size)) change("appearance", { font_size: next });
     };
     useFlushOnClose(commitSize);
-    // 別のページへ移るときに、確定していない入力を保存する
     const commitSizeRef = useRef(commitSize);
     commitSizeRef.current = commitSize;
     useEffect(() => () => commitSizeRef.current(), []);

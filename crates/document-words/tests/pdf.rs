@@ -69,7 +69,6 @@ fn files_without_text_are_errors() {
 
 #[test]
 fn pages_that_cannot_be_read_are_reported() {
-    // 2 ページ目は、無いオブジェクトを指す
     let broken = String::from_utf8(pdf_with(&[(50, 750, "戸主権は残った。")]))
         .unwrap()
         .replace("/Kids [3 0 R] /Count 1", "/Kids [3 0 R 9 0 R] /Count 2");

@@ -107,7 +107,7 @@ pub fn forget_unused_google_drive() {
                 .then_some(pending)
         });
         if forgotten.is_err() {
-            eprintln!("Failed to remove the unused Google Drive data");
+            shared::log_error!("Failed to remove the unused Google Drive data");
         }
     });
 }
@@ -136,8 +136,6 @@ pub async fn choose_dictionary_sync_folder(
         .ok_or("このフォルダーの名前は使えません")?
         .to_string();
     cancel_sign_in();
-    // フォルダーが変わるときは、前のフォルダーで見た記録と公開した記録を忘れる。
-    // 書き込みのロックを待つので、設定を持つ Mutex を取る前に済ませる
     let current = shared::AppConfig::try_read()?.dictionary_sync;
     if current.folder != chosen || !current.drive_connection.is_empty() {
         store::forget_folder(&paths).map_err(|e| e.to_string())?;
@@ -151,10 +149,8 @@ pub async fn choose_dictionary_sync_folder(
         config.drive_connection.clear();
         Ok(())
     })?;
-    // 設定を外した後に消す（server は、接続が変わったら写しを書かない）
-    // 消せなくてもフォルダーでの同期は始まっている（残りは次の起動で消す）
     if connected && forget_google_drive(paths).await.is_err() {
-        eprintln!("Failed to remove the Google Drive data");
+        shared::log_error!("Failed to remove the Google Drive data");
     }
     state.notify_server_async().await;
     Ok(Some(chosen))
@@ -187,7 +183,6 @@ fn sign_in(
         return Ok(None);
     };
     let token = attempt.finish(&WinHttp, secret, &code)?;
-    // アカウントの名前は表示に使うだけなので、得られなくても空のまま始める
     let account = Drive::new(Arc::new(WinHttp), secret, &token)
         .account()
         .unwrap_or_default();
@@ -215,7 +210,6 @@ pub async fn connect_google_drive(
             .await
             .map_err(|e| e.to_string())?;
     {
-        // 保存の直前に、まだこのログインが有効か確かめる（保存の間は、ほかの操作を待たせる）
         let pending = pending_sign_in();
         if !pending
             .as_ref()
@@ -260,7 +254,6 @@ pub async fn refresh_google_drive_account(state: State<'_, AppState>) -> Result<
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
-    // 取る間に、止めたりつなぎ直したりしていたら書かない
     let _pending = pending_sign_in();
     let mut saved = false;
     save_sync_config(&state, |config| {
@@ -302,9 +295,7 @@ pub async fn stop_dictionary_sync(state: State<'_, AppState>) -> Result<bool, St
         config.drive_connection.clear();
         Ok(())
     })?;
-    // フォルダーの同期だけなら消すものは無い（消す処理は、同期が終わるのを待つことがある）
     let forgotten = !connected || forget_google_drive(paths).await.is_ok();
-    // 消せなくても、止めたことは server に伝える
     state.notify_server_async().await;
     Ok(forgotten)
 }
@@ -324,7 +315,7 @@ pub async fn sync_dictionary_now(state: State<'_, AppState>) -> Result<(), Strin
     let ipc = state.ipc.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ipc.clone().update_config().map_err(|error| {
-            eprintln!("Failed to ask the server to sync: {error}");
+            shared::log_error!("Failed to ask the server to sync: {error}");
             "変換サーバーに依頼できませんでした。Windows にサインインし直してから、もう一度同期してください。"
                 .to_string()
         })?;

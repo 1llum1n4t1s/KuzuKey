@@ -1,27 +1,17 @@
-// Mozc の辞書に無い苗字と下の名前の表 `data/names.tsv` を作る。元は JMnedict（CC BY-SA 4.0）。
-//
-//   bun --no-env-file crates/dictionary/scripts/names.ts <JMnedict.xml.gz> target/dictionary-source/src/data
-//
-// 取得日と SHA-256 は `data/README.md`。
 import { join } from "node:path";
 
 const [jmnedict, mozc] = process.argv.slice(2);
 if (!jmnedict || !mozc) throw new Error("usage: names.ts <JMnedict.xml.gz> <Mozc の src/data>");
 const output = join(import.meta.dir, "../data/names.tsv");
 
-// 1 字の読みは、助詞などの短い言葉を崩すので入れない
 const SHORTEST = 2;
-// 同じ読みに足す表記の上限（苗字と名は別に数える）。これより後ろは、使われにくい当て字が続く。
-// 40 を超えると、1 字の名前が dictionary-build の点数（NAME_COST）では足切りにかかる
 const MOST = 30;
-// Mozc の「名詞,固有名詞,人名,名」と「姓」
 const GIVEN = "1922";
 const FAMILY = "1923";
 
 const toKatakana = (text: string) =>
   text.replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
 
-// Mozc の人名にある組と、表記ごとのいちばん低いコスト、漢字が使われる回数
 const known = new Set<string>();
 const cost = new Map<string, number>();
 const kanji = new Map<string, number>();
@@ -32,7 +22,6 @@ for (let index = 0; index < 10; index++) {
     if (!ruby || !word) continue;
     known.add(`${toKatakana(ruby)}\t${word}`);
     if (left !== GIVEN && left !== FAMILY) continue;
-    // 1 字の表記はたいてい別の読みで Mozc の人名にあるので、コストで並べると先頭がそれで埋まる
     if ([...word].length > 1) cost.set(word, Math.min(Number(value), cost.get(word) ?? Infinity));
     if (left === GIVEN) {
       for (const c of word) kanji.set(c, (kanji.get(c) ?? 0) + 1);
@@ -61,7 +50,6 @@ for (const line of xml.split("\n")) {
     for (const { text: reading, only } of readings) {
       if (!/^[ぁ-ゖー]+$/.test(reading) || reading.length < SHORTEST) continue;
       for (const word of only.length > 0 ? only : spellings) {
-        // かなだけの表記は、変換しないままの候補がある
         if (!/^[\p{Script=Han}々〆ヶぁ-ゖァ-ヺー]+$/u.test(word) || !/\p{Script=Han}/u.test(word)) continue;
         if (known.has(`${toKatakana(reading)}\t${word}`)) continue;
         for (const kind of kinds) {
@@ -77,11 +65,8 @@ for (const line of xml.split("\n")) {
     types = new Set();
   }
 }
-// 途中で切れたファイルで表を作らない
 if (entries < 700_000) throw new Error(`JMnedict: only ${entries} entries`);
 
-// JMnedict には使われる回数が無いので、Mozc の人名にある 2 字以上の表記（別の読み）をコスト順で先にし、
-// 残りは名によく使う漢字の表記を先にする。dictionary-build は、この順に点数を下げる
 const usual = (word: string) => {
   const letters = [...word];
   return letters.reduce((sum, c) => sum + Math.log1p(kanji.get(c) ?? 0), 0) / letters.length;

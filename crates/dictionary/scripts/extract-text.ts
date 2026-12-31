@@ -1,6 +1,3 @@
-// 使い方: bun --no-env-file extract-text.ts <parquet の URL> <出力> [読む行グループの数]
-//
-// parquet の `text` の列を、1 行に 1 文の文章にする。affinity-build の入力になる。
 import { asyncBufferFromUrl, parquetMetadataAsync, parquetRead } from "hyparquet@1.35.1";
 import { compressors } from "hyparquet-compressors@1.1.5";
 
@@ -19,7 +16,6 @@ for (const group of metadata.row_groups.slice(0, Number(limit))) {
     onComplete(rows) {
       for (const [text] of rows as unknown as string[][]) {
         for (const line of text.split("\n")) {
-          // 「。」の無い行は、見出しや一覧
           if (!line.includes("。")) continue;
           for (const sentence of line.split(/[。！？]/)) {
             const length = [...sentence].length;

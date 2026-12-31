@@ -17,8 +17,6 @@ pub fn text(bytes: &[u8]) -> Result<String, String> {
 fn parse(xml: &str) -> Option<String> {
     let mut reader = Reader::from_str(xml);
     let mut text = String::new();
-    // 今の `<w:t>` の中か、ルビの読みの部分か、本文が二重になる部分の深さ。二重になるのは、古い Word
-    // 向けに同じ内容を繰り返した部分（`mc:Fallback`）と、変更履歴の移動前（`w:moveFrom`）
     let (mut in_text, mut in_ruby, mut skipped) = (false, false, 0);
     let mut ruby = String::new();
     loop {
@@ -56,7 +54,6 @@ fn parse(xml: &str) -> Option<String> {
                 match numeric_reference(&reference) {
                     Some(c) if in_ruby => ruby.push(c),
                     Some(c) => text.push(c),
-                    // `&amp;` など。言葉の切れ目として扱えば足りる
                     None if !in_ruby => text.push(' '),
                     None => {}
                 }

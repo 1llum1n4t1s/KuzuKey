@@ -201,12 +201,10 @@ fn measure_quality() {
     let zenzai = std::env::var("KUZUKEY_QUALITY_ZENZAI").as_deref() != Ok("off");
     let name = std::env::var("KUZUKEY_QUALITY_NAME").unwrap_or_else(|_| "current".to_string());
 
-    // 利用者の設定・学習・履歴は使わない
     let directory = root().join("target/quality/settings");
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let settings = directory.join("settings.json");
-    // KUZUKEY_QUALITY_TYPO=off で、打ち間違いの補正を切って測る（補正の前後の比べ用）
     let typo = std::env::var("KUZUKEY_QUALITY_TYPO").as_deref() != Ok("off");
     let json = format!(
         r#"{{"zenzai":{{"enable":{zenzai},"profile":""}},"learning":{{"enable":false}},"input":{{"typo_correction":{typo}}}}}"#

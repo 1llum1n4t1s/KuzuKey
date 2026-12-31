@@ -77,7 +77,6 @@ fn split(url: &str) -> Option<(bool, &str, u16, &str)> {
 
 /// 応答。本体は `read` で順に読む。
 pub(crate) struct Response {
-    // 閉じる順（要求、接続、セッション）に並べる
     request: Handle,
     _connection: Handle,
     _session: Handle,
@@ -144,7 +143,6 @@ pub(crate) fn get(url: &str, start: u64) -> io::Result<Response> {
         check(WinHttpSetTimeouts(
             session.0, 30_000, 30_000, 30_000, 60_000,
         ))?;
-        // TLS 1.3 を知らない Windows では指定そのものが失敗するので、そのときは 1.2 だけにする。
         set_u32(
             &session,
             WINHTTP_OPTION_SECURE_PROTOCOLS,
@@ -196,7 +194,6 @@ pub(crate) fn get(url: &str, start: u64) -> io::Result<Response> {
             null_mut(),
         ))?;
         let content_range = header(&request, WINHTTP_QUERY_CONTENT_RANGE);
-        // 4 GiB を超えうるので、数値の指定（32 ビット）ではなく文字列で読む
         let content_length = header(&request, WINHTTP_QUERY_CONTENT_LENGTH)
             .and_then(|value| value.trim().parse().ok());
         Ok(Response {

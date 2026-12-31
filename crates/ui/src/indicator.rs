@@ -1,6 +1,6 @@
 use anyhow::Result;
 use tao::{dpi::LogicalSize, event_loop::EventLoop, window::Window};
-use wry::WebViewBuilder;
+use wry::{WebViewBuilder, WebViewBuilderExtWindows};
 
 use shared::AppearanceConfig;
 
@@ -20,6 +20,7 @@ pub fn create_indicator_window(event_loop: &EventLoop<UserEvent>) -> Result<Wind
 pub fn create_indicator_webview<'a>(appearance: &AppearanceConfig) -> Result<WebViewBuilder<'a>> {
     let webview_builder = WebViewBuilder::new()
         .with_transparent(true)
+        .with_default_context_menus(false)
         .with_custom_protocol(
             appearance::FONT_SCHEME.to_string(),
             appearance::asset_protocol,

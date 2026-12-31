@@ -9,7 +9,6 @@ impl Engine {
     /// `segments` が空なら、何も入力していない状態にして空の応答を返す。
     pub fn reconvert(&mut self, segments: &[Segment]) -> proto::EditClausesResponse {
         self.clear_text();
-        // 文書の別の場所の文字列なので、直前に確定した語とつなげて覚えない
         self.stop_composition();
         if segments.is_empty() {
             return proto::EditClausesResponse::default();
@@ -20,7 +19,6 @@ impl Engine {
             .collect();
         self.composing_text
             .insert_str_at_cursor_position(&reading, &InputStyle::Direct);
-        // 取り消して読みの入力に戻るときの表示（CANCEL の応答と同じ形）
         let single = std::mem::replace(&mut self.zenzai_inference_limit, WHOLE_INFERENCE_LIMIT);
         let composing_text = self.convert();
         self.zenzai_inference_limit = single;

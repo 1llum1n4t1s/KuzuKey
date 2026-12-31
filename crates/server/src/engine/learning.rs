@@ -42,7 +42,6 @@ impl Engine {
                 .get(index)
                 .filter(|prediction| prediction.text == committed_text)
         };
-        // 一覧の先頭は予測で、その後ろが `last_candidates`
         let chosen = index
             .and_then(|index| index.checked_sub(self.predictions.len()))
             .and_then(|index| self.last_candidates.get(index))
@@ -69,8 +68,6 @@ impl Engine {
                     .find(|p| p.text == committed_text)
                     .map(|p| (Some(p.reading.clone()), p.candidate.clone()))
             })
-            // 数字を半角にする設定（`candidates.number_width`）では、全角で打った数字を含む読みをそのまま
-            // 確定すると、確定した文字列は全角で、候補は半角になる。数字の幅を除いて照合する
             .or_else(|| {
                 let committed = digits::half(committed_text);
                 self.last_candidates
@@ -100,7 +97,6 @@ impl Engine {
         after: Option<&DicdataElement>,
         counted: &mut Vec<(String, String, bool)>,
     ) {
-        // 打った読みに収まる語が無い候補（予測）と、覚えない入力
         if candidate.data.is_empty() || !self.records_learning() {
             return;
         }
@@ -136,7 +132,6 @@ impl Engine {
                 continue;
             }
             self.memorize_part(candidate, std::mem::take(&mut run));
-            // 覚えない語の前後を、つなげて覚えないようにする
             self.stop_composition();
         }
         self.memorize_part(candidate, run);
@@ -160,7 +155,6 @@ impl Engine {
     /// 長期記憶を書き直せなかったとき。一覧の印は残るので、もう一度忘れられる。
     pub fn forget_candidate(&mut self, index: i32, text: &str) -> Result<bool, NotForgotten> {
         let result = self.forget_listed(index, text);
-        // 消した候補を一覧から外せない client（更新前から開いているアプリ）では、そのまま確定されやすい
         if matches!(result, Ok(true)) {
             self.forgotten.push(digits::half(text));
         }
@@ -186,24 +180,26 @@ impl Engine {
         let Ok(index) = usize::try_from(index) else {
             return Ok(false);
         };
-        // 印の無い行（×で消した行の Delete など）では、読みの違う同じ表記の履歴まで消さない
         if marks.get(index) != Some(&true) {
             return Ok(false);
         }
-        // どの一覧から忘れるときも、同じ表記の入力の履歴も忘れる（残すと、また予測の先頭に出る）
         let mut removed = false;
         let candidate = match &self.clauses {
             Some(clauses) => {
                 let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
                 let shown = clauses.response(&widths).candidates;
-                (shown.get(index).map(String::as_str) == Some(text))
+                let listed = shown.get(index).map(String::as_str) == Some(text);
+                let found = listed
                     .then(|| clauses.units.get(clauses.focus))
                     .flatten()
                     .and_then(|unit| unit.choices.get(index))
-                    .and_then(|choice| choice.candidate.clone())
-                    .inspect(|_| removed = self.forget_shown_history(text))
+                    .and_then(|choice| choice.candidate.clone());
+                if listed {
+                    removed = self.forget_shown_history(text);
+                    removed |= self.choices.forget_word(&digits::half(text));
+                }
+                found
             }
-            // 一覧の先頭は予測で、その後ろが `last_candidates`
             None => match index.checked_sub(self.predictions.len()) {
                 Some(index) => {
                     let found = self
@@ -237,7 +233,6 @@ impl Engine {
             .fold((String::new(), String::new()), |(word, ruby), element| {
                 (word + &element.word, ruby + &element.ruby)
             });
-        // 覚えた語だけを忘れる（「今日は」の「は」のような、覚えていない語は残す）
         candidate.data.retain(|element| {
             element
                 .metadata
@@ -246,7 +241,6 @@ impl Engine {
         if candidate.data.is_empty() {
             return Ok(removed);
         }
-        // エンジンは語をつないだもの（「紙を」）も覚えるので、候補全体をつないだ語も忘れる
         let mut forgotten = candidate.clone();
         forgotten.data.push(DicdataElement::new(
             word.clone(),
@@ -259,10 +253,8 @@ impl Engine {
             DicdataElementMetadata::EMPTY,
         ));
         let mut done = self.forget_memory(&forgotten);
-        // 前の変換の途中結果は覚えた語の評価を持ったままなので、使い回させない
         self.stop_composition();
         self.correction = None;
-        // 同じ表記を別の区切り（「紙を」に対する「紙」＋「を」）でも覚えていれば、それも忘れる
         let reading = ruby.to_hiragana();
         let mut options = self.options();
         options.require_japanese_prediction = PredictionMode::Disabled;
@@ -314,12 +306,17 @@ impl Engine {
         let marks: Vec<(String, bool)> =
             if let Some(clauses) = &self.clauses {
                 let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
-                let shown = clauses.response(&widths);
+                let mut shown = clauses.response(&widths);
+                mark_chosen(
+                    clauses,
+                    &mut self.choices,
+                    self.settings.learning_threshold,
+                    &mut shown,
+                );
                 shown.candidates.into_iter().zip(shown.learned).collect()
             } else {
-                // 選び直した表記は、エンジンの記憶に無くても印が付く
                 let chosen = self.choices.get(
-                    self.composing_text.convert_target(),
+                    &dates::finished(self.composing_text.convert_target()),
                     self.settings.learning_threshold,
                 );
                 self.predictions
@@ -363,7 +360,6 @@ impl Engine {
             }
         } else {
             let listed = index.checked_sub(self.predictions.len());
-            // 予測でない候補は、必ず 1 件は残す
             if listed.is_some() && self.last_candidates.len() < 2 || self.comes_back(listed, text) {
                 return None;
             }
@@ -384,7 +380,6 @@ impl Engine {
                             self.last_candidates.remove(0);
                             removed = 2;
                         }
-                        // どれも、外した先頭の候補についての状態
                         self.corrected_reading = self.leading_correction();
                         self.reordered = false;
                         self.converted_first = None;
@@ -463,7 +458,6 @@ impl Engine {
         {
             return 0;
         }
-        // 0 番目は入力全体の変換を区切ったものなので、変換し直した文に含まれるなら残す
         if index == 0
             && self
                 .converted_again()
@@ -473,7 +467,6 @@ impl Engine {
         {
             return 0;
         }
-        // 0 番目を直した校正の候補は、0 番目と一緒に外す
         let fixed = index == 0
             && unit.choices.len() > 2
             && unit.choices.get(1).is_some_and(|fix| {
@@ -552,7 +545,6 @@ impl Engine {
         }
         let shown = digits::half(committed);
         let committed = without_kanji(&shown);
-        // 「プリズム2設定」を「プリズムに設定」に直したように、数をかなに直したか
         let respelled = |element: &DicdataElement| {
             DicdataStore::number_as_kana(element).is_some_and(|word| shown.contains(&word))
         };
@@ -576,7 +568,6 @@ impl Engine {
         if rejected.data.is_empty() {
             return false;
         }
-        // 書き直せなければログに残る。確定はやめない
         let result = self.converter.forget_memory_of_reading(&rejected);
         let forgotten = self.memory_rewritten(result);
         if forgotten {
@@ -595,7 +586,6 @@ impl Engine {
 
     /// 忘れた後の始末をする。`result` が失敗なら、ログに残して false を返す。
     pub(super) fn memory_rewritten(&mut self, result: Result<(), LearningMemoryError>) -> bool {
-        // 打ち間違いの補正が覚えた変換と判断は、忘れる前の学習の点を持っている
         self.scored_readings.clear();
         self.typo_searched.clear();
         match result {
@@ -605,7 +595,6 @@ impl Engine {
             }
             Err(error) => {
                 shared::log_error!("Failed to forget the learned words: {error}");
-                // 書き直しが途中で止まっていれば、次の保存で続きから直す
                 self.learning_unsaved = true;
                 false
             }
@@ -637,10 +626,7 @@ impl Engine {
             };
             let after = clauses.units.get(index + 1).map(Unit::words);
             let after = after.as_ref().and_then(|words| words.first());
-            // 前の文節を覚えたままだと、エンジンは 2 つの文節をつないだ語も学習し、
-            // 次の文節変換で 1 文節にまとまってしまうので、文節ごとに切り離す
             self.stop_composition();
-            // 覚え直さないのは、記憶を消した候補の文節だけ
             self.commits_forgotten = unit
                 .chosen()
                 .is_some_and(|choice| self.was_forgotten_within(&choice.text));
@@ -668,7 +654,6 @@ impl Engine {
         if std::mem::take(&mut self.learning_unsaved) {
             if let Err(error) = self.converter.commit_update_learning_data() {
                 shared::log_error!("Failed to save the learning data: {error}");
-                // 次の予約で書き直す
                 self.learning_unsaved = true;
             } else {
                 self.remove_stale_learning_files();
@@ -690,20 +675,17 @@ impl Engine {
     /// # Errors
     /// 消せないファイルがあるとき。
     pub fn reset_learning(&mut self) -> std::io::Result<()> {
-        // 履歴は学習のフォルダーと別の場所にある。片方が失敗しても、残りは消す
         let history = self.history.clear();
         let history = history.and(self.corrections.clear());
         self.unit = Pending::default();
         let Some(directory) = self.learning_directory() else {
             return history;
         };
-        // まだ一度も変換していないと、エンジンは記憶の場所を知らない
         self.converter.update_learning_config(LearningConfig {
             learning_type: LearningType::InputAndOutput,
             max_memory_count: MAX_MEMORY_COUNT,
             memory_url: Some(directory),
         });
-        // 片方が失敗しても、もう片方は消す
         let memory = self.converter.reset_memory();
         let selections = self.selections.clear().and(self.choices.clear());
         self.learning_unsaved = false;

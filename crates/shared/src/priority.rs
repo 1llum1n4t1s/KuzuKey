@@ -23,7 +23,6 @@ pub fn raise_for_input() {
                 std::io::Error::last_os_error()
             );
         }
-        // Windows 10 の古い版には無いので、失敗は無視する
         SetProcessInformation(
             GetCurrentProcess(),
             ProcessPowerThrottling,

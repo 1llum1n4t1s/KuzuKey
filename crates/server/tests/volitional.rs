@@ -23,7 +23,6 @@ fn a_particle_and_shiyou_ends_as_kana() {
         first(&mut engine, "ぺいんこうせいにしよう"),
         "ペイン構成にしよう"
     );
-    // ライブ変換を使わないときの Space でも同じ
     let clauses = engine.edit_clauses(Action::Start, 0);
     let shown: String = clauses.clauses.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(shown, "ペイン構成にしよう");
@@ -61,7 +60,6 @@ fn learning_keeps_the_chosen_noun_only_for_the_same_phrase() {
     let mut engine = home.engine();
     engine.load_config();
 
-    // 別の文で「使用」を覚えていても、「に」の後の「しよう」はかなのまま
     commit(&mut engine, "でんりょくをしようする", "電力を使用する");
     commit(&mut engine, "しよう", "使用");
     commit(&mut engine, "ぺいんこうせいに", "ペイン構成に");
@@ -73,7 +71,6 @@ fn learning_keeps_the_chosen_noun_only_for_the_same_phrase() {
         "ペイン構成にしよう"
     );
 
-    // 「に使用」を選んで覚えた文は、そのまま
     commit(&mut engine, "でんげんにしよう", "電源に使用");
     assert_eq!(first(&mut engine, "でんげんにしよう"), "電源に使用");
 }

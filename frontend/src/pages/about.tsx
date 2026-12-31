@@ -39,7 +39,6 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
 function Version() {
     const [version, setVersion] = useState("—");
     const [check, setCheck] = useState<Check>({ state: "idle" });
-    // 更新の後に、launcher が開き直したとき
     const [search] = useSearchParams();
     const updated = search.has("updated");
 
@@ -49,13 +48,11 @@ function Version() {
 
     const busy = check.state === "checking" || check.state === "updating" || check.state === "started";
 
-    // 更新が始まると「今すぐ更新」は消えるので、確認のボタンへ移る
     const checkButton = useRef<HTMLButtonElement>(null);
     useEffect(() => {
         if (check.state === "started" && document.activeElement === document.body) checkButton.current?.focus();
     }, [check.state]);
 
-    // ボタンは disabled にしない（キーボードの操作位置が外れるため）。処理中の押し直しはここで無視する
     const checkUpdate = async () => {
         if (busy) return;
         setCheck({ state: "checking" });
@@ -74,7 +71,6 @@ function Version() {
             await invoke("update_now");
             setCheck({ state: "started" });
         } catch (error) {
-            // 取り消しや一時的な失敗なら、確認し直さずにもう一度押せるようにする
             setCheck({ state: "newer", version: newer, reason: String(error) });
         }
     };
@@ -92,7 +88,6 @@ function Version() {
                     {check.state === "checking" ? "確認中…" : "アップデート確認"}
                 </Button>
             </div>
-            {/* 読み上げに結果が届くように、欄は常に置く */}
             <div role="status" className="text-sm [overflow-wrap:anywhere]">
                 {updated && check.state === "idle" && (
                     <p className="mt-3 border-t pt-3">
@@ -107,7 +102,6 @@ function Version() {
                 {(check.state === "newer" || check.state === "updating") && (
                     <div className="mt-3 space-y-2 border-t pt-3">
                         <p className="font-bold">
-                            {/* 今と同じ版が返るのは、前の更新が途中で止まったとき */}
                             {check.version === version
                                 ? "前の更新が最後まで終わっていません。"
                                 : `新しい版 ${check.version} があります。`}
@@ -142,7 +136,7 @@ function Updates() {
                     <SwitchRow
                         icon={<Download />}
                         title="自動アップデート"
-                        description="新しい版を自動で確かめて取得し、次に管理者がサインインしたときに入れ替えます"
+                        description="新しい版を自動で確かめて取得し、管理者がサインインした直後に入れ替えます"
                         checked={config.update.auto_update}
                         onCheckedChange={(value) => change("update", { auto_update: value })}
                     />
@@ -207,7 +201,6 @@ export const About = () => {
                             </p>
                         ))}
                     </div>
-                    {/* 条文は長いので、開いたときだけ見せる */}
                     <details className="group text-xs text-muted-foreground">
                         <summary className={buttonVariants({ variant: "secondary", className: "cursor-pointer list-none text-foreground" })}>
                             <span className="group-open:hidden">ライセンスを表示</span>

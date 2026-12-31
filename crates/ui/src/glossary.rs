@@ -50,7 +50,6 @@ impl Glossary {
                 }
             })
             .collect();
-        // どれも載っていないなら、一覧ごと空にする（送る内容を小さくし、ページに語釈の欄を出させない）
         if found.iter().all(String::is_empty) {
             Vec::new()
         } else {
@@ -80,7 +79,6 @@ mod tests {
     #[test]
     fn the_installed_gloss_of_this_version_is_read() {
         let base = std::env::temp_dir().join(format!("kuzukey-gloss-{}", std::process::id()));
-        // ui の版は shared と同じ（installer/Installer.iss が照合する版）
         let own = base.join(format!("Gloss-{}", env!("CARGO_PKG_VERSION")));
         std::fs::create_dir_all(&own).unwrap();
         assert_eq!(gloss_path(&base), own.join("gloss.bin"));
@@ -98,7 +96,6 @@ mod tests {
                 "生".to_string(),
                 "せい\t名詞\t生命。\nせい\t~例\t生を受ける。\nせい\t~類\t命\nなま\t名詞\t加工していないこと。\nなま\t~源\t「なまぬるい」と同じ。".to_string(),
             ),
-            // 補足の行ができる前の形式
             ("辞書".to_string(), "じしょ\t名詞\t言葉を集めた本。".to_string()),
             ("言う".to_string(), "いう\t動詞\t言葉にする。".to_string()),
         ]);
@@ -113,17 +110,13 @@ mod tests {
             strings(&[
                 "名詞\t生命。\n~例\t生を受ける。\n~類\t命",
                 "名詞\t加工していないこと。\n~源\t「なまぬるい」と同じ。",
-                // 載っていない候補の位置は空のまま保つ
                 "",
                 "名詞\t言葉を集めた本。",
-                // 見出しの形へ戻して引いたときは、先頭に見出しの行を付ける
                 "@言う\n動詞\t言葉にする。",
             ])
         );
-        // 読みが分からない候補には、どの読みの語義も出す
         let unknown = glossary.lookup_all(&strings(&["生"]), &[]);
         assert!(unknown[0].contains("生命。") && unknown[0].contains("加工していないこと。"));
-        // 読みが違う候補（辞書に無い読み）しか無ければ、一覧ごと空にする
         assert!(glossary
             .lookup_all(&strings(&["生"]), &strings(&["しょう"]))
             .is_empty());

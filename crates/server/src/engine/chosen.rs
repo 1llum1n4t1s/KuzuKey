@@ -6,10 +6,30 @@ use crate::clauses::split_clauses;
 /// 日付の候補を置く位置。「昨日」と「機能」のような、読みの普通の変換を 2 つまで前に残す
 pub(super) const DATE_POSITION: usize = 2;
 
+/// 文節が 1 つのとき、選び直して先頭に出している表記の行に、覚えた候補の印を付ける。
+/// エンジンの記憶が古くなって消えていても、候補の一覧の Delete で忘れられるようにする。
+pub(super) fn mark_chosen(
+    clauses: &ClauseConversion,
+    choices: &mut Choices,
+    threshold: u32,
+    response: &mut proto::EditClausesResponse,
+) {
+    let [unit] = clauses.units.as_slice() else {
+        return;
+    };
+    let Some(word) = choices.get(&dates::finished(&unit.reading), threshold) else {
+        return;
+    };
+    for (text, learned) in response.candidates.iter().zip(&mut response.learned) {
+        *learned |= digits::half(text) == word;
+    }
+}
+
 impl Engine {
     /// 読み全体 `reading` の先頭 `first` を `committed` に選び直した。1 文節なら、次から先頭に出す。
     /// エンジンの学習だけでは、保存した後は Zenzai の選んだ同音語が先頭に戻る。先頭のまま確定したときは
-    /// 覚えない（前後の文章で変わる変換を、直前の確定で固定しないため）。
+    /// 覚えない（前後の文章で変わる変換を、直前の確定で固定しないため）。助詞などの誤変換かもしれない数
+    /// （`digits::has_stray`）では呼ばない。
     pub(super) fn note_choice(
         &mut self,
         reading: &str,
@@ -25,10 +45,8 @@ impl Engine {
         if ruby != reading.to_katakana() || split_clauses(words).len() != 1 {
             return;
         }
-        // 打った数字の幅は、入力ごとに変わる
         let (first, committed) = (digits::half(first), digits::half(committed));
         let threshold = self.settings.learning_threshold;
-        // 前に選び直した表記を、先頭に出していたか
         let led = self.choices.get(&reading, threshold).as_ref() == Some(&first);
         if first == committed {
             if led {
@@ -37,7 +55,6 @@ impl Engine {
         } else if led
             && self.converted_first.as_deref().map(digits::half) == Some(committed.clone())
         {
-            // 変換がもともと先頭にする表記に戻したら、変換に任せる
             self.choices.forget_reading(&reading);
         } else {
             self.choices.choose(&reading, &committed, threshold);
@@ -76,27 +93,24 @@ impl Engine {
         let Some(word) = self.choices.get(reading, self.settings.learning_threshold) else {
             return;
         };
-        // `suggestions` と `last_candidates` は同じ順に並ぶ
-        let found =
-            suggestions
-                .iter()
-                .zip(&self.last_candidates)
-                .position(|(s, (_, _, candidate))| {
-                    digits::half(&s.text) == word && reads_as(candidate, reading)
-                });
+        let before = self.word_before();
+        let usable = |candidate: &Candidate| {
+            reads_as(candidate, reading) && !digits::has_stray(before, &candidate.data)
+        };
+        let found = suggestions
+            .iter()
+            .zip(&self.last_candidates)
+            .position(|(s, (_, _, candidate))| digits::half(&s.text) == word && usable(candidate));
         let (suggestion, last) = if let Some(index) = found {
             (
                 suggestions.remove(index),
                 self.last_candidates.remove(index),
             )
         } else {
-            // 文節の一覧から選んだ表記は、入力全体の一覧には無いことがある
             let Some(candidate) = self
                 .clause_candidates(reading)
                 .into_iter()
-                .find(|candidate| {
-                    digits::half(&candidate.text) == word && reads_as(candidate, reading)
-                })
+                .find(|candidate| digits::half(&candidate.text) == word && usable(candidate))
             else {
                 return;
             };
@@ -117,15 +131,12 @@ impl Engine {
         suggestions.insert(
             0,
             proto::Suggestion {
-                // 候補の一覧の Delete で忘れられるようにする
                 learned: true,
                 ..suggestion
             },
         );
         self.last_candidates.insert(0, last);
-        // もともと先頭でも印を付ける。Space で変換し直すと、別の表記になることがある
         self.reordered = true;
-        // 直した読みでは区切らない（先頭は、打った読みの候補になった）
         self.corrected_reading = None;
     }
 

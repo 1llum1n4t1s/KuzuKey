@@ -7,7 +7,6 @@ use kuzukey_server::engine::Engine;
 #[test]
 fn offers_english_after_katakana() {
     let mut engine = Engine::new(common::paths("./zenz.gguf", None)).unwrap();
-    // かてりうむ・さてぃす は、Mozc と azooKey の辞書に片仮名の語が無い
     for (reading, katakana, english) in [
         ("でとねーたー", "デトネーター", "detonator"),
         ("とらんすれーたー", "トランスレーター", "translator"),

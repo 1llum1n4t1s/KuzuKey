@@ -132,7 +132,6 @@ fn capitalize(candidate: &Candidate) -> Option<Candidate> {
     capitalized.text = upper(&candidate.text);
     let element = capitalized.data.first_mut()?;
     element.word = upper(&element.word);
-    // 大文字の語はまだ覚えていない
     element.metadata.remove(DicdataElementMetadata::IS_LEARNED);
     Some(capitalized)
 }
@@ -290,7 +289,6 @@ mod tests {
 
     #[test]
     fn candidate_string_counts_grapheme_clusters() {
-        // 「か」＋結合濁点は 1 文字
         let candidate = candidate(&[("蛾", "ガ"), ("木", "キ")]);
         assert_eq!(
             construct_candidate_string(&candidate, &characters("か\u{3099}き")),
@@ -332,7 +330,6 @@ mod tests {
                 "差ポート"
             ]
         );
-        // 選ぶと大文字の語を覚える（小文字の語を覚えた印は引き継がない）
         assert_eq!(result[2].data[0].word, "Support");
         assert!(result[2].data[0].metadata.is_empty());
     }
@@ -377,7 +374,6 @@ mod tests {
                 "Don't"
             ]
         );
-        // 同じ表記でも、別の読みで引いた辞書の語には足す
         assert_eq!(
             texts(&with_capitalized(
                 vec![word("support", "サポート")],
@@ -389,7 +385,6 @@ mod tests {
 
     #[test]
     fn english_moves_next_to_the_katakana_word() {
-        // 先頭の予測（アフターケア）はそのまま
         let result = with_english_after_katakana(
             vec![
                 word("アフターケア", "アフターケア"),
@@ -444,7 +439,6 @@ mod tests {
     #[test]
     fn completions_are_converted_to_keystrokes() {
         for (input, count, wire, rest) in [
-            // 「きょう」の 3 文字は 4 打鍵
             ("kyouha", ComposingCount::SurfaceCount(3), 4, "は"),
             (
                 "kyouhare",
@@ -455,7 +449,6 @@ mod tests {
                 6,
                 "れ",
             ),
-            // 「きゃ」（kya の 3 打鍵）の途中で切ると、残りの「ゃ」は打鍵ではなくかなになる
             ("kya", ComposingCount::SurfaceCount(1), 2, "ゃ"),
         ] {
             let text = typed(input);
@@ -485,7 +478,6 @@ mod tests {
         for count in &counts {
             assert_eq!(completions.of(count), completed(input, count));
         }
-        // 同じ件数は 1 回だけ計算して使い回す
         assert_eq!(completions.done.len(), counts.len() - 1);
     }
 

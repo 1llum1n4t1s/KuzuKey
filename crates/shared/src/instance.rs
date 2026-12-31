@@ -30,7 +30,6 @@ mod tests {
 
     #[test]
     fn only_one_holds_the_name_at_a_time() {
-        // 本番の名前は使わない
         let name = format!("Local\\KuzuKeyInstanceTest{}", std::process::id());
         let first = single_instance(&name).unwrap();
         assert!(first.is_some());

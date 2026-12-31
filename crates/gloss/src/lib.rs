@@ -94,7 +94,6 @@ impl Gloss {
         let file_len = usize::try_from(file.metadata().ok()?.len()).ok()?;
         let mut bytes = vec![0; HEADER_LEN.min(file_len)];
         file.read_exact(&mut bytes).ok()?;
-        // 索引とキーまでを読む（値の並びは読まない）
         let want = read_u32(&bytes, 12)? as usize;
         if want < HEADER_LEN || want > file_len {
             return None;
@@ -116,7 +115,6 @@ impl Gloss {
             return None;
         }
         let count = read_u32(bytes, 8)? as usize;
-        // キーの並びの終わり（= 値の並びの先頭）
         let blob = read_u32(bytes, 12)? as usize;
         let index_end = HEADER_LEN.checked_add(count.checked_mul(RECORD_LEN)?)?;
         if index_end > blob || blob > bytes.len() || blob > file_len {
@@ -136,7 +134,6 @@ impl Gloss {
             let val_off = read_u32(entry, 8)?;
             let val_len = read_u32(entry, 12)?;
             let key = key_region.get(start..start.checked_add(key_len as usize)?)?;
-            // 値がファイルの外を指すものは、ここで壊れたファイルとする
             if (val_off as usize).checked_add(val_len as usize)? > values_len {
                 return None;
             }
@@ -229,7 +226,6 @@ impl Gloss {
                 });
             }
         }
-        // 読みが合う原形を先に探し（行った → 行く / 行う を読みで分ける）、無ければ読みの分からない語義に戻る
         let lemmas = deinflect::lemmas(surface);
         for strict in [true, false] {
             for lemma in &lemmas {
@@ -288,7 +284,6 @@ pub fn senses_for(value: &str, reading: &str) -> String {
             .filter(|(row_reading, _)| reading_matches(row_reading, reading))
             .map(|(_, rest)| *rest)
             .collect();
-        // 補足の行（用例・類義語など）だけが合っても、同じ読みの語義があるとはしない
         if !has_sense(&same) {
             rows.iter()
                 .filter(|(row_reading, _)| row_reading.is_empty())
@@ -346,7 +341,6 @@ pub fn encode(entries: &BTreeMap<String, String>) -> Vec<u8> {
     let mut index = Vec::with_capacity(entries.len() * RECORD_LEN);
     let mut keys = Vec::new();
     let mut values = Vec::new();
-    // `BTreeMap<String, _>` の順序は UTF-8 バイト列の辞書順と一致する
     for (key, value) in entries {
         for (part, blob) in [(key, &mut keys), (value, &mut values)] {
             index.extend_from_slice(&(blob.len() as u32).to_le_bytes());
@@ -380,7 +374,6 @@ mod tests {
         std::fs::write(&path, encode(&entries)).expect("write");
         let gloss = Gloss::open(&path).expect("valid file");
         assert_eq!(gloss.len(), entries.len());
-        // 同じ値を続けて引いても、読む位置がずれない
         for (key, value) in entries.iter().chain(entries.iter()) {
             assert_eq!(gloss.lookup(key).as_deref(), Some(value.as_str()));
         }
@@ -395,7 +388,6 @@ mod tests {
         let good = encode(&BTreeMap::from([("a".to_string(), "b".to_string())]));
         assert!(Gloss::from_bytes(Vec::new()).is_none());
         assert!(Gloss::from_bytes(b"NOTGLOSS________".to_vec()).is_none());
-        // 索引が本体の外を指すものは、開かない
         let mut broken = good.clone();
         let last = broken.len() - 1;
         broken.truncate(last);
@@ -414,9 +406,7 @@ mod tests {
             "せい\t名詞\t生命。\nなま\t名詞\t加工していないこと。\n\t名詞\t読みの分からない語義。";
         assert_eq!(senses_for(value, "せい"), "名詞\t生命。");
         assert_eq!(senses_for(value, "なま"), "名詞\t加工していないこと。");
-        // 同じ読みが無ければ、読みの分からない語義だけ
         assert_eq!(senses_for(value, "しょう"), "名詞\t読みの分からない語義。");
-        // 候補の読みが分からなければ、すべて
         assert_eq!(senses_for(value, "").lines().count(), 3);
         assert_eq!(senses_for("せい\t名詞\t生命。", "なま"), "");
         assert_eq!(senses_for("", "せい"), "");
@@ -447,7 +437,6 @@ mod tests {
         let found = gloss.find("言った", "いった").expect("found");
         assert_eq!(found.lemma.as_deref(), Some("言う"));
         assert_eq!(found.senses, "動詞\t言葉にする。");
-        // 読みで、同じ形の別の語を区別する
         assert_eq!(
             gloss.find("行った", "いった").and_then(|f| f.lemma),
             Some("行く".to_string())
@@ -456,15 +445,12 @@ mod tests {
             gloss.find("行った", "おこなった").and_then(|f| f.lemma),
             Some("行う".to_string())
         );
-        // 表記そのものが載っていれば、見出しの形には戻さない
         let found = gloss.find("問題", "もんだい").expect("found");
         assert_eq!(found.lemma, None);
         let found = gloss.find("問題が", "もんだいが").expect("found");
         assert_eq!(found.lemma.as_deref(), Some("問題"));
-        // 品詞が合わない語（動詞の形の名詞）は出さない。載っていなければ None
         assert_eq!(gloss.find("人った", "ひとった"), None);
         assert_eq!(gloss.find("彼は", ""), None);
-        // 形容詞の形は、形容詞の語義がある語だけ
         assert_eq!(
             gloss.find("高かった", "たかかった").and_then(|f| f.lemma),
             Some("高い".to_string())
@@ -501,7 +487,6 @@ mod tests {
         let gloss = Gloss::from_bytes(encode(&entries)).expect("valid");
         let found = gloss.find("行った", "いった").expect("found");
         assert_eq!(found.lemma.as_deref(), Some("行く"));
-        // 読みが分からない候補は、読みが空の語義でも出す
         assert!(gloss.find("行った", "").is_some());
     }
 
@@ -516,7 +501,6 @@ mod tests {
             senses_for(value, "なま"),
             "名詞\t加工していないこと。\n~例\t生で食べる。"
         );
-        // 読みが合わないときは、読みの分からない語義だけ。補足の行だけなら、何も出さない
         assert_eq!(senses_for(value, "しょう"), "");
         let extended = format!("{value}\n\t名詞\t読みの分からない語義。\n\t~例\t用例。");
         assert_eq!(
@@ -533,14 +517,12 @@ mod tests {
     #[test]
     fn extras_alone_do_not_make_a_reading_match() {
         let value = "したて\t~例\t下手に出る。\nうまい\t名詞\t上手。\nうまい\t~例\t字が下手だ。\nひとつき\t~例\t一月かかる。\nひとつき\t~類\t一か月";
-        // 補足の行だけの読みは、同じ読みの語義があるとはしない
         assert_eq!(senses_for(value, "したて"), "");
         assert_eq!(senses_for(value, "ひとつき"), "");
         assert_eq!(
             senses_for(value, "うまい"),
             "名詞\t上手。\n~例\t字が下手だ。"
         );
-        // 読みが分からないときも、語義が無ければ何も出さない
         assert_eq!(senses_for("したて\t~例\t下手に出る。", ""), "");
         assert_eq!(
             senses_with_reading("したて\t~例\t下手に出る。", "したて"),
@@ -559,7 +541,6 @@ mod tests {
         let keys_end = u32::from_le_bytes(bytes[12..16].try_into().expect("4 bytes")) as usize;
         let key_bytes = "あ".len() + "辞書".len();
         let index_end = keys_end - key_bytes;
-        // keys_end の値を変えた、壊れたファイル（キーの途中・索引の中・ファイルの外・ヘッダー未満）
         for (name, broken) in [
             ("middle_of_keys", keys_end - 2),
             ("inside_values", keys_end + 2),
@@ -577,7 +558,6 @@ mod tests {
             std::fs::remove_file(&path).expect("remove");
             assert!(opened.is_none(), "{name}");
         }
-        // 値の途中で切れたファイル・先頭だけのファイルも、開くときに壊れているとする
         for (name, length) in [("cut", bytes.len() - 10), ("short", 10)] {
             let path = dir.join(format!("gloss-{name}-{}.bin", std::process::id()));
             std::fs::write(&path, &bytes[..length]).expect("write");

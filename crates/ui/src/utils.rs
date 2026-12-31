@@ -38,9 +38,6 @@ pub fn popup_window(
 
     let hwnd = window.hwnd() as *mut std::ffi::c_void;
 
-    // set extended window style
-    // https://docs.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles
-    // https://docs.microsoft.com/en-us/windows/win32/winmsg/window-styles
     unsafe {
         let exnewstyle = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0;
         SetWindowLongW(HWND(hwnd), GWL_EXSTYLE, exnewstyle as i32);
@@ -118,25 +115,20 @@ fn position_in(
 ) -> (f64, f64) {
     let mut x = caret.left - 15;
 
-    // 側が決まっていなければ下に出し、下がはみ出すときは上に出す。決まっていればその側に出し、
-    // はみ出す分は作業領域の内側へ寄せる
     let y = match above {
         Some(true) => caret.top - size.height,
         Some(false) => caret.bottom.min(work.bottom - size.height),
         None if caret.bottom + reserved.height > work.bottom => caret.top - size.height,
         None => caret.bottom,
     };
-    // 上にも入りきらないときは、上端に寄せる
     let y = y.max(work.top);
 
-    // If the right of the candidate window is hidden, show it to the left
     x = if x + reserved.width > work.right {
         work.right - reserved.width
     } else {
         x
     };
 
-    // If the left of the candidate window is hidden, show it to the right
     x = if x < work.left { work.left } else { x };
 
     (x as f64, y as f64)
@@ -158,19 +150,14 @@ mod tests {
         let size = PhysicalSize::new(300, 200);
         let at = |caret| position_in(&work, &caret, size, size, None);
 
-        // 入力位置の下に、少し左へずらして出す
         assert_eq!(at(rect(100, 80, 101, 100)), (85.0, 100.0));
-        // 下にはみ出すときは上、右にはみ出すときは右端に寄せる
         assert_eq!(at(rect(900, 700, 901, 720)), (700.0, 500.0));
-        // 左にはみ出すときは左端に寄せる
         assert_eq!(at(rect(5, 80, 6, 100)), (0.0, 100.0));
-        // 上にも下にも入りきらないときは上端に寄せる
         let tall = PhysicalSize::new(300, 700);
         assert_eq!(
             position_in(&work, &rect(100, 400, 101, 420), tall, tall, None),
             (85.0, 0.0)
         );
-        // 語釈の面が出入りしても、左端と上下の側は変わらない
         let wide = PhysicalSize::new(600, 250);
         let caret = rect(700, 560, 701, 580);
         assert_eq!(position_in(&work, &caret, size, wide, None), (400.0, 360.0));
@@ -185,14 +172,12 @@ mod tests {
             right,
             bottom,
         };
-        // 左端に縦向きのタスクバーがある
         let work = rect(60, 0, 1000, 800);
         let at = |caret| indicator_position_in(&work, &caret, 90);
 
         assert_eq!(at(rect(500, 80, 501, 100)), (455.0, 100.0));
         assert_eq!(at(rect(70, 80, 71, 100)), (60.0, 100.0));
         assert_eq!(at(rect(990, 80, 991, 100)), (910.0, 100.0));
-        // 下にはみ出すときは入力位置の上
         assert_eq!(at(rect(500, 770, 501, 790)), (455.0, 680.0));
     }
 }

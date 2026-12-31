@@ -92,7 +92,7 @@ pub fn preview(
 ) -> Result<DocumentPreview, String> {
     check_length(text.chars().count())?;
     let mut finder = Finder::load(dictionary).map_err(|error| {
-        eprintln!("Failed to load the dictionary: {error}");
+        shared::log_error!("Failed to load the dictionary: {error}");
         "変換辞書を読めませんでした。KuzuKey をインストールし直してください".to_string()
     })?;
     let registered: HashSet<&str> = current.iter().map(|word| word.word.as_str()).collect();

@@ -27,7 +27,6 @@ impl Engine {
         }
         let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let text = clauses.text(&widths);
-        // 区切り直した表示は `candidate` と違うことがある。見せていない変換を、退けたとみなさない
         let candidate = candidate.filter(|candidate| {
             let words: String = candidate.data.iter().map(|e| e.word.as_str()).collect();
             digits::half(&words) == digits::half(&text)
@@ -57,11 +56,9 @@ impl Engine {
         let Some(origin) = clauses.origin.take() else {
             return;
         };
-        // 日付にしたのは、変換の訂正ではない
         if origin.dated {
             return;
         }
-        // 読みのまま確定した文節は、変換を選んでいない（読みの数字は半角で、確定した文字列は打った幅）
         if digits::half(&origin.committed_text) == digits::half(&origin.committed_reading) {
             return;
         }
@@ -99,7 +96,6 @@ impl Engine {
         let Ok(index) = usize::try_from(index) else {
             return false;
         };
-        // 一覧の先頭は予測で、その後ろが `last_candidates`
         let shown = match index.checked_sub(self.predictions.len()) {
             Some(index) => self.last_candidates.get(index).map(|(text, _, _)| text),
             None => self.predictions.get(index).map(|p| &p.text),

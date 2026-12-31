@@ -9,7 +9,6 @@ use crate::ooxml::{numeric_reference, Package};
 /// ノートと、図表（SmartArt・グラフ）の中の文字は入らない。
 pub fn text(bytes: &[u8]) -> Result<String, String> {
     let mut package = Package::open(bytes, "PowerPoint のファイル")?;
-    // スライドが 1 枚も無いファイルもあるので、本体があるかで形式を確かめる
     let main = package.main_part("ppt/presentation.xml");
     package.read(&main)?;
     let (folder, file) = main.split_at(main.rfind('/').map_or(0, |slash| slash + 1));
@@ -25,7 +24,6 @@ pub fn text(bytes: &[u8]) -> Result<String, String> {
 
 fn parse(xml: &str, text: &mut String) -> Option<()> {
     let mut reader = Reader::from_str(xml);
-    // 今の `<a:t>` の中か、古い版向けに同じ内容を繰り返した部分（`mc:Fallback`）の深さ
     let (mut in_text, mut fallback) = (false, 0);
     loop {
         match reader.read_event().ok()? {
@@ -47,7 +45,6 @@ fn parse(xml: &str, text: &mut String) -> Option<()> {
             },
             Event::Text(part) if in_text && fallback == 0 => text.push_str(&part),
             Event::CData(part) if in_text && fallback == 0 => text.push_str(&part),
-            // `&amp;` などの名前の参照は、言葉の切れ目として扱えば足りる
             Event::GeneralRef(reference) if in_text && fallback == 0 => {
                 text.push(numeric_reference(&reference).unwrap_or(' '));
             }

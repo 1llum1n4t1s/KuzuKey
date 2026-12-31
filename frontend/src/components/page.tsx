@@ -86,7 +86,6 @@ export function SettingRow({
     const titleId = `${id}-title`;
     const descriptionId = `${id}-description`;
     return (
-        // 狭い窓では、見出しを 1 文字ずつに潰さないで操作を下の行へ送る
         <div className={cn("flex flex-wrap items-center gap-4 p-4", className)}>
             {icon}
             <div className="min-w-32 flex-1 space-y-1">
@@ -147,7 +146,6 @@ export function LoadState({ what, error, reload }: { what: string; error: string
             </p>
             <Button
                 onClick={() => {
-                    // この欄は「読み込み中」に替わって消える
                     focusMain();
                     reload();
                 }}

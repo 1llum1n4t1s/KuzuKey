@@ -1,4 +1,3 @@
-// 設定ファイル（crates/shared の AppConfig）の読み書き
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
@@ -49,7 +48,6 @@ type ConfigSection = Exclude<keyof AppConfig, "version">;
 export const describeError = (error: unknown) =>
     typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
 
-// 読み書きは順に行う。重なると、古い設定を読んだ保存が、先の保存を上書きする。
 let queue: Promise<unknown> = Promise.resolve();
 
 export function enqueue<T>(task: () => Promise<T>): Promise<T> {

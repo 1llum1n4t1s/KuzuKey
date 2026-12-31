@@ -50,7 +50,6 @@ impl Lemma {
         else {
             return String::new();
         };
-        // 来る（き・こ・く）は、語幹の読みを「く」にそろえる
         if self.text.ends_with("来る") && !self.text.ends_with("出来る") {
             let base = head.strip_suffix(['き', 'こ', 'く']).unwrap_or(head);
             return format!("{base}くる");
@@ -482,7 +481,6 @@ fn voice_matches(tail: &str, passive: &str, causative: &str) -> bool {
 }
 
 fn godan_matches(tail: &str, row: &Godan) -> bool {
-    // 変換が文節の途中で区切る、語尾だけの形（`言っ`+`た`・`言わ`+`ない`・`思お`+`う`）
     tail == row.a
         || tail == row.o
         || tail == row.te.trim_end_matches(['て', 'で'])
@@ -635,9 +633,7 @@ mod tests {
         assert_eq!(lemma.reading("いった"), "いう");
         assert_eq!(lemma.reading(""), "");
         assert_eq!(lemma.reading("ゆった"), "ゆう");
-        // 読みが表記の語尾で終わらないときは不明
         assert_eq!(lemma.reading("いっ"), "");
-        // 語尾だけの読みは不明
         assert_eq!(lemma.reading("った"), "");
     }
 
@@ -655,7 +651,6 @@ mod tests {
             find("持って来た", "持って来る").reading("もってきた"),
             "もってくる"
         );
-        // 出来る（でき）は、くると読まない
         assert_eq!(find("出来た", "出来る").reading("できた"), "できる");
         assert_eq!(find("出来ます", "出来る").reading("できます"), "できる");
         assert_eq!(find("出来ない", "出来る").reading("できない"), "できる");

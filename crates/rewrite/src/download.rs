@@ -35,7 +35,6 @@ pub enum Progress {
 }
 
 fn storage(error: io::Error) -> FetchError {
-    // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
     if matches!(error.raw_os_error(), Some(39 | 112)) {
         FetchError::DiskFull
     } else {
@@ -75,7 +74,6 @@ pub fn fetch(
     std::fs::create_dir_all(directory).map_err(storage)?;
     let path = directory.join(spec.file_name);
     if path.exists() {
-        // 印が無い・合わないファイルは、ハッシュを取り直す
         progress(Progress::Verifying);
         let mut file = File::open(&path).map_err(storage)?;
         let matched = model::matches(spec, &mut file, cancelled).map_err(storage)?;
@@ -91,7 +89,6 @@ pub fn fetch(
     }
 
     let part = directory.join(format!("{}.part", spec.file_name));
-    // 共有しないで開くので、ほかに書いているものがあれば失敗する
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -110,9 +107,7 @@ pub fn fetch(
             return Err(FetchError::DiskFull);
         }
         let mut failures = 0;
-        // これまでに受け取れた長さ。これより先へ進んだら、失敗を数え直す
         let mut furthest = received;
-        // 続けて、長さの無い 200 だったために続きを残した回数
         let mut kept = 0;
         loop {
             let mut part_kept = false;
@@ -127,7 +122,6 @@ pub fn fetch(
                         failures = 0;
                     }
                     if failures >= RETRIES {
-                        // どの回も長さが無い配信元では続きを足せないので、次の取得は最初から
                         if kept > RETRIES {
                             file.set_len(0).map_err(storage)?;
                         }
@@ -201,7 +195,6 @@ fn receive(
         if response.status == 416 {
             file.set_len(0).map_err(storage)?;
         }
-        // 取得するものより短いと書かれた 200 は別の内容（公衆無線の認証画面など）なので、続きを残す
         if response.status != 200
             || response
                 .content_length
@@ -209,18 +202,15 @@ fn receive(
         {
             return Err(FetchError::Network);
         }
-        // 長さの無い 200 は中身を確かめられないので、続きがあれば触らない
         if received > 0 && response.content_length.is_none() {
             *part_kept = true;
             return Err(FetchError::Network);
         }
-        // Range が使われなかったので、最初から
         file.set_len(0).map_err(storage)?;
         file.rewind().map_err(storage)?;
         received = 0;
     }
     let result = read_body(spec, file, &mut response, received, cancelled, progress);
-    // 長さの無い 200 が途中で終わったら、別の内容かもしれないので、続きにしない
     if result.is_err() && !resumed && response.content_length.is_none() {
         file.set_len(0).map_err(storage)?;
     }
@@ -300,7 +290,6 @@ mod tests {
                             break;
                         }
                     }
-                    // 取得する側が先に閉じることがある
                     let _ = stream.write_all(&response);
                     range
                 })
@@ -349,13 +338,10 @@ mod tests {
         assert_eq!(server.join().unwrap(), [None]);
         assert!(model::is_trusted(&spec, &directory));
         assert!(!directory.join("model.bin.part").exists());
-        // 2 回目は要求しない（サーバーはもう待っていない）
         assert_eq!(run(&spec, &directory), Ok(()));
-        // 印が無ければハッシュを取り直し、合えば要求せずに印を書く
         model::distrust(&spec, &directory);
         assert_eq!(run(&spec, &directory), Ok(()));
         assert!(model::is_trusted(&spec, &directory));
-        // 中身が変わっていれば消して失敗にする
         std::fs::write(directory.join("model.bin"), [b'x'; 20]).unwrap();
         model::distrust(&spec, &directory);
         assert_eq!(run(&spec, &directory), Err(FetchError::Corrupt));
@@ -366,7 +352,6 @@ mod tests {
     #[test]
     fn keeps_retrying_while_the_download_advances() {
         let directory = directory("advance");
-        // 2 バイトずつ進んでは切れる（やり直しの回数より多い）
         let mut responses = vec![response("200 OK", "", BODY.len(), &BODY[..2])];
         for start in (2..BODY.len()).step_by(2) {
             responses.push(response(
@@ -446,7 +431,6 @@ mod tests {
         let (spec, server) = serve(vec![no_length(BODY); 4]);
         assert_eq!(run(&spec, &directory), Err(FetchError::Network));
         assert_eq!(server.join().unwrap().len(), 4);
-        // 次の取得は、最初から受け取れる
         let (spec, server) = serve(vec![no_length(BODY)]);
         assert_eq!(run(&spec, &directory), Ok(()));
         assert_eq!(server.join().unwrap(), [None]);
@@ -457,7 +441,6 @@ mod tests {
     fn a_broken_200_without_length_is_not_resumed_from() {
         let directory = directory("unsized-broken");
         let body = vec![b'a'; 100_000];
-        // 読み取り 1 回分を渡した後、次の区切りが壊れていて、本文の途中で読み取りが失敗する
         let broken = [
             &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n10000\r\n"
                 [..],
@@ -475,7 +458,6 @@ mod tests {
 
     #[test]
     fn a_short_200_is_not_resumed_from() {
-        // 長さのある応答と、長さを書かずに閉じる応答
         for (name, first) in [("sized", ok(PORTAL)), ("unsized", no_length(PORTAL))] {
             let directory = directory(name);
             let (spec, server) = serve(vec![first, ok(BODY)]);

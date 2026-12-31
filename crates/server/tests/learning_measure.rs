@@ -136,7 +136,6 @@ fn harm(engine: &mut Engine, name: &str, train: &[Item], test: &[Item]) {
     };
     engine.reset_learning().unwrap();
     let before: Vec<String> = test.iter().map(|i| top(engine, &i.reading)).collect();
-    // 正解の文節だけを覚えるため、覚える前に分けておく
     let parts: Vec<Vec<(String, String)>> = train
         .iter()
         .map(|item| {

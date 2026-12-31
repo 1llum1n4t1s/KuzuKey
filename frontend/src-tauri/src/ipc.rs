@@ -54,10 +54,8 @@ impl From<shared::proto::GetRewriteStatusResponse> for RewriteStatus {
     }
 }
 
-// connect to kkc server
 #[derive(Debug, Clone)]
 pub struct IPCService {
-    // kkc server client
     kuzukey_client: KuzukeyServiceClient<tonic::transport::channel::Channel>,
     runtime: Arc<tokio::runtime::Runtime>,
 }
@@ -66,8 +64,6 @@ impl IPCService {
     pub fn new() -> Result<Self> {
         let runtime = tokio::runtime::Runtime::new()?;
 
-        // server が動いていなくても設定アプリは起動する。接続は呼び出しのときに行い、
-        // 失敗はその呼び出しのエラーになる（次の呼び出しで接続し直す）。
         let server_channel = {
             let _guard = runtime.enter();
             Endpoint::try_from("http://[::]:50051")?
@@ -83,7 +79,6 @@ impl IPCService {
     }
 }
 
-// implement methods to interact with kkc server
 impl IPCService {
     pub fn update_config(&mut self) -> anyhow::Result<()> {
         self.send_update_config(false)
@@ -107,7 +102,6 @@ impl IPCService {
         });
         match response {
             Ok(Ok(response)) => RewriteStatus::from(response.into_inner()),
-            // この呼び出しを知らない、更新前の server
             Ok(Err(status)) if status.code() == tonic::Code::Unimplemented => {
                 RewriteStatus::without_server("outdated")
             }
@@ -117,7 +111,6 @@ impl IPCService {
 
     fn send_update_config(&mut self, reset_learning: bool) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::UpdateConfigRequest { reset_learning });
-        // 応答しない server を待ち続けない（保存の順番待ちが後ろで詰まる）
         self.runtime.clone().block_on(async {
             time::timeout(SERVER_TIMEOUT, self.kuzukey_client.update_config(request)).await
         })??;

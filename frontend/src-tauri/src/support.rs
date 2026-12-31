@@ -24,10 +24,7 @@ const UNREACHABLE: &str =
 #[derive(Default)]
 struct Session {
     email: Option<String>,
-    // 確認コードは一度しか使えないので、受付に失敗したら認証は持ったまま送り直す
     token: Option<String>,
-    // 送り直しで二重に受け付けられないように、同じ内容には受け付けられるまで同じキーを使う。
-    // サービスは本文を比べずに前の受付を返すので、直した内容には新しいキーを使う
     key: Option<(String, Value)>,
 }
 
@@ -39,7 +36,6 @@ pub struct Inquiry {
     name: String,
     category: String,
     content: String,
-    // 画面で利用者に見せた文をそのまま送る（送り直しで内容が変わらないようにする）
     logs: Option<String>,
 }
 
@@ -56,7 +52,7 @@ type Send<'a> = dyn FnMut(Request) -> std::io::Result<Response> + 'a;
 
 fn send(send: &mut Send, request: Request) -> Result<Response, String> {
     send(request).map_err(|error| {
-        eprintln!("Failed to reach the support service: {error}");
+        shared::log_error!("Failed to reach the support service: {error}");
         UNREACHABLE.to_string()
     })
 }
@@ -67,7 +63,6 @@ fn text_field(body: &[u8], pointer: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-// 上限はサービスと同じ数え方（UTF-16 の単位）
 fn length(text: &str) -> usize {
     text.encode_utf16().count()
 }

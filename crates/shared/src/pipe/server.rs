@@ -63,7 +63,6 @@ impl Caller {
     /// # Errors
     /// 終わったプロセスと、調べる権限の無いプロセス。
     pub fn executable(self) -> io::Result<PathBuf> {
-        // `\\?\` を付けずに返るパスの上限
         let mut path = vec![0u16; 32_768];
         let mut length = path.len() as u32;
         let process = self.open()?;
@@ -116,7 +115,6 @@ fn token_is_low_privileged(token: &OwnedHandle) -> io::Result<bool> {
     const MEDIUM_INTEGRITY: u32 = 0x2000;
     let token = token.as_raw_handle();
     let mut in_container = 0u32;
-    // TOKEN_MANDATORY_LABEL と、その後ろに続く SID が入る大きさ
     let mut label = [0usize; 16];
     let mut length = 0;
     // SAFETY: ハンドルは token が持っている間有効で、書き込み先の大きさを渡している。label は
@@ -286,7 +284,6 @@ fn accept<L: Listener>(setup: io::Result<L>) -> impl Stream<Item = io::Result<L:
                 Err(error) => report_once(&mut failing, error),
             }
 
-            // 次のインスタンスを作ってから今のものを手放し、パイプの名前を空けない
             let next = loop {
                 match listener.create(false) {
                     Ok(next) => break next,
@@ -304,7 +301,6 @@ fn accept<L: Listener>(setup: io::Result<L>) -> impl Stream<Item = io::Result<L:
                 };
                 return Ok(Some((L::client(current), state)));
             }
-            // 失敗が続いても、CPU を使い続けない
             tokio::time::sleep(RETRY_DELAY).await;
         }
     })
@@ -351,9 +347,7 @@ fn security_attributes() -> io::Result<UnsafeSecurityAttributes> {
 
 /// このプロセスの利用者の SID（文字列）。
 fn user_sid() -> io::Result<String> {
-    // 現在のトークンの擬似ハンドル（GetCurrentProcessToken）
     let token = HANDLE(-4isize as _);
-    // TOKEN_USER と SID が入る大きさ。u64 で境界をそろえる
     let mut buffer = [0u64; 32];
     let mut size = 0u32;
     // SAFETY: buffer の大きさを渡し、成功したら先頭は TOKEN_USER。文字列は LocalFree で解放する。
@@ -426,7 +420,6 @@ mod tests {
     async fn keeps_accepting_after_a_failed_connect_and_create() {
         let stream = accept(Ok(Fake {
             connects: [true, false, true, true].into(),
-            // 最初の作成の後、2 回目の作成だけが失敗する
             creates: [true, false].into(),
             created: 0,
         }));
@@ -454,7 +447,6 @@ mod tests {
         let base = format!("kuzukey_test_accept_{}", std::process::id());
         let stream = TonicNamedPipeServer::new(&base);
         let mut stream = std::pin::pin!(stream);
-        // 最初の poll で 1 つ目のインスタンスができる
         let pending = poll_fn(|cx| std::task::Poll::Ready(stream.as_mut().poll_next(cx))).await;
         assert!(pending.is_pending());
 

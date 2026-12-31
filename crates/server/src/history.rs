@@ -29,7 +29,6 @@ pub(crate) struct Pending {
 
 impl Pending {
     pub fn push(&mut self, reading: &str, text: &str) {
-        // 打ちかけの「n」は「ん」として確定する
         match reading.strip_suffix('n') {
             Some(head) => {
                 self.reading.push_str(head);
@@ -131,7 +130,6 @@ impl History {
                 (score, reading.as_str(), text.as_str())
             })
             .collect();
-        // 安定な並べ替えなので、同じ点は新しい順のまま
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
         found
             .into_iter()
@@ -268,7 +266,6 @@ mod tests {
 
         let mut reread = History::new(Some(path.clone()));
         assert_eq!(texts(&mut reread, "げ", 1), ["原因"]);
-        // 読めるようになったら、両方を残して保存する
         history.matches("げ", 1, 3);
         history.save();
         let mut reread = History::new(Some(path.clone()));
@@ -295,7 +292,6 @@ mod tests {
         history.record("げんいん".to_string(), "原因".to_string());
         drop(locked);
 
-        // 回数は 2 + 1 回で、いちばん新しい位置に置く
         assert_eq!(texts(&mut history, "げ", 3), ["原因"]);
         assert_eq!(
             history.table.entries.last(),

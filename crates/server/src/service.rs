@@ -31,20 +31,13 @@ const SAVE_DELAY: Duration = Duration::from_secs(5);
 const WARM_PAUSE: Duration = Duration::from_millis(5);
 
 pub struct MyKuzukeyService {
-    // 編集と候補の計算を同じロックの中で行い、間に別の要求が割り込まないようにする
     engine: Arc<Mutex<Engine>>,
-    // engine の Mutex は待った順に渡らないので、受け付けた順の列はこちらで作る。期限切れで client が
-    // 見限った古い要求が、後の要求を追い越さないようにする
     order: Arc<tokio::sync::Mutex<()>>,
-    // client に渡す設定は、変換や学習の保存を待たずに読む（engine のロックを取らない）
     settings_file: Option<PathBuf>,
     /// 学習を全部消すことを許す exe
     settings_app: Option<PathBuf>,
-    // engine が前後の文章を入力の始まりでしか使わないか。推論中でも client に答えられるよう、ロックの外に持つ
     context_at_start: Arc<AtomicBool>,
-    // ユーザー辞書の同期のスレッドを起こす合図。スレッドを始めるのは main だけなので、始めるまでは無い
     dictionary_sync: OnceLock<Arc<crate::dictionary_sync::Waker>>,
-    // 言い換え。これもスレッドを始めるのは main だけ
     rewriter: OnceLock<Arc<Rewriter>>,
 }
 
@@ -100,7 +93,6 @@ impl MyKuzukeyService {
 
     /// 設定と辞書を読み直させる。`reset_learning` なら、学習した入力履歴も消す。
     pub async fn apply_config(&self, reset_learning: bool) -> Result<(), Status> {
-        // 変換の列を待たずに、言い換えの取得と子プロセスを設定に合わせる
         if let Some(rewriter) = self.rewriter.get() {
             rewriter.config_changed();
         }
@@ -115,9 +107,7 @@ impl MyKuzukeyService {
             }
         })
         .await?
-        // 理由は engine がログに残す
         .map_err(|_| Status::internal("failed to reset the learning data"))?;
-        // 同期の設定やユーザー辞書が変わったかもしれないので、同期のスレッドをすぐ起こす
         if let Some(waker) = self.dictionary_sync.get() {
             waker.wake();
         }
@@ -141,7 +131,6 @@ impl MyKuzukeyService {
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Status> {
         let mut turn = Box::pin(Arc::clone(&self.order).lock_owned());
-        // 1 回だけ poll して、ここで列に並ぶ（後で別のタスクから待つと、並ぶ順が入れ替わりうる）
         let ready = std::future::poll_fn(|context| Poll::Ready(turn.as_mut().poll(context))).await;
         let task = tokio::spawn(async move {
             let turn = match ready {
@@ -188,7 +177,6 @@ impl MyKuzukeyService {
         tokio::task::spawn_blocking(move || {
             for reading in 'ぁ'..='ゖ' {
                 lock(&engine).warm_prediction(reading.encode_utf8(&mut [0; 4]));
-                // Mutex は待っている順に渡らないので、間を空けて打鍵の要求に譲る
                 std::thread::sleep(WARM_PAUSE);
             }
         });
@@ -311,7 +299,6 @@ impl KuzukeyService for MyKuzukeyService {
         })
         .await
         .map_err(|error| Status::internal(format!("reading settings failed: {error}")))?
-        // client は少し後に尋ね直す
         .map_err(|error| Status::unavailable(format!("reading settings failed: {error}")))?;
         let rewrite = self.rewriter.get().is_some_and(|rewriter| rewriter.ready());
         Ok(Response::new(GetClientConfigResponse {
@@ -332,7 +319,6 @@ impl KuzukeyService for MyKuzukeyService {
         &self,
         request: Request<UpdateConfigRequest>,
     ) -> Result<Response<UpdateConfigResponse>, Status> {
-        // AppContainer を含むどのアプリもパイプにつながるので、全部を消す操作は設定アプリにだけ許す
         let caller = request.extensions().get::<Option<Caller>>().copied();
         let reset_learning = request.into_inner().reset_learning;
         let allowed = || {
@@ -373,8 +359,6 @@ impl KuzukeyService for MyKuzukeyService {
     ) -> Result<Response<EditClausesResponse>, Status> {
         let text = request.into_inner().text;
         let engine = Arc::clone(&self.engine);
-        // 後の要求に追い越されないように、受け付けた順の列に並んでから読みを推定する。
-        // 推定の間は、engine のロックを取らない
         let response = self
             .in_order(move || {
                 let segments = crate::reading::analyze(&text).unwrap_or_default();
@@ -438,7 +422,6 @@ impl KuzukeyService for MyKuzukeyService {
         &self,
         request: Request<OpenSettingsRequest>,
     ) -> Result<Response<OpenSettingsResponse>, Status> {
-        // 知らない番号は、既定の「入力」になる
         let page = request.into_inner().page();
         crate::settings_app::open(page)
             .map_err(|error| Status::internal(format!("opening settings failed: {error}")))?;
@@ -477,7 +460,6 @@ mod tests {
             .context_at_start
     }
 
-    // Zenzai を含むビルド（`--features zenzai-cpu`）では切り替えを、含まないビルドでは常に始めだけでよいことを確かめる
     #[tokio::test]
     async fn wants_context_only_at_the_start_unless_zenzai_is_used() {
         let directory =
@@ -515,7 +497,6 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    // 接続が切れて要求の future が捨てられても、始まった確定の学習は保存される
     #[tokio::test]
     async fn saves_the_learning_of_a_dropped_request() {
         let directory =
@@ -536,7 +517,6 @@ mod tests {
         };
         assert!(!saved());
 
-        // engine のロックを持って確定の処理を待たせ、その間に future を捨てる
         let engine = Arc::clone(&service.engine);
         let (locked, is_locked) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel::<()>();
@@ -570,7 +550,6 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    // 列で待つ間に捨てられた要求も行い、後の要求は追い越さない
     #[tokio::test]
     async fn runs_requests_in_the_order_they_arrived() {
         let service = service(None);
@@ -604,12 +583,10 @@ mod tests {
         assert_eq!(third.await.unwrap(), "あいう");
     }
 
-    // 読みの推定を待つ間に届いた要求が、再変換を追い越さない
     #[tokio::test]
     async fn reconverts_in_the_order_requests_arrived() {
         let service = service(None);
         service.run(|engine| engine.append_text("a")).await.unwrap();
-        // 改行を含む文字列は、日本語の機能の有無によらず推定せず、入力を消すだけになる
         let mut reconvert = service.reconvert(Request::new(ReconvertRequest {
             text: "\n".to_string(),
         }));

@@ -167,7 +167,6 @@ impl Supervisor {
     pub fn start(&self, text: &str, style: Style) -> RewriteStream {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (updates, received) = updates::unbounded_channel();
-        // スレッドが無ければ updates はここで捨てられ、stream はすぐ終わる
         let _ = self.commands.send(Command::Start {
             id,
             text: text.to_string(),
@@ -272,7 +271,6 @@ impl Manager {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            // 要求が続けて届いても、期限は毎回確かめる
             self.expire(Instant::now());
         }
         self.kill();
@@ -311,7 +309,6 @@ impl Manager {
         } else {
             self.limits.load
         };
-        // 応答がまだ無いうちに重ねて取り消しても、待つ時刻は延ばさない
         self.owes.get_or_insert(Instant::now() + limit);
         self.send(&Request::Cancel { cancel: id });
     }
@@ -357,7 +354,6 @@ impl Manager {
             text: body.to_string(),
             style,
         };
-        // 終わったばかりの子には書けないことがあるので、そのときは起動し直して 1 回だけやり直す
         if !self.send(&request) && !self.send(&request) {
             self.fail(Status::unavailable("the rewrite worker is unavailable"));
         }
@@ -473,7 +469,6 @@ impl Manager {
             }
             Ok(Reply::Loaded { .. }) => self.loaded(),
             Ok(Reply::Done { id, .. }) => {
-                // どの要求の終わりでも、子が応答できる
                 self.owes = None;
                 if current == Some(id) || current.is_none() {
                     self.finish();
@@ -482,7 +477,6 @@ impl Manager {
             Ok(Reply::Failed { id, error }) => {
                 shared::log_error!("The rewrite worker failed: {error:?}");
                 let load = error == Failure::Load;
-                // 取り消した要求の推論の失敗なら、実行中の要求は新しい子でやり直す
                 if load || current == Some(id) {
                     self.kill();
                     self.fail(Status::internal("rewriting failed"));
@@ -668,7 +662,6 @@ impl Rewriter {
             Ok(RewriteStyle::Korean) => Style::Korean,
             Err(_) => return Err(Status::invalid_argument("unknown rewrite style")),
         };
-        // オフにする操作の後に子を起動しないよう、確認から開始までを設定の反映と排他にする
         let _setting = self.model.setting();
         if !self.ready() {
             return Err(Status::failed_precondition("rewriting is not available"));
@@ -687,9 +680,7 @@ fn fetch_model(model: &Model, supervisor: &Supervisor, settings_file: Option<&st
         return;
     };
     let mut delay = Duration::ZERO;
-    // 通信の失敗は、この時刻になったら自動で取り直す。ほかの失敗は手動だけ
     let mut retry_at: Option<Instant> = None;
-    // 同じ失敗を繰り返しログに残さない
     let mut logged = None;
     let mut stall = Stall::default();
     loop {
@@ -697,14 +688,12 @@ fn fetch_model(model: &Model, supervisor: &Supervisor, settings_file: Option<&st
         delay = POLL_SETTINGS;
         model.apply_setting(supervisor, settings_file);
         if !model.enabled.load(Ordering::Acquire) {
-            // 失敗は忘れて、次にオンにしたときにやり直す
             model.set(State::Off, 0, Error::None);
             (retry_at, logged) = (None, None);
             continue;
         }
         let retry = model.retry.swap(false, Ordering::AcqRel);
         let failed = model.phase().state == State::Failed;
-        // 手動の再試行と、オフ→オンや起動の直後は、数え直す
         if retry || !failed {
             (logged, stall) = (None, Stall::default());
         }
@@ -852,7 +841,6 @@ mod tests {
 
     #[test]
     fn returns_candidates_with_the_spaces_and_stops_an_idle_child() {
-        // 2 回目の要求が、使わない子を終える期限より後になった回はやり直す
         eventually(|| {
             let kills = Arc::new(AtomicUsize::new(0));
             let supervisor = Supervisor::new(
@@ -913,7 +901,6 @@ mod tests {
             );
             let mut slow = supervisor.start("遅い", Style::Polite);
             assert_code(&mut slow, tonic::Code::DeadlineExceeded);
-            // 取り消しの応答を待つ期限を過ぎても、子を終えない
             std::thread::sleep(Duration::from_millis(500));
             let mut stream = supervisor.start("次", Style::Polite);
             next(&mut stream).unwrap().is_ok() && kills.load(Ordering::SeqCst) == 0
@@ -925,7 +912,6 @@ mod tests {
         eventually(|| {
             let kills = Arc::new(AtomicUsize::new(0));
             let killed = Arc::clone(&kills);
-            // 1 つ目の子は、読み込んだ後は何も返さない
             let script = move |request| match request {
                 Request::Rewrite { id: 1, .. } => Some(vec![Reply::Loaded { loaded: true }]),
                 request if killed.load(Ordering::SeqCst) > 0 => answer(request),
@@ -956,7 +942,6 @@ mod tests {
         let mut stream = supervisor.start("一", Style::Polite);
         assert_code(&mut stream, tonic::Code::DeadlineExceeded);
         wait_for(&kills, 1);
-        // 応答の期限ではなく、読み込みの期限まで待ってから終える
         assert!(start.elapsed() >= Duration::from_secs(1));
     }
 

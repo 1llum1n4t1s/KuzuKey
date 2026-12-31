@@ -47,7 +47,6 @@ impl Charset {
     }
 
     fn allows_char(self, c: char) -> bool {
-        // ASCII・ひらがな・カタカナ・半角カタカナ
         if c.is_ascii() || matches!(c, '\u{3041}'..='\u{30FF}' | '\u{FF61}'..='\u{FF9F}') {
             return true;
         }
@@ -72,7 +71,6 @@ fn in_jis_x_0208(c: char) -> bool {
 
 /// CP932 の全角の字の区。無い字は None。
 fn row(c: char) -> Option<u32> {
-    // Windows と JIS で Unicode への対応が違う字（波ダッシュなど）。どちらの字も同じ 1 区・2 区の字
     if matches!(c, '〜' | '‖' | '—' | '−' | '¢' | '£' | '¬') {
         return Some(1);
     }
@@ -104,7 +102,6 @@ mod tests {
 
     #[test]
     fn each_range_allows_its_characters() {
-        // 並びは ORDER と同じ
         for (text, expected) in [
             ("葛\u{E0100}", [true, false, false, false, false, false]),
             ("𠮷野家", [true, true, false, false, false, false]),

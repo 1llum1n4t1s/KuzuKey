@@ -26,16 +26,13 @@ watchClose();
 function render() {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      {/* 狭い窓（Windows の文字の拡大など）では、本文の幅を残すためにメニューをアイコンだけにする */}
       <SidebarProvider className="[--sidebar-width:13rem] max-sm:[--sidebar-width:4rem]">
         <BrowserRouter>
           <OpenPage />
           <ScrollToTop />
           <AppSidebar />
-          {/* tabIndex は、押した操作が消えたときのフォーカスの行き先にするため */}
           <main tabIndex={-1} className="min-w-0 flex-1 p-6 max-sm:p-3">
             <ThemeProvider>
-              {/* 窓を広げても、見出しと右端の操作が離れすぎないようにする */}
               <div className="mx-auto max-w-4xl">
                 <Routes>
                   <Route path="/" element={<InputSettings />} />
@@ -57,7 +54,6 @@ function render() {
   );
 }
 
-// 起動時にページを指定されたら、描く前に移る。指定が無い・尋ねられないときは、「入力」を描く
 invoke<string | null>("initial_page")
   .catch(() => null)
   .then((page) => {

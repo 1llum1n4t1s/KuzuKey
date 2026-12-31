@@ -1,4 +1,3 @@
-// 設定画面の項目。左の一覧と、各ページの見出しで同じアイコンを使う
 import {
     ArrowRightLeft,
     BookMarked,

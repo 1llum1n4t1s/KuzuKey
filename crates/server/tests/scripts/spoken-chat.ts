@@ -1,9 +1,3 @@
-// RealPersonaChat（CC BY-SA 4.0）から、話し言葉の測定文を作る。
-//
-//   bun --no-env-file crates/server/tests/scripts/spoken-chat.ts <real_persona_chat/dialogues> <出力 tsv> [件数]
-//
-// 取得元と版は crates/server/tests/data/README.md。kuromoji（IPADIC）で読みを付ける。
-// 出力は `読み<TAB>正解`（quality-daily.tsv と同じ形式）。句読点は読みにも正解にも入れない。
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -24,7 +18,6 @@ const POLITE = new Set(["です", "ます", "ござる", "くださる", "いた
 const POLITE_TEXT = /です|ます|ました|でした|ください|下さい|ございま|ませ|でしょ|頂|いただ/;
 const PUNCT = /[、。！？!?…，．,.]/g;
 const PUNCT_ONLY = /^[、。！？!?…，．,.]+$/;
-// ひらがな・カタカナ・漢字・長音だけで、数字・英字・記号・顔文字を含まないもの
 const ALLOWED = /^[\u3041-\u3096\u30a1-\u30fa\u30fc\u4e00-\u9fff々]+$/;
 const KANJI = /[\u4e00-\u9fff々]/;
 
@@ -43,7 +36,6 @@ function convert(text: string): { reading: string; expected: string } | null {
     if (token.pos === "名詞" && token.pos_detail_1 === "固有名詞") return null;
     if (token.pos === "名詞" && token.pos_detail_1 === "数") return null;
     if (POLITE.has(token.basic_form) || POLITE.has(token.surface_form)) return null;
-    // 読みが付かない語（未知語）と、読みが表記と合わない語は使わない
     const reading_k: string | undefined = token.reading;
     if (!reading_k || reading_k === "*") return null;
     reading += toHiragana(reading_k);
@@ -58,7 +50,6 @@ const picked: { rank: string; reading: string; expected: string }[] = [];
 const seen = new Set<string>();
 for (const name of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
   const dialogue = JSON.parse(readFileSync(join(dir, name), "utf8"));
-  // 1 つの対話から 1 文だけ。同じ話者の癖が偏らないようにする
   const candidates: typeof picked = [];
   for (const u of dialogue.utterances) {
     if (u.utterance_id < 2) continue;

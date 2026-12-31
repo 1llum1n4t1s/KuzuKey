@@ -9,7 +9,6 @@ impl Engine {
     pub(super) fn usable(&self, mut candidates: Vec<Candidate>) -> Vec<Candidate> {
         let charset = self.settings.charset;
         candidates.retain(|candidate| {
-            // 英単語のすぐ後の「ー」「ン」「ッ」（computerー、meatyン具）は、読みの途中で英単語に区切ったもの
             let cut = candidate.data.windows(2).any(|pair| {
                 pair[0].word.ends_with(|c: char| c.is_ascii_alphabetic())
                     && pair[1].word.starts_with(['ー', 'ン', 'ッ'])
@@ -39,7 +38,6 @@ impl Engine {
         shown: &str,
         suggestions: &mut Vec<proto::Suggestion>,
     ) {
-        // `suggestions` と `last_candidates` は同じ順に並ぶ
         for index in (1..suggestions.len().min(self.last_candidates.len())).rev() {
             let hidden = suggestions.get(index).is_some_and(|s| {
                 self.is_hidden_kana(&s.text, reading) || self.is_hidden_kana(&s.text, shown)
@@ -59,14 +57,12 @@ impl Engine {
         if suggestions.iter().any(|s| s.text == text) {
             return;
         }
-        // 語を持たないので、確定しても学習しない
         let mut candidate = first.clone();
         candidate.data.clear();
         let length = self.composing_text.input().len();
         candidate.composing_count =
             ComposingCount::InputCount(isize::try_from(length).unwrap_or(isize::MAX));
         let wire = i32::try_from(length).unwrap_or(i32::MAX);
-        // 読みのままの候補の並びの最後（無ければ末尾）に置く
         let at = suggestions
             .iter()
             .rposition(|s| is_kana(&s.text, reading) || is_kana(&s.text, shown))

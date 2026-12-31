@@ -68,7 +68,6 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     let mut expect_head = false;
     let mut forms: Vec<String> = Vec::new();
     let mut senses: Vec<(String, String, String)> = Vec::new();
-    // 品詞の見出しごとの漢字表記と、その見出しの最初の語義の位置
     let mut sections: Vec<(usize, Vec<String>)> = Vec::new();
     let limit = if title_is_kana {
         MAX_KANA_SENSES
@@ -77,9 +76,7 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     };
     let mut collecting = Collect::None;
     let mut collected: Vec<String> = Vec::new();
-    // 語源の節の、後ろに続く語義の位置と本文
     let mut etymologies: Vec<(usize, String)> = Vec::new();
-    // 直前の語義の位置（用例と下位の語義の付け先）と、それに付けた数
     let mut last_sense: Option<usize> = None;
     let (mut examples, mut subsenses) = (0, 0);
     for raw in wikitext.lines() {
@@ -105,7 +102,6 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
             } else if in_japanese {
                 pos = pos_of(text);
                 forms = heading_forms(text);
-                // `===和語の漢字表記===` だけの項目は、読みの項目への案内（`{{wagokanji of}}` と同じ）
                 if pos.is_none() && !title_is_kana && text.trim() == "和語の漢字表記" {
                     let rest = line_rest(wikitext, raw);
                     if let Some(found) = category_reading(wikitext)
@@ -136,7 +132,6 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
         let Some(pos) = pos.as_deref().filter(|_| in_japanese) else {
             continue;
         };
-        // 品詞の見出しの次の行（間に `{{wikipedia}}` などが入ることもある）は、見出し語のテンプレート
         if expect_head && !line.is_empty() {
             if line.starts_with('#') {
                 expect_head = false;
@@ -157,7 +152,6 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
         let Some(body) = line.strip_prefix('#') else {
             continue;
         };
-        // `##` の行は直前の語義の下位の語義、`#*`・`#:` の行はその用例
         if let Some(rest) = body.strip_prefix('#') {
             if let Some(index) = last_sense.filter(|_| subsenses < MAX_SUBSENSES) {
                 let sub = clean(rest);
@@ -205,7 +199,6 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
                 .any(|row| is_sense_row(row) && row.2 == gloss && row.0 == sense_reading)
             || senses
                 .iter()
-                // かな見出しの項目は、見出しごとに別の語
                 .skip(if title_is_kana {
                     sections.last().map_or(0, |(start, _)| *start)
                 } else {
@@ -235,7 +228,6 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     if title_is_kana {
         mark_section_forms(&mut senses, &sections);
     }
-    // 語源は、後ろに続く語義と同じ読みの行にする
     for (at, text) in etymologies {
         let reading = senses
             .iter()
@@ -268,7 +260,6 @@ fn finish_collect(
             let Some(text) = synonyms_text(&lines, mode == Collect::Related) else {
                 return;
             };
-            // 直前の品詞の節の、最初の語義の読み
             let Some((start, _)) = sections.last() else {
                 return;
             };
@@ -314,7 +305,6 @@ fn synonyms_text(lines: &[String], inline: bool) -> Option<String> {
             continue;
         }
         for word in plain(body).split(['、', ',', '，', ';', '；', '/', '／']) {
-            // `（尊敬語）仰せになる` の分野の印は外す
             let word = leading_paren(word.trim()).map_or(word.trim(), |(_, rest)| rest);
             let count = word.chars().count();
             if (1..=20).contains(&count)
@@ -375,7 +365,6 @@ fn example_marker(body: &str) -> Option<Option<String>> {
         Some(rest) => rest.strip_prefix(':').unwrap_or(rest),
         None => body.strip_prefix(':')?,
     };
-    // `#**`・`#:*` などの入れ子は、用例の補足（訳・出典）なので使わない
     if rest.starts_with(['*', ':', '#', ';']) {
         return Some(None);
     }
@@ -386,7 +375,6 @@ fn example_marker(body: &str) -> Option<Option<String>> {
 fn clean_example(text: &str) -> Option<String> {
     let rendered = plain(text);
     let text = strip_citation(&rendered);
-    // `1906年、伊藤左千夫「野菊の墓」` のような出典だけの行は用例ではない（本文は次の `#*:` の行にある）
     if is_citation_header(text) {
         return None;
     }
@@ -396,8 +384,9 @@ fn clean_example(text: &str) -> Option<String> {
         || letters * 3 > count
         || !text.chars().any(|c| matches!(c, 'ぁ'..='ゖ'))
         || text.contains(['{', '}', '[', ']', '<', '>', '|'])
-        // 出所の書き方（URL・ISBN・青空文庫・底本）が残っているものは、本文ではない
-        || ["http", "ISBN", "青空文庫", "底本"].iter().any(|mark| text.contains(mark))
+        || ["http", "ISBN", "青空文庫", "底本"]
+            .iter()
+            .any(|mark| text.contains(mark))
         || is_label_only(text)
     {
         return None;
@@ -458,11 +447,9 @@ fn is_author_and_work(inside: &str) -> bool {
     let Some((author, work)) = inside.split_once('「') else {
         return false;
     };
-    // 作品名の中に `「…」` があってもよい（括りが釣り合っていれば）
     work.ends_with('」')
         && work.matches('「').count() + 1 == work.matches('」').count()
         && author.chars().count() <= 40
-        // 文の続きの括弧（`彼が「行く」`）ではない
         && !author.contains(['。', '！', '？', 'は', 'が', 'を', 'に'])
 }
 
@@ -692,7 +679,6 @@ fn leading_paren(gloss: &str) -> Option<(&str, &str)> {
 /// カタカナの分野（`（コンピュータ）`）と区別するため、表記（`title_chars` 文字）に対して長すぎるかなは、読みとみなさない。
 fn leading_readings(gloss: &str, title_chars: usize) -> Option<(Vec<String>, String)> {
     let (inner, rest) = leading_paren(gloss)?;
-    // `（スポーツ）`・`（コンピュータ）` のようなカタカナの分野ラベルは、読みではない（長音符は音読みに出ない）
     if rest.is_empty() || inner.contains('ー') {
         return None;
     }
@@ -745,7 +731,6 @@ fn head_reading(line: &str) -> Option<String> {
     let rest = line.strip_prefix("{{")?;
     let (inner, after) = split_balanced(rest, "{{", "}}")?;
     let parts = split_top(inner);
-    // `{{head|ja|noun|sort=しま}}（しま）` は、sort か、直後の括弧の読み
     if parts.first()?.trim() == "head" && parts.get(1)?.trim() == "ja" {
         let sorted = parts.iter().find_map(|arg| {
             let (key, value) = arg.split_once('=')?;
@@ -838,7 +823,6 @@ pub fn resolve_kanji_forms(entries: &mut std::collections::BTreeMap<String, Stri
             continue;
         };
         let readings = kanji_form_of(value);
-        // 案内の行は消す。その行に付いていた用例・下位の語義も、一緒に消す
         let mut skipping = false;
         let lines: Vec<&str> = value
             .lines()
@@ -857,16 +841,13 @@ pub fn resolve_kanji_forms(entries: &mut std::collections::BTreeMap<String, Stri
             .collect();
         let mut moved: Vec<String> = Vec::new();
         for reading in readings {
-            // 読みの項目も漢字表記だけのとき（連鎖）は移さない
             if let Some(source) = entries.get(reading).filter(|v| kanji_form_of(v).is_empty()) {
-                // どの語義にも無い表記には、表記を示さない見出しの語義を移す
                 let listed = source.lines().any(|line| names_form(line, &key));
                 for line in source.lines() {
                     let Some((reading, rest)) = line.split_once('\t') else {
                         continue;
                     };
                     let line = match reading.split_once('@') {
-                        // 「「点てる」とも書き」のように、語釈の中で示していることもある
                         Some((reading, forms))
                             if !listed && (forms.is_empty() || rest.contains(key.as_str())) =>
                         {
@@ -909,7 +890,6 @@ pub fn resolve_kanji_forms(entries: &mut std::collections::BTreeMap<String, Stri
 fn names_form(line: &str, form: &str) -> bool {
     let reading = line.split('\t').next().unwrap_or_default();
     let forms = reading.split_once('@').map_or("", |(_, forms)| forms);
-    // 見出しは、送り仮名を省いて漢字だけで示すことがある（`越` → `越える`）
     forms.split(',').any(|candidate| {
         !candidate.is_empty()
             && form.strip_prefix(candidate).is_some_and(|rest| {
@@ -947,7 +927,6 @@ pub fn kanji_form_of(value: &str) -> Vec<&str> {
 
 /// 品詞の見出しなら、日本語の品詞名を返す。語源・発音などの見出しは `None`。
 fn pos_of(text: &str) -> Option<String> {
-    // `{{verb}}：書く・描く`・`{{verb}}:聞/聴/訊` の「：」以降は、漢字表記の案内
     let text = text.split(['：', ':']).next()?;
     let mut names = Vec::new();
     for part in text.split(['・', '･']) {
@@ -959,7 +938,6 @@ fn pos_of(text: &str) -> Option<String> {
             Some(template) => template_pos(template.split('|').next()?.trim())?,
             None => match plain_pos(part) {
                 Some(name) => name,
-                // `{{verb}}・越、超` の「・」以降は、漢字表記の案内
                 None if !names.is_empty() && part.chars().next().is_some_and(is_kanji) => break,
                 None => return None,
             },
@@ -991,7 +969,6 @@ fn template_pos(name: &str) -> Option<&'static str> {
         "adnominal" => "連体詞",
         "proverb" => "ことわざ",
         "phrase" | "colloc" => "連語",
-        // 読みの項目への案内（`{{wagokanji of}}`）だけの項目。語釈は読みの項目から移す
         "wago" | "wagokanji" => "和語",
         _ => return None,
     })
@@ -1120,7 +1097,6 @@ pub(crate) fn render(input: &str) -> String {
                 continue;
             }
         } else if rest.starts_with("[http://") || rest.starts_with("[https://") {
-            // 外部リンク `[URL 表示]` は、表示の文字だけにする（表示の無い `[URL]` は捨てる）
             if let Some(end) = rest.find(']') {
                 if let Some((_, label)) = rest[1..end].split_once(' ') {
                     out.push_str(label.trim());
@@ -1134,7 +1110,6 @@ pub(crate) fn render(input: &str) -> String {
                 continue;
             }
         } else if rest.starts_with("<ref") || rest.starts_with("<math") {
-            // 注（`<ref>…</ref>` と `<ref name=… />`）と数式は、中身ごと捨てる
             let closing = if rest.starts_with("<ref") {
                 "</ref>"
             } else {
@@ -1149,7 +1124,6 @@ pub(crate) fn render(input: &str) -> String {
                     rest = &rest[end + closing.len()..];
                     continue;
                 }
-                // 閉じていないときは、タグだけを捨てる
                 rest = &rest[tag_end + 1..];
                 continue;
             }
@@ -1160,7 +1134,6 @@ pub(crate) fn render(input: &str) -> String {
                 continue;
             }
         } else if c == '<' {
-            // そのほかのタグは、タグだけを捨てて中身を残す
             if let Some(end) = rest.find('>').filter(|&end| end < 200) {
                 rest = &rest[end + 1..];
                 continue;
@@ -1246,7 +1219,6 @@ pub(crate) fn split_balanced<'a>(
 
 /// `[[対象]]`・`[[対象|表示]]` の表示を返す。カテゴリとファイルは捨てる。
 fn link(inner: &str) -> String {
-    // `[[:Category:X]]`・`[[:File:X]]` は、カテゴリやファイルへの（貼り付けない）リンク
     let inner = inner.strip_prefix(':').unwrap_or(inner);
     let lower = inner.to_ascii_lowercase();
     const SKIPPED: [&str; 6] = [
@@ -1433,7 +1405,6 @@ mod tests {
             clean("茶[http://example.com/a?b=1 の例]をいう[https://example.org/]。[http://x.example 表示 つき]"),
             "茶の例をいう。表示 つき"
         );
-        // 閉じていない `[http` は、そのまま
         assert_eq!(clean("[http://x.example"), "[http://x.example");
     }
 
@@ -1482,15 +1453,12 @@ mod tests {
 
     #[test]
     fn sentences_pointing_to_unshown_sections_are_dropped() {
-        // 2 文目以降の、載せていない節を指す文から後ろを落とす
         assert_eq!(
             clean("日本の事実上の[[首都]]。以下、語源・関連語・訳語は本義のもの。"),
             "日本の事実上の首都。"
         );
         assert_eq!(clean("ある語。用法は下記を参照。最後の文。"), "ある語。");
-        // 最初の文は、指す言葉を含んでも残す（語義そのものが消えないように）
         assert_eq!(clean("以下のいずれかの意味。"), "以下のいずれかの意味。");
-        // 指す言葉の無い 2 文目は残す
         assert_eq!(clean("ある語。別の文。"), "ある語。別の文。");
     }
 
@@ -1573,7 +1541,6 @@ mod tests {
             extract("私", text).as_deref(),
             Some("わたし,わたくし\t代名詞\t一人称。\nし\t造語成分\t個人の。\n\t造語成分\t（コンピュータ）機械の。")
         );
-        // 表記に対して長すぎるかなは、分野とみなして読みにしない
         let text = "=={{L|ja}}==\n==={{noun}}===\n#（コンピュータ）機械の。\n";
         assert_eq!(
             extract("辞書", text).as_deref(),
@@ -1630,7 +1597,6 @@ mod tests {
             value,
             "かく@書く\t動詞\t文字を表記する。\nかく@描く\t動詞\t絵を表現する。\nかく@書く,描く\t動詞\t線を引く。\nかく\t動詞\tすべてに当てはまる。"
         );
-        // 漢字表記の項目へは、その表記の語義と、表記を限らない語義だけを移す
         use std::collections::BTreeMap;
         let mut entries = BTreeMap::from([
             ("かく".to_string(), value),
@@ -1692,7 +1658,6 @@ mod tests {
         resolve_kanji_forms(&mut entries);
         assert_eq!(entries["書く"], "かく\t動詞\t記す。");
         assert_eq!(entries["欠く"], "かく\t動詞\t足りない。");
-        // どの見出しの表記でもない語には、別の語の語釈を出さない
         assert!(!entries.contains_key("描く"));
         assert_eq!(entries["焼き芋"], "やきいも\t名詞\t焼いた芋。");
         assert_eq!(entries["焼芋"], entries["焼き芋"]);
@@ -1747,22 +1712,18 @@ mod tests {
         let page = |head: &str| {
             format!("{{{{kana-DEFAULTSORT|ふぉーる}}}}\n=={{{{L|ja}}}}==\n==={{{{noun}}}}===\n{head}\n#意味です。\n")
         };
-        // 見出し語のテンプレート（カタカナはひらがなにする）
         assert_eq!(
             extract("日本", &page("{{ja-noun|[[ニホン]]}}")).as_deref(),
             Some("にほん\t名詞\t意味です。")
         );
-        // 見出し語のテンプレートがかなでないときは、ページの読み
         assert_eq!(
             extract("走る", &page("{{ja-verb|[[走]]る}}")).as_deref(),
             Some("ふぉーる\t名詞\t意味です。")
         );
-        // 見出しがかななら、その見出し
         assert_eq!(
             extract("ニホン", &page("{{ja-noun|[[にっぽん]]}}")).as_deref(),
             Some("にほん\t名詞\t意味です。")
         );
-        // 名前付きの引数は読みに使わない
         assert_eq!(
             extract("日本", &page("{{ja-noun|h=y|[[にっぽん]]}}")).as_deref(),
             Some("にっぽん\t名詞\t意味です。")
@@ -1785,7 +1746,6 @@ mod tests {
 
     #[test]
     fn citations_are_not_kept_in_examples() {
-        // 末尾の `〔…〕`・`（人名「作品名」）`・`（人名『書名』）` を外す
         assert_eq!(
             clean_example("猫が鳴く。〔夏目漱石『こころ』〕").as_deref(),
             Some("猫が鳴く。")
@@ -1802,7 +1762,6 @@ mod tests {
             clean_example("猫が鳴く。（夏目漱石「坊っちゃん」）〔岩波文庫〕").as_deref(),
             Some("猫が鳴く。")
         );
-        // 入れ子の括弧・翻訳者つき・作者の無い作品名の出典も外す
         assert_eq!(
             clean_example("猫が鳴く（『御所桜』（浄瑠璃）〔1737年〕）").as_deref(),
             Some("猫が鳴く")
@@ -1815,7 +1774,6 @@ mod tests {
             clean_example("猫が鳴く。（「方丈記」）").as_deref(),
             Some("猫が鳴く。")
         );
-        // 出所の書き方が残るもの・年と出所だけの行は使わない（年で始まる本文は使う）
         assert_eq!(clean_example("猫が鳴く。https://example.com/a"), None);
         assert_eq!(clean_example("猫が鳴く。ISBN 9784532193867"), None);
         assert_eq!(clean_example("1959年、伊藤よし子、第33回国会衆議院"), None);
@@ -1823,17 +1781,14 @@ mod tests {
             clean_example("2001年、犬は、人を噛んだ。").as_deref(),
             Some("2001年、犬は、人を噛んだ。")
         );
-        // 括りの入れ子のある作品名と、「も」などを含む作者名
         assert_eq!(
             clean_example("猫が鳴く。（羽仁もと子「最も楽しい「事業」」）").as_deref(),
             Some("猫が鳴く。")
         );
-        // 出典ではない括弧は残す
         assert_eq!(
             clean_example("彼は言った（「行く」と）。").as_deref(),
             Some("彼は言った（「行く」と）。")
         );
-        // 出典だけの行は用例にしない。本文は次の `#*:` の行にある
         assert_eq!(clean_example("1906年、伊藤左千夫「野菊の墓」"), None);
         assert_eq!(clean_example("1906年、夏目漱石『坊っちゃん』"), None);
         let text = "=={{L|ja}}==\n==={{noun}}===\n# 猫が[[鳴く]]。\n#* 1906年、[[伊藤左千夫]]「[[野菊の墓]]」<ref>青空文庫</ref>\n#*: 猫が鳴く声がする。\n#* 猫が鳴いた。〔伊藤左千夫『野菊の墓』〕\n";
@@ -1852,7 +1807,6 @@ mod tests {
                 "じしょ\t名詞\t言葉を集めた本。\nじしょ\t~類\t辞典、字引き、字典\nじしょ\t~類\tかける、走行する\nじしょ\t~源\t江戸時代に字引から変わった語。"
             )
         );
-        // かな以外だけの語源・語義の無い項目の類義語は使わない
         let text = "=={{L|ja}}==\n==={{etym}}===\n{{borrowed|ja|en|fencing}}\n==={{noun}}===\n#意味です。\n";
         assert_eq!(extract("語", text).as_deref(), Some("\t名詞\t意味です。"));
         let text = "=={{L|ja}}==\n====類義語====\n* [[辞典]]\n";
@@ -1868,7 +1822,6 @@ mod tests {
         let value = extract("語", &text).expect("extracted");
         let etymology = value.lines().last().expect("row");
         assert!(etymology.starts_with("\t~源\t"));
-        // 400 文字の 4 文は、300 文字以内の最後の文（3 文目）で切る
         assert_eq!(etymology.chars().count(), "\t~源\t".chars().count() + 300);
         assert!(etymology.ends_with('。'));
     }
@@ -1916,14 +1869,12 @@ mod tests {
     #[test]
     fn guide_rows_take_their_extras_with_them() {
         use std::collections::BTreeMap;
-        // 案内の行（と、それに付いた用例・類義語）だけの項目は、消える
         let mut entries = BTreeMap::from([(
             "下手".to_string(),
             "したて\t和語\t「したて」の漢字表記\nしたて\t~例\t下手に出る。\nしたて\t~下\t下位。\nしたて\t~類\t下方".to_string(),
         )]);
         resolve_kanji_forms(&mut entries);
         assert!(!entries.contains_key("下手"));
-        // 案内の行の前の語義の用例は残り、案内の行の後ろの用例は付け替わらない
         let mut entries = BTreeMap::from([
             (
                 "ひとつき".to_string(),

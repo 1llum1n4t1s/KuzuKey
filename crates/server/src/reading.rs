@@ -59,7 +59,6 @@ fn words(text: &str) -> Option<Vec<Word>> {
         .ok()
         .and_then(|()| result.recv_timeout(TIMEOUT).ok());
     if answer.is_none() {
-        // 返らない（終わった）スレッドは捨てて、次の依頼は新しいスレッドで行う
         shared::log_error!("The reading analyzer did not answer");
         *ANALYZER.lock().ok()? = None;
     }
@@ -82,7 +81,6 @@ fn start_analyzer() -> Option<Sender<Request>> {
                 let words = get_words(&text).map_err(|error| {
                     shared::log_error!("Failed to analyze the reading: {:?}", error.code());
                 });
-                // 依頼した側がいなくなっていれば、結果は捨てる
                 let _ = reply.send(words.ok());
             }
         });

@@ -56,7 +56,6 @@ fn to_hiragana(text: &str) -> String {
 }
 
 fn is_reading_char(c: char) -> bool {
-    // 中黒は、ローマ字入力の「/」で打つ
     matches!(c, '\u{3041}'..='\u{3096}' | '\u{30FB}' | '\u{30FC}')
 }
 

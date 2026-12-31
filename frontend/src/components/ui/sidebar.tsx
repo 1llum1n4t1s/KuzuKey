@@ -3,9 +3,6 @@ import { Slot } from "@radix-ui/react-slot"
 
 import { cn } from "@/lib/utils"
 
-// メニューはページ移動の唯一の手段なので、窓の幅で隠したり閉じたりしない。
-// data-slot の名前は、index.css の配色ごとの見た目が参照する。
-
 function SidebarProvider({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -20,7 +17,6 @@ function SidebarProvider({ className, ...props }: React.ComponentProps<"div">) {
 function Sidebar({ className, children, ...props }: React.ComponentProps<"div">) {
   return (
     <div data-slot="sidebar" className="text-sidebar-foreground">
-      {/* 固定した面の分だけ、本文を右に寄せる */}
       <div data-slot="sidebar-gap" className="relative w-(--sidebar-width) bg-transparent" />
       <div
         data-slot="sidebar-container"

@@ -84,7 +84,6 @@ fn remove_entry(path: &Path) -> io::Result<()> {
     static SEQUENCE: AtomicU32 = AtomicU32::new(0);
     let file_type = fs::symlink_metadata(path)?.file_type();
     if file_type.is_symlink() {
-        // ディレクトリへのリンクは remove_dir、ファイルへのリンクは remove_file で消える
         return fs::remove_dir(path).or_else(|_| fs::remove_file(path));
     }
     if !file_type.is_dir() {
@@ -103,7 +102,6 @@ fn remove_entry(path: &Path) -> io::Result<()> {
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
     fs::rename(path, &trash)?;
-    // ここで止まっても、残るのは `.tmp-del-…` だけ
     let _ = fs::remove_dir_all(&trash);
     Ok(())
 }
@@ -129,7 +127,6 @@ fn write_into(
 ) -> io::Result<()> {
     fs::create_dir_all(directory)?;
     converter.export_user_dictionary(words, shortcuts, directory)?;
-    // `complete` だけが確定して中身が失われないように、先に書き出した全ファイルを確定させる
     let mut record = FORMAT_VERSION.to_string();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -196,7 +193,6 @@ fn check(directory: &Path, words: &[DicdataElement], shortcuts: &[DicdataElement
             Err(_) => return Check::Unreadable(file),
         }
     }
-    // 語が無い方のファイルは、書き出さない
     for (entries, base_name) in [(words, "user"), (shortcuts, "user_shortcuts")] {
         if entries.is_empty() {
             continue;
@@ -267,13 +263,11 @@ fn prepare_with(
     shortcuts: &[DicdataElement],
     write: &dyn Fn(&Path) -> io::Result<()>,
 ) -> Result<PathBuf, PrepareError> {
-    // 書き出した直後でも壊れていたフォルダー。読み直しのたびに作り直さない
     static UNFIXABLE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     let unfixable = || UNFIXABLE.lock().unwrap_or_else(PoisonError::into_inner);
     let still_broken = || io::Error::other("the rewritten user dictionary cache is broken");
     check_root(root)?;
     let directory = root.join(key);
-    // 完成したフォルダーがあり、壊れていなければ、その結果（使えるか、調べられないか）
     let existing = || {
         if !is_complete(&directory) {
             return None;
@@ -291,7 +285,6 @@ fn prepare_with(
         return Err(still_broken().into());
     }
     fs::create_dir_all(root)?;
-    // 掴まれて消し残した前の回のフォルダーに、次の回を妨げさせない（後で remove_stale が消す）
     static SEQUENCE: AtomicU32 = AtomicU32::new(0);
     let temporary = root.join(format!(
         "{TEMPORARY_PREFIX}{key}-{}-{}",
@@ -318,18 +311,15 @@ fn prepare_with(
             let _ = remove_entry(&temporary);
             return Err(still_broken().into());
         }
-        // 書いた直後のファイルが掴まれている。次の読み直しで書き直す
         Check::Unreadable(file) => {
             let _ = remove_entry(&temporary);
             return Err(PrepareError::Unreadable(file));
         }
     }
-    // 別のプロセスが先に同じ内容を完成させていたら、それを使う
     if let Some(result) = existing() {
         let _ = remove_entry(&temporary);
         return result;
     }
-    // 壊れたフォルダーや、書き出しの途中で終わったフォルダーが同じ名前で残っていると、名前を付け替えられない
     if fs::symlink_metadata(&directory).is_ok() {
         let _ = remove_entry(&directory);
     }
@@ -345,7 +335,6 @@ fn prepare_with(
         return Ok(directory);
     };
     let _ = remove_entry(&temporary);
-    // 別のプロセスが先に同じ内容を置いたなら、それを使う。置き換えられなかった壊れた方は使わない
     existing().unwrap_or_else(|| Err(error.into()))
 }
 
@@ -466,12 +455,10 @@ mod tests {
         let key = cache_key(CHAR_ID, &words, &shortcuts);
         assert_eq!(key.len(), 32);
         assert_eq!(key, cache_key(CHAR_ID, &words, &shortcuts));
-        // アプリの版を固定して、ハッシュの入れ方が変わっていないことを確かめる
         assert_eq!(
             cache_key_for("1.0.1", CHAR_ID, &words, &shortcuts),
             "22b431010536689af3d22471f01bd592"
         );
-        // アプリの版が変わると、鍵も変わる（今の版とは比べない。版を上げたときに落ちるため）
         assert_ne!(
             cache_key_for("1.0.1", CHAR_ID, &words, &shortcuts),
             cache_key_for("1.0.2", CHAR_ID, &words, &shortcuts)
@@ -480,7 +467,6 @@ mod tests {
             cache_key(b"other", &words, &shortcuts),
             cache_key(CHAR_ID, &[], &[]),
         ];
-        // 語の欄
         for changed in [
             DicdataElement::with_cid(
                 "亜x",
@@ -517,11 +503,9 @@ mod tests {
         let mut changed = words.clone();
         changed[0].base_value = -4.0;
         keys.push(cache_key(CHAR_ID, &changed, &shortcuts));
-        // 順序
         let mut reversed = words.clone();
         reversed.reverse();
         keys.push(cache_key(CHAR_ID, &reversed, &shortcuts));
-        // 語と短縮よみの区別
         keys.push(cache_key(
             CHAR_ID,
             &words[..1],
@@ -562,7 +546,6 @@ mod tests {
             .to_string_lossy()
             .starts_with(TEMPORARY_PREFIX)));
 
-        // 2 回目は作り直さない
         fs::write(directory.join("marker"), "x").unwrap();
         let again = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
         assert_eq!(again, directory);
@@ -689,7 +672,6 @@ mod tests {
         let root = temp.0.join("root");
         let directory = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
         fs::write(directory.join("marker"), "x").unwrap();
-        // もう一方が壊れていても、読めないファイルがある間は手を付けない
         fs::write(directory.join("user_shortcuts.louds"), "x").unwrap();
         let locked = fs::OpenOptions::new()
             .read(true)
@@ -724,7 +706,6 @@ mod tests {
         let (words, shortcuts) = base();
         let root = temp.0.join("root");
         let key = cache_key(CHAR_ID, &words, &shortcuts);
-        // complete が無いフォルダー
         fs::create_dir_all(root.join(&key)).unwrap();
         fs::write(root.join(&key).join("marker"), "x").unwrap();
         let directory = prepare(&converter, &root, CHAR_ID, &words, &shortcuts).unwrap();
@@ -732,7 +713,6 @@ mod tests {
         assert!(directory.join("user.louds").is_file());
         assert!(!directory.join("marker").exists());
 
-        // 作りかけは、新しければ残り、古ければ消える
         let fresh = root.join(format!("{TEMPORARY_PREFIX}fresh-1"));
         let old = root.join(format!("{TEMPORARY_PREFIX}old-1"));
         fs::create_dir_all(&fresh).unwrap();
@@ -740,7 +720,6 @@ mod tests {
         remove_stale(&root, Some(&key));
         assert!(fresh.is_dir());
         assert!(old.is_dir());
-        // 猶予を過ぎれば、作りかけも消える
         remove_stale_with_grace(&root, Some(&key), Duration::ZERO);
         assert!(!fresh.exists());
         assert!(!old.exists());
@@ -785,7 +764,6 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join(COMPLETE_FILE), "1").unwrap();
         fs::write(directory.join("user.louds"), "x").unwrap();
-        // 最後に消される名前のファイルを、共有なしで開いておく（消せない）
         let locked = fs::OpenOptions::new()
             .write(true)
             .create(true)

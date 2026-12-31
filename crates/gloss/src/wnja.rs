@@ -69,7 +69,6 @@ pub fn extract(xml: &str) -> BTreeMap<String, String> {
     }
     found
         .into_iter()
-        // 語釈の無い語（訳されていない概念だけの語）は、後ろの出典で補えるよう、項目にしない
         .filter(|(_, lines)| !lines.is_empty())
         .map(|(form, lines)| (form, lines.join("\n")))
         .collect()
@@ -82,11 +81,9 @@ fn add(
     examples: &HashMap<String, Vec<String>>,
 ) {
     let pos = part_of_speech(&entry);
-    // 回数が同じ語義は、元の並びのまま
     entry
         .senses
         .sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    // 語釈と、その概念の用例
     let mut glosses: Vec<(&String, &[String])> = Vec::new();
     for (synset, _) in &entry.senses {
         if let Some(gloss) = definitions.get(synset) {
@@ -106,7 +103,6 @@ fn add(
                 continue;
             }
             lines.push(line);
-            // 用例は概念ごとの訳例で、その語を使っているとは限らない。表記か語幹を含むものだけを使う
             if let Some(example) = candidates
                 .iter()
                 .find(|example| example.contains(form.as_str()) || example.contains(stem))
@@ -151,14 +147,12 @@ fn definitions(xml: &str) -> (HashMap<String, String>, HashMap<String, Vec<Strin
             defined = None;
         } else if line.starts_with("<Definition") {
             let gloss = text(line).map(|gloss| crate::wikitext::shorten(&gloss));
-            // 訳されていない（かなの無い）語釈は使わない
             let gloss = gloss.filter(|gloss| gloss.chars().any(|c| matches!(c, 'ぁ'..='ゖ')));
             if let (Some(gloss), Some(id)) = (gloss, synset.clone()) {
                 found.insert(id.clone(), gloss);
                 defined = Some(id);
             }
         } else if line.starts_with("<Example") {
-            // 語釈のある概念の用例（かなの無い・長すぎるものは使わない）。どれを使うかは、語ごとに決める
             let Some(id) = defined.as_ref() else {
                 continue;
             };
@@ -230,7 +224,6 @@ mod tests {
         let found = extract(xml);
         let expected = "ごえい\t名詞・動詞\t危険から守る\nごえい\t~例\t要人を護衛する\nごえい\t名詞・動詞\t付き添う & 守る";
         assert_eq!(found["護衛"], expected);
-        // 表記が用例に現れない別表記には、用例を付けない
         assert_eq!(
             found["護 衛"],
             "ごえい\t名詞・動詞\t危険から守る\nごえい\t名詞・動詞\t付き添う & 守る"
@@ -264,7 +257,6 @@ mod tests {
 </Synset>
 "#;
         let found = extract(xml);
-        // 語幹（走）を含む用例だけを採る。語を含まない用例しか無い語は、用例なし
         assert_eq!(
             found["走る"],
             "はしる\t動詞\t体を動かして進む\nはしる\t~例\t犬が公園を走っている"
@@ -273,7 +265,6 @@ mod tests {
             found["泳ぐ"],
             "およぐ\t動詞\t体を動かして進む\nおよぐ\t~例\t泳ぐことができる"
         );
-        // 全部がかなの語は、語全体を含むものだけ
         assert_eq!(found["かける"], "かける\t動詞\t体を動かして進む");
     }
 

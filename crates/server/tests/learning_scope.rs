@@ -156,7 +156,6 @@ fn a_clause_chosen_in_a_sentence_comes_back() {
         engine.save_learning();
         assert_eq!(top(&mut engine, sentence, true), text, "saved");
     }
-    // 最後に覚えた「箸で」は、「橋」が合う文を変えない
     assert_eq!(
         top(&mut engine, "かわにはしをかける", true),
         "川に橋をかける"
@@ -345,7 +344,6 @@ fn a_corrected_phrase_does_not_come_back() {
             let text: String = response.clauses.iter().map(|c| c.text.as_str()).collect();
             engine.commit_text(&text, 0);
         } else if way == "typing on" {
-            // 候補を選んだまま次の文字を打つと、client は全体の確定を ShrinkText で送る
             candidates(&mut engine, reading, false);
             let suggestions = engine.append_text("").suggestions;
             let index = suggestions.iter().position(|s| s.text == right).unwrap();
@@ -392,7 +390,6 @@ fn only_a_rejected_phrase_is_forgotten() {
         assert!(learned(&mut engine, reading, first), "{first}");
     }
 
-    // 漢字の部分だけが違う句は、使い分けているので残す
     for (reading, first, second) in [
         ("いとうさん", "伊藤さん", "伊東さん"),
         ("ささきさん", "佐々木さん", "笹木さん"),
@@ -472,7 +469,6 @@ fn a_particle_committed_as_a_number_is_not_learned() {
     assert_eq!(before[0], "プリズムに設定しているのに");
     for way in ["list", "clause", "commit first", "typing on"] {
         engine.reset_learning().unwrap();
-        // 「2」だけを覚えていると、句の候補にも「2」が出る
         for _ in 0..2 {
             choose(&mut engine, "に", "2");
         }
@@ -538,7 +534,6 @@ fn a_learned_phrase_starting_with_a_number_does_not_replace_a_particle() {
     assert_eq!(top(&mut engine, "にせってい", false), "2設定");
     choose(&mut engine, "にせってい", "に設定");
     assert!(!stored(&mut engine, &home, "2設定"));
-    // 文章の続きでは、左の語が分からなくても覚えない
     engine.clear_text();
     engine.forget_left();
     engine.set_context("プリズム", "");
@@ -553,7 +548,6 @@ fn a_learned_phrase_starting_with_a_number_does_not_replace_a_particle() {
 fn a_number_is_learned_by_the_text_just_before_it() {
     let home = Home::new("learning-number-context", SETTINGS);
     let mut engine = home.engine();
-    // 左の文章、この server で先に確定した文字列（空文字列は文字列が分からない確定）、覚えるか
     for (left, committed, learned) in [
         ("", None, true),
         ("設定\r\n", None, true),
@@ -614,7 +608,6 @@ fn a_number_with_a_counter_is_still_learned() {
         engine.save_learning();
         engine.clear_text();
         engine.forget_left();
-        // 同じ読みの選び直しは学習とは別に残るので、続きのある読みで確かめる
         let suggestions = engine.append_text(&format!("{reading}の")).suggestions;
         if !suggestions
             .iter()

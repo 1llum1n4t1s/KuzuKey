@@ -107,7 +107,6 @@ impl Finder {
                 }
             }
         }
-        // 空白を含む英語の言葉は、区切ると別々の単語になるので、ここで数える
         for line in text.lines().map(normalize) {
             for part in line.split(|c: char| !c.is_ascii_alphanumeric() && c != ' ') {
                 let words: Vec<&str> = part.split(' ').collect();
@@ -121,16 +120,15 @@ impl Finder {
             }
         }
         found.sort_by_key(|term| std::cmp::Reverse(term.count));
-        // 変換は 1 語に数 ms かかるので、`limit` 個が見つかるまでにする
         found
             .into_iter()
             .filter_map(|term| {
                 let (reading, source) = term.reading?;
                 ((MIN_READING..=MAX_READING).contains(&reading.chars().count())
                     && term.word.chars().count() <= MAX_WORD
-                    // 「ヺ」など、ひらがなの無い字の読みは登録できない
-                    && to_hiragana(&reading).chars().all(|c| matches!(c, 'ぁ'..='ゖ' | 'ー' | '・'))
-                    // ひらがなだけの言葉は、変換しなくても打てる
+                    && to_hiragana(&reading)
+                        .chars()
+                        .all(|c| matches!(c, 'ぁ'..='ゖ' | 'ー' | '・'))
                     && !term.word.chars().all(|c| matches!(c, 'ぁ'..='ゖ' | 'ー'))
                     && wanted(&term.word)
                     && !self.segmenter.knows(&term.word, &reading)
@@ -201,7 +199,6 @@ fn trim<'a, 'b>(run: &'b [Token<'a>]) -> Option<&'b [Token<'a>]> {
     let start = run.iter().position(|t| t.kind != Kind::Suffix)?;
     let end = run.iter().rposition(|t| t.kind != Kind::Prefix)? + 1;
     let term = run.get(start..end)?;
-    // 1 語だけの言葉は、辞書に無い語だけを拾う
     (term
         .iter()
         .any(|t| t.kind == Kind::Noun || t.kind == Kind::Unknown)
@@ -239,7 +236,6 @@ fn written_readings(tokens: &[Token]) -> Vec<(String, String, Source)> {
             continue;
         }
         let reading = to_katakana(&inside);
-        // 英語の言葉は、空白を含めて 1 つとみなす（「Job Controller（ジョブコントローラー）」）
         let is_word = |t: &Token| t.text.bytes().all(|b| b.is_ascii_alphanumeric());
         let latin = open > 0 && is_word(&tokens[open - 1]);
         let mut start = tokens[..open]
@@ -261,7 +257,6 @@ fn written_readings(tokens: &[Token]) -> Vec<(String, String, Source)> {
         if latin && latin_words > MAX_LATIN_WORDS {
             continue;
         }
-        // 区切りから求めた読みが、書いてある読みにいちばん近い所から始まるとみなす
         let best = (0..run.len())
             .map(|from| {
                 let guessed: String = run[from..]
@@ -275,7 +270,6 @@ fn written_readings(tokens: &[Token]) -> Vec<(String, String, Source)> {
             continue;
         };
         let (from, source) = if latin {
-            // 3 語からは、文の一部かもしれない
             let sure = latin_words <= 2;
             (
                 0,
@@ -291,14 +285,11 @@ fn written_readings(tokens: &[Token]) -> Vec<(String, String, Source)> {
             && run.iter().any(|t| !t.sure)
             && !inside.contains(|c| ('ァ'..='ヶ').contains(&c))
         {
-            // 読みにくい名前。片仮名のときは言い換え（「顧客（ターゲット）」）が多いので使わない。
-            // 辞書にある 1 語の後ろは、読みではなく説明（「人気（とても）」）
             (0, Source::Doubtful)
         } else {
             continue;
         };
         let word: String = run[from..].iter().map(|t| t.text).collect();
-        // かなだけの言葉の括弧は、読みではなく言い換え
         if !word.chars().all(is_kana) {
             found.push((word, reading, source));
         }

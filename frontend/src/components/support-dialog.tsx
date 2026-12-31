@@ -29,17 +29,14 @@ function Field({ id, label, children }: { id: string; label: string; children: R
     );
 }
 
-// 開くたびに作り直す（SupportDialog の key）ので、閉じると入力は残らない
 function SupportForm({ onClose }: { onClose: () => void }) {
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
     const [category, setCategory] = useState("question");
     const [content, setContent] = useState("");
     const [code, setCode] = useState("");
-    // 添付するログ。null は添付しない
     const [logs, setLogs] = useState<string | null>(null);
     const [preview, setPreview] = useState(false);
-    // input: 入力中、code: 確認コード待ち、done: 受付済み
     const [step, setStep] = useState<"input" | "code" | "done">("input");
     const [busy, setBusy] = useState(false);
     const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
@@ -49,19 +46,14 @@ function SupportForm({ onClose }: { onClose: () => void }) {
     const emailInput = useRef<HTMLInputElement>(null);
     const closeButton = useRef<HTMLButtonElement>(null);
     const codeInput = useRef<HTMLInputElement>(null);
-    // 確認コードを頼んだときのフォーカスの位置
     const requestedFrom = useRef<Element | null>(null);
-    // 応答の後に移すのは、利用者が別の場所へ移っていないときだけ。消えた要素のフォーカスは FocusScope が
-    // ダイアログ本体へ移すので、その前（layout effect）で確かめる
     useLayoutEffect(() => {
         const focused = document.activeElement;
-        // 受け付けると送信ボタンと確認コードの欄は消え、種別とログのスイッチは使えなくなる
         const lost = focused === document.body || !!focused?.matches(":disabled");
         if (step === "done" && lost) closeButton.current?.focus();
         else if (step === "code" && (lost || focused === requestedFrom.current)) codeInput.current?.focus();
     }, [step]);
 
-    // ボタンは disabled にしない（キーボードの操作位置が外れるため）。処理中の押し直しはここで無視する
     const run = async (progress: string, action: () => Promise<string>) => {
         if (busy) return;
         setBusy(true);
@@ -103,7 +95,6 @@ function SupportForm({ onClose }: { onClose: () => void }) {
     const submit = () =>
         run("送信しています…", async () => {
             const reference = await invoke<string>("submit_support_inquiry", {
-                // 日本語入力のままで打った全角の数字も受け付ける
                 code: code.normalize("NFKC").trim(),
                 inquiry: { name, category, content, logs },
             });
@@ -113,9 +104,7 @@ function SupportForm({ onClose }: { onClose: () => void }) {
 
     return (
         <DialogContent
-            // 書きかけを消さないように、外を押しても閉じない
             onInteractOutside={(event) => event.preventDefault()}
-            // 変換を取り消す Esc、送信中の Esc、内容を書きかけのときの Esc では閉じない
             onEscapeKeyDown={(event) => {
                 if (busy || (content && !done) || event.isComposing || event.keyCode === 229) event.preventDefault();
             }}
@@ -128,7 +117,6 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                     else if (step === "code") submit();
                 }}
             >
-                {/* 窓が小さいときは欄だけを送る。結果と操作は下に残し、欄に重ねない（重ねると確認コードの欄が隠れる） */}
                 <div className="-mx-1 min-h-0 space-y-3 overflow-y-auto overscroll-contain px-1 py-0.5">
                     <div className="space-y-1.5">
                         <DialogTitle>お問い合わせ</DialogTitle>
@@ -240,7 +228,6 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                                         aria-disabled={busy}
                                         onClick={() => {
                                             if (busy) return;
-                                            // このボタンは確認コードの欄ごと消える
                                             emailInput.current?.focus();
                                             setStep("input");
                                             setResult(null);
@@ -255,7 +242,6 @@ function SupportForm({ onClose }: { onClose: () => void }) {
                 </div>
 
                 <div className="space-y-2">
-                    {/* 読み上げに結果が届くように、欄は常に置く */}
                     <div role="status" className="text-sm select-text [overflow-wrap:anywhere]">
                         {result && <p className={result.failed ? "text-destructive" : undefined}>{result.text}</p>}
                     </div>
@@ -292,7 +278,6 @@ function SupportForm({ onClose }: { onClose: () => void }) {
 
 export function SupportDialog() {
     const [open, setOpen] = useState(false);
-    // 閉じた後にボタンへ操作位置が戻るように、フォームは閉じるときではなく開くときに作り直す
     const [opened, setOpened] = useState(0);
     return (
         <Dialog

@@ -61,6 +61,7 @@ mod proofreading;
 mod reconversion;
 mod volitional;
 
+use chosen::mark_chosen;
 use correction::Correction;
 use dictionary_words::is_kanji;
 use kinds::{has_kana, is_kana, romaji};
@@ -267,7 +268,6 @@ impl Engine {
             unit: Pending::default(),
         };
         engine.history = History::new(engine.paths.history_file.clone());
-        // 入力した文を含むので、入力の履歴と同じ場所に置く
         engine.corrections = Corrections::new(
             engine
                 .paths
@@ -282,8 +282,6 @@ impl Engine {
                 shared::log_error!("Failed to create the learning directory: {error}");
             }
         }
-        // 学習ファイルが壊れていると、ここで panic しうる。起動のたびに終了しないよう、
-        // 変換中の panic と同じく、状態を捨てて続ける（panic の場所は `shared::log` のフックが残す）
         let warmed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             engine.load_config();
             engine.append_text("a");
@@ -327,7 +325,6 @@ impl Engine {
     /// 途中の入力を、1 件の履歴にする。
     fn record_unit(&mut self) {
         if let Some((reading, text)) = self.unit.take() {
-            // 分けて確定しても、つなぐと記憶を消した文になるものは残さない
             if self.records_learning() && !self.was_forgotten(&text) {
                 self.history.record(reading, text);
             }
@@ -355,7 +352,6 @@ impl Engine {
         if text == "w" && before.ends_with('w') {
             return InputStyle::Direct;
         }
-        // そのまま入れた「ww」に母音が続くときは、ローマ字の「っわ」などに読み直す
         if matches!(text, "a" | "i" | "u" | "e" | "o")
             && before.ends_with("ww")
             && !before.ends_with("www")
@@ -406,7 +402,6 @@ impl Engine {
     pub fn commit_text(&mut self, committed_text: &str, index: i32) {
         let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let reading = self.composing_text.convert_target().to_string();
-        // 数字の幅の違い（`candidates.number_width` が半角のとき、全角のまま確定する）は、同じ確定として扱う
         let same = self.clauses.as_ref().is_some_and(|clauses| {
             let text = clauses.text(&widths);
             text == committed_text || digits::half(&text) == digits::half(committed_text)
@@ -425,7 +420,8 @@ impl Engine {
         let words = match self.clauses.take() {
             Some(clauses) => {
                 self.learn_clauses(&clauses);
-                // 日付にしたのは、変換の訂正ではない
+                let words = clauses.words();
+                let stray = digits::has_stray(self.word_before(), &words);
                 let dated = clauses.units.iter().any(|unit| {
                     unit.chosen()
                         .is_some_and(|choice| dates::is_date(&unit.reading, &choice.text))
@@ -434,12 +430,12 @@ impl Engine {
                     self.record_clauses(&clauses, committed_text);
                 }
                 if let Some(origin) = clauses.origin.as_ref().filter(|_| !dated) {
-                    // 文書の中の文字列の再変換は、前後の文章に合わせた選び直しなので数えない
                     if clauses.units.len() == 1
                         && origin.kind == Kind::Clauses
                         && origin.reading == reading
+                        && !stray
                     {
-                        self.note_choice(&reading, &origin.text, committed_text, &clauses.words());
+                        self.note_choice(&reading, &origin.text, committed_text, &words);
                     }
                     if let Some(first) = &origin.candidate {
                         let committed = format!("{}{committed_text}", origin.committed_text);
@@ -450,20 +446,21 @@ impl Engine {
                 if !clauses.units.iter().all(Unit::is_candidate) {
                     self.unit.invalidate();
                 }
-                let words = clauses.words();
-                if digits::has_stray(self.word_before(), &words) {
+                if stray {
                     self.unit.invalidate();
                 }
                 words
             }
             None => match self.learn(committed_text, None, index) {
-                // 日付を選んだのは変換の訂正ではなく、後の日には古くなるので、履歴にも残さない
                 Some((None, _)) if dates::is_date(&reading, committed_text) => {
                     self.unit.invalidate();
                     Vec::new()
                 }
                 Some((predicted, words)) => {
-                    self.note_listed_choice(&reading, committed_text, index, &words);
+                    let stray = digits::has_stray(self.word_before(), &words);
+                    if !stray {
+                        self.note_listed_choice(&reading, committed_text, index, &words);
+                    }
                     self.record_listed(
                         &reading,
                         predicted.as_deref(),
@@ -478,14 +475,12 @@ impl Engine {
                         index,
                     );
                     self.push_unit(predicted.as_deref().unwrap_or(&reading), committed_text);
-                    // 誤変換かもしれない数は、履歴にも残さない
-                    if digits::has_stray(self.word_before(), &words) {
+                    if stray {
                         self.unit.invalidate();
                     }
                     words
                 }
                 None => {
-                    // 空は取り消しで、確定済みの分は覚える
                     if !committed_text.is_empty() {
                         self.unit.invalidate();
                     }
@@ -494,15 +489,11 @@ impl Engine {
             },
         };
         self.record_unit();
-        // 始まりの `ClearText` より後は、次に受け取るまで対応していないとみなす
-        // （前後の文章を送らない古い DLL に、予測を返さない）
         if !std::mem::take(&mut self.client_fresh) {
             self.client_predictions = false;
             self.private_input = false;
         }
         self.extend_left(committed_text, words);
-        // 学習した内容が、同じ入力の次の変換に反映されるよう、前の変換の結果を捨てる。
-        // 取り消しと次の入力の始まり（空の文字列）では、前に覚えた語と次の語をつなげないために捨てる
         if committed_text.is_empty() || self.learning_enabled() {
             self.stop_composition();
         }
@@ -522,7 +513,6 @@ impl Engine {
         index: i32,
     ) -> proto::ComposingText {
         self.drop_clauses();
-        // 候補に無い文字列（F6〜F10 の表示）を確定すると、空で来る
         if committed_text.is_empty() {
             self.forget_left();
         }
@@ -532,7 +522,6 @@ impl Engine {
             Some((predicted, words)) => (Some(predicted), words),
             None => (None, Vec::new()),
         };
-        // 覚える候補が無い文字列を挟んで、前後の語をつなげて覚えないようにする
         if words.is_empty() || self.commits_forgotten {
             self.stop_composition();
         }
@@ -548,11 +537,10 @@ impl Engine {
         let before = self.composing_text.convert_target().to_string();
         self.composing_text.prefix_complete(&count);
         let consumed = before.strip_suffix(self.composing_text.convert_target());
-        // 予測は、打った読みの続きまで読む
         let dated = !matches!(predicted, Some(Some(_))) && dates::is_date(&before, committed_text);
         if let Some(predicted) = predicted.as_ref().filter(|_| !dated) {
             let partial = !self.composing_text.convert_target().is_empty();
-            if !partial {
+            if !partial && !stray {
                 self.note_listed_choice(&before, committed_text, index, &words);
             }
             self.record_listed(
@@ -562,7 +550,6 @@ impl Engine {
                 index,
                 partial,
             );
-            // 候補を選んだまま続きを打つと、全体の確定もここに来る。忘れる前の変換の計算は使い回さない
             if !partial
                 && self.forget_rejected_list(&before, predicted.as_deref(), committed_text, index)
             {
@@ -576,7 +563,6 @@ impl Engine {
         if dated || stray {
             self.unit.invalidate();
         }
-        // 全体を使う確定（予測を選んで打ち続けたときなど）は、ここで 1 回の入力が終わる
         if self.composing_text.convert_target().is_empty() {
             self.record_unit();
             self.forgotten.clear();
@@ -615,7 +601,6 @@ impl Engine {
         }
         self.correction = None;
         self.scored_readings.clear();
-        // 切り替わる前の文脈は、別の文書のものかもしれないので使わない
         if self.uses_zenzai() != used_zenzai {
             self.context.clear();
             self.right_context.clear();
@@ -630,7 +615,6 @@ impl Engine {
     }
 
     fn refresh_unread_at(&mut self, dictionary_changed: bool, now: Instant) {
-        // 読めない間は試さず、同じエラーをログに重ねない
         let settings_readable = || {
             let path = self.paths.settings_file.as_deref();
             path.is_none_or(crate::user_dictionary_cache::is_readable)
@@ -673,7 +657,6 @@ impl Engine {
 
     /// `paths` が読めるようになったら読み直す。失敗が続くほど、次に試すまでの間隔を倍にする。
     fn wait_for(&mut self, paths: Vec<PathBuf>, failures: u32, now: Instant) {
-        // 最初の失敗は、次の回ですぐに試す
         let delay = match failures {
             0 => Duration::ZERO,
             _ => (FIRST_RETRY_DELAY * (1 << (failures - 1).min(5))).min(MAX_RETRY_DELAY),
@@ -708,7 +691,6 @@ impl Engine {
         else {
             return;
         };
-        // 読み直しの途中で panic しても、残って繰り返さないように、先に下ろす
         self.waiting = None;
         let dictionary = match std::fs::read(&path) {
             Ok(bytes) => match shared::user_dictionary::UserDictionary::parse(&bytes) {
@@ -732,7 +714,6 @@ impl Engine {
             .filter(|element| element.word.starts_with(|c: char| c.is_ascii_lowercase()))
             .map(|element| (element.ruby.clone(), element.word.clone()))
             .collect();
-        // 文字表を読めていない間に分けると全部の語が「書けない語」になり、キャッシュを消してしまう
         let cached = if self.converter.retry_unread_files() {
             let (louds_words, dynamic_words) =
                 self.converter.split_user_dictionary_entries(words.clone());
@@ -747,13 +728,11 @@ impl Engine {
             Err(vec![self.char_id_file()])
         };
         match cached {
-            // LOUDS に書ける語はファイルから引き、書けない語だけを動的に入れる
             Ok(Some((directory, dynamic_words, dynamic_shortcuts))) => {
                 self.converter
                     .import_dynamic_user_dictionary(dynamic_words, dynamic_shortcuts);
                 self.use_user_dictionary_url(directory);
             }
-            // LOUDS にできないときは、全語を動的に入れる
             result => {
                 self.converter
                     .import_dynamic_user_dictionary(words, shortcuts);
@@ -821,7 +800,6 @@ impl Engine {
 
     /// 途中で panic して中身が半端になったかもしれない状態を捨てる。
     pub fn reset_after_panic(&mut self) {
-        // 利用者が求めた変換の途中なら増やしたままなので、打鍵の回数に戻してから変換し直す
         self.zenzai_inference_limit = KEYSTROKE_INFERENCE_LIMIT;
         self.clear_text();
         self.unit = Pending::default();
@@ -874,7 +852,6 @@ impl Engine {
             TypoCorrectionMode::Automatic,
             Some(Metadata::new("KuzuKey for Windows")),
         );
-        // 2 回目以降で覚える設定では、届いた回数だけ確定した語しか覚えない
         options.weak_one_off_katakana = self.settings.learning_threshold <= 1;
         options
     }
@@ -889,10 +866,8 @@ impl Engine {
     fn convert(&mut self) -> proto::ComposingText {
         let hiragana = self.composing_text.convert_target().to_string();
         let input = typed_keys(self.composing_text.input());
-        // 全角で打った数字は、表示を全角に戻す
         let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let shown = widths.apply(&hiragana, 0);
-        // カーソルが途中の間は、変換しない（候補はカーソルより後を扱えない）
         self.corrected_reading = None;
         self.predictions.clear();
         if !self.composing_text.is_at_end_index() {
@@ -912,8 +887,6 @@ impl Engine {
         }
 
         let mut options = self.sentence_options();
-        // 打鍵ごとの変換だけ、ローマ字の打ちかけが残るときに推論せず、前の打鍵の先頭の候補を引き継ぐ
-        // （ADR-051）。Space や文節の操作など、利用者が明示的に変換する経路には入れない
         options.zenzai_mode.defer_pending_input = true;
         let result = self
             .converter
@@ -924,14 +897,11 @@ impl Engine {
             with_english_after_katakana(self.usable(result), &hiragana.to_katakana()),
             &self.registered_english,
         );
-        // 先頭の候補が、使えない文字のために消えたか
         let first_dropped = first.as_ref() != result.first().map(|candidate| &candidate.text);
 
         let mut suggestions: Vec<proto::Suggestion> = Vec::new();
         self.last_candidates.clear();
 
-        // 打った読みより先まで読む候補（予測）は、表示が打ったかなに戻る。先頭に出ないように
-        // 読みに収まる候補の後ろへ回し、打っていない語は学習の対象から外す
         let reading_characters = characters(&hiragana);
         let length = reading_characters.len();
         let (within, beyond): (Vec<_>, Vec<_>) = result
@@ -942,7 +912,6 @@ impl Engine {
         let mut completions = Completions::new(&self.composing_text);
         for (candidate, fitting) in within.into_iter().chain(beyond) {
             let text = construct_candidate_string(candidate, &reading_characters);
-            // 同じ文字列の候補は、最初のものだけを返す
             if suggestions.iter().any(|s| s.text == text) {
                 continue;
             }
@@ -999,11 +968,9 @@ impl Engine {
         reading: &str,
         suggestions: &mut Vec<proto::Suggestion>,
     ) {
-        // 直す幅が無い（候補の文字列の重なりは、足す側で除いてある）
         if !widths.any_wide() && digits::other_width(reading).is_none() {
             return;
         }
-        // `suggestions` と `last_candidates` は同じ順に並ぶ
         let pairs: Vec<_> = suggestions
             .drain(..)
             .zip(self.last_candidates.drain(..))
@@ -1011,7 +978,6 @@ impl Engine {
         let mut others = Vec::new();
         for (mut suggestion, mut last) in pairs {
             let original = suggestion.text.clone();
-            // 漢数字の候補は数字を含まないので、残りの読みの位置は読み全体から数える
             let skip = digits::count(reading).saturating_sub(digits::count(&suggestion.subtext));
             suggestion.subtext = widths.apply(&suggestion.subtext, skip);
             suggestion.text = widths.apply_candidate(&original, &last.2.data, 0);
@@ -1108,7 +1074,6 @@ mod tests {
     #[test]
     fn the_installed_dictionaries_of_this_version_are_read() {
         let base = std::env::temp_dir().join(format!("kuzukey-versioned-{}", std::process::id()));
-        // server の版は shared と同じ（installer/Installer.iss が照合する版）
         let dictionary = base.join(format!("Dictionary-{}", env!("CARGO_PKG_VERSION")));
         let emoji = base.join(format!("EmojiDictionary-{}", env!("CARGO_PKG_VERSION")));
         for directory in [&dictionary, &emoji] {
@@ -1132,7 +1097,6 @@ mod tests {
 
     #[test]
     fn does_not_learn_while_the_settings_have_not_been_read() {
-        // 読めるようになったら、ファイルどおり（項目が無ければ有効）にする
         for (name, json, after) in [
             ("unread-off", r#"{"learning":{"enable":false}}"#, false),
             ("unread-default", "{}", true),
@@ -1197,7 +1161,6 @@ mod tests {
             .path();
         assert_eq!(engine.user_dictionary_url, cache);
 
-        // 読めない間は、全語を動的に入れ、読み直しは繰り返さない
         let held = hold(&cache.join("user.louds"));
         engine.reload_user_dictionary();
         assert!(listed(&mut engine, "写しの試験語"));
@@ -1210,7 +1173,6 @@ mod tests {
         assert_eq!(engine.user_dictionary_url, cache);
         assert!(listed(&mut engine, "写しの試験語"));
 
-        // 壊れていて置き換えられない間も、語は効く
         std::fs::write(cache.join("user.louds"), "x").unwrap();
         std::fs::write(cache.join("other"), "x").unwrap();
         let held = hold(&cache.join("other"));
@@ -1307,7 +1269,6 @@ mod tests {
         let cache = cache_folder(&directory);
         drop(engine);
 
-        // 起動時
         let held = hold(&char_id);
         let mut engine = Engine::new(paths).unwrap();
         engine.load_config();
@@ -1317,7 +1278,6 @@ mod tests {
         assert_eq!(engine.user_dictionary_url, cache);
         assert!(listed(&mut engine, "文字表の試験語"));
 
-        // 読み直し時
         let held = hold(&char_id);
         engine.reload_user_dictionary();
         assert!(cache.join("complete").is_file());
@@ -1343,11 +1303,9 @@ mod tests {
                 .push(hold(&temporary.join("user.louds")));
         })));
         engine.reload_user_dictionary();
-        // 掴まれている間は、試さない
         engine.refresh_unread(false);
         assert_eq!(writes.get(), 1);
         assert!(listed(&mut engine, "一時の試験語"));
-        // 掴みが外れて次に書いたファイルがまた掴まれても、間隔が倍になり、30 分で頭打ちになる
         let mut now = Instant::now();
         let cases = [0, 1, 61, 61, 60, 241, 481, 961, 1801, 1801];
         let expected = [2, 2, 3, 3, 4, 5, 6, 7, 8, 9];
@@ -1357,7 +1315,6 @@ mod tests {
             engine.refresh_unread_at(false, now);
             assert_eq!(writes.get(), expected, "{seconds}");
         }
-        // 辞書の変更は、間隔を待たない
         engine.refresh_unread_at(true, now);
         assert_eq!(writes.get(), 10);
         crate::user_dictionary_cache::AFTER_WRITE.set(None);
@@ -1449,7 +1406,6 @@ mod tests {
     fn does_not_join_words_across_an_unknown_text() {
         let (mut engine, directory) = learning_engine("unknown");
         commit_head(&mut engine);
-        // 残りの「いこう」を、候補に無い表示（F7 など）で確定する
         engine.shrink_text(4, "", 0);
         commit(&mut engine, "toukyou", "東京");
         assert!(memorized(&mut engine, "東京"));
@@ -1480,10 +1436,8 @@ mod tests {
         let (mut engine, directory) = learning_engine("same-text");
         let (keys, reading, text) = ("ryokouniiku", "りょこうにいく", "旅行に行く");
         let mut suggestions = type_keys(&mut engine, keys);
-        // 一覧の先頭には予測が付くので、変換の候補だけにする
         let mut suggestions = suggestions.split_off(engine.predictions.len());
         let at = suggestions.iter().position(|s| s.text == text).unwrap();
-        // 「旅行に」の後ろを予測した候補は、打っていない語を外してある
         engine.last_candidates[at].2.data.truncate(1);
         assert!(!reads_as(&engine.last_candidates[at].2, reading));
         engine.add_alternatives(reading, &mut suggestions);
@@ -1498,7 +1452,6 @@ mod tests {
     fn a_failed_save_of_the_learning_data_is_tried_again() {
         let (mut engine, directory) = learning_engine("failed-save");
         commit(&mut engine, "toukyou", "東京");
-        // 書きかけの名前にフォルダーを置いて、書けなくする
         let blocker = engine.learning_directory().unwrap().join("memory.louds.2");
         std::fs::create_dir_all(&blocker).unwrap();
         engine.save_learning();
@@ -1531,12 +1484,10 @@ mod tests {
                 .unwrap()
         };
         let index = index.try_into().unwrap();
-        // 読めなければ何も書かれない
         let held = lock("memory.memorymetadata");
         assert!(engine.forget_candidate(index, "東京").is_err());
         assert!(!memory.join(".pause").exists());
         drop(held);
-        // 最後に書くファイルを掴んで、コピーの途中で失敗させる
         let held = lock("memory.louds");
         assert!(engine.forget_candidate(index, "東京").is_err());
         assert!(memory.join(".pause").exists());
@@ -1546,7 +1497,6 @@ mod tests {
         engine.save_learning();
         assert!(!memory.join(".pause").exists());
         assert!(engine.forget_candidate(index, "東京").unwrap());
-        // 忘れ終えていれば、失敗とは区別する
         assert!(!engine.forget_candidate(index, "東京").unwrap());
         assert!(!memorized(&mut engine, "東京"));
         drop(engine);
@@ -1579,7 +1529,6 @@ mod tests {
         drop(held);
         engine.save_learning();
         assert!(!memorized(&mut engine, "東京"));
-        // 忘れた語は、またしきい値の回数だけ選ぶまで覚えない
         assert!(!engine.selections.reaches("トウキョウ", "東京", 2));
         drop(engine);
         std::fs::remove_dir_all(&directory).unwrap();
@@ -1591,7 +1540,6 @@ mod tests {
             "wide-digit",
             r#"{"learning":{"enable":true,"threshold":1},"candidates":{"number_width":"half"}}"#,
         );
-        // 全角で打った数字を含む読みを、候補の数字が半角でも、打った表示のまま確定する
         let suggestions = type_keys(&mut engine, "３dai");
         assert!(suggestions.iter().any(|s| s.text == "3だい"));
         let (index, _) = find(&suggestions, "3だい");

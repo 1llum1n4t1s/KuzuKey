@@ -85,7 +85,6 @@ impl Unit {
             .choices
             .iter()
             .position(|other| other.text == choice.text && !other.literal);
-        // 0 番目と同じ文字列なら、直すところが無い
         if existing == Some(0) {
             return;
         }
@@ -201,7 +200,6 @@ impl ClauseConversion {
 
     pub fn response(&self, widths: &Widths) -> proto::EditClausesResponse {
         let focused = self.units.get(self.focus);
-        // 各文節の読みより前にある数字の数
         let skips: Vec<usize> = self
             .units
             .iter()
@@ -223,7 +221,6 @@ impl ClauseConversion {
                         .chosen()
                         .map(|choice| choice.shown(widths, skip))
                         .unwrap_or_default(),
-                    // 打った文字は Engine が埋める
                     input: String::new(),
                     decided: unit.decided,
                 })
@@ -248,7 +245,6 @@ impl ClauseConversion {
                 .flat_map(|unit| &unit.choices)
                 .map(|choice| choice.note.to_string())
                 .collect(),
-            // DECIDE のときだけ Engine が埋める
             committed: 0,
         }
     }
@@ -334,7 +330,6 @@ pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Ve
             break;
         };
         rest = after;
-        // テンプレートの語は、表示する文字列に展開する
         let text = Candidate::parse_template_text(&word);
         let last_mid = data.last().map_or(501, |element| element.mid);
         let learned = Candidate::new(
@@ -449,7 +444,6 @@ mod tests {
 
     #[test]
     fn inserts_a_noted_choice_second_and_keeps_the_selection() {
-        // 新しい候補は 2 番目に入り、選んでいる候補は同じものを指し続ける
         for (selected, expected) in [(0, 0), (1, 2), (2, 3)] {
             let mut unit = unit(&["見れる", "みれる", "ミレル"], selected);
             unit.insert_note(choice("見られる", "ら抜き"));
@@ -464,7 +458,6 @@ mod tests {
             );
             assert_eq!(unit.selected, expected);
         }
-        // すでにある候補は、動かして印を付ける
         for (selected, expected) in [(0, 0), (1, 2), (2, 1), (3, 3)] {
             let mut unit = unit(&["見れる", "みれる", "見られる", "ミレル"], selected);
             unit.insert_note(choice("見られる", "ら抜き"));
@@ -479,7 +472,6 @@ mod tests {
             );
             assert_eq!(unit.selected, expected);
         }
-        // 0 番目と同じ文字列・候補の無い文節では、何もしない
         let mut same = unit(&["見られる"], 0);
         same.insert_note(choice("見られる", "ら抜き"));
         assert_eq!(noted(&same), [("見られる", "")]);
@@ -504,7 +496,6 @@ mod tests {
 
     #[test]
     fn counts_grapheme_clusters() {
-        // 「か」＋結合濁点は 1 文字
         assert_eq!(
             summary(&[noun("蛾", "か\u{3099}")]),
             [(1, "蛾".to_string(), 1)]
@@ -522,12 +513,10 @@ mod tests {
             texts("きょうはてんき", Some(&candidate)),
             pairs(&[("きょうは", "今日は"), ("てんき", "天気")])
         );
-        // 読みが長い分は、かなのまま足す
         assert_eq!(
             texts("きょうはてんきn", Some(&candidate)),
             pairs(&[("きょうは", "今日は"), ("てんき", "天気"), ("n", "n")])
         );
-        // 区切りが読みを超えるときは 1 文節
         assert_eq!(
             texts("きょうは", Some(&candidate)),
             pairs(&[("きょうは", "今日は天気")])

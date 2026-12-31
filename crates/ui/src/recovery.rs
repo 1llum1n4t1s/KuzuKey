@@ -50,7 +50,6 @@ pub fn watch(webview: &WebView, page: Page, proxy: EventLoopProxy<UserEvent>) {
         if let Some(args) = args {
             unsafe { args.ProcessFailedKind(&mut kind)? };
         }
-        // GPU などの補助プロセスは WebView2 が自分で戻す
         if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
             || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
         {
@@ -71,7 +70,6 @@ pub fn rebuild(
     page: Page,
     build: impl FnOnce() -> anyhow::Result<WebView>,
 ) {
-    // 古いものの破棄は親の窓の subclass を外すので、新しいものを作る前に済ませる
     drop(slot.take());
     if !revive(slot, restarts, page, build) {
         shared::log_error!("Giving up on the {page:?} webview after repeated failures");

@@ -1,11 +1,9 @@
 @import "tailwindcss";
-/* 候補ウィンドウの配色（--kz-*）。「外観」の見本と ui.exe で同じファイルを読む */
 @import "../../crates/ui/src/palette.css";
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  /* 配色は ui.exe の候補ウィンドウ（crates/ui/src/palette.css）と同じ系統。タイトルバーの色は src-tauri/src/lib.rs の window_colors と同じ値にする */
   --radius: 0.75rem;
   --background: #F5F5F7;
   --foreground: #1D1D1F;
@@ -34,7 +32,6 @@
   color-scheme: light;
 }
 
-/* スクロールバーは、ページも一覧や選択欄の中も細くする（scrollbar-width は継承されない） */
 * {
   scrollbar-width: thin;
 }
@@ -67,7 +64,6 @@
   color-scheme: dark;
 }
 
-/* 名前を選ぶ配色。色は crates/ui/src/palette.css の同じ名前の配色にそろえる */
 :root[data-theme="onedark"] {
   --background: #21252B;
   --foreground: #ABB2BF;
@@ -204,7 +200,6 @@
   color-scheme: light;
 }
 
-/* WindowsXP 風の設定画面は、MSN Messenger の頃の作り（左の一覧を上のツールバーにして、薄い青の面に置く） */
 :root[data-theme="xp"] body {
   background-image: linear-gradient(#F6F9FE, #CBDAF2);
   background-attachment: fixed;
@@ -232,7 +227,6 @@
   border-bottom: 1px solid #8FA8D4;
   background-image: linear-gradient(#FFFFFF, #EDF3FD 55%, #C6D6F1);
 }
-/* 角丸は app-sidebar.tsx が !important で指定する。上書きできるのは、下の層の !important だけ */
 @layer base {
   :root[data-theme="xp"] [data-slot="sidebar-inner"] {
     border-radius: 0 !important;
@@ -262,7 +256,6 @@
   border: 1px solid transparent;
   font-size: 12px;
 }
-/* 狭い窓では名前を隠すので、上のツールバーの 8 個が 1 列に入る幅にする */
 @media (width < 40rem) {
   :root[data-theme="xp"] [data-slot="sidebar-menu-button"] {
     width: 40px;
@@ -342,11 +335,9 @@
 }
 
 @theme {
-  /* 候補ウィンドウと同じ書体。同梱フォントは src/lib/bundled-font.ts が読み込む */
   --font-sans: "IBM Plex Sans JP", "Segoe UI", "Yu Gothic UI", "Meiryo UI", sans-serif;
 }
 
-/* キーボードのフォーカスは、背景と 3:1 以上の実線で示す（レイヤー外に書き、各部品の outline-none より優先させる） */
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -367,13 +358,10 @@
   body {
     @apply bg-background text-foreground;
     -webkit-font-smoothing: antialiased;
-    /* 日本語は文節で折り返し、語の途中や末尾の 1 文字だけの行を避ける（html の lang="ja" が要る） */
     word-break: auto-phrase;
   }
 }
 
-
-/* 外観ページのプレビュー。形は ui.exe の候補ウィンドウ（crates/ui/src/candidate.rs）にそろえる */
 .kz-preview {
   color-scheme: light dark;
   background-color: light-dark(#F2F2F7, #000000);
@@ -389,7 +377,6 @@
   box-sizing: border-box;
   filter: drop-shadow(0 2px 5px var(--kz-shadow));
 }
-/* 幅は中身に合わせる。下限は、窓の下限 225px から body の余白 7px x 2 を引いた 211px */
 .kz-preview-candidates {
   flex: 0 1 auto;
   min-width: 211px;
@@ -444,4 +431,32 @@
 }
 .kz-preview-list li[data-selected]::before {
   color: var(--kz-on-accent);
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  [data-slot="sidebar-menu-button"]:not(:focus-visible),
+  [data-slot="select-item"] {
+    outline: none;
+  }
+  [data-slot="sidebar-menu-button"][aria-current="page"],
+  [data-slot="select-item"]:focus {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  svg {
+    color: inherit !important;
+  }
+  [data-slot="sidebar-menu-button"][aria-current="page"]:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
+  .kz-preview-list li[data-selected] {
+    --kz-on-accent: HighlightText;
+    forced-color-adjust: none;
+    background: Highlight;
+    box-shadow: none;
+  }
 }

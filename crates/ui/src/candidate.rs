@@ -1,6 +1,6 @@
 use anyhow::Result;
 use tao::{event_loop::EventLoop, window::Window};
-use wry::WebViewBuilder;
+use wry::{WebViewBuilder, WebViewBuilderExtWindows};
 
 use shared::{AppearanceConfig, CANDIDATE_PAGE_SIZE};
 
@@ -13,6 +13,7 @@ pub fn create_candidate_window(event_loop: &EventLoop<UserEvent>) -> Result<Wind
 pub fn create_candidate_webview<'a>(appearance: &AppearanceConfig) -> Result<WebViewBuilder<'a>> {
     let webview_builder = WebViewBuilder::new()
         .with_transparent(true)
+        .with_default_context_menus(false)
         .with_custom_protocol(
             appearance::FONT_SCHEME.to_string(),
             appearance::asset_protocol,
@@ -175,6 +176,19 @@ const PAGE: &str = r##"                <style>
                     }
                     li[data-selected]::before {
                         color: var(--kz-on-accent);
+                    }
+                    /* コントラスト テーマでは背景の色が消えるので、選んでいる行をシステムの選択の色で示す */
+                    @media (forced-colors: active) {
+                        li[data-selected] {
+                            --kz-on-accent: HighlightText;
+                            forced-color-adjust: none;
+                            background: Highlight;
+                            box-shadow: none;
+                        }
+                        li[data-selected] button.forget:hover {
+                            background: transparent;
+                            outline: 1px solid;
+                        }
                     }
                     /* クリックで選べる一覧（言い換え）のときだけ、行を押せる見た目にする */
                     #candidate-list[data-choosable] li[data-index] {

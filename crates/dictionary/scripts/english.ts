@@ -1,11 +1,3 @@
-// 読みで引く英単語の表 `data/english.tsv` を作る。元は 2 つ。
-//
-// 1. JMdict の外来語。訳語のうち、読みと発音が似ているもの（外来語の元の英語）だけを残す
-// 2. よく使う英単語を e2k（`english-readings`）で片仮名にしたもの。1 に無い語（detonator など）を補う
-//
-//   bun --no-env-file crates/dictionary/scripts/english.ts <JMdict_e.gz> <en_full.txt> <SCOWL の final> <Mozc の src/data>
-//
-// 取得元と版は `data/README.md`。
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -35,7 +27,6 @@ function kanaSound(reading: string): string {
   let text = reading;
   for (const [pattern, sound] of PAIRS) text = text.replace(pattern, sound);
   const sounds = [...text].map((c) => KANA[c] ?? (/[A-Za-z]/.test(c) ? c : "")).join("");
-  // 母音で始まる語は、頭の母音を 1 つの音として残す
   return (/^[アイウエオァィゥェォ]/.test(reading) && !/^ウ[ィェォ]/.test(reading) ? "A" : "") + sounds;
 }
 
@@ -65,7 +56,6 @@ function englishSound(word: string): string {
         .replace(/c/g, "k")
         .replace(/q/g, "k")
         .replace(/x/g, "ks")
-        // 母音の後ろで子音の前か語末の r・w・h は、長音になって消える
         .replace(/(?<=[aeiouy])[rwh](?![aeiouy])/g, "")
         .replace(/y(?![aeiou])|(?<![^aeiou])y/g, "")
         .replace(/[aeiou]/g, ""),
@@ -102,7 +92,6 @@ function soundsAlike(reading: string, word: string): boolean {
   const a = fold(kanaSound(reading));
   const b = fold(englishSound(word));
   if (!a || !b || a[0] !== b[0]) return false;
-  // 子音が少ない語は 1 つ違うだけで別の語なので、一致を求める
   const allowed = Math.floor(Math.max(a.length, b.length) / 4);
   return distance(a, b) <= allowed;
 }
@@ -115,7 +104,6 @@ for (const [entry] of xml.matchAll(/<entry>[\s\S]*?<\/entry>/g)) {
     .filter((reading) => /^[ァ-ヴー・]+$/.test(reading));
   if (!readings.length) continue;
   for (const [sense] of entry.matchAll(/<sense>[\s\S]*?<\/sense>/g)) {
-    // 英語以外から来た語と和製英語は、訳語が元の語ではない
     if (/<lsource[^>]*(xml:lang="(?!eng)|ls_wasei)/.test(sense)) continue;
     for (const [, gloss] of sense.matchAll(/<gloss(?: g_type="(?:lit|tm)")?>([^<]+)<\/gloss>/g)) {
       const word = gloss!
@@ -139,11 +127,9 @@ for (const [entry] of xml.matchAll(/<entry>[\s\S]*?<\/entry>/g)) {
   }
 }
 
-
 const toHiragana = (reading: string) =>
   reading.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 
-// 漢字かひらがなで書く語の読みには、作った読みを足さない（「その」に sono が出ないように）
 const native = new Set<string>();
 for (let index = 0; index < 10; index++) {
   const file = join(mozc, `dictionary_oss/dictionary${String(index).padStart(2, "0")}.txt`);
@@ -155,7 +141,6 @@ for (let index = 0; index < 10; index++) {
   }
 }
 
-// 英語辞書の語（固有名詞の一覧は読まない）
 const dictionary = new Set<string>();
 for (const name of readdirSync(scowl)) {
   const size = name.match(/^(?:english|american|british)-words\.(\d+)$/)?.[1];
@@ -164,7 +149,6 @@ for (const name of readdirSync(scowl)) {
 }
 if (!dictionary.size) throw new Error(`no SCOWL word lists in ${scowl}`);
 
-// 使われる回数の多い順。上位の語はそのまま、その後ろは字幕の誤字や人名が多いので、英語辞書の語だけ使う
 const UNFILTERED = 50_000;
 const words = (await Bun.file(frequencies).text())
   .split("\n")
@@ -178,7 +162,6 @@ const model = Bun.spawn(
 const generated = await new Response(model.stdout).text();
 if ((await model.exited) !== 0) throw new Error("english-readings failed");
 
-// e2k の読みが JMdict の読みと一致する割合（両方にある単語で数える）
 const known = new Map<string, Set<string>>();
 for (const [reading, words] of found) {
   for (const word of words) {
@@ -201,7 +184,6 @@ for (const line of generated.split("\n")) {
     compared++;
     if (expected.has(reading)) matched++;
   }
-  // 末尾の長音を省く書き方（インベントリ）も引けるようにする
   const readings = reading.length >= 5 && reading.endsWith("ー") ? [reading, reading.slice(0, -1)] : [reading];
   for (const reading of readings) {
     if (reading.length < 3 || native.has(reading) || fromJmdict.has(reading) || found.has(reading)) continue;

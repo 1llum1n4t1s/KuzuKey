@@ -1,4 +1,3 @@
-/* 候補ウィンドウ・入力モード表示の配色。設定アプリの「外観」の見本（.kz-preview）も、このファイルを読む。 */
 :root,
 .kz-preview {
     --kz-surface: light-dark(#FFFFFF, #1C1C1E);
@@ -9,15 +8,11 @@
     --kz-accent: light-dark(#0071E3, #0A6CFF);
     --kz-on-accent: #FFFFFF;
     --kz-shadow: light-dark(rgba(0, 0, 0, 0.20), rgba(0, 0, 0, 0.55));
-    /* 説明の文字の色と、面・選択中の行に重ねる模様。下の配色で必要なものだけ替える */
     --kz-note: light-dark(#0071E3, #4D94FF);
     --kz-surface-image: none;
     --kz-accent-image: none;
-    /* 選択中の行とボタンの縁取り。色の途中が面と同じ白になる配色で、形が分かるようにする */
     --kz-accent-outline: none;
-    /* 語釈の続きをぼかす帯の模様。面に模様がある配色で、帯だけ浮かないようにする */
     --kz-fade-image: none;
-    /* 枠の太さと角、下段の形。WindowsXP 風だけ替える */
     --kz-frame: 1px;
     --kz-radius: 12px;
     --kz-item-radius: 8px;
@@ -25,7 +20,6 @@
     --kz-footer-padding: 8px 10px 4px;
     --kz-footer-background: transparent;
 }
-/* 名前を選ぶ配色（crates/shared の THEMES と同じ名前） */
 :root[data-theme="onedark"],
 .kz-preview[data-theme="onedark"] {
     color-scheme: dark;
@@ -78,7 +72,6 @@
     --kz-shadow: rgba(100, 80, 150, 0.18);
     --kz-note: #6A4FA3;
     --kz-surface-image: linear-gradient(100deg, #F1FAFE, #FFFFFF 50%, #FFF3F8);
-    /* 水色と桃色をじかに混ぜると濁るので、間を白にする */
     --kz-accent-image: linear-gradient(90deg, #BDE5F5, #FFFFFF 50%, #F7C5DA);
     --kz-accent-outline: inset 0 0 0 1px var(--kz-hairline);
     --kz-fade-image: linear-gradient(90deg, #F4FBFE, #FFFFFF 50%, #FFF5F9);
@@ -96,7 +89,6 @@
     --kz-shadow: rgba(0, 0, 0, 0.35);
     --kz-note: #0046D5;
     --kz-surface-image: linear-gradient(#0058EE, #3A93FF 3px, #0054E3 6px, transparent 6px);
-    /* Luna は、青い太枠と上の帯、角のない選択行、ベージュの下段で作る */
     --kz-frame: 3px;
     --kz-radius: 8px 8px 0 0;
     --kz-item-radius: 0;

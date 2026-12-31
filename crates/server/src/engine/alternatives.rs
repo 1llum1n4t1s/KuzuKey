@@ -15,13 +15,11 @@ impl Engine {
         reading: &str,
         suggestions: &mut Vec<proto::Suggestion>,
     ) {
-        // 打ちかけのローマ字が残る間は、文がまだ決まらない
         if suggestions.is_empty() {
             return;
         }
         let body = typo::body(reading);
         if body != reading {
-            // 子音を打つたびに、辞書の語が分かれた表記に戻らないようにする
             if let Some(dictionary) = self.dictionary_top.clone() {
                 if reads_as(&dictionary, body) {
                     self.keep_dictionary_words(reading, &dictionary, suggestions);
@@ -35,7 +33,6 @@ impl Engine {
         options.zenzai_mode = ZenzaiMode::off();
         let limit = options.n_best;
 
-        // 入力中の変換とは別のセッションを使い続けて、前の打鍵の計算を使い回す
         let session = match self.alternatives_session.take() {
             Some(session) => session,
             None => self.converter.create_session(),
@@ -65,8 +62,6 @@ impl Engine {
         {
             let text = construct_candidate_string(&candidate, &reading_characters);
             if let Some(existing) = suggestions.iter().position(|s| s.text == text) {
-                // 読みより先まで続く予測は、足りない分をかなで表示するので同じ文になることがある。そのまま
-                // 確定すると前半の語しか覚えず、選び直しても次の先頭が変わらないので、読み全体の変換に替える
                 if let Some(last) = self
                     .last_candidates
                     .get_mut(existing)
@@ -79,7 +74,6 @@ impl Engine {
                     shown.reading = reading.to_string();
                     *last = (text.clone(), wire, candidate);
                 }
-                // 後ろのほうにある同じ文（かなだけの候補を除く）は、ここへ動かす
                 if existing > at && !is_kana(&text, reading) {
                     let suggestion = suggestions.remove(existing);
                     let last = self.last_candidates.remove(existing);

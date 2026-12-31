@@ -45,7 +45,6 @@ fn is_offered(
     installed::may_install(latest, current, repair)
 }
 
-// WinHTTP の失敗は OS に文言が無いので、番号だけを添えて言い直す
 fn fetch_failure(error: std::io::Error) -> String {
     match error.raw_os_error() {
         Some(code @ 12000..=12999) => {
@@ -73,7 +72,6 @@ fn run_elevated(launcher: &Path) -> Result<Option<Outcome>, String> {
     let file: Vec<u16> = launcher.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: 文字列は NUL 終端で呼び出しの間生きている。開いたプロセスのハンドルは閉じる。
     unsafe {
-        // シェル拡張が起動に関わることがあるので、先に COM を初期化する
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -124,7 +122,6 @@ fn apply_update() -> Result<(), String> {
     Err(reason.to_string())
 }
 
-// 通信と待ち合わせは時間がかかるので、画面のスレッドでは行わない
 #[tauri::command]
 pub async fn check_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let current = app.package_info().version.to_string();
@@ -151,7 +148,6 @@ mod tests {
         assert!(offered(current, true, Some("1.0.2")));
         assert!(offered(current, true, None));
         assert!(!offered(current, true, Some("1.0.3")));
-        // 導入していない開発実行
         assert!(!offered(current, false, None));
         assert!(offered(Version(1, 0, 4), false, None));
         assert!(!offered(Version(1, 0, 2), true, Some("1.0.2")));

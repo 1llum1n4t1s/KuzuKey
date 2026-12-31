@@ -33,13 +33,11 @@ fn first_space_keeps_the_shown_text() {
         "niwaniwaniwaniwatorigairu",
         "kaigihasanjikarahajimemasu",
         "sorehachigaitoomoimasu",
-        // 確定して学習した後の、同じ読みと続きの読み
         "kyouhaiitenki",
         "kyouhaiitenkidesune",
         "watasinonamaehanakamuradesu",
     ] {
         engine.clear_text();
-        // 打っている間と同じく、1 字ずつ入れる
         let mut composing = engine.append_text(&romaji[..1]);
         for index in 1..romaji.len() {
             composing = engine.append_text(&romaji[index..index + 1]);

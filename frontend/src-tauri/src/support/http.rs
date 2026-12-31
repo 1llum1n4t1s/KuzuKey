@@ -97,7 +97,6 @@ pub(super) fn post(request: Request) -> io::Result<Response> {
         ("Idempotency-Key: ", request.key),
     ] {
         let Some(value) = value else { continue };
-        // サービスが返した値を、別のヘッダーに割り込ませない
         if value.chars().any(char::is_control) {
             return Err(io::Error::other("invalid header value"));
         }
@@ -221,7 +220,6 @@ mod tests {
     fn posts_with_headers_and_fails_on_oversize_or_refusal() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        // この変数を読むテストは他に無い。
         std::env::set_var(
             "KUZUKEY_SUPPORT_BASE_URL",
             format!("http://127.0.0.1:{port}"),
@@ -238,7 +236,6 @@ mod tests {
                 }
                 let head = format!("HTTP/1.1 201 Created\r\nContent-Length: {size}\r\n\r\n");
                 stream.write_all(head.as_bytes()).unwrap();
-                // 大きすぎる応答は、途中で切られる
                 let _ = stream.write_all(&vec![b'x'; size]);
                 String::from_utf8(request).unwrap()
             })
@@ -258,7 +255,6 @@ mod tests {
         assert!(first.starts_with("POST /api/tickets "));
         assert!(first.contains("Authorization: Bearer token\r\n"));
         assert!(first.contains("Idempotency-Key: key\r\n"));
-        // 受け口を閉じた後は、接続できない
         assert!(send().is_err());
     }
 }

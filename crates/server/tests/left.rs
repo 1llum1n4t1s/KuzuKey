@@ -37,7 +37,6 @@ fn continue_with(engine: &mut Engine, context: &str, keys: &str) -> Vec<Suggesti
 }
 
 const CASES: [(&str, &str, &str, &str); 4] = [
-    // 助詞の後の語
     ("ryokouni", "旅行に", "ikou", "行こう"),
     (
         "kanojohawatasiwousotukidato",
@@ -45,7 +44,6 @@ const CASES: [(&str, &str, &str, &str); 4] = [
         "hinannsita",
         "非難した",
     ),
-    // 左からまたがる語（「お待ち」「訳」の前の「申し訳」）
     ("o", "お", "matisiteorimasu", "待ちしております"),
     ("mousi", "申し", "wakenaiga", "訳ないが"),
 ];
@@ -69,7 +67,6 @@ fn continues_the_committed_text() {
             let found = continue_with(&mut fresh, &context, keys);
             if continued {
                 assert_eq!(found[0].text, expected, "{context}: {:?}", texts(&found));
-                // 読み全体を確定する候補として返す
                 assert_eq!(found[0].corresponding_count as usize, keys.len());
             } else {
                 assert_eq!(texts(&found), texts(&alone), "{context:?}");
@@ -108,7 +105,6 @@ fn continues_the_learned_text() {
             assert_eq!(found[0].text, expected, "{count}: {:?}", texts(&found));
         }
     }
-    // 確定してすぐ打ち直しても、確定した語の続きではなく、覚えた候補が先頭に出る
     for (keys, text) in [("kanji", "幹事"), ("kouen", "公演")] {
         engine.set_context("", "");
         commit(&mut engine, keys, text);
@@ -141,7 +137,6 @@ fn does_not_reuse_work_for_another_left() {
     type_keys(&mut engine, &format!("{keys}ka"));
     let after_edit = engine.remove_text().suggestions;
     assert_eq!(texts(&after_edit)[0], texts(&continued)[0]);
-    // 同じ入力のまま左の文だけが変わる
     engine.set_context("", "");
     type_keys(&mut engine, "k");
     let moved = engine.remove_text().suggestions;
@@ -198,7 +193,6 @@ fn chooses_homophones_by_distant_words() {
     let found = continue_with(&mut engine, &context, keys);
     assert_eq!(found[0].text, expected, "{:?}", texts(&found));
 
-    // いちばん合う「債権」は下がらないので、ほかの区切り（この際喧嘩）に負けない
     let found = continue_with(&mut engine, &context, "konosaikennka");
     assert_eq!(found[0].text, "この債権化", "{:?}", texts(&found));
 }

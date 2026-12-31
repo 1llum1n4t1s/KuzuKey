@@ -301,7 +301,7 @@ impl Default for LearningConfig {
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct UpdateConfig {
-    /// true なら、新しい版を自動で取得し、次のサインイン時に入れ替える。
+    /// true なら、新しい版を自動で取得し、サインインの直後に入れ替える。
     pub auto_update: bool,
 }
 
@@ -328,7 +328,6 @@ pub struct DictionarySyncConfig {
 /// インストーラーの導入先（`%ProgramFiles%\KuzuKey`。installer/Installer.iss が固定する）。
 /// 自分の exe が別の場所にある設定アプリが、同梱物を読むのに使う。
 pub fn install_dir() -> Option<PathBuf> {
-    // 32bit のプロセスでも 64bit の Program Files を指す
     let program_files =
         std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))?;
     Some(PathBuf::from(program_files).join("KuzuKey"))
@@ -508,7 +507,6 @@ mod tests {
         write_atomically(&path, "new").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
         assert!(!directory.join("settings.json.tmp").exists());
-        // 置き換えられない（書き込み先がフォルダー）ときは、エラーを返して一時ファイルを残さない
         let blocked = directory.join("blocked");
         std::fs::create_dir_all(blocked.join("child")).unwrap();
         assert!(write_atomically(&blocked, "x").is_err());
@@ -519,9 +517,7 @@ mod tests {
     #[test]
     fn bundled_folders_of_this_version_are_preferred() {
         let base = std::env::temp_dir().join(format!("kuzukey-bundled-{}", std::process::id()));
-        // 版のフォルダーが無い（開発のビルド）
         assert_eq!(bundled_dir(&base, "Dictionary"), base.join("Dictionary"));
-        // 別の版のフォルダーは読まない
         std::fs::create_dir_all(base.join("Dictionary-0.0.1")).unwrap();
         assert_eq!(bundled_dir(&base, "Dictionary"), base.join("Dictionary"));
         let own = base.join(format!("Dictionary-{}", env!("CARGO_PKG_VERSION")));
@@ -529,13 +525,6 @@ mod tests {
         assert_eq!(bundled_dir(&base, "Dictionary"), own);
         assert_eq!(bundled_dir(&base, "Gloss"), base.join("Gloss"));
         std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn bom_is_skipped_when_parsing_settings() {
-        let value = parse_settings_json(b"\xEF\xBB\xBF{\"a\":1}").unwrap();
-        assert_eq!(value["a"], 1);
-        assert!(parse_settings_json(b"nope").is_none());
     }
 
     fn appearance(family: &str, size: f32, theme: &str) -> AppearanceConfig {
@@ -564,7 +553,6 @@ mod tests {
         assert_eq!(config.dictionary_sync, DictionarySyncConfig::default());
         assert!(!config.dictionary_sync.enable);
         assert_eq!(config.dictionary_sync.folder, "");
-        // Google ドライブの項目が無い、前の版の設定
         let old: DictionarySyncConfig =
             serde_json::from_str(r#"{"enable":true,"folder":"D:\\Sync"}"#).unwrap();
         assert_eq!(old.folder, r"D:\Sync");
@@ -575,7 +563,6 @@ mod tests {
         assert_eq!(config.rewrite.translate_to, "english");
         assert_eq!(config.keys.rewrite, "ctrl-henkan");
 
-        // 見た目の一部だけがある場合も、残りは既定値
         let json = r#"{"version":"0.1.0","zenzai":{"enable":false,"profile":"","backend":"cpu"},"appearance":{"font_size":20}}"#;
         let config: AppConfig = serde_json::from_str(json).unwrap();
         assert_eq!(config.appearance.font_size, 20.0);

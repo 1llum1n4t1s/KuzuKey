@@ -54,8 +54,6 @@ pub fn fix(text: &str, data: &[DicdataElement], lookup: Lookup) -> Option<Fix> {
         .map(|(text, kind)| Fix { text, kind })
 }
 
-// ---- 文法の誤り ----
-
 type Cids = std::ops::RangeInclusive<i64>;
 
 /// 品詞 ID（`CIDData::base`）の範囲。動詞の活用の種類ごとに並んでいる。
@@ -301,7 +299,6 @@ impl<'a> Form<'a> {
         let with_reru = value(&format!("{}レル", self.ruby), &ICHIDAN);
         let godan = value(&base, &GODAN);
         let potential = potential.map_or(f32::NEG_INFINITY, |ruby| value(&ruby, &GODAN));
-        // 「きれる」は、「着る」の「着れる」より、「切る」と同じくらい使われる「切れる」のことが多い
         let is_other_verb = godan.is_finite() && godan - with_reru < POTENTIAL_GAP;
         !is_other_verb
             && [with_reru, godan, potential]
@@ -323,7 +320,6 @@ impl<'a> Form<'a> {
             ruby: &format!("{}レル", self.ruby),
         }
         .value(&ICHIDAN, lookup);
-        // カ変の未然形は「コ」、終止形は「クル」
         if let Some(head) = self.ruby.strip_suffix('コ') {
             let ruby = format!("{head}クル");
             let come = Form {
@@ -429,7 +425,6 @@ fn ra_nuki(
         return None;
     }
     let insert = |at: usize| Some((at..at, "ら".to_string(), Kind::RaNuki));
-    // 1 語になっているもの（「見れる」「寝れない」）。「見れば」は仮定形なので含めない
     for (at, _) in element.word.match_indices('れ') {
         let (word, tail) = element.word.split_at(at);
         let conjugated = tail.len() > 'れ'.len_utf8() || !rest.is_empty();
@@ -444,7 +439,6 @@ fn ra_nuki(
             return insert(offset + at);
         }
     }
-    // 「食べ」＋「れる」
     let joined = rest.first().is_some_and(|next| is_suffix(next, "れ"));
     (joined && Form::of(element).takes_rareru(lookup))
         .then(|| insert(offset + element.word.len()))
@@ -473,11 +467,9 @@ fn repeated_particle(
     offset: usize,
     lookup: Lookup,
 ) -> Option<Edit> {
-    // 打っている途中の「この際はは」は「この際母」かもしれないので、次の語が続いたときだけ見る
     let [next, after, ..] = rest else {
         return None;
     };
-    // 「学校に二時間」の「二」のように、助詞と同じ読みの数かもしれない
     let is_number = lookup
         .words(&next.ruby)
         .iter()
@@ -493,7 +485,6 @@ fn repeated_particle(
         && PARTICLES.iter().any(|particles| particles.contains(&left))
         && next.word.chars().count() == 1
         && next.word != "の"
-        // 「友達と」のように、前の語に助詞まで入っていることもある
         && element.word.ends_with(&next.word);
     let at = offset + element.word.len();
     repeated.then(|| {
@@ -514,14 +505,10 @@ fn sa_ire(
     lookup: Lookup,
 ) -> Option<Edit> {
     let next = rest.first()?;
-    if !GODAN.contains(&CIDData::base(element.rcid))
-        // かなだけの動詞は、どの動詞か決まらない（「わか」は「沸か」かもしれない）
-        || !element.word.chars().any(is_kanji)
-    {
+    if !GODAN.contains(&CIDData::base(element.rcid)) || !element.word.chars().any(is_kanji) {
         return None;
     }
     let end = offset + element.word.len();
-    // 未然形に「する」は続かないので、サ変の「させ」も使役とみなす
     let extra_sa = is_suffix(next, "させ")
         || SAHEN.contains(&CIDData::base(next.lcid)) && next.word.starts_with("させ");
     let with_sa = Form {
@@ -589,7 +576,6 @@ fn after_honorific_verb(before: &[DicdataElement], lookup: Lookup) -> bool {
     if particle.word != "に" {
         return false;
     }
-    // 「お」が別の語になっていることもある
     let mut forms = vec![(last.word.clone(), last.ruby.clone())];
     if let Some(prefix) = before.last() {
         forms.push((

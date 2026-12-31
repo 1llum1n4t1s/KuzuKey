@@ -84,7 +84,6 @@ fn addresses(text: &str) -> impl Iterator<Item = &str> {
 pub(crate) fn untranslatable(text: &str) -> impl Iterator<Item = &str> {
     addresses(text)
         .flat_map(|token| {
-            // 「Tel:03-1234-5678」「URL:https://…」は、空白を挟んで訳されてもよい
             let url = token.find("://").map(|mark| {
                 let scheme = token[..mark]
                     .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '+')
@@ -102,7 +101,6 @@ pub(crate) fn untranslatable(text: &str) -> impl Iterator<Item = &str> {
                         name.len() >= 2
                             && kind.len() >= 2
                             && kind.starts_with(|c: char| c.is_ascii_alphabetic())
-                            // 「Mr.Smith」「done.Please」は、空白の抜けた文
                             && !(kind.starts_with(|c: char| c.is_ascii_uppercase())
                                 && kind.contains(|c: char| c.is_ascii_lowercase()))
                     }
@@ -127,7 +125,6 @@ fn ends_with_year(token: &str) -> bool {
 
 /// 改行で分かれた行を 1 行につなぐ（入力は 1 行ずつ渡すので、長い文章に足された改行は要らない）。
 fn joined(text: &str) -> String {
-    // 英単語やハングルどうしは、空白を挟まないとつながってしまう
     let spaced = |c: char| c.is_ascii_graphic() || (c.is_alphabetic() && !is_japanese(c));
     let mut line = String::new();
     for part in text.lines().map(str::trim).filter(|part| !part.is_empty()) {
@@ -147,7 +144,6 @@ fn has_scale(text: &str, units: &[char]) -> bool {
         let after = text[index + unit.len_utf8()..].trim_start();
         let counted = before.ends_with(|c: char| NUMERALS.contains(c))
             || before.trim_end().ends_with(|c: char| c.is_ascii_digit());
-        // 「약 천 명」のような、数の無い桁
         let alone = (before.is_empty() || before.ends_with(char::is_whitespace))
             && after.starts_with(['명', '엔', '원', '개']);
         units.contains(&unit) && (counted || alone)
@@ -166,7 +162,6 @@ fn lost_numbers(original: &str, translated: &str) -> bool {
     let translated = digits(translated).replace(',', "");
     let kept = numbers(&translated);
     let contains = |units: &[&str]| units.iter().any(|unit| translated.contains(unit));
-    // 「1万5500円」のように、下の桁が 0 でなくても分かれる
     let split = has_scale(&translated, &['万', '億', '亿', '만', '억']);
     let has_unit = contains(&["千", "thousand", "million", "billion"])
         || has_scale(&translated, &['천', '만']);
@@ -184,9 +179,7 @@ fn lost_numbers(original: &str, translated: &str) -> bool {
         let mut previous = original[..start].chars().rev();
         let grouped = (is_separator(next.next()) && is_digit(next.next()))
             || (is_separator(previous.next()) && is_digit(previous.next()));
-        // 「500K」は桁の単位で、「300kg」「500MB」は違う
         let letters = after.split(|c: char| !c.is_ascii_alphabetic()).next();
-        // 「1万5000円」は「15,000 yen」に、つながって訳される
         let scaled = original[..start].ends_with(['万', '億', '千'])
             || matches!(letters, Some("k" | "m" | "b"))
             || ["万", "億", "兆", "千", "thousand", "million", "billion"]
@@ -215,7 +208,6 @@ fn spelled_hour(translated: &str, hour: usize) -> bool {
         "열두", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한",
     ];
     let text: String = translated.chars().filter(|c| !c.is_whitespace()).collect();
-    // 「十一点」の「一点」、「열한시」の「한시」は、別の時刻
     let whole = |word: String| {
         text.match_indices(&word)
             .any(|(index, _)| !text[..index].ends_with(['十', '열']))
@@ -407,9 +399,7 @@ fn changed_currency(style: Style, original: &str, translated: &str) -> bool {
     let translated = translated.to_lowercase();
     let contains = |words: &[&str]| words.iter().any(|word| translated.contains(word));
     let named = match style {
-        // 「¥」は、中国語では人民元と読まれる
         Style::Chinese => contains(&["日元", "日圆", "jpy"]),
-        // 「이번엔」の「엔」は助詞
         Style::Korean => {
             contains(&["¥", "￥", "jpy"])
                 || translated
@@ -424,7 +414,6 @@ fn changed_currency(style: Style, original: &str, translated: &str) -> bool {
 /// 「10時」「11時」が、訳で午後になったか（1〜9 時は、午後のこともある）。
 fn invented_afternoon(original: &str, translated: &str) -> bool {
     let original: String = original.chars().map(|c| digit(c).unwrap_or(c)).collect();
-    // ほかの時刻や時間帯があれば、どれの訳か分からない
     let late = [
         "午後", "昼", "夕", "夜", "晩", "PM", "pm", "22:", "23:", "10時間", "11時間",
     ];
@@ -551,7 +540,6 @@ fn changed_intent(style: Style, original: &str, text: &str) -> bool {
                 "下さい",
                 "でしょう",
             ];
-            // 「お願いしまず」のような、敬語の誤字も敬語とみなす
             let meant = [
                 "です",
                 "でs",
@@ -571,7 +559,6 @@ fn changed_intent(style: Style, original: &str, text: &str) -> bool {
                 "すいま",
                 "すみま",
             ];
-            // 敬語でないのに「ます」で終わる言葉
             let plain = [
                 "覚ます",
                 "冷ます",
@@ -588,7 +575,6 @@ fn changed_intent(style: Style, original: &str, text: &str) -> bool {
             declares || (sentence_ends(&text, &polite) && !has(original, &meant))
         }
         Style::Polite => {
-            // 「お休みをいただく」「させていただく」は、自分の行動
             let others = [
                 "お休みをいただ",
                 "させていただ",
@@ -677,7 +663,6 @@ fn renamed_company(original: &str, text: &str) -> bool {
         packed.contains(kind)
             && original.match_indices(kind).any(|(index, _)| {
                 let next = original[index + kind.len()..].trim_start().chars().next();
-                // 前に付くのは、名前か、文の切れ目
                 let leading = original[..index]
                     .chars()
                     .next_back()
@@ -729,19 +714,21 @@ pub fn output(style: Style, original: &str, output: &str) -> Option<String> {
     if quoted(original).is_none() {
         text = quoted(text).unwrap_or(text).trim();
     }
-    // 「田中太郎」のような漢字だけの言葉は、中国語でも同じことがある
     let same_in_chinese = style == Style::Chinese && !has_kana(original);
     let rejected = text.is_empty()
-        // 訳が原文と同じなら、訳せていない
         || (text == original && style.translates() && !same_in_chinese)
         || text.contains(excluded)
         || text.contains("<|")
         || text.contains("<｜")
-        || MARKS.iter().any(|mark| text.contains(mark) && !original.contains(mark))
+        || MARKS
+            .iter()
+            .any(|mark| text.contains(mark) && !original.contains(mark))
         || text.chars().count()
             > original.chars().count() * if style == Style::English { 8 } else { 3 } + 20
         || mismatched(style, original, text)
-        || (style.translates() && style != Style::Japanese && (changed_currency(style, original, text) || invented_afternoon(original, text)))
+        || (style.translates()
+            && style != Style::Japanese
+            && (changed_currency(style, original, text) || invented_afternoon(original, text)))
         || if style.translates() {
             untranslatable(original).any(|word| !text.contains(word))
         } else {

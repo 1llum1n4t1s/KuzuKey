@@ -69,7 +69,6 @@ impl Engine {
             return;
         };
         let note = fix.kind.label().to_string();
-        // `suggestions` と `last_candidates` は同じ順に並ぶ
         let existing = suggestions
             .iter()
             .position(|s| s.text == fix.text)

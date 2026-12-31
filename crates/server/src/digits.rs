@@ -211,7 +211,6 @@ impl Widths {
             index += typed;
             rest = after;
         }
-        // 語に分けられない残り（打ったままのかなと数字）
         result.push_str(&self.apply(rest, index));
         result
     }
@@ -251,7 +250,6 @@ mod tests {
         let widths = Widths::typed(vec![true, false, true]);
         assert_eq!(widths.apply("1個と2個と3個", 0), "１個と2個と３個");
         assert_eq!(widths.apply("2と3", 1), "2と３");
-        // 全角で打っていなければ、辞書の語の幅は変えない
         assert_eq!(Widths::typed(vec![false]).apply("１個", 0), "１個");
         assert_eq!(other_width("12"), Some("１２".to_string()));
         assert_eq!(other_width("１２"), Some("12".to_string()));
@@ -280,11 +278,9 @@ mod tests {
         );
         assert!(has_stray(None, &[noun(), two()]));
         assert!(has_stray(None, &[noun(), element("」", "」", 7), two()]));
-        // 1 語ずつ確定しても、前後の語で見分ける
         assert!(has_stray(Some(1285), &[two()]));
         let counter = || element("回", "カイ", 1300);
         assert_eq!(strays(Some(1285), &[two()], Some(&counter())), [false]);
-        // 数える語・接頭詞・ほかの数・句読点が付くもの、助詞などと違う読み、文の始まり
         for data in [
             vec![noun(), two(), counter()],
             vec![element("第", "ダイ", 560), two()],
@@ -315,7 +311,6 @@ mod tests {
         assert_eq!(widths.apply_candidate("3台", &data, 0), "３台");
         widths.half_candidates = true;
         assert_eq!(widths.apply_candidate("3台", &data, 0), "3台");
-        // 打った読みの表示は、打った幅のまま
         assert_eq!(widths.apply("3だい", 0), "３だい");
     }
 

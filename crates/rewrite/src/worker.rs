@@ -99,7 +99,6 @@ pub fn run(
                 Err(_) => {}
             }
         }
-        // 生成の途中でも終わる
         std::process::exit(0);
     });
 
@@ -144,7 +143,6 @@ pub fn run(
         });
         match written {
             Ok(text) => {
-                // 取り消された後の案は、途中の行が原文のまま残っていることがある
                 if let Some(text) = text.filter(|_| !stale()) {
                     send(Reply::Candidate { id, text });
                 }
@@ -154,7 +152,6 @@ pub fn run(
                     id,
                     error: Failure::Inference,
                 });
-                // 推論に失敗した context は使い続けない
                 return;
             }
         }

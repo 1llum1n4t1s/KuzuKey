@@ -27,7 +27,6 @@ impl Converter {
             false,
             false,
             false,
-            // 学習もユーザー辞書も使わないので、次の 2 つの場所は読み書きしない
             LearningType::Nothing,
             0,
             false,

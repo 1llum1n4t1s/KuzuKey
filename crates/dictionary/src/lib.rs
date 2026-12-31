@@ -71,7 +71,6 @@ pub mod format {
                 let ruby = text.next().ok_or("no ruby")?;
                 for word in 0..words {
                     let at = start + 2 + word * 10;
-                    // 表記が読みと同じ語は、空で入っている
                     let word = match text.next().ok_or("no word")? {
                         "" => ruby,
                         word => word,
@@ -105,7 +104,6 @@ pub mod format {
         let value = |entry: &[u8]| -> Result<f32, Box<dyn Error>> {
             Ok(f32::from_le_bytes(array(entry, 4)?))
         };
-        // 先頭は、行に書いていない品詞の点数
         let mut line = vec![value(entries.next().ok_or("empty connection")?)?; size];
         for entry in entries {
             let lcid = u32_at(entry, 0)? as usize;

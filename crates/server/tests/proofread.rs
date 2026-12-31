@@ -9,7 +9,6 @@ use shared::proto::Suggestion;
 mod common;
 
 fn engine(enable: bool) -> Engine {
-    // テストは並列に走るので、設定ファイルは呼び出しごとに分ける
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let settings = std::env::temp_dir().join(format!(
         "kuzukey-proofread-test-{}-{}.json",
@@ -149,7 +148,6 @@ fn leaves_correct_input_alone() {
         assert!(expected.iter().all(|s| s.note.is_empty()), "{romaji}");
         assert_eq!(typed(&mut on, romaji), expected, "{romaji}");
     }
-    // 切っているときは、誤りがあっても足さない
     assert!(typed(&mut off, "mireru").iter().all(|s| s.note.is_empty()));
 }
 

@@ -37,7 +37,6 @@ impl Engine {
     pub(super) fn word_before(&self) -> Option<i64> {
         let mut chars = self.left_end.chars().rev();
         let end = chars.next();
-        // 「予約」「落第」のように、漢字に続く「第」「約」は数に付かない
         let prefix = matches!(end, Some('第' | '約')) && !chars.next().is_some_and(is_kanji);
         let word = end.filter(|c| {
             !prefix

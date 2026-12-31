@@ -56,7 +56,6 @@ impl Choices {
         if count >= needed(word, threshold) {
             table.entries.retain(|(r, _, _)| r != reading);
         } else if threshold <= 1 {
-            // 1 度だけのカタカナは、繰り返し使った表記とは入れ替えない
             table
                 .entries
                 .retain(|(r, _, count)| r != reading || *count >= REPEATED);
@@ -144,7 +143,6 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("kuzukey-choices-{}", std::process::id()));
         let path = directory.join(FILENAME);
-        // フォルダーなので読めない
         std::fs::create_dir_all(&path).unwrap();
         let mut choices = Choices::new(Some(&directory));
         assert_eq!(choices.get("はし", 1), None);

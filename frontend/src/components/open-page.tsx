@@ -7,7 +7,6 @@ import { invoke } from "@tauri-apps/api/core";
 export function OpenPage() {
     const navigate = useNavigate();
     useEffect(() => {
-        // 指定は Rust 側が持つ。受け口の登録前に届いた分もあるので、登録の後と通知のたびに取り出す
         const open = () =>
             invoke<string | null>("initial_page")
                 .then((page) => {

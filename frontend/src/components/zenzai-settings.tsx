@@ -19,7 +19,6 @@ export function ZenzaiSettings({
     save: (apply: (data: AppConfig) => void) => Promise<boolean>;
 }) {
 
-    // 使えないときの理由。undefined は確認中、null は使える
     const [unavailable, setUnavailable] = useState<string | null | undefined>(undefined);
     useEffect(() => {
         invoke("zenzai_available")
@@ -27,14 +26,12 @@ export function ZenzaiSettings({
             .catch((cause) => setUnavailable(describeError(cause)));
     }, []);
 
-    // プロファイルの入力中の文字。null なら保存済みの値を表示する
     const [draft, setDraft] = useState<string | null>(null);
     const draftRef = useRef<string | null>(null);
     const sentRef = useRef<string | null>(null);
     const composingRef = useRef(false);
     const timerRef = useRef<number | undefined>(undefined);
 
-    // 窓を閉じるときは、変換中の文字も保存する
     const commit = (closing = false) => {
         window.clearTimeout(timerRef.current);
         const text = draftRef.current;
@@ -45,8 +42,6 @@ export function ZenzaiSettings({
             data.zenzai = { ...data.zenzai, profile };
         }).then((saved) => {
             sentRef.current = null;
-            // 保存できなかった文字は入力欄に残し、次に欄を離れたときに保存し直す
-            // 前後の空白は、入力中に消えないように、欄を離れるまで入力欄に残す
             if (saved && draftRef.current === text && text === profile) {
                 draftRef.current = null;
                 setDraft(null);
@@ -61,7 +56,6 @@ export function ZenzaiSettings({
         if (!composingRef.current) timerRef.current = window.setTimeout(() => commitRef.current(), SAVE_DELAY_MS);
     };
 
-    // 別のページへ移るときに、まだ保存していない文字を保存する
     const commitRef = useRef(commit);
     commitRef.current = commit;
     useEffect(() => () => commitRef.current(), []);
@@ -83,7 +77,6 @@ export function ZenzaiSettings({
                         <Switch
                             {...label}
                             checked={zenzai.enable}
-                            // 使えなくなった場合も、オフにはできる。オフにした後のフォーカスを失わないように disabled は使わない
                             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                             aria-disabled={!usable && !zenzai.enable}
                             onCheckedChange={(enable) => {

@@ -36,8 +36,6 @@ pub fn path() -> io::Result<PathBuf> {
 
 /// 呼び出し元が、`settings_app` を動かしている設定アプリか。
 pub fn is_caller(caller: Caller, settings_app: &Path) -> bool {
-    // 権限の低いアプリも、本物の exe を起動して中身を乗っ取れるので断る。昇格した設定アプリの権限は
-    // 調べられないので、低いと分かったときだけにする
     !caller.is_low_privileged().unwrap_or(false)
         && runs(caller, settings_app).unwrap_or_else(|error| {
             shared::log_error!("Failed to identify the caller: {error}");

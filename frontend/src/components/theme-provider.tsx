@@ -1,8 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 
-// 配色の一覧（crates/shared の THEMES と同じ名前）。候補ウィンドウと同じ設定（`appearance.theme`）を使う。
-// scheme は明暗で、自動は Windows の設定に合わせる。暗い配色を足すときは index.html にも書く
 export const THEMES = [
   { value: "auto", label: "自動（Windows の設定）", scheme: null },
   { value: "light", label: "ライト", scheme: "light" },
@@ -36,7 +34,6 @@ export const isTheme = (value: unknown): value is Theme =>
 const systemQuery = () => window.matchMedia("(prefers-color-scheme: dark)")
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // 起動直後のちらつきを避けるため、前回の値を先に使い、設定ファイルの値で上書きする
   const [theme, setThemeState] = useState<Theme>(() => {
     const cached = localStorage.getItem(STORAGE_KEY)
     return isTheme(cached) ? cached : "auto"
@@ -67,7 +64,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => {
     document.documentElement.classList.toggle("dark", resolved === "dark")
     document.documentElement.dataset.theme = theme
-    // タイトルバーを窓の背景色に合わせる（Rust 側。ブラウザーで開いたときは何もしない）
     invoke("set_window_theme", { mode: theme, resolved }).catch(() => {})
   }, [theme, resolved])
 

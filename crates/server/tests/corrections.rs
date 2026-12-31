@@ -89,7 +89,6 @@ fn a_candidate_other_than_the_first_is_recorded() {
     assert_eq!(records[0]["position"], position);
     assert_eq!(records[0]["partial"], false);
 
-    // 後の記録は、前の記録の後ろに足す
     correct(&mut engine, false);
     assert_eq!(home.records(&mut engine).len(), 2);
 }
@@ -100,7 +99,6 @@ fn the_surrounding_text_is_recorded() {
     engine.set_context("前の段落\n白い", "を買う\n次の段落");
     correct(&mut engine, false);
 
-    // 文節の変換は、始めたときの文章を残す
     start(&mut engine, "kyouhaamegafuru", false);
     engine.edit_clauses(Action::Start, 0);
     engine.edit_clauses(Action::Select, 1);
@@ -159,7 +157,6 @@ fn a_partial_commit_is_compared_with_the_head_of_the_first() {
 #[test]
 fn clauses_committed_one_by_one_are_recorded_as_one_input() {
     let (home, mut engine) = setup("clauses", ON);
-    // 選び直さなければ、文節ごとに確定しても残さない
     for (select, count) in [(0, 0), (1, 1)] {
         start(&mut engine, "kyouhaamegafuru", false);
         let begun = engine.edit_clauses(Action::Start, 0);
@@ -203,7 +200,6 @@ fn clauses_committed_before_a_change_are_recorded_alone() {
     {
         start(&mut engine, "kyouhaamegafuru", false);
         let begun = engine.edit_clauses(Action::Start, 0);
-        // 読みのままでも、最初の表示でもない候補
         let other = begun
             .candidates
             .iter()
@@ -265,9 +261,7 @@ fn old_records_are_dropped_and_clearing_removes_the_file() {
     assert_eq!(records.len(), 2000);
     assert_eq!(records[1999]["kind"], "list");
 
-    // まだ書いていない記録も消す
     correct(&mut engine, false);
-    // 書いている途中で終わったときの残り
     let temporary = home.file().with_extension("jsonl.tmp");
     std::fs::write(&temporary, "{}").unwrap();
     engine.reset_learning().unwrap();

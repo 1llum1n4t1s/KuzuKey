@@ -12,12 +12,22 @@ mod common;
 use common::{Home, TempEngine};
 
 fn engine(name: &str) -> TempEngine {
+    engine_with_choices(name, "")
+}
+
+/// `choices` は choices.json の中身（空なら置かない）。エンジンの記憶は無い。
+fn engine_with_choices(name: &str, choices: &str) -> TempEngine {
     let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").unwrap_or_default();
     let settings = format!(
         r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":true,"threshold":1,"record_corrections":true}}}}"#,
         !zenz.is_empty()
     );
-    let mut engine = Home::new(name, &settings).into_engine(zenz);
+    let home = Home::new(name, &settings);
+    if !choices.is_empty() {
+        std::fs::create_dir_all(home.path().join("learning")).unwrap();
+        std::fs::write(home.path().join("learning/choices.json"), choices).unwrap();
+    }
+    let mut engine = home.into_engine(zenz);
     engine.load_config();
     engine
 }
@@ -26,7 +36,6 @@ fn typed(engine: &mut Engine, reading: &str) -> Vec<Suggestion> {
     engine.clear_text();
     engine.forget_left();
     engine.set_context("", "");
-    // `forget_left` の「履歴に残さない」を、前の入力で終わらせる
     engine.commit_text("", 0);
     let mut suggestions = Vec::new();
     for c in reading.chars() {
@@ -80,7 +89,6 @@ fn a_corrected_word_leads_after_it_is_saved() {
             engine.reset_learning().unwrap();
             let first = typed(&mut engine, reading)[0].text.clone();
             let word = if first == word { "橋" } else { word };
-            // 先頭のまま何度も確定した表記があっても、選び直した表記を使う
             for _ in 0..3 {
                 choose(&mut engine, reading, &first);
             }
@@ -102,7 +110,6 @@ fn a_corrected_word_leads_after_it_is_saved() {
                 typed(&mut engine, reading);
                 assert_eq!(clause_text(&mut engine, keep_shown), word);
             }
-            // 元の表記に戻せる
             choose(&mut engine, reading, &first);
             engine.save_learning();
             assert!(!saved_choices(&engine).contains(word));
@@ -117,14 +124,11 @@ fn saved_choices(engine: &TempEngine) -> String {
 #[test]
 fn only_a_correction_of_the_whole_reading_is_kept() {
     let mut engine = engine("chosen-only");
-    // 先頭のままの確定
     let first = typed(&mut engine, "きかい")[0].text.clone();
     choose(&mut engine, "きかい", &first);
-    // 2 文節
     let suggestions = typed(&mut engine, "きかいをつかう");
     let other = suggestions[1].text.clone();
     engine.commit_text(&other, 1);
-    // 覚えない欄
     engine.set_client(true, true);
     let suggestions = typed(&mut engine, "はし");
     let other = suggestions
@@ -149,6 +153,68 @@ fn a_forgotten_choice_no_longer_leads() {
     assert!(engine.forget_candidate(0, word).unwrap());
     engine.save_learning();
     assert_eq!(typed(&mut engine, "はし")[0].text, first);
+}
+
+/// エンジンの記憶が古くなって消え、選び直した表記だけが残っていても、どの一覧からも忘れられる。
+#[test]
+fn a_choice_without_the_memory_can_be_forgotten() {
+    for (typed_keys, reading, word) in [
+        ("はし", "はし", "箸"),
+        ("kikan", "きかん", "器官"),
+        ("りんご", "りんご", "リンゴ"),
+    ] {
+        for in_clause in [false, true] {
+            let choices = format!(r#"[["{reading}","{word}",2]]"#);
+            let mut engine = engine_with_choices("chosen-only-choice", &choices);
+            let suggestions = typed(&mut engine, typed_keys);
+            assert_eq!(suggestions[0].text, word);
+            let (index, learned) = if in_clause {
+                let response = engine.edit_clauses(Action::Start, 1);
+                let index = response.candidates.iter().position(|text| text == word);
+                (index.unwrap(), response.learned)
+            } else {
+                (0, suggestions.iter().map(|s| s.learned).collect())
+            };
+            assert!(learned[index], "{word} in_clause={in_clause}");
+            let index = i32::try_from(index).unwrap();
+            assert!(engine.forget_candidate(index, word).unwrap());
+            assert!(!engine.learned_marks(index, word)[index as usize]);
+            engine.save_learning();
+            assert!(!saved_choices(&engine).contains(word));
+        }
+    }
+}
+
+/// 語の後の「に」を「2」にした確定は残さず、文の始めで選んだ「2」も語の後では使わない。
+#[test]
+fn a_number_chosen_for_a_particle_does_not_lead_after_a_word() {
+    let mut engine = engine("chosen-stray");
+    for way in ["list", "clause", "typing on"] {
+        typed(&mut engine, "");
+        engine.set_context("プリズム", "");
+        let suggestions = engine.append_text("に").suggestions;
+        assert_ne!(suggestions[0].text, "2");
+        let index = position(&suggestions, "2");
+        if way == "clause" {
+            let response = engine.edit_clauses(Action::Start, 1);
+            let at = response.candidates.iter().position(|text| text == "2");
+            engine.edit_clauses(Action::Select, i32::try_from(at.unwrap()).unwrap());
+            engine.commit_text("2", 0);
+        } else if way == "typing on" {
+            let count = suggestions[usize::try_from(index).unwrap()].corresponding_count;
+            engine.shrink_text(count, "2", index);
+            engine.commit_text("", 0);
+        } else {
+            engine.commit_text("2", index);
+        }
+        engine.save_learning();
+        assert_eq!(saved_choices(&engine), "", "{way}");
+    }
+    let mut engine = engine_with_choices("chosen-stray-kept", r#"[["に","2",1]]"#);
+    assert_eq!(typed(&mut engine, "に")[0].text, "2");
+    typed(&mut engine, "");
+    engine.set_context("プリズム", "");
+    assert_ne!(engine.append_text("に").suggestions[0].text, "2");
 }
 
 fn today() -> (i64, i64, i64) {
@@ -272,7 +338,6 @@ fn a_choice_with_digits_follows_the_typed_width() {
 #[test]
 fn forgetting_a_history_item_forgets_the_choice() {
     let mut engine = engine("chosen-history");
-    // 辞書の 1 語ではない表記
     let word = "伊東さん";
     choose_in_clause(&mut engine, "いとうさん", word);
     engine.save_learning();

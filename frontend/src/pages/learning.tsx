@@ -17,7 +17,6 @@ import { OptionSelect } from "@/components/option-select";
 import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
 import { describeError, useConfig } from "@/lib/config";
 
-// 設定ファイルには 1〜10 を書ける。一覧に無い値は、足して表示する
 const thresholdOptions = (current: number) =>
     [...new Set([1, 2, 3, 5, current])]
         .sort((a, b) => a - b)

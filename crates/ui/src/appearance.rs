@@ -1,6 +1,6 @@
 //! 候補ウィンドウと入力モード表示のフォント・文字の大きさ。
 //!
-//! 設定（`%APPDATA%\KuzuKey\settings.json` の `appearance`）は、ウィンドウを出すたびに読み直す。
+//! 設定（`%APPDATA%\KuzuKey\settings.json` の `appearance`）は、候補ウィンドウを出すたびに読み直す（入力モード表示にも同時に当てる）。
 //! 設定アプリが保存した直後の変更が、ui の再起動なしで反映されるようにするため。
 //! 同梱の IBM Plex Sans JP は exe の隣の `fonts` フォルダーにあり、独自スキームの `kuzukey://` で WebView に渡す。
 //! フォルダーが無いとき（開発ビルド）は、システムのフォントで表示する。
@@ -103,7 +103,6 @@ pub fn asset_protocol(
         Some(bytes) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "font/woff2")
-            // 呼び出し元のページは about:blank 扱いなので、別オリジンのフォント読み込みを許す。
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .header(header::CACHE_CONTROL, "max-age=3600")
             .body(Cow::Owned(bytes)),
@@ -130,7 +129,6 @@ mod tests {
         assert_eq!(parse(b"{}"), default);
         assert_eq!(parse(br#"{"appearance":{"font_size":"big"}}"#), default);
         assert_eq!(parse(b"\xEF\xBB\xBF{}"), default);
-        // 知らないテーマは自動に戻す
         assert_eq!(parse(br#"{"appearance":{"theme":"neon"}}"#), default);
         let config = parse(
             br#"{"appearance":{"font_family":"BIZ UDPGothic","font_size":22,"theme":"dark"}}"#,

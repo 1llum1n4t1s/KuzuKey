@@ -10,7 +10,6 @@ const TEMPLATES = [
     { value: "macos", label: "macOS" },
 ];
 
-// テンプレートで変わるキー（crates/client/src/engine/keymap.rs の map と同じ）
 const TEMPLATE_KEYS = [
     { action: "ひらがな・カタカナに変換", values: ["Ctrl+U・I", "Ctrl+U・I", "Ctrl+J・K"] },
     { action: "半角英数に変換", values: ["Ctrl+T", "Ctrl+@", "Ctrl+:"] },

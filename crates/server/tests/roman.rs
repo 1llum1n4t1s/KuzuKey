@@ -12,7 +12,6 @@ fn readings(recovery: bool, inputs: &[&str]) -> Vec<String> {
         .iter()
         .map(|input| {
             engine.clear_text();
-            // client と同じく、1 打鍵ずつ送る
             input
                 .chars()
                 .map(|key| engine.append_text(&key.to_string()).hiragana)

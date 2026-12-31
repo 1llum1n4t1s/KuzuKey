@@ -33,7 +33,6 @@ const buttonVariants = tv(
       size: "default",
     },
   },
-  // 重なる指定は、使う側の cn がまとめる
   { twMerge: false }
 )
 

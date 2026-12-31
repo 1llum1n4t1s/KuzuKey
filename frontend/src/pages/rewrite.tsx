@@ -10,7 +10,6 @@ import { useConfig } from "@/lib/config";
 const LICENSE_URL =
     "https://huggingface.co/tencent/Hy-MT3-1.8B/blob/3e6f986e50bc409f31168973183bf653b236174d/LICENSE.txt";
 
-// src-tauri/src/ipc.rs の RewriteStatus
 type Status = {
     state: "off" | "unsupported" | "downloading" | "verifying" | "ready" | "failed" | "outdated" | "unreachable";
     received: number;
@@ -25,7 +24,6 @@ const FAILURES = {
     storage: "モデルを保存できませんでした。%LOCALAPPDATA%\\KuzuKey\\models に書き込めるか確かめてください",
 };
 
-// crates/server/src/settings.rs の translate_to と同じ値
 const LANGUAGES = [
     { value: "english", label: "英語" },
     { value: "chinese", label: "中国語（簡体字）" },
@@ -46,7 +44,6 @@ function describe(status: Status | null, enable: boolean) {
             return "変換サーバーが古いため、まだ使えません。Windows にサインインし直すと使えます";
         case "unreachable":
             return "変換サーバーにつながりません。Windows にサインインし直してください";
-        // オンにした直後は、server が設定を読み直すまでオフと答える
         case "off":
             return enable ? "準備中…" : "オフ";
         case "downloading":
@@ -63,7 +60,6 @@ function describe(status: Status | null, enable: boolean) {
 /** 表示している間、モデルの状態を時々尋ねる。`retry` は失敗した取得をやり直す。 */
 function useRewriteStatus() {
     const [status, setStatus] = useState<Status | null>(null);
-    // 後から出した問い合わせより古い応答は捨てる
     const latest = useRef(0);
 
     const ask = useCallback(async (retry: boolean) => {
@@ -79,7 +75,6 @@ function useRewriteStatus() {
     useEffect(() => {
         let timer: number | undefined;
         let stopped = false;
-        // 応答が遅いときに重ならないように、返ってから次を予約する
         const poll = async () => {
             if (!document.hidden) await ask(false);
             if (!stopped) timer = window.setTimeout(poll, POLL_MS);
@@ -107,7 +102,6 @@ export const Rewrite = () => {
     const failed = status?.state === "failed";
     const enableSwitch = useRef<HTMLButtonElement>(null);
     const retried = useRef(false);
-    // 「もう一度ダウンロード」は失敗の状態でなくなると消えるので、スイッチへ移る
     useLayoutEffect(() => {
         if (failed || !retried.current) return;
         retried.current = false;
@@ -139,7 +133,6 @@ export const Rewrite = () => {
                                 {...label}
                                 ref={enableSwitch}
                                 checked={enable}
-                                // 使えなくなった場合も、オフにはできる。オフにした後のフォーカスを失わないように disabled は使わない
                                 className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                                 aria-disabled={status?.state === "unsupported" && !enable}
                                 onCheckedChange={(value) => {
@@ -158,7 +151,6 @@ export const Rewrite = () => {
                         <p>意味が変わることがあります。選ぶ前に確かめてください</p>
                     </SubRow>
                     <SubRow className="space-y-2 text-xs">
-                        {/* 進み具合は毎秒変わるので、読み上げるのは状態の文だけにする */}
                         <p role="status" className={failed ? "text-destructive" : undefined}>
                             {describe(status, enable)}
                         </p>
@@ -245,7 +237,6 @@ export const Rewrite = () => {
                                 {...label}
                                 className="w-56"
                                 disabled={!enable}
-                                // 知らない値は、server も英語とみなす
                                 value={
                                     LANGUAGES.some(({ value }) => value === config.rewrite.translate_to)
                                         ? config.rewrite.translate_to

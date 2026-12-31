@@ -38,7 +38,6 @@ pub fn init(component: &str) {
             .join(format!("{component}.log"));
         let hooked = path.clone();
         let previous = std::panic::take_hook();
-        // panic の文には入力した文字が入りうるので、場所だけを書く
         std::panic::set_hook(Box::new(move |info| {
             if let Some(location) = info.location() {
                 record(&hooked, "PANIC", &location);
@@ -64,7 +63,6 @@ pub fn write(level: &str, message: &dyn Display) {
 
 /// 標準エラーとファイルにエラーを書く。[`log_error!`](crate::log_error) から使う。
 pub fn error(message: &dyn Display) {
-    // eprintln! は書けないと panic する
     let _ = writeln!(io::stderr(), "{message}");
     write("ERROR", message);
 }
@@ -138,11 +136,9 @@ fn append(path: &Path, line: &str, limit: u64) -> io::Result<()> {
         fs::create_dir_all(directory)?;
     }
     let full = || fs::metadata(path).is_ok_and(|file| file.len() + line.len() as u64 > limit);
-    // 移せないまま上限を超えるとき（ほかが開いたままなど）は書かない。他のプロセスが先に移していれば書く
     if full() && fs::rename(path, path.with_extension("old.log")).is_err() && full() {
         return Ok(());
     }
-    // 追記で開いて 1 回で書くので、複数のプロセスの行は混ざらない
     OpenOptions::new()
         .create(true)
         .append(true)

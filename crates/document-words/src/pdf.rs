@@ -12,7 +12,6 @@ pub struct PdfText {
 /// ページの順に、本文を返す。`max_chars` 字を超えたら、そこでやめる
 /// （超えた分を含むので、呼ぶ側で長さを確かめられる）。画像だけのページの文字は読まない。
 pub fn text(bytes: Vec<u8>, max_chars: usize) -> Result<PdfText, String> {
-    // 変わった PDF で解析が止まっても、アプリごと止めずにエラーにする
     std::panic::catch_unwind(|| read(bytes, max_chars)).unwrap_or_else(|_| Err(broken()))
 }
 
@@ -31,8 +30,6 @@ fn read(bytes: Vec<u8>, max_chars: usize) -> Result<PdfText, String> {
             unread.push(page + 1);
             continue;
         };
-        // ライブラリは上の行から左右に並べ替えて返すので、描かれた順に戻す。並べ替えたままだと、
-        // 縦書きや段組みの文が入り混じる
         spans.sort_by_key(|span| span.sequence);
         let pieces: Vec<Piece> = spans
             .iter()
@@ -155,15 +152,12 @@ fn page_text(pieces: &[Piece]) -> String {
             }),
         }
     }
-    // 表の行は左から右へ続けて描かれ、段組みは段ごとに描かれるので、前後に同じ高さの
-    // まとまりがなければ、本文の行とみなす
     let alone: Vec<bool> = (0..parts.len())
         .map(|i| {
             let beside = |other: Option<&Part>| other.is_some_and(|o| parts[i].same_row(o.y));
             !beside(i.checked_sub(1).and_then(|j| parts.get(j))) && !beside(parts.get(i + 1))
         })
         .collect();
-    // 段の右端。左端がほぼそろった本文の行のうち、いちばん右
     let edge = |part: &Part| {
         parts
             .iter()
@@ -237,7 +231,6 @@ mod tests {
     #[test]
     fn table_cells_and_short_lines_stay_apart() {
         let pieces = [
-            // 間が 5 の、罫線のある表
             piece("量子暗号", 37.0, 547.0),
             piece("鈴木研究室", 86.0, 547.0),
             piece("格子暗号", 37.0, 535.0),

@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// サービスの `diagnostics` の上限。
 pub const LIMIT: usize = 20_000;
-const COMPONENTS: [&str; 4] = ["client", "server", "ui", "launcher"];
+const COMPONENTS: [&str; 5] = ["client", "server", "ui", "launcher", "settings"];
 /// 1 ファイルから読む末尾のバイト数。
 const TAIL: u64 = 64 * 1024;
 /// 利用者名を含みうるフォルダーの環境変数。AppData は利用者フォルダーの外に移せるので先に置き換える。
@@ -21,14 +21,12 @@ fn tail(path: &Path) -> String {
         file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::new();
         file.take(TAIL).read_to_end(&mut bytes)?;
-        // 途中から読んだときの、欠けた先頭の行は捨てる
         if start > 0 {
             let end = bytes.iter().position(|&byte| byte == b'\n');
             bytes.drain(..end.map_or(bytes.len(), |end| end + 1));
         }
         Ok(bytes)
     };
-    // 無い・読めないログは添付しないだけ
     String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
 }
 
@@ -83,7 +81,6 @@ pub fn collect(directory: &Path) -> String {
         .map(|(order, _)| length(&header(COMPONENTS[*order])) + 1)
         .sum();
     let mut remaining = LIMIT - headers;
-    // 短いものから配ると、余りが長いものに回る
     sections.sort_by_key(|(_, lines)| size(lines));
     let count = sections.len();
     for (index, (_, lines)) in sections.iter_mut().enumerate() {

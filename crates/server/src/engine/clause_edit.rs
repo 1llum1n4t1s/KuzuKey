@@ -59,8 +59,6 @@ impl Engine {
             Action::Start | Action::Cancel | Action::SetText | Action::Insert => {}
         }
 
-        // 全部消したときは、文節の状態を残さない。空の `composing_text` を付けて、
-        // 状態が無いときの空の応答と区別する
         if clauses.units.is_empty() {
             return proto::EditClausesResponse {
                 composing_text: Some(proto::ComposingText::default()),
@@ -79,13 +77,11 @@ impl Engine {
         };
         unit.decided = true;
         clauses.focus = moved_focus(clauses, 1);
-        // 1 回のキーで確定する文節の間では、同じ語は 1 度だけ数える
         let mut counted = Vec::new();
         let mut committed = 0;
         while clauses.units.len() >= 2 && clauses.units.first().is_some_and(|unit| unit.decided) {
             let (count, focus) = (clauses.units.len(), clauses.focus);
             self.commit_first_clause(clauses, &mut counted);
-            // 確定を断られた
             if clauses.units.len() == count {
                 break;
             }
@@ -108,8 +104,6 @@ impl Engine {
         }
         let text: String = text.iter().map(ToString::to_string).collect();
         let mut reading = characters(&unit.reading);
-        // 読みは 1 字残す（候補を並べ直せるように）
-        // 表示の数字は打った幅（全角）で、読みの数字は半角
         let trimmed = reading.len() > 1
             && reading.last().map(|c| digits::half(c.as_str()))
                 == removed.map(|c| digits::half(c.as_str()));
@@ -146,7 +140,6 @@ impl Engine {
         let end = reading_end(&clauses, focus);
         let readings = readings(&clauses);
         let total = character_count(&readings);
-        // 打ち間違いを直した読みで区切ったときは、直した読みに置き換える
         if self.composing_text.convert_target() != readings {
             self.composing_text =
                 Widths::of(self.composing_text.input(), self.settings.half_numbers)
@@ -165,7 +158,6 @@ impl Engine {
         let new_end = (end + target.len()).saturating_sub(total);
         let start = end.saturating_sub(old.len());
         let new = target.get(start..new_end).unwrap_or_default();
-        // ローマ字がかなになると、末尾の字が置き換わる
         let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
         shown.truncate(shown.len().saturating_sub(old.len() - same));
         shown.extend(new.iter().skip(same).cloned());
@@ -207,7 +199,6 @@ impl Engine {
                 .delete_backward_from_cursor_position(isize::try_from(count).unwrap_or(0));
             self.composing_text.move_cursor_from_cursor_position(after);
         } else {
-            // 打ち間違いを直した読みで区切ったときは、直した読みに置き換える
             let mut widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
             let characters = characters(before);
             let digits_in = |from: usize, to: usize| -> usize {
@@ -230,7 +221,6 @@ impl Engine {
         let Some(mut clauses) = self.clauses.take() else {
             return proto::EditClausesResponse::default();
         };
-        // 表示の先頭か末尾の 1 字だけにする操作（ATOK の PageDown・PageUp）は、変換の訂正ではない
         let shortened = clauses
             .units
             .get(clauses.focus)
@@ -294,7 +284,6 @@ impl Engine {
         if let Some(unit) = clauses.units.get_mut(clauses.focus) {
             self.list_choices(unit);
             unit.settle_widths(&widths, skip);
-            // 打った文字が読みそのもの（再変換・読みから作り直した入力）なら、英字の打鍵は無い
             let typed = keys
                 .get(clauses.focus)
                 .filter(|keys| !keys.is_empty() && **keys != unit.reading);
@@ -311,6 +300,12 @@ impl Engine {
             }
         }
         let mut response = clauses.response(&widths);
+        mark_chosen(
+            &clauses,
+            &mut self.choices,
+            self.settings.learning_threshold,
+            &mut response,
+        );
         for (clause, keys) in response.clauses.iter_mut().zip(keys) {
             clause.input = if keys.is_empty() {
                 clause.reading.clone()
@@ -327,7 +322,6 @@ impl Engine {
         let input = self.composing_text.input();
         let (mut start, mut surface) = (0, 0);
         let count = clauses.units.len();
-        // 打鍵の先頭から n 個の読みの文字数。文節ごとに作り直さないように、まとめて数える
         let lengths: Vec<usize> = if count < 2 {
             Vec::new()
         } else {
@@ -344,7 +338,6 @@ impl Engine {
             let end = if index + 1 == count {
                 input.len()
             } else {
-                // `input_boundary` と同じ境目
                 let found = lengths.iter().rposition(|&length| length <= surface);
                 found.unwrap_or(0).max(start)
             };
@@ -367,7 +360,6 @@ impl Engine {
         let Some(first) = clauses.units.first() else {
             return;
         };
-        // 打ち間違いを直した読みで区切ったときは、打った文字と対応しないので確定しない
         if !self
             .composing_text
             .convert_target()
@@ -411,20 +403,16 @@ impl Engine {
     /// 入力全体を文節に分ける。読みが空なら None。
     /// `keep_shown`（ライブ変換）では、いま表示している先頭の候補で区切り、表示を変えない。
     pub(super) fn start_clauses(&mut self, keep_shown: bool) -> Option<ClauseConversion> {
-        // 打ち間違いを直した候補を先頭に出しているときは、直した読みで区切る
         let corrected = self
             .corrected_reading
             .clone()
             .filter(|_| self.composing_text.is_at_end_index());
-        // カーソルが途中の間は、変換した候補を表示していない。「しよう」に並べ直した候補も、区切りに使う
         let shown = ((keep_shown || corrected.is_some() || self.reordered)
             && self.composing_text.is_at_end_index())
         .then(|| self.last_candidates.first())
         .flatten()
         .cloned();
         let typed = i32::try_from(self.composing_text.input().len()).unwrap_or(i32::MAX);
-        // 校正支援が足した候補は語を持たないので、区切れない。記憶だけの先頭を外すと先頭に来る。
-        // 打った全体の候補なら表示のまま 1 文節にし、そうでなければ変換し直す
         let wordless = shown
             .as_ref()
             .filter(|(_, wire, candidate)| candidate.data.is_empty() && *wire >= typed)
@@ -439,7 +427,6 @@ impl Engine {
             return None;
         }
         let length = character_count(&reading);
-        // 表示は、候補の語のうち読みに収まるものと、残りのかな（`construct_candidate_string`）
         let shown = shown.map(|mut candidate| {
             candidate.data.truncate(fitting_count(&candidate, length));
             candidate
@@ -451,7 +438,6 @@ impl Engine {
             let single = std::mem::replace(&mut self.zenzai_inference_limit, WHOLE_INFERENCE_LIMIT);
             let options = self.sentence_options();
             self.zenzai_inference_limit = single;
-            // 予測候補を避けて、読みの全体と一致する候補で区切る
             let candidates = self
                 .converter
                 .request_candidates(&self.composing_text, &options)
@@ -460,7 +446,6 @@ impl Engine {
                 .into_iter()
                 .find(|candidate| reads_as(candidate, &reading))
                 .map(|candidate| {
-                    // 辞書だけの変換が同じ読みのものでなければ、比べられない
                     let comparable = self
                         .dictionary_top
                         .as_ref()
@@ -474,7 +459,6 @@ impl Engine {
         let whole = reading.clone();
         let reading = characters(&reading);
         let mut units = self.divide_reading(&reading, found.as_ref(), &self.left_words());
-        // 学習の記憶を使わない区切りが表示と違う文字列になるなら、表示している候補で区切る
         if let Some(shown) = shown {
             let kept = divide(&reading, Some(&shown));
             if joined(&units) != joined(&kept) {
@@ -510,7 +494,6 @@ impl Engine {
             let mut options = self.options();
             options.zenzai_mode = ZenzaiMode::off();
             options.require_japanese_prediction = PredictionMode::Disabled;
-            // 長いものから試す
             let count = runs.into_iter().rev().find_map(|(count, reading)| {
                 self.convert_apart(&reading, &options)
                     .iter()
@@ -568,7 +551,6 @@ impl Engine {
             return divide(reading, learned);
         }
         let mut units = divide(reading, plain.as_ref());
-        // 全体の文字列が同じなら、どの文節にも学習で変わるところは無い
         if learned.map(|candidate| &candidate.text) != plain.as_ref().map(|c| &c.text) {
             let mut options = self.options();
             let mut left = left.to_vec();
@@ -608,7 +590,6 @@ impl Engine {
         let mut options = original.clone();
         options.learning_type = LearningType::Nothing;
         let candidates = self.convert_apart(reading, &options);
-        // 変換を挟まずに学習の保存や登録が来ても効くように、すぐ元に戻す
         self.converter.update_learning_config(LearningConfig {
             learning_type: original.learning_type,
             max_memory_count: original.max_memory_count,
@@ -645,7 +626,6 @@ impl Engine {
         let Some((head, tail)) = rest.split_at_checked(length) else {
             return;
         };
-        // これ以上伸び縮みできないときは、選んだ候補を保つ
         if length == current {
             return;
         }
@@ -681,7 +661,6 @@ impl Engine {
         }
         let mut at = chosen::DATE_POSITION.min(unit.choices.len());
         for text in dates::candidates(&unit.reading) {
-            // 再変換の元の表記が、同じ日付のことがある
             if unit.choices.iter().all(|choice| choice.text != text) {
                 unit.choices.insert(
                     at,
@@ -703,7 +682,6 @@ impl Engine {
                 note: "",
             });
         }
-        // 0 番目は区切ったときの文字列なので、かなのままでも残す
         let mut index = 0;
         unit.choices.retain(|choice| {
             index += 1;
@@ -712,7 +690,6 @@ impl Engine {
         if self.settings.proofreading {
             self.proofread_clause(unit);
         }
-        // 再変換の 0 番目は元の表記（literal）なので、`push` は同じ文字列の変換した候補も足している
         if let Some((first, rest)) = unit.choices.split_first() {
             if first.literal && rest.iter().any(|choice| choice.text == first.text) {
                 let original = first.text.clone();
@@ -729,8 +706,6 @@ impl Engine {
     /// 1 文節の読み `reading` を、辞書と学習で変換した候補。
     pub(super) fn clause_candidates(&mut self, reading: &str) -> Vec<Candidate> {
         let mut options = self.options();
-        // ここで Zenzai を有効にするなら、client の `ClientAction::uses_context`
-        // （文脈を送る操作の判定）も直すこと
         options.zenzai_mode = ZenzaiMode::off();
         options.require_japanese_prediction = PredictionMode::Disabled;
         options.n_best = CLAUSE_CANDIDATE_COUNT;
@@ -786,7 +761,6 @@ fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {
         if katakana > 0 && index > 0 {
             runs.push((index + 1, reading.clone()));
         } else if katakana == 0 && !reading.is_empty() {
-            // 語の終わりだけがひらがなの別の語になったもの（「ウォードッグ」+「す」）
             if let Some(tail) = words
                 .first()
                 .filter(|word| word.word == word.ruby.to_hiragana())

@@ -17,21 +17,17 @@ use user_dictionary_sync::store::{self, Paths};
 
 #[derive(Debug)]
 pub struct AppState {
-    // 最後に読んだ結果（読めなかったときは理由）。get_config のたびに読み直す
     settings: Mutex<Result<AppConfig, String>>,
     ipc: ipc::IPCService,
-    // 開くように指定されて、画面がまだ取り出していないページ
     page: Mutex<Option<&'static str>>,
 }
 
 /// 設定を読み、無い項目を補って書き戻す。読めないファイルは上書きしない。
 fn load_settings() -> Result<AppConfig, String> {
     let config = AppConfig::try_read()?;
-    // 同じ内容を書き直すと、開いている設定アプリの保存とぶつかるので、変わるときだけ書く
     if !shared::settings_path().is_some_and(|path| file_holds(&path, &config)) {
-        // 書けなくても（読み取り専用など）、表示はできる。保存のときに理由が出る
         if let Err(error) = config.try_write() {
-            eprintln!("Failed to write the settings: {error}");
+            shared::log_error!("Failed to write the settings: {error}");
         }
     }
     Ok(config)
@@ -47,9 +43,7 @@ fn file_holds(path: &std::path::Path, config: &AppConfig) -> bool {
 impl AppState {
     fn new() -> Self {
         AppState {
-            // 書き戻しは、2 つ目の起動でないと分かってから行う（`run` の `setup`）
             settings: Mutex::new(AppConfig::try_read()),
-            // server には呼び出しのときに接続するので、動いていなくても失敗しない
             ipc: ipc::IPCService::new().expect("failed to create the IPC runtime"),
             page: Mutex::new(requested_page(std::env::args())),
         }
@@ -62,8 +56,8 @@ impl AppState {
         let sent = tauri::async_runtime::spawn_blocking(move || ipc.clone().update_config()).await;
         match sent {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => eprintln!("Failed to notify the server: {error}"),
-            Err(error) => eprintln!("Failed to notify the server: {error}"),
+            Ok(Err(error)) => shared::log_error!("Failed to notify the server: {error}"),
+            Err(error) => shared::log_error!("Failed to notify the server: {error}"),
         }
     }
 }
@@ -101,7 +95,6 @@ fn initial_page(state: tauri::State<AppState>) -> Option<&'static str> {
 
 /// 開いている間にもう一度起動されたときは、今の窓を前に出し、ページの指定があれば画面に移らせる。
 fn show_running_window(app: &tauri::AppHandle, arguments: Vec<String>) {
-    // 窓や画面の準備の前でも失わないように、指定は先に置く
     let requested = app
         .try_state::<AppState>()
         .is_some_and(|state| keep_page(&state.page, arguments));
@@ -119,8 +112,6 @@ fn show_running_window(app: &tauri::AppHandle, arguments: Vec<String>) {
 #[tauri::command]
 fn get_config(state: tauri::State<AppState>) -> Result<AppConfig, String> {
     let mut settings = state.settings.lock().unwrap();
-    // 外で書き換えた設定を次の保存で戻さないように、ファイルから読む。
-    // 画面を開くだけで手で書いた内容を整え直さないように、書き戻し（load_settings）は起動時だけ
     *settings = AppConfig::try_read();
     settings.clone()
 }
@@ -140,12 +131,10 @@ async fn update_config(
 ) -> Result<(), String> {
     {
         let mut settings = state.settings.lock().unwrap();
-        // 今のファイルが読めない（壊れている）間は、上書きしない
         let config = keep_dictionary_sync(new_config, AppConfig::try_read()?);
         config.try_write()?;
         *settings = Ok(config);
     }
-    // server の応答を待つ間は、ロックを持たない
     state.notify_server_async().await;
     Ok(())
 }
@@ -162,10 +151,11 @@ async fn get_user_dictionary() -> Result<shared::user_dictionary::UserDictionary
     store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())
 }
 
-/// ユーザー辞書のファイルの更新時刻（ナノ秒の数字の文字列）。窓に戻ったときに、一覧を読み直すかを決めるのに使う。
+/// ユーザー辞書のファイルの更新時刻と大きさ（比べるための文字列。無ければ空）。窓に戻ったときに、一覧を読み直すかを決めるのに使う。
 #[tauri::command]
 fn user_dictionary_modified() -> Result<String, String> {
-    Ok(store::dictionary_modified(&dictionary_paths()?).to_string())
+    let stamp = store::stamp(&dictionary_paths()?.dictionary());
+    Ok(stamp.map_or_else(String::new, |(modified, size)| format!("{modified}-{size}")))
 }
 
 /// 1 語を確かめて、整えた形を返す。使えなければ理由を返す。
@@ -212,7 +202,6 @@ fn read_import_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
     if file.metadata().map_err(failed)?.len() > max {
         return Err(dictionary_transfer::too_large());
     }
-    // 調べた後に大きくなっても、上限より先は読まない
     let mut bytes = Vec::new();
     file.take(max + 1).read_to_end(&mut bytes).map_err(failed)?;
     Ok(bytes)
@@ -261,7 +250,6 @@ async fn find_words_in_documents(
         let (path, name) = chosen(file)?;
         let bytes = read_import_file(&path).map_err(|reason| format!("{name}: {reason}"))?;
         let part = document_import::text(&name, bytes, &mut unread)?;
-        // 区切りの改行も数える。上限を超えたら、残りのファイルは読まない
         length += part.chars().count() + 1;
         document_import::check_length(length)?;
         text.push_str(&part);
@@ -360,7 +348,7 @@ async fn reset_learning(state: tauri::State<'_, AppState>) -> Result<(), String>
         .map_err(|error| error.to_string())
         .and_then(|sent| sent.map_err(|error| error.to_string()))
         .map_err(|error| {
-            eprintln!("Failed to reset learning: {error}");
+            shared::log_error!("Failed to reset learning: {error}");
             "変換サーバーに依頼できませんでした。Windows にサインインし直してから、もう一度消去してください。"
                 .to_string()
         })
@@ -378,8 +366,6 @@ async fn rewrite_status(
         .map_err(|error| error.to_string())
 }
 
-// Zenzai が使えるか。モデル（zenz.gguf）が Inno の導入先（server が読む場所）にあり、
-// CPU が llama.cpp の前提の命令を持つこと。開発中は別の場所から動くので、自分の隣は見ない。
 /// 使えないときは、画面にそのまま出す理由を返す。
 #[tauri::command]
 fn zenzai_available() -> Result<(), String> {
@@ -399,7 +385,6 @@ fn zenzai_available() -> Result<(), String> {
     Ok(())
 }
 
-// 選べるフォント（インストール済みのファミリー名）。時間がかかるので、`async`（画面のスレッドの外）で動かす。
 #[tauri::command]
 async fn list_fonts() -> Result<Vec<String>, String> {
     fonts::system_font_families()
@@ -437,15 +422,11 @@ async fn choose_app(window: tauri::WebviewWindow) -> Result<Option<apps::AppEntr
     .map_err(|error| error.to_string())?
 }
 
-// 同梱フォントのバイト列。設定アプリのプレビューで、同梱フォントを `FontFace` として読み込むのに使う。
 #[tauri::command]
 async fn bundled_font(name: String) -> Result<tauri::ipc::Response, String> {
     fonts::bundled_font(&name).map(tauri::ipc::Response::new)
 }
 
-// 窓の背景色（src/index.css の --background と --foreground と同じ値。xp だけは XP の青いタイトルバーにする）。
-// (背景, 文字) を 0x00BBGGRR で返す。
-// `theme` は自動を除いた配色の名前。
 fn window_colors(theme: &str) -> (u32, u32) {
     match theme {
         "dark" => (0x001E_1C1C, 0x00F7_F5F5),
@@ -458,7 +439,6 @@ fn window_colors(theme: &str) -> (u32, u32) {
     }
 }
 
-// 配色の明暗。自動は None（Windows の設定に従う）。
 fn window_scheme(theme: &str) -> Option<tauri::Theme> {
     match theme {
         "light" | "pastel-pink" | "pastel-blue" | "pastel-aurora" | "xp" => {
@@ -469,7 +449,6 @@ fn window_scheme(theme: &str) -> Option<tauri::Theme> {
     }
 }
 
-// タイトルバーと窓の枠を、窓の背景色に合わせる。境目が見えなくなる（Windows 11）。古い Windows では効かないだけ。
 fn apply_window_colors(window: &tauri::WebviewWindow, theme: &str) {
     use windows::Win32::{
         Foundation::HWND,
@@ -506,7 +485,6 @@ fn apply_window_colors(window: &tauri::WebviewWindow, theme: &str) {
     }
 }
 
-// 設定アプリの配色（`mode` は設定の名前）。`resolved` は、実際の明暗（light か dark）。
 #[tauri::command]
 fn set_window_theme(window: tauri::WebviewWindow, mode: String, resolved: String) {
     let scheme = window_scheme(&mode);
@@ -516,25 +494,22 @@ fn set_window_theme(window: tauri::WebviewWindow, mode: String, resolved: String
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    shared::log::init("settings");
     let app_state = AppState::new();
 
     tauri::Builder::default()
-        // 2 つ目の起動を終わらせて、1 つ目の窓を使う。プラグインは最初に登録する
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
             show_running_window(app, arguments)
         }))
         .manage(app_state)
         .manage(support::Support::default())
         .setup(|app| {
-            // 2 つ目の起動はここに来ない。1 つ目の保存を、先に読んだ古い内容で上書きしない
             if let Ok(mut settings) = app.state::<AppState>().settings.lock() {
                 *settings = load_settings();
             }
             dictionary_sync::forget_unused_google_drive();
-            // 起動直後の色。画面の読み込みが済んだら、画面側が改めて指定する
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&format!("KuzuKey v{}", app.package_info().version));
-                // 起動時に読み込み済みの設定を使う（ファイルを読み直さない）
                 let theme = app
                     .state::<AppState>()
                     .settings
@@ -555,7 +530,6 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
-        // Rust 側からだけ呼ぶので、capabilities には足さない（画面からのファイル選択は許可しない）
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             initial_page,
@@ -619,7 +593,6 @@ mod tests {
     fn a_requested_page_is_taken_only_once() {
         let page = Mutex::new(None);
         assert!(keep_page(&page, arguments("--page=dictionary")));
-        // ページの指定が無い起動は、置いてある指定を消さない
         assert!(!keep_page(&page, arguments("")));
         assert_eq!(take_page(&page), Some("/dictionary"));
         assert_eq!(take_page(&page), None);
@@ -633,7 +606,6 @@ mod tests {
         assert_eq!(take_page(&page), Some("/about?updated"));
     }
 
-    // 起動時の書き戻しは、この判定が「同じ」なら省く。違う内容を「同じ」とすると、足した項目が書かれない
     #[test]
     fn only_the_written_form_is_current() {
         let path =

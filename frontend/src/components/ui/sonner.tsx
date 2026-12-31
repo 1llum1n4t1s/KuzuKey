@@ -15,8 +15,6 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-border": "var(--border)",
         } as React.CSSProperties
       }
-      // 通知の中のボタンは、画面の副ボタン（Button の secondary・sm）の見た目にそろえる。
-      // sonner の既定の指定より優先させるので ! を付ける
       toastOptions={{
         classNames: {
           actionButton:

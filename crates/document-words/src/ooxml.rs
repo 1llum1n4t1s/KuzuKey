@@ -150,7 +150,6 @@ impl<'a> Package<'a> {
         kind: &str,
         prefixes: &[&str],
     ) -> Vec<String> {
-        // 書き方だけが違う名前は、番号で見つけたほうを読む
         let mut seen = HashSet::new();
         let mut names: Vec<String> = prefixes
             .iter()
@@ -178,7 +177,6 @@ impl<'a> Package<'a> {
 
     /// `prefix` の後に番号が付いた XML（`slide3.xml` など）を、番号の順に返す
     fn numbered(&self, prefix: &str) -> Vec<String> {
-        // 番号、小文字の名前、決まった大文字小文字と違うか、実際の名前
         let mut names: Vec<(u32, String, bool, String)> = self
             .exact
             .keys()
@@ -214,15 +212,12 @@ fn relationships(xml: &str) -> Option<Vec<(String, String)>> {
             Event::Start(tag) | Event::Empty(tag)
                 if tag.local_name().as_ref() == "Relationship" =>
             {
-                // 属性値の `&amp;` などは戻してから使う
                 let attribute = |name| {
                     let found = tag.try_get_attribute(name).ok()??;
                     let value = found.normalized_value(XmlVersion::Implicit1_0).ok()?;
                     Some(value.into_owned())
                 };
-                // 外部の指し先はパッケージの部品ではない
                 if attribute("TargetMode").as_deref() != Some("External") {
-                    // 標準の 2 つの形式（transitional と strict）で、種類は名前空間だけが違う
                     entries.extend(attribute("Type").zip(attribute("Target")));
                 }
             }

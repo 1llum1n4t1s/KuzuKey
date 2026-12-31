@@ -12,7 +12,6 @@ pub fn text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
     let main = package.main_part("xl/workbook.xml");
     package.read(&main)?;
     let (folder, file) = main.split_at(main.rfind('/').map_or(0, |slash| slash + 1));
-    // 文字のセルが無いブックには、共有の文字列の表が無い
     let relationships = package.relationships(folder, file);
     let mut default = format!("{folder}sharedStrings.xml");
     if package.find(&default).is_none() {
@@ -59,7 +58,6 @@ fn shared_strings(xml: &str) -> Option<Vec<String>> {
                 "rPh" => phonetic += 1,
                 _ => {}
             },
-            // 中身の無い項目も、番号がずれないように数える
             Event::Empty(tag) if tag.local_name().as_ref() == "si" => strings.push(String::new()),
             Event::End(tag) => match tag.local_name().as_ref() {
                 "si" => strings.push(std::mem::take(&mut current)),
@@ -89,7 +87,6 @@ struct Sheets {
 impl Sheets {
     fn parse(&mut self, xml: &str) -> Option<()> {
         let mut reader = Reader::from_str(xml);
-        // セルの種類（`t` 属性）と、その中身
         let mut kind = String::new();
         let mut value = String::new();
         let (mut in_value, mut phonetic) = (false, 0);
@@ -104,7 +101,6 @@ impl Sheets {
                             .unwrap_or_default();
                         value.clear();
                     }
-                    // `v` は値、`t` はセルに直接書いた文字列
                     "v" | "t" => in_value = true,
                     "rPh" => phonetic += 1,
                     _ => {}
@@ -135,7 +131,6 @@ impl Sheets {
                 "" => None,
                 index => Some(self.shared.get(index.parse::<usize>().ok()?)?.as_str()),
             },
-            // 直接書いた文字列と、式の結果の文字列
             "str" | "inlineStr" => Some(value),
             _ => None,
         };

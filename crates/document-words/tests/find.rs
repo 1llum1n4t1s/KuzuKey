@@ -71,7 +71,6 @@ fn written_readings_win_over_guesses() {
         readings("名物の久寿餅（くすもち）を買う"),
         [pair("久寿餅", "くすもち")]
     );
-    // 英語の言葉は、空白も含める
     assert_eq!(
         readings("これは Job Controller（ジョブコントローラー）です"),
         [pair("Job Controller", "じょぶこんとろーらー")]
@@ -92,14 +91,18 @@ fn english_words_count_every_use_and_sentences_are_not_words() {
 
 #[test]
 fn written_readings_far_from_the_guess_need_a_check() {
-    assert!(find("中腎（かっこ）").iter().all(|f| f.uncertain));
+    let found = find("中腎（かっこ）");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].reading.as_str(), found[0].uncertain),
+        ("かっこ", true)
+    );
     assert_eq!(readings("人気（とても）がある"), []);
 }
 
 #[test]
 fn unusable_or_huge_readings_are_dropped() {
     assert_eq!(readings("ヺルガノンを弾く"), []);
-    // 長さの 2 乗の時間がかかると終わらない
     let long = format!("{}（{}）", "ア".repeat(400_000), "イ".repeat(400_000));
     assert_eq!(readings(&long), []);
 }

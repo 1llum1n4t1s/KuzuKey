@@ -21,17 +21,14 @@ fn a_dictionary_word_is_not_split_by_zenzai() {
         ("", "みしてい", "未指定"),
         ("Nuntiusへのeffort設定は", "みしてい", "未指定"),
         ("", "みていぎ", "未定義"),
-        // 文の中の語だけを置き換え、文節に分けても同じ文になる
         ("", "ぎいんのふたいほとっけん", "議員の不逮捕特権"),
         ("", "せんごはだかいっかんから", "戦後裸一貫から"),
-        // 分けた方が自然な読みは、そのまま
         ("", "きょうは", "今日は"),
         ("", "かいました", "買いました"),
     ] {
         engine.clear_text();
         engine.forget_left();
         engine.set_context(context, "");
-        // 入力中と同じく、1 字ずつ打つ
         let mut first = String::new();
         for c in reading.chars() {
             let composing = engine.append_text(&c.to_string());
@@ -46,7 +43,6 @@ fn a_dictionary_word_is_not_split_by_zenzai() {
         assert_eq!(shown, expected, "{reading}");
     }
 
-    // ローマ字では、次の子音を打った途中でも辞書の語のまま
     engine.clear_text();
     engine.forget_left();
     engine.set_context("", "");

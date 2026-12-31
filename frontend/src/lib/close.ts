@@ -1,4 +1,3 @@
-// 窓を閉じる（× ボタン・Alt+F4）前に、まだ保存していない入力を保存する
 import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { toast } from "sonner";
@@ -39,7 +38,6 @@ async function flush() {
 
 /** 起動時に 1 回呼ぶ。閉じる要求は、`preventDefault` しなければ、処理の後に窓が破棄される。 */
 export function watchClose() {
-    // 保存できないときに閉じるのを止めるのは 1 回だけにして、閉じられなくならないようにする
     let warned = false;
     getCurrentWindow()
         .onCloseRequested(async (event) => {

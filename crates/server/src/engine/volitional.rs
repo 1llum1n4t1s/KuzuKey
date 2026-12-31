@@ -43,14 +43,12 @@ impl Engine {
         let Some(first) = suggestions.first() else {
             return;
         };
-        // 名詞の後ろは `ending` の読みに当たる（「使用下」は「しようか」）
         let Some((noun, (stem, _))) = NOUNS
             .iter()
             .find_map(|noun| Some((noun, first.text.rsplit_once(noun)?)))
         else {
             return;
         };
-        // 名詞だけを覚えていても動かす（「電力を使用する」で覚えた「使用」が、どの文にも効くため）
         if stem.ends_with(PARTICLES) && self.learned_phrase(&format!("{}{noun}", last_char(stem))) {
             return;
         }
@@ -58,7 +56,6 @@ impl Engine {
         let Some(index) = suggestions.iter().position(|s| s.text == wanted) else {
             return;
         };
-        // `suggestions` と `last_candidates` は同じ順に並ぶ
         if let Some(front) = suggestions.get_mut(..=index) {
             front.rotate_right(1);
         }

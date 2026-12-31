@@ -18,7 +18,6 @@ pub async fn forget(index: i32, text: String) -> ForgetCandidateResponse {
             .forget_candidate(ForgetCandidateRequest {
                 index,
                 text,
-                // client の一覧には反映できないので、外さない
                 remove: false,
             })
             .await?;

@@ -247,7 +247,6 @@ fn engine(enable: bool, tuning: Tuning) -> Engine {
     let directory = std::env::temp_dir().join("kuzukey-typo-impl");
     std::fs::create_dir_all(&directory).unwrap();
     let settings = directory.join(format!("measure-{enable}.json"));
-    // 文字セットを絞る設定（候補が減る入力での確かめ用）
     let charset = std::env::var("KZ_CHARSET").unwrap_or_else(|_| "no-surrogate".to_string());
     let json = format!(
         r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}},"candidates":{{"charset":"{charset}"}}}}"#,
@@ -357,7 +356,6 @@ fn measure_typo_correction() {
         let Some(keys) = romaji(&item.reading) else {
             continue;
         };
-        // 打ち直して同じ読みになるものだけ
         let started = Instant::now();
         let result = typed(&mut off, &item, &keys);
         if items.len().is_multiple_of(20) {
@@ -374,7 +372,6 @@ fn measure_typo_correction() {
     }
     eprintln!("items {}", items.len());
 
-    // 1. 正しい入力
     let mut final_changed = Vec::new();
     let mut flicker_states = 0;
     let mut flicker_items = 0;
@@ -431,7 +428,6 @@ fn measure_typo_correction() {
         );
     }
 
-    // 2. 1 か所壊した入力
     let mut rng = Rng(seed);
     let mut kinds: std::collections::BTreeMap<&str, [usize; 5]> = std::collections::BTreeMap::new();
     let mut broken_on_seconds = Vec::new();
@@ -521,7 +517,6 @@ fn dump_typo_scores() {
     let items = items();
     let bench = items.len() - include_str!("data/quality-daily.tsv").lines().count();
     for (index, item) in items.into_iter().enumerate() {
-        // 日常の読み（後ろの quality-daily.tsv の分）は全部、AJIMEE-Bench は `stride` 件に 1 件
         if index < bench && index % stride != 0 {
             continue;
         }
@@ -551,7 +546,6 @@ fn dump_typo_scores() {
             }
         };
         write("correct", &correct, &keys);
-        // 1 か所壊した入力を 3 通り
         for _ in 0..3 {
             let Some((kind, wrong)) = broken(&keys, &mut rng) else {
                 continue;

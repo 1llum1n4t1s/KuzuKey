@@ -110,7 +110,6 @@ async fn edits_clauses() {
     assert_eq!(selected.clauses[1].text, selected.candidates[2]);
     let back = edit(&service, Action::Focus, -1).await;
     assert_eq!(back.clauses[0].text, started.clauses[0].text);
-    // 文節ごとの選択は、注目を移しても保つ
     let again = edit(&service, Action::Focus, 1).await;
     assert_eq!(again.selection, 2);
     assert_eq!(again.clauses, selected.clauses);
@@ -160,10 +159,8 @@ async fn first_space_selects_the_shown_clause() {
 async fn editing_the_reading_discards_the_clauses() {
     let service = service();
 
-    // 読みが無いときは何も返さない
     assert!(edit(&service, Action::Start, 0).await.clauses.is_empty());
 
-    // カーソルが途中でも、入力全体を分ける
     append(&service, "kyouha").await;
     move_by(&service, -2).await;
     let started = edit(&service, Action::Start, 0).await;
@@ -174,7 +171,6 @@ async fn editing_the_reading_discards_the_clauses() {
         assert!(edit(&service, action, 1).await.clauses.is_empty());
     }
 
-    // 打ちかけの子音があっても分けられる
     append(&service, "n").await;
     let started = edit(&service, Action::Start, 0).await;
     assert_eq!(joined_reading(&started), "きょうはあn");
@@ -200,7 +196,6 @@ async fn reports_a_history_that_cannot_be_removed() {
     let (home, service) = learning_service("reset-failure");
     let file = home.path().join("learning/memory.louds");
     std::fs::write(&file, []).unwrap();
-    // 共有を許さずに開くと、消せない
     let held = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(0)
@@ -255,7 +250,6 @@ async fn the_settings_app_resets_the_learning_through_the_pipe() {
         });
         match endpoint.connect_with_connector(connector).await {
             Ok(channel) => break channel,
-            // 待ち受けが始まるまで
             Err(error) => assert!(attempts < 100, "{error}"),
         }
         attempts += 1;
@@ -284,7 +278,6 @@ async fn keeps_the_clauses_after_a_normal_commit() {
     let started = edit(&service, Action::Start, 0).await;
     assert!(started.clauses.len() >= 2, "{:?}", started.clauses);
     assert_eq!(joined_text(&started), committed);
-    // 区切りを決める変換は、まだ保存していない学習を消さない
     let cancelled = edit(&service, Action::Cancel, 0).await;
     assert_eq!(
         cancelled.composing_text.unwrap().suggestions[0].text,
@@ -304,8 +297,6 @@ async fn learns_the_choices_of_committed_clauses() {
         .chars()
         .map(|c| char::from_u32(u32::from(c) + 0x60).unwrap())
         .collect();
-    // 区切ったときの文字列でもかなでもなく、助詞を残した候補を選ぶ。助詞の無い候補（「教派」）は、
-    // 相性の点数に負けて先頭に出ないことがある（ADR-037）
     let particle = first.reading.chars().last().unwrap();
     let index = started
         .candidates
@@ -323,10 +314,8 @@ async fn learns_the_choices_of_committed_clauses() {
     append(&service, "kyouhaiitenkidesu").await;
     let started = edit(&service, Action::Start, 0).await;
     assert_eq!(started.clauses[0].text, chosen);
-    // 文節どうしをつないで覚えないので、区切りは変わらない
     assert_eq!(started.clauses.len(), selected.clauses.len());
 
-    // 通常の確定で文節をつないだ語を覚えても、区切りと文節ごとに選んだ候補は保つ
     edit(&service, Action::Cancel, 0).await;
     commit(&service, String::new()).await;
     let committed = commit_first_suggestion(&service, "kyouhaiitenkidesu").await;
@@ -357,7 +346,6 @@ fn a_single_katakana_commit_does_not_beat_a_repeated_word() {
         };
         choose(&mut engine, usual);
         choose(&mut engine, usual);
-        // ファイルに保存した回数も、まだ保存していない回数と合わせて数える
         engine.save_learning();
         choose(&mut engine, katakana);
         assert_eq!(first(&mut engine), usual);
@@ -379,7 +367,6 @@ async fn counts_each_commit_once() {
         commit(&service, String::new()).await;
         text
     };
-    // 1 度しか確定していない漢字には、1 度のカタカナが勝つ
     choose("tokusimatarou", "徳島太郎").await;
     choose("tokusimatarou", "トクシマタロウ").await;
     assert_eq!(first("tokusimatarou").await, "トクシマタロウ");
@@ -461,7 +448,6 @@ async fn learns_after_the_configured_number_of_commits() {
             }))
             .await
             .unwrap();
-        // 確定した語の続きではない場所に、打ち直す
         service
             .set_context(Request::new(SetContextRequest::default()))
             .await
@@ -469,11 +455,9 @@ async fn learns_after_the_configured_number_of_commits() {
         let suggestions = append(&service, "kanji").await.suggestions;
         shown.push(suggestions[0].text.clone());
         if shown.len() == 1 {
-            // 同じ候補をもう一度確定できる位置にあること
             assert_eq!(suggestions[index].text, chosen);
         }
     }
-    // 1 回目では順位を変えず、2 回目で覚える
     assert_eq!(shown, [first, chosen]);
 }
 
@@ -484,7 +468,6 @@ async fn keeps_the_width_of_typed_digits() {
     assert!(composing.suggestions.iter().any(|s| s.text == "１個"));
     commit(&service, String::new()).await;
 
-    // かなの読みから作られた数字は、打った数字の幅を受け取らない
     let composing = append(&service, "zyuunizini１kai").await;
     let texts: Vec<&str> = composing
         .suggestions
@@ -512,7 +495,6 @@ async fn lists_both_widths_of_a_typed_digit_clause() {
 #[tokio::test]
 async fn deletes_a_wide_digit_from_a_clause() {
     let service = service();
-    // クライアントと同じく 1 打鍵ずつ送る
     append(&service, "１").await;
     append(&service, "２").await;
     edit(&service, Action::Start, 0).await;
@@ -542,7 +524,6 @@ async fn learns_a_typed_clause_word_on_the_configured_commit() {
     )
     .unwrap();
     let service = service_with(Some(home.settings_file()));
-    // クライアントと同じく 1 打鍵ずつ送り、文節変換で選んで確定する
     let mut positions = Vec::new();
     for _ in 0..3 {
         for key in "kanji".chars() {
@@ -561,7 +542,6 @@ async fn learns_a_typed_clause_word_on_the_configured_commit() {
             .await
             .unwrap();
     }
-    // 1 回目では順位を変えず、2 回目で上がる
     assert_eq!(positions[1], positions[0], "{positions:?}");
     assert!(positions[2] < positions[1], "{positions:?}");
 }
@@ -590,12 +570,10 @@ async fn shows_a_conversion_of_the_typed_reading_first() {
 /// 確定しても打っていない語を数えない。
 #[test]
 fn does_not_learn_words_beyond_the_typed_reading() {
-    // 回数を数えた語が `selections.json` に残るように、覚える回数を大きくする
     let home = common::Home::new("beyond", r#"{"learning":{"enable":true,"threshold":9}}"#);
     let mut engine = home.engine();
     engine.load_config();
 
-    // 出た候補を 1 つずつ確定する。クライアントと同じく 1 打鍵ずつ送る
     let type_word = |engine: &mut Engine| {
         engine.commit_text("", 0);
         for key in "kanji".chars() {
@@ -641,7 +619,6 @@ async fn converts_typed_romaji() {
         .find(|s| s.text == "漢字")
         .unwrap();
     assert_eq!((kanji.corresponding_count, kanji.subtext.as_str()), (5, ""));
-    // 語釈を同じ表記の別の語から選ぶために、候補は読みを持つ
     assert_eq!(kanji.reading, "かんじ");
 
     let mut texts: Vec<&str> = composing_text
@@ -660,7 +637,6 @@ async fn shrinking_by_a_suggested_count_keeps_the_rest() {
     let service = service();
     let composing_text = append(&service, "kyouhaiitenkidesu").await;
 
-    // 先頭の文節だけを確定する候補を 1 つ選び、返した件数と残りが一致することを確かめる
     let partial = composing_text
         .suggestions
         .iter()
@@ -669,7 +645,6 @@ async fn shrinking_by_a_suggested_count_keeps_the_rest() {
     let rest = shrink(&service, partial.corresponding_count).await;
     assert_eq!(rest.hiragana, partial.subtext);
 
-    // 範囲外の offset は全部の確定になる
     let empty = shrink(&service, i32::MAX).await;
     assert_eq!(empty.hiragana, "");
     assert!(empty.suggestions.is_empty());
@@ -693,7 +668,6 @@ async fn edits_at_the_cursor() {
         .unwrap();
     assert_eq!(composing_text.hiragana, "あう");
 
-    // 範囲外の移動と、左端での削除は何も壊さない
     service
         .move_cursor(Request::new(MoveCursorRequest { offset: i32::MIN }))
         .await
@@ -743,11 +717,9 @@ async fn replaces_and_commits_the_first_clause() {
     let started = edit(&service, Action::Start, 0).await;
     let count = started.clauses.len();
     assert!(count >= 2, "{:?}", started.clauses);
-    // 打った文字は、文節ごとに切り分けて返す
     let inputs: String = started.clauses.iter().map(|c| c.input.as_str()).collect();
     assert_eq!(inputs, "kyouhaiitenkidesu");
 
-    // 1 つずつの移動は、端の先が反対の端
     assert_eq!(
         edit(&service, Action::Focus, -1).await.focus,
         count as i32 - 1
@@ -812,7 +784,6 @@ async fn deletes_and_inserts_inside_clauses() {
     let rest: String = tail.iter().map(|c| c.reading.as_str()).collect();
     edit_text(&service, Action::SetText, &first).await;
 
-    // 後ろの文節は変換したまま、注目文節の末尾だけが変わる
     let deleted = edit(&service, Action::DeleteChar, 0).await;
     let mut shorter = first.clone();
     shorter.pop();
@@ -859,7 +830,6 @@ async fn deletes_a_clause() {
     while !last.clauses.is_empty() {
         last = edit(&service, Action::DeleteClause, 0).await;
     }
-    // 全部消した応答は、状態が無いときの空の応答と区別できる
     assert!(last.composing_text.is_some());
     let lost = edit(&service, Action::DeleteClause, 0).await;
     assert!(lost.clauses.is_empty() && lost.composing_text.is_none());
@@ -905,7 +875,6 @@ async fn forgets_a_learned_candidate() {
             remove: false,
         }))
     };
-    // 違う文字列（一覧が変わった）・覚えていない候補は何もしない
     assert!(!forget(index, "感じ").await.unwrap().into_inner().forgotten);
     let other = learned.iter().position(|s| !s.learned).unwrap();
     assert!(
@@ -915,7 +884,6 @@ async fn forgets_a_learned_candidate() {
             .into_inner()
             .forgotten
     );
-    // 忘れてシャードが減ると残る、古いファイル
     let stale = home.path().join("learning/memory5.loudstxt3");
     std::fs::create_dir_all(home.path().join("learning")).unwrap();
     std::fs::write(&stale, b"").unwrap();
@@ -968,7 +936,6 @@ async fn forgotten_words_do_not_come_back() {
             .into_inner()
             .forgotten;
         assert!(forgotten);
-        // 同じ読みのまま変換し直す
         let again = append(&service, "").await.suggestions;
         assert!(again.iter().all(|s| !s.learned), "{keys}: {again:?}");
         append(&service, "h").await;
@@ -1186,7 +1153,6 @@ fn cache_folders(directory: &std::path::Path) -> Vec<String> {
 async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
     let louds_directory = write_settings_directory("kuzukey-server-louds", COMPARISON_DICTIONARY);
     let louds = unhurried_service(louds_directory.join("settings.json"));
-    // user_dictionary_cache が普通のファイルだと、フォルダーを作れず動的の経路に戻る
     let dynamic_directory =
         write_settings_directory("kuzukey-server-dynamic", COMPARISON_DICTIONARY);
     std::fs::write(
@@ -1196,7 +1162,6 @@ async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
     .unwrap();
     let dynamic = unhurried_service(dynamic_directory.join("settings.json"));
 
-    // 片方は LOUDS のフォルダーを作り、もう片方は作っていない
     let folders = cache_folders(&louds_directory);
     assert_eq!(folders.len(), 1, "{folders:?}");
     let folder = louds_directory
@@ -1230,7 +1195,6 @@ async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
                 ),
             }
         }
-        // どちらの経路も、最後の打鍵で、打った全部を使うユーザー語を出す
         let typed = keys.chars().count() as i32;
         for words in [&from_louds, &from_dynamic] {
             let last = words.last().unwrap();
@@ -1244,7 +1208,6 @@ async fn louds_and_dynamic_user_dictionaries_suggest_the_same_candidates() {
             }
         }
     }
-    // 取りこぼし（差が無くなった打鍵）に気づけるよう、固定した差が全部出たことも確かめる
     assert_eq!(seen.len(), known.len());
 
     drop(louds);
@@ -1315,7 +1278,6 @@ async fn reloading_the_user_dictionary_replaces_words_and_the_old_cache() {
     let texts = final_suggestions(&service, "huruita").await;
     assert!(!texts.contains(&"旧短縮QQ".to_string()), "{texts:?}");
 
-    // 空にすると、古いフォルダーも片付き、新語QQも出なくなる
     std::fs::write(directory.join("user_dictionary.json"), r#"{"entries":[]}"#).unwrap();
     reload(&service).await;
     assert!(cache_folders(&directory).is_empty());
@@ -1389,7 +1351,6 @@ fn reconverts_a_committed_text() {
     assert_eq!(composing.hiragana, "きょうはいいてんきで3こ");
     assert!(!composing.suggestions.is_empty());
 
-    // どの文節も、0 番目が元の表記で、同じ候補は 2 つ無い
     for (index, segment) in segments.iter().enumerate() {
         let value = i32::from(index > 0);
         let focused = engine.edit_clauses(Action::Focus, value);
@@ -1416,7 +1377,6 @@ fn reconverts_a_committed_text() {
     assert_eq!(joined_reading(&resized), "きょうはいいてんきで3こ");
     assert_eq!(resized.clauses[0].reading, "きょう");
 
-    // 変換できないときは、何も入力していない状態になる
     assert_eq!(engine.reconvert(&[]), EditClausesResponse::default());
     assert_eq!(engine.edit_clauses(Action::Start, 0).clauses, []);
 }
@@ -1457,17 +1417,14 @@ fn decides_clauses_in_any_order() {
     engine.reconvert(&phrases(&FOUR_PHRASES));
     engine.edit_clauses(Action::Focus, 1);
 
-    // 印を付けるだけで、文字列は変わらず、注目は右の未決定へ
     let marked = engine.edit_clauses(Action::Decide, 0);
     assert_eq!(decided(&marked), [false, true, false, false]);
     assert_eq!((marked.committed, marked.focus), (0, 2));
     assert_eq!(joined_text(&marked), "今日は良い天気で歩く");
 
-    // 移動は決定済みを飛ばす
     assert_eq!(engine.edit_clauses(Action::Focus, -1).focus, 0);
     assert_eq!(engine.edit_clauses(Action::Focus, 1).focus, 2);
     assert_eq!(engine.edit_clauses(Action::Focus, i32::MAX).focus, 3);
-    // 最後を決定すると、左端から
     let marked = engine.edit_clauses(Action::Decide, 0);
     assert_eq!((marked.committed, marked.focus), (0, 0));
     assert_eq!(engine.edit_clauses(Action::Focus, i32::MAX).focus, 2);
@@ -1475,7 +1432,6 @@ fn decides_clauses_in_any_order() {
     assert_eq!(engine.edit_clauses(Action::Focus, -1).focus, 2);
     assert_eq!(engine.edit_clauses(Action::Focus, i32::MIN).focus, 0);
 
-    // 先頭から続く決定済みは確定し、残りの印は残る
     let committed = engine.edit_clauses(Action::Decide, 0);
     assert_eq!((committed.committed, committed.focus), (2, 0));
     assert_eq!(texts(&committed), ["天気で", "歩く"]);
@@ -1493,7 +1449,6 @@ fn commits_typed_clauses_decided_out_of_order() {
     assert_eq!(engine.edit_clauses(Action::Decide, 0).committed, 0);
     engine.edit_clauses(Action::Focus, i32::MIN);
     let rest = engine.edit_clauses(Action::Decide, 0);
-    // 最後の 1 つは残す（client が全体の確定にする）
     let committed = (count - 1).min(2);
     assert_eq!(rest.committed, i32::try_from(committed).unwrap());
     let reading: String = started.clauses[committed..]
@@ -1520,7 +1475,6 @@ fn edits_around_decided_clauses() {
     engine.edit_clauses(Action::Decide, 0);
     engine.edit_clauses(Action::Focus, i32::MIN);
 
-    // 決定済みの「天気で」は、伸ばしても越えず、壊れない
     let resized = (0..10)
         .map(|_| engine.edit_clauses(Action::Resize, 1))
         .last()
@@ -1529,7 +1483,6 @@ fn edits_around_decided_clauses() {
     assert_eq!(texts(&resized)[1..], ["天気で", "歩く"]);
     assert_eq!(decided(&resized), [false, true, false]);
 
-    // 消した後の注目は、決定済みを避ける
     let deleted = engine.edit_clauses(Action::DeleteClause, 0);
     assert_eq!(texts(&deleted), ["天気で", "歩く"]);
     assert_eq!(deleted.focus, 1);
@@ -1553,7 +1506,6 @@ fn commits_a_decided_clause_left_at_the_head_by_a_deletion() {
 
     let committed = engine.edit_clauses(Action::CommitFirst, 0);
     assert_eq!(texts(&committed), texts(&deleted)[1..]);
-    // 注目は、同じ文節のまま
     assert_eq!((deleted.focus, committed.focus), (1, 0));
 }
 
@@ -1575,7 +1527,6 @@ fn learns_a_decided_clause_once_when_committed() {
         second.learned[index]
     };
 
-    // 2 番目に印を付けてから 1 番目を決定して 2 番目まで確定し、残りを全体の確定にする
     choose(&mut engine);
     assert_eq!(engine.edit_clauses(Action::Decide, 0).committed, 0);
     engine.edit_clauses(Action::Focus, i32::MIN);
@@ -1600,14 +1551,12 @@ fn learns_only_the_reconverted_clauses() {
         [first, second]
     };
 
-    // 元の表記のまま確定しても、何も覚えない
     engine.reconvert(&segments);
     engine.commit_text("今日の感じ", 0);
     let [first, second] = learned_clauses(&mut engine);
     assert!(!first.learned.contains(&true), "{:?}", first.candidates);
     assert!(!second.learned.contains(&true), "{:?}", second.candidates);
 
-    // 2 番目の文節だけ選び直して確定する
     let index = second.candidates.iter().position(|c| c == "幹事").unwrap();
     let selected = engine.edit_clauses(Action::Select, i32::try_from(index).unwrap());
     engine.commit_text(&joined_text(&selected), 0);

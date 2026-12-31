@@ -96,7 +96,7 @@ fn worker(settings_file: Option<&Path>, refresh: &dyn Fn(bool), waker: &Waker) {
     let mut active = false;
     let mut delay = START_DELAY;
     let mut busy_runs = 0_u32;
-    // 起動時の行き先は「変わった」とみなさない（前回うまくいった時刻を残す）
+    let mut logged = Vec::new();
     let mut destination = Destination::default();
     if let Some(settings) = dictionary_sync_settings(settings_file) {
         destination.observe(&settings);
@@ -105,21 +105,19 @@ fn worker(settings_file: Option<&Path>, refresh: &dyn Fn(bool), waker: &Waker) {
     loop {
         waker.wait(delay);
         delay = POLL;
-        // 設定を読めない間は今の状態を変えず、busy と同じように少し後でやり直す
         let Some(settings) = dictionary_sync_settings(settings_file) else {
             reload_guarded(refresh, false);
             retry_soon(&mut busy_runs, &mut delay);
             continue;
         };
-        // つなぎ直したり、方式やフォルダーを変えたりしたら、前の行き先の状態は使わない
         if destination.observe(&settings) {
             drive = None;
             memory.reset();
             last_success = 0;
+            logged.clear();
         }
         let connection = settings.drive_connection.as_str();
         if !settings.enable || (settings.folder.is_empty() && connection.is_empty()) {
-            // 止めている間は、フォルダーに触らない。再開したときは、全部を読み直す
             if active {
                 memory.reset();
                 active = false;
@@ -129,9 +127,7 @@ fn worker(settings_file: Option<&Path>, refresh: &dyn Fn(bool), waker: &Waker) {
             continue;
         }
         active = true;
-        // 設定アプリは、頼んだ後に始まった同期だけを待ち終わりとみなすので、始めた時刻を残す
         let started = store::now_millis();
-        // 前の行き先で見た記録と公開した記録を忘れられるまでは、同期しない
         let outcome = match destination.forget_old(|| store::forget_folder(&paths)) {
             Err(error) => Outcome {
                 error: Some(match error {
@@ -172,7 +168,9 @@ fn worker(settings_file: Option<&Path>, refresh: &dyn Fn(bool), waker: &Waker) {
         if succeeded {
             last_success = started;
         }
-        report(&outcome);
+        if let Some(error) = first_failure(&mut logged, outcome.error) {
+            shared::log_error!("User dictionary sync failed: {error:?}");
+        }
         let written = status::write(
             &paths,
             &Status {
@@ -244,18 +242,23 @@ fn run_drive_guarded(cycle: &Cycle<'_>, drive: &mut Option<Drive>, memory: &mut 
         };
     };
     let outcome = guarded(memory, |memory| cycle.run(client, memory));
-    // 保存した許可を、次の回で読み直す
     if outcome.error == Some(ErrorKind::SignInRequired) {
         *drive = None;
     }
     outcome
 }
 
-/// 失敗だけを、種別でログに残す（語・コメント・パスは書かない）。
-fn report(outcome: &Outcome) {
-    if let Some(error) = outcome.error {
-        shared::log_error!("User dictionary sync failed: {error:?}");
+/// ログに残す失敗の種別（語・コメント・パスは書かない）。同じ種別は、同期がうまくいくまで 1 回だけ返す。
+fn first_failure(logged: &mut Vec<ErrorKind>, error: Option<ErrorKind>) -> Option<ErrorKind> {
+    let Some(error) = error else {
+        logged.clear();
+        return None;
+    };
+    if logged.contains(&error) {
+        return None;
     }
+    logged.push(error);
+    Some(error)
 }
 
 /// 短い間隔でやり直す。続けて `BUSY_RETRIES` 回を超えたら、`POLL` のままにする。
@@ -272,7 +275,6 @@ fn guarded(memory: &mut Memory, run: impl FnOnce(&mut Memory) -> Outcome) -> Out
         memory.reset();
         Outcome {
             error: Some(ErrorKind::Other),
-            // 辞書を書いた後かもしれないので、読み直させる
             dictionary_changed: true,
             ..Outcome::default()
         }
@@ -322,10 +324,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failure_is_logged_once_until_the_sync_succeeds() {
+        use ErrorKind::{DriveUnavailable, LockTimeout};
+        let mut logged = Vec::new();
+        let steps = [
+            (Some(DriveUnavailable), true),
+            (Some(DriveUnavailable), false),
+            (Some(LockTimeout), true),
+            (Some(DriveUnavailable), false),
+            (None, false),
+            (Some(DriveUnavailable), true),
+        ];
+        for (error, written) in steps {
+            assert_eq!(
+                first_failure(&mut logged, error).is_some(),
+                written,
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_panicked_run_asks_for_a_reload() {
         let outcome = guarded(&mut Memory::default(), |_| panic!("sync panic for test"));
         assert_eq!(outcome.error, Some(ErrorKind::Other));
-        // 辞書を書いた後かもしれない
         assert!(outcome.dictionary_changed);
     }
 
@@ -341,7 +363,6 @@ mod tests {
             folder: folder.to_string(),
             drive_connection: connection.to_string(),
         };
-        // (忘れる処理を呼んだか, うまくいったか)
         let forget = |destination: &mut Destination, ok: bool| {
             let mut called = false;
             let result = destination.forget_old(|| {
@@ -355,12 +376,10 @@ mod tests {
             (called, result.is_ok())
         };
         let mut destination = Destination::default();
-        // 起動時の最初の値は、変わったとみなさない
         assert!(!destination.observe(&settings("a", "")));
         assert_eq!(forget(&mut destination, true), (false, true));
         assert!(destination.observe(&settings("b", "")));
         assert_eq!(forget(&mut destination, false), (true, false));
-        // 成功するまで残る
         assert!(!destination.observe(&settings("b", "")));
         assert_eq!(forget(&mut destination, true), (true, true));
         assert_eq!(forget(&mut destination, true), (false, true));

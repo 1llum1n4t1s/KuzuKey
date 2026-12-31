@@ -8,7 +8,6 @@ const FIRST_WHOLE_REIWA_YEAR: i64 = 2020;
 /// 読み `reading` が指す日か年の、日付の表記。ほかの読みでは空。
 pub fn candidates(reading: &str) -> Vec<String> {
     let reading = &finished(reading);
-    // 打鍵ごとに呼ばれるので、日付を指す読みのときだけ時計を見る
     if days(reading).is_none() && years(reading).is_none() {
         return Vec::new();
     }

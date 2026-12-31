@@ -114,7 +114,6 @@ fn read_mozc_rows(mozc: &Path) -> Result<Vec<Row>, Box<dyn Error>> {
     for index in 0..10 {
         let path = mozc.join(format!("dictionary_oss/dictionary{index:02}.txt"));
         for line in fs::read_to_string(path)?.lines() {
-            // 6 列目がある行は、つづり間違いの候補（SPELLING_CORRECTION）なので使わない
             let [ruby, lid, rid, cost, word] = line.split('\t').collect::<Vec<_>>()[..] else {
                 continue;
             };
@@ -131,8 +130,8 @@ fn read_mozc_rows(mozc: &Path) -> Result<Vec<Row>, Box<dyn Error>> {
     Ok(rows)
 }
 
-/// `data/extra-words.tsv` の語のうち、`rows` に無いもの。
-fn extra_rows(rows: &[Row]) -> Result<Vec<Row>, Box<dyn Error>> {
+/// `data/extra-words.tsv` の語のうち、Mozc と azooKey のどちらの辞書にも無いもの。
+fn extra_rows(mozc: &[Row], azookey: &[Row]) -> Result<Vec<Row>, Box<dyn Error>> {
     let cid = *CIDData::from_mozc()
         .get(EXTRA_MOZC_ID)
         .ok_or("unknown Mozc id")?;
@@ -145,7 +144,8 @@ fn extra_rows(rows: &[Row]) -> Result<Vec<Row>, Box<dyn Error>> {
             .split_once('\t')
             .ok_or("extra-words.tsv: expected <reading>\\t<word>")?;
         let ruby = to_katakana(ruby);
-        if rows.iter().any(|row| row.ruby == ruby && row.word == word) {
+        let mut rows = mozc.iter().chain(azookey);
+        if rows.any(|row| row.ruby == ruby && row.word == word) {
             continue;
         }
         extra.push(Row {
@@ -180,7 +180,6 @@ fn add_english(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
         mid: DEFAULT_MID,
         value: -cost / COST_UNIT,
     };
-    // 手で足す語を先に読み、同じ語は 1 つにする
     let lines = include_str!("../../data/english-extra.tsv")
         .lines()
         .chain(include_str!("../../data/english.tsv").lines())
@@ -196,7 +195,6 @@ fn add_english(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
         if !known.insert((ruby.clone(), word.to_lowercase())) {
             continue;
         }
-        // 辞書にある片仮名の語は、品詞によって英単語より後になるので、あっても足す
         if with_katakana.insert(ruby.clone()) {
             rows.push(row(&ruby, &ruby, ENGLISH_KATAKANA_COST));
         }
@@ -219,7 +217,6 @@ fn add_names(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
         .collect();
     let mut ranks = HashMap::<(String, i64), f32>::new();
     let mut added = HashSet::new();
-    // 手で足す名前を先に読み、同じ名前は 1 つにする
     let lines = include_str!("../../data/names-extra.tsv")
         .lines()
         .chain(include_str!("../../data/names.tsv").lines());
@@ -263,9 +260,8 @@ fn write_words(
     out: &Path,
 ) -> Result<(), Box<dyn Error>> {
     let mut rows = read_mozc_rows(mozc)?;
-    rows.extend(extra_rows(&rows)?);
     let azookey_rows = read_rows(azookey)?;
-    // 同じ読みと表記の語が複数あるときは、点数が高いほう
+    rows.extend(extra_rows(&rows, &azookey_rows)?);
     let mut known = HashMap::<(&str, &str), (f32, i64)>::new();
     for row in &azookey_rows {
         let best = known
@@ -306,12 +302,9 @@ fn write_words(
         let (left, right) = word_key(&row.word, row.lcid, row.rcid);
         row.value += scores.get(left, right);
     }
-    // 両方の辞書にある英単語の点数は変えないように、混ぜた後で足す。並びの順が変わらないように words.bin も足さない
     add_english(&mut rows)?;
-    // 表の順を崩さないように、人名にも words.bin は足さない
     add_names(&mut rows)?;
 
-    // 学習とユーザー辞書もこの番号で保存しているので、読みの文字の番号は変えない
     let characters = fs::read(azookey.join("louds/charID.chid"))?;
     let ids = DictionaryBuilder::char_id_map(std::str::from_utf8(&characters)?);
     let total = rows.len();
@@ -406,7 +399,6 @@ fn write_connections(mozc: &Path, azookey: &Path, out: &Path) -> Result<(), Box<
         return Err("the connection table does not match id.def".into());
     }
 
-    // 品詞 ID ごとの、接続を借りる Mozc の品詞
     let count = CIDData::extended_count();
     let mut sources = include_str!("../../data/cid-to-mozc.txt")
         .lines()
@@ -443,7 +435,6 @@ fn write_connections(mozc: &Path, azookey: &Path, out: &Path) -> Result<(), Box<
                 if lcid == UNUSED_CID {
                     return 0.0;
                 }
-                // Mozc の文末の接続は全部0で、点数は boundary.def にある
                 if lcid == eos {
                     return suffix[former];
                 }

@@ -77,7 +77,6 @@ pub fn decode(bytes: &[u8]) -> Option<(String, TextEncoding)> {
     if let Some(rest) = bytes.strip_prefix(b"\xFE\xFF") {
         return utf16(rest, u16::from_be_bytes).map(|text| (text, TextEncoding::Utf16Be));
     }
-    // BOM の無い UTF-16 は UTF-8 としても読めてしまうので、NUL があれば判別できないものにする
     if bytes.contains(&0) {
         return None;
     }
@@ -285,7 +284,6 @@ fn parse_line(columns: &[&str], numeric: bool) -> Result<(UserWord, bool), &'sta
     let &[reading, word, ..] = columns else {
         return Err("列が足りない");
     };
-    // 入力フォーム向けの sanitized の文言を出さないように、先に判定する
     if reading.trim().is_empty() || word.trim().is_empty() {
         return Err("読みか語句が空");
     }
@@ -319,7 +317,6 @@ pub fn parse(text: &str) -> Parsed {
         if line.trim().is_empty() || line.starts_with(['!', '#']) {
             continue;
         }
-        // 使うのは 4 列目まで。タブの多い行で、列の分だけメモリを使わないようにする
         let columns: Vec<&str> = line.splitn(5, '\t').collect();
         if columns.len() >= 2 {
             parsed.data_lines += 1;
@@ -477,20 +474,17 @@ pub fn generate(format: Format, words: &[UserWord]) -> Vec<u8> {
     });
     for word in words {
         let pos = pos_name(format, &word.pos);
-        // ATOK の辞書の書き方に合わせる（Shift_JIS に無い「ゔ」は「う゛」）
         let reading = match format {
             Format::Atok => word.reading.replace('ゔ', "う゛"),
             _ => word.reading.clone(),
         };
         text.extend([&reading, "\t", &word.word, "\t", pos]);
-        // Google は 4 列目を常に書き、他の 2 つはコメントがあるときだけ書く
         if format == Format::Google || !word.comment.is_empty() {
             text.extend(["\t", &word.comment]);
         }
         text.push_str("\r\n");
     }
     match format {
-        // Mozc は BOM が無いと文字コードを推定するので、顔文字などが多いと Shift_JIS と誤る
         Format::Google => [b"\xEF\xBB\xBF", text.as_bytes()].concat(),
         Format::MicrosoftIme | Format::Atok => std::iter::once(0xFEFF)
             .chain(text.encode_utf16())
@@ -540,7 +534,6 @@ mod tests {
             ("ｴﾌ･ｴﾌ", "エフ・エフ"),
             ("う゛ぃおら", "ゔぃおら"),
             ("か\u{3099}は\u{309C}ウ゛", "がぱヴ"),
-            // 合わせる相手の無い濁点・半濁点は、そのまま残す（読みなら除外になる）
             ("あ゛", "あ゛"),
             ("ｱﾞ", "アﾞ"),
             ("ﾜﾟ", "ワﾟ"),
@@ -766,13 +759,11 @@ mod tests {
             assert_eq!(detected, encoding, "{format:?}");
             assert!(text.starts_with(start), "{format:?}: {text}");
             assert!(text.ends_with("\r\n"), "{format:?}");
-            // ATOK には「ゔ」を「う゛」と書く
             let vu = if format == Format::Atok { "う゛" } else { "ゔ" };
             assert!(text.contains(&format!("{vu}ぃおら\t")), "{format:?}");
             let parsed = parse(&text);
             assert_eq!(parsed.words, words, "{format:?}");
             assert!(parsed.excluded.is_empty(), "{format:?}");
-            // Google は見出しが無いので、形式は分からない
             let header = (format != Format::Google).then_some(format);
             assert_eq!(parsed.detected, header, "{format:?}");
         }

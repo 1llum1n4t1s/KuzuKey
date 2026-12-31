@@ -34,7 +34,6 @@ fn kana(keys: &str) -> String {
 /// 打鍵 `keys` の読み（アルファベットが残ってもよい）。打ちかけが `pending` と同じでなければ None。
 fn letters_reading(keys: &str, pending: &str) -> Option<String> {
     let mut kana = kana(keys);
-    // 打ち終わりの「n」は「ん」（「すみませn」）
     if pending.is_empty() && kana.ends_with('n') {
         kana.pop();
         kana.push('ん');
@@ -156,7 +155,6 @@ impl Engine {
                 typo::body(&shown).chars().any(|c| c.is_ascii_lowercase())
             });
         let at = usize::from(!first).min(suggestions.len());
-        // 打ちかけのローマ字は、候補に含めず残りとして扱う
         let pending = reading
             .strip_prefix(typo::body(reading))
             .unwrap_or_default();
@@ -207,7 +205,6 @@ impl Engine {
     fn plain_options(&self) -> ConvertRequestOptions {
         let mut options = self.display_options();
         options.zenzai_mode = ZenzaiMode::off();
-        // 下の点数の下限は文頭から始まる文のものなので、左の文を使わずに選ぶ
         options.left_words.clear();
         options
     }
@@ -265,7 +262,6 @@ impl Engine {
             .unwrap_or_default();
         self.typo_edit = None;
 
-        // 直した (打鍵, 読み)。1 か所で全部直せるものを先に、なければ 2 か所直したもの
         let stuck_letters = typo::stuck_letters(reading);
         let mut partial: Vec<String> = Vec::new();
         let mut readings = self.fixed_readings(keys, pending, stuck_letters, &mut partial);
@@ -292,7 +288,6 @@ impl Engine {
 
         let mut best: Option<(String, String, Candidate)> = None;
         for (variant, kana) in readings {
-            // 打ちかけのアルファベットは含めずに変換する
             let Some(candidate) = self.scored_whole(typo::body(&kana)) else {
                 continue;
             };
@@ -308,7 +303,6 @@ impl Engine {
             self.typo_trace.per_character =
                 Some(candidate.value / character_count(typo::body(kana)).max(1) as f32);
         }
-        // 辞書の点数が読みの長さに比べて低いものは、直せていないとみなす（英単語など）
         let (_, kana, candidate) = best.filter(|(_, kana, candidate)| {
             let length = u16::try_from(character_count(typo::body(kana))).unwrap_or(u16::MAX);
             candidate.value >= MINIMUM_VALUE_PER_CHARACTER * f32::from(length)
@@ -326,7 +320,6 @@ impl Engine {
         stuck_letters: usize,
         partial: &mut Vec<String>,
     ) -> Vec<(String, String)> {
-        // アルファベットが残ると分かる打鍵まで（バイト数ではなく打鍵の数。全角の打鍵もある）
         let Some(stuck) = keys.char_indices().position(|(start, key)| {
             keys.get(..start + key.len_utf8())
                 .is_some_and(|head| typo::is_suspicious(head, &kana(head)))
@@ -372,25 +365,20 @@ impl Engine {
             self.typo_edit = None;
             return None;
         }
-        // 打ったとおりの変換（直前に返した先頭の候補）。読みに収まる語だけを使う
         let length = character_count(body);
         let shown = self.last_candidates.first().map(|(_, _, c)| c.clone())?;
         let shown_ranges = word_ranges(&shown, length);
         let typed: Vec<char> = body.chars().collect();
-        // 続きを予測している（途中まで打った語）か、自然な変換なら探さない
         self.typo_trace.per_character = Some(shown.value / length as f32);
         let natural = self.typo_tuning.search_below * length as f32;
         let search = shown_ranges.len() == shown.data.len() && shown.value < natural;
         if self.typo_edit.is_none() && !search {
             return None;
         }
-        // 直す場所は、比べる点数と同じ、点数だけの変換の区切りで選ぶ。Zenzai の区切りは点数で選んだもの
-        // ではないので、直すべき語が細かく分かれたり、末尾（打ちかけとみなして除く語）に隠れたりする
         let started = std::time::Instant::now();
         let mut plain = self.scored_whole(body)?;
         let ranges = word_ranges(&plain, length);
 
-        // 区切りが違っても、見せた変換で覚えた語だった範囲は直さない
         for (element, &(from, to)) in plain.data.iter_mut().zip(&ranges) {
             let learned = shown
                 .data
@@ -406,7 +394,6 @@ impl Engine {
             }
         }
 
-        // 前に採った直し方を、まだ使えるか確かめて当てる
         if let Some(edit) = self.typo_edit.take() {
             if let Some(found) = self.keep_edit(&edit, keys, pending, &typed, &plain, &ranges) {
                 self.typo_edit = Some(edit);
@@ -418,7 +405,6 @@ impl Engine {
         }
         let mut repeated = false;
         let mut found = self.search_edit(keys, pending, &typed, &plain, &ranges, &mut repeated);
-        // 点の悪い語のまわりを前の打鍵で探し終えていたら、見せた変換の区切りでも探す
         if repeated && ranges != shown_ranges {
             found = self.search_edit(keys, pending, &typed, &shown, &shown_ranges, &mut repeated);
         }
@@ -441,7 +427,6 @@ impl Engine {
         let fixed_keys = edit.apply(keys)?;
         let kana = self.typed_reading(&fixed_keys, pending)?;
         let fixed: Vec<char> = typo::body(&kana).chars().collect();
-        // 直した場所の近くの語。直す前の打鍵のうち、変わった範囲
         let head = edit
             .before
             .chars()
@@ -462,7 +447,6 @@ impl Engine {
             .and_then(|at| lengths.get(at))
             .copied()
             .unwrap_or(0);
-        // 打ちかけの子音も 1 字と数える打鍵の位置ではなく、読みどうしの違う範囲で重なりを見る
         let first = typed.iter().zip(&fixed).take_while(|(a, b)| a == b).count();
         let tail = typed
             .iter()
@@ -471,7 +455,6 @@ impl Engine {
             .take_while(|(a, b)| a == b)
             .count()
             .min(typed.len().min(fixed.len()) - first);
-        // 文字を足すだけの直しでは空の範囲になり、足した場所を中に含む語だけが重なる
         let last = typed.len() - tail;
         let learned = top.data.iter().zip(ranges).any(|(word, &(start, end))| {
             word.metadata.contains(DicdataElementMetadata::IS_LEARNED)
@@ -505,7 +488,6 @@ impl Engine {
         let tuning = self.typo_tuning;
         let started = std::time::Instant::now();
         self.typo_trace.searched = true;
-        // いちばん点の悪い語。末尾の語は打ちかけかもしれないので除く（語が 1 つだけなら含める）
         let judged = if ranges.len() > 1 {
             ranges.len() - 1
         } else {
@@ -516,7 +498,6 @@ impl Engine {
             .iter()
             .zip(ranges)
             .take(judged)
-            // 覚えた語は直さない
             .filter(|(element, _)| {
                 !element
                     .metadata
@@ -525,20 +506,17 @@ impl Engine {
             .map(|(element, &(from, to))| (element.value() / (to - from).max(1) as f32, (from, to)))
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
         let (start, end) = region(ranges, from, to)?;
-        // 直す打鍵の範囲
         let lengths = kana_lengths(keys);
         let first = lengths.iter().position(|&length| length > from)?;
         let last = lengths
             .iter()
             .position(|&length| length >= to)
             .unwrap_or_else(|| lengths.len().saturating_sub(1));
-        // 同じ範囲を、前に探して採れなかったなら探さない
         let searched = slice(typed, start, end);
         if self.typo_searched.contains(&searched) {
             *repeated = true;
             return None;
         }
-        // 直す打鍵は、その語の打鍵に近いものから（上限や時間で、遠いものが落ちるように）
         let mut variants = typo::nn_vowel(keys);
         for ring in 0..=MARGIN {
             for variant in typo::interleave(typo::variant_kinds(
@@ -553,8 +531,6 @@ impl Engine {
         }
 
         let base = self.local_score(typed, start, end, true)?;
-        // 直した読みのうち、直した語の読みが辞書にある語のものを先に変換する（変換は 1 つ数 ms なので、
-        // 上限までに、見込みのあるものを試し終える）
         let mut seen: Vec<String> = vec![format!("{}{pending}", typed.iter().collect::<String>())];
         let mut known: Vec<Variant> = Vec::new();
         let mut unknown: Vec<Variant> = Vec::new();
@@ -570,7 +546,6 @@ impl Engine {
             let Some(region) = edit_region(typed, &fixed, start, end) else {
                 continue;
             };
-            // 直した語（その前後の語を含めた範囲も）の読みが辞書にあるか
             let mut is_word = false;
             for (word_start, word_end) in [edit_region(typed, &fixed, from, to), Some(region)]
                 .into_iter()
@@ -640,8 +615,6 @@ impl Engine {
         let text = slice(chars, start, end);
         let mut options = self.scoring_options();
         options.ignore_learning_memory = !learned;
-        // 点数は、文字セットなどで候補を落とす前のもので比べる（落とした後の読みどおりのカタカナなどが
-        // 直した読みの点数を押し上げて、直さなくてよいものを直さないため）
         let candidate = self
             .convert_apart_raw(&text, &options)
             .into_iter()

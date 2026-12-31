@@ -89,7 +89,6 @@ fn predicts_dictionary_words_only_for_a_client_that_supports_them() {
         assert!(suggestion.reading.starts_with('げ'), "{suggestion:?}");
         assert_ne!(suggestion.text, response.suggestions[shown.len()].text);
     }
-    // 対応していない client には、今までと同じ一覧を返す
     let mut old = || {
         engine.set_client(false, false);
         engine.commit_text("", 0);
@@ -101,7 +100,6 @@ fn predicts_dictionary_words_only_for_a_client_that_supports_them() {
         texts(&old.suggestions),
         texts(&response.suggestions[usize::try_from(response.prediction_count).unwrap()..])
     );
-    // 対応を知らせた入力が終わった後は、知らせない client に返さない
     type_and_commit(&mut engine, "ge", false);
     engine.commit_text("", 0);
     assert_eq!(type_keys(&mut engine, "ge").prediction_count, 0);
@@ -163,7 +161,6 @@ fn joins_partial_commits_into_one_input() {
     let home = Home::new("partial", "{}");
     let mut engine = home.engine();
 
-    // 文節だけの確定の後に、残りを確定する
     start(&mut engine, "kyouhaiitenkidesu", false);
     engine.edit_clauses(Action::Start, 0);
     let rest = engine.edit_clauses(Action::CommitFirst, 0);
@@ -177,7 +174,6 @@ fn joins_partial_commits_into_one_input() {
         "{history:?} {rest}"
     );
 
-    // 候補で先頭だけを確定した後に、残りを確定する
     let response = start(&mut engine, "natunoumi", false);
     let count = usize::try_from(response.prediction_count).unwrap();
     let (index, first) = response
@@ -204,7 +200,6 @@ fn does_not_remember_text_that_is_not_a_candidate() {
 
     start(&mut engine, "genin", false);
     engine.commit_text("候補にない", 0);
-    // F6〜F10 の表示での確定
     start(&mut engine, "gentei", false);
     engine.forget_left();
     engine.commit_text("", 0);
@@ -213,7 +208,6 @@ fn does_not_remember_text_that_is_not_a_candidate() {
     let response = engine.shrink_text(response.suggestions[count].corresponding_count, "", 0);
     assert_eq!(response.prediction_count, 0);
     engine.commit_text("", 0);
-    // 2 字に満たない読みと、英字を含む読み
     type_and_commit(&mut engine, "ge", false);
     type_and_commit(&mut engine, "gemux", false);
     engine.request_save();
@@ -227,14 +221,12 @@ fn does_not_remember_clauses_that_are_not_candidates() {
     let home = Home::new("literal", "{}");
     let mut engine = home.engine();
 
-    // 文節に指定した文字列のまま、全体を確定する
     start(&mut engine, "gennin", false);
     engine.edit_clauses(Action::Start, 0);
     let shown = engine.set_clause_text("ｹﾞﾝｲﾝ");
     let text: String = shown.clauses.iter().map(|c| c.text.as_str()).collect();
     engine.commit_text(&text, 0);
 
-    // 指定した文字列の文節だけを先に確定する
     start(&mut engine, "kyouhaiitenkidesu", false);
     engine.edit_clauses(Action::Start, 0);
     engine.set_clause_text("ｷｮｳﾊ");
@@ -253,7 +245,6 @@ fn remembers_an_input_used_up_by_a_partial_commit() {
     let home = Home::new("used-up", "{}");
     let mut engine = home.engine();
 
-    // 予測を選んでそのまま打ち続けると、全体を使う ShrinkText が来る
     let response = start(&mut engine, "gennin", false);
     let count = usize::try_from(response.prediction_count).unwrap();
     let live = &response.suggestions[count];
@@ -275,7 +266,6 @@ fn forgetting_a_listed_candidate_also_forgets_its_history() {
     let mut engine = home.engine();
     type_and_commit(&mut engine, SENTENCE_KEYS, false);
 
-    // 全部打つと通常の候補にあるので、予測には重ねない
     let response = start(&mut engine, SENTENCE_KEYS, false);
     assert!(!texts(predictions(&response)).contains(&SENTENCE));
     let index = response
@@ -299,7 +289,6 @@ fn remembers_nothing_after_a_partial_commit_in_a_private_field() {
     start(&mut engine, "kyouhaiitenkidesu", true);
     engine.edit_clauses(Action::Start, 0);
     engine.edit_clauses(Action::CommitFirst, 0);
-    // 残りを確定しないまま、普通の欄の入力を始める
     start(&mut engine, "ge", false);
     engine.request_save();
     engine.save_learning();
@@ -352,7 +341,6 @@ fn forgetting_a_history_item_also_forgets_the_learned_sentence() {
     let home = Home::new("forget", "{}");
     let mut engine = home.engine();
     type_and_commit(&mut engine, SENTENCE_KEYS, false);
-    // 長く打つと、学習の記憶からも同じ文が予測に出る
     let long = "genzainooーkesutoreーshonsetteiwo";
     assert_eq!(
         start(&mut engine, long, false).suggestions[0].text,
@@ -372,7 +360,6 @@ fn forgetting_a_history_item_also_forgets_the_learned_sentence() {
             texts(predictions(&response))
         );
     }
-    // 単語ごとの学習は残る
     let response = start(&mut engine, "genzai", false);
     assert!(response
         .suggestions
@@ -440,18 +427,15 @@ fn a_forgotten_candidate_committed_in_the_same_input_is_not_remembered() {
         response
     };
 
-    // 全体の確定
     let response = remember(&mut engine);
     commit(&mut engine, &response, 0);
     assert!(!texts(&start(&mut engine, "ge", false).suggestions).contains(&SENTENCE));
 
-    // 候補を選んだまま打ち続けたときの確定
     let response = remember(&mut engine);
     let count = response.suggestions[0].corresponding_count;
     engine.shrink_text(count, SENTENCE, 0);
     assert!(!texts(&start(&mut engine, "ge", false).suggestions).contains(&SENTENCE));
 
-    // 文節や一覧で分けて確定したとき
     remember(&mut engine);
     start(&mut engine, SENTENCE_KEYS, false);
     let index = start(&mut engine, SENTENCE_KEYS, false)
@@ -475,7 +459,6 @@ fn a_forgotten_candidate_committed_in_the_same_input_is_not_remembered() {
     assert_eq!(text + &last, SENTENCE);
     assert!(!texts(&start(&mut engine, "ge", false).suggestions).contains(&SENTENCE));
 
-    // 全体を使う部分確定で入力は終わるので、続けて打った次の入力は覚える
     type_and_commit(&mut engine, "gennin", false);
     let response = start(&mut engine, "gennin", false);
     let index = response
@@ -588,7 +571,6 @@ fn forget_and_remove(engine: &mut Engine, keys: &str, text: &str) -> bool {
     if let Some((marks, removed)) = &rest {
         assert_eq!(*removed, 1);
         assert_eq!(marks.len(), shown.len() - 1);
-        // 一覧の位置は、外した後のものと合う
         for (at, text) in shown.iter().filter(|shown| **shown != text).enumerate() {
             let at = i32::try_from(at).unwrap();
             assert_eq!(engine.learned_marks(at, text), *marks, "{at}");
@@ -663,7 +645,6 @@ fn removes_a_forgotten_choice_of_a_clause() {
     let index = i32::try_from(index).unwrap();
     assert!(engine.forget_candidate(index, "原因").unwrap());
     assert!(engine.remove_forgotten(index, "原因").is_none());
-    // 並べ直しても出ない語（F6〜F10 で指定した文字列と同じ置き方で足す）
     let literal = engine.set_clause_text("ｹﾞﾝｲﾝﾃｽﾄ");
     let count = literal.candidates.len();
     let (marks, _) = engine
@@ -723,7 +704,6 @@ fn forgetting_a_history_item_keeps_other_readings() {
     assert!(engine
         .forget_candidate(i32::try_from(index).unwrap(), "人気")
         .unwrap());
-    // 同じ行をもう一度消しても、読みの違う履歴は残る
     assert!(!engine
         .forget_candidate(i32::try_from(index).unwrap(), "人気")
         .unwrap());
@@ -822,7 +802,6 @@ fn measures_latency() {
         "kyouhaiitenkidesune",
         "watashinonamaehanakanodesu",
     ];
-    // 同じ打鍵を、予測なし・あり（初回）・あり（2 回目）で比べる
     for (label, supported) in [
         ("なし", false),
         ("なし", false),

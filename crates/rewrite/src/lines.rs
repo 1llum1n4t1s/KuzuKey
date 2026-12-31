@@ -152,8 +152,6 @@ fn is_label(body: &str) -> bool {
     if addressed && length <= 24 {
         return true;
     }
-    // 用言や助詞で終わらなければ、見出しや品名とみなす。迷うものは残すほうに倒す
-    // 末尾の絵文字・「〜」「♪」「w」「笑」は、文の終わりを隠すだけなので外して見る
     let kana = |c: char| ('\u{3041}'..='\u{309F}').contains(&c);
     let words = body
         .trim_end_matches(|c: char| matches!(c, 'w' | 'ｗ' | '笑' | 'ー') || !c.is_alphanumeric());
@@ -210,7 +208,6 @@ fn addressee(style: Style, body: &str) -> Option<String> {
     let name = ["さん", "さま", "様"]
         .iter()
         .find_map(|title| called.strip_suffix(title))?;
-    // 「仕様」「皆様」「奥さん」「駅長さん」「会員様」は、名前ではない
     let word = name.ends_with(|c| {
         "仕同多模異有皆奥客王神父母兄姉妹弟娘嫁孫長者員先主業社師官手輩".contains(c)
     }) || matches!(
@@ -241,7 +238,6 @@ fn translate<E>(
     if let Some(name) = addressee(style, body) {
         return Ok(Some(name));
     }
-    // そのまま渡すと、「1500円」が「1500元」のように別の通貨になりやすい
     let asked = match style {
         Style::Chinese => with_yen(body, "日元"),
         Style::Korean => with_yen(body, "엔"),
@@ -261,7 +257,6 @@ fn translate<E>(
     if let Some(written) = generate(&asked)?.and_then(|written| output(style, body, &written)) {
         return Ok(Some(written));
     }
-    // 「田中さん、」のような読点で終わる言葉
     let Some(open) = asked.strip_suffix(['、', '，', ',']) else {
         return Ok(None);
     };
@@ -365,7 +360,6 @@ pub fn rewrite<E>(
             None => result.push_str(&passage.original),
         }
     }
-    // 「田中太郎」のような、訳しても同じ言葉も、原文をそのまま返す
     let correct = !rejected && (style == Style::Polish || (translates && same));
     Ok((changed || correct).then_some(result))
 }
@@ -584,10 +578,8 @@ mod tests {
             Some("参ります\n戻る")
         );
         assert_eq!(run(Style::Polite, "戻る", one).1, None);
-        // 原文と同じ案だけなら、案は無い
         let same = |line: &str| Some(line.to_string());
         assert_eq!(run(Style::Polite, "行く\n戻る", same).1, None);
-        // 校正では、直すところが無かったと分かるように返す。捨てた案があれば、分からない
         let text = "行く\n戻る";
         assert_eq!(run(Style::Polish, text, same).1.as_deref(), Some(text));
         let one = |line: &str| (line == "行く").then(|| line.to_string());

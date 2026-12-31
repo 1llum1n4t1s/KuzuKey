@@ -139,7 +139,6 @@ fn read_wiktionary(reader: impl BufRead) -> std::io::Result<BTreeMap<String, Str
         }
     })?;
     gloss::wikitext::resolve_kanji_forms(&mut entries);
-    // 同じ表記が読みの違う 2 つの項目にあるときは、両方を残す
     let mut described = BTreeMap::<String, Vec<String>>::new();
     for (word, line) in homonyms {
         let lines = described.entry(word).or_default();
@@ -168,7 +167,6 @@ fn collect_wikipedia(dump: &Path, words: &Path, out: &Path) -> std::io::Result<(
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if name.starts_with("dictionary") && name.ends_with(".txt") {
             for line in std::fs::read_to_string(&path)?.lines() {
-                // 1 文字の語は、記事が字そのものの説明になる
                 wanted.extend(
                     line.split('\t')
                         .nth(4)
@@ -180,7 +178,6 @@ fn collect_wikipedia(dump: &Path, words: &Path, out: &Path) -> std::io::Result<(
     }
     let mut articles = HashMap::new();
     let mut redirects = Vec::new();
-    // 導入の長さ（文字数で切る前）の分布を、上限を決めるために数える
     let mut lengths = Vec::new();
     read_pages(open(dump)?, |page| match page.redirect {
         Some(target) => {
@@ -271,7 +268,6 @@ fn read_pages(mut reader: impl BufRead, mut visit: impl FnMut(Page)) -> std::io:
                 .map(|(target, _)| gloss::unescape(target));
         } else if let Some(start) = line.find("<text") {
             let rest = &line[start..];
-            // `<text ... xml:space="preserve">` の後ろから本文が始まる（`<text ... />` は本文が無い）
             let Some(open_end) = rest.find('>') else {
                 continue;
             };
@@ -280,7 +276,6 @@ fn read_pages(mut reader: impl BufRead, mut visit: impl FnMut(Page)) -> std::io:
             }
             text = Some(rest[open_end + 1..].to_string());
         }
-        // 閉じるタグは、本文の最後の行にだけある
         if text.is_some() && line.contains("</text>") {
             let mut body = text.take().unwrap_or_default();
             if let Some(end) = body.rfind("</text>") {

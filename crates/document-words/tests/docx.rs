@@ -52,7 +52,6 @@ fn ruby_follows_its_base_in_brackets() {
 fn skips_deleted_text_and_repeated_fallbacks() {
     let body = "<w:p><w:del><w:r><w:delText>旧</w:delText></w:r></w:del><w:r><w:instrText>PAGE</w:instrText><mc:AlternateContent><mc:Choice><w:t>図</w:t></mc:Choice><mc:Fallback><w:p><w:t>図</w:t><w:br/></w:p></mc:Fallback></mc:AlternateContent></w:r></w:p>";
     assert_eq!(text(body), "図\n");
-    // 変更履歴の移動前の文は、移動先と二重になるので入れない
     let moved = "<w:p><w:pPr><w:rPr><w:moveFrom/></w:rPr></w:pPr><w:moveFrom><w:r><w:t>移</w:t><w:tab/></w:r></w:moveFrom></w:p><w:p><w:moveTo><w:r><w:t>移</w:t></w:r></w:moveTo></w:p>";
     assert_eq!(text(moved), "\n移\n");
 }
@@ -83,7 +82,6 @@ fn the_body_is_found_from_the_package_relationships() {
         let bytes = zipped(&[("_rels/.rels", &rels), ("word/document2.xml", &body)]);
         assert_eq!(docx::text(&bytes).unwrap(), "本文\n");
     }
-    // 属性値の参照を戻し、項目名だけがエンコードされていても引く
     for (target, name) in [
         ("word/a&amp;b.xml", "word/a&b.xml"),
         ("word/&#x672C;.xml", "word/本.xml"),
@@ -93,7 +91,6 @@ fn the_body_is_found_from_the_package_relationships() {
         let bytes = zipped(&[("_rels/.rels", &rels), (name, &body)]);
         assert_eq!(docx::text(&bytes).unwrap(), "本文\n", "{target}");
     }
-    // 指す先が無い・`word/` の外のときは、決まった名前を読む
     for target in ["word/missing.xml", "other/document.xml"] {
         let rels = relationships("r", target);
         let bytes = zipped(&[
@@ -103,7 +100,6 @@ fn the_body_is_found_from_the_package_relationships() {
         ]);
         assert_eq!(docx::text(&bytes).unwrap(), "本文\n");
     }
-    // 拡張子だけ docx の xlsx
     let rels = relationships("r", "xl/workbook.xml");
     let workbook = zipped(&[("_rels/.rels", &rels), ("xl/workbook.xml", "<workbook/>")]);
     assert_eq!(

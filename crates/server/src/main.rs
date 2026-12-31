@@ -6,7 +6,6 @@ use shared::proto::kuzukey_service_server::KuzukeyServiceServer;
 use tonic::transport::Server;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 言い換えの推論の子プロセスは、ログも優先度の変更もせずに分かれる
     if std::env::args().nth(1).as_deref() == Some(rewrite::WORKER_ARGUMENT) {
         rewrite::worker::main();
         return Ok(());
@@ -25,7 +24,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // 重ねて起動した server は、同じ学習・辞書のファイルを同時に書くので終える。印は終了まで持つ
     let _instance = match shared::instance::single_instance("Local\\KuzuKeyServer") {
         Ok(None) => {
             shared::log::write("INFO", &"Another kuzukey-server.exe is running; exiting");
@@ -39,7 +37,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!("KuzuKeyServer started");
     shared::priority::raise_for_input();
-    // 辞書は実行ファイルと同じフォルダーにある
     let current_exe = std::env::current_exe()?;
     let directory = current_exe
         .parent()

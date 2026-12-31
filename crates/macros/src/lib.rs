@@ -56,17 +56,14 @@ fn extract_ok_type(return_type: &ReturnType) -> Result<&Type, TokenStream> {
 /// }
 /// ```
 pub fn anyhow(_: TokenStream, input: TokenStream) -> TokenStream {
-    // parse the input function
     let input_fn = parse_macro_input!(input as ItemFn);
 
-    // get the function name, inputs, and body
     let fn_attrs = &input_fn.attrs;
     let fn_vis = &input_fn.vis;
     let fn_name = &input_fn.sig.ident;
     let fn_inputs = &input_fn.sig.inputs;
     let fn_body = &input_fn.block;
 
-    // check if the function has a return type
     let output = match &input_fn.sig.output {
         ReturnType::Type(_, _ty) => {
             let result = extract_ok_type(&input_fn.sig.output);
@@ -83,11 +80,9 @@ pub fn anyhow(_: TokenStream, input: TokenStream) -> TokenStream {
         }
     };
 
-    // generate the new function
     let generated = quote! {
         #(#fn_attrs)*
         #fn_vis fn #fn_name(#fn_inputs) -> windows::core::Result<#output> {
-            // この DLL は全アプリに読み込まれるので、panic はここで受けて失敗として返す
             let caught: ::std::result::Result<Result<#output>, _> = ::std::panic::catch_unwind(
                 ::std::panic::AssertUnwindSafe(|| -> Result<#output> #fn_body),
             );

@@ -6,7 +6,6 @@
 pub mod check;
 pub mod download;
 mod http;
-// 使うのは推論だけだが、テストは推論なしで動かす
 #[cfg(any(feature = "llama", test))]
 mod lines;
 #[cfg(feature = "llama")]

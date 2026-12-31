@@ -113,7 +113,6 @@ struct Homophones {
 
 impl Homophones {
     fn load(dictionary: &Path) -> Result<Self, Box<dyn Error>> {
-        // 並び順で結果が変わらないよう、順序のある表に入れる
         let mut readings = BTreeMap::<String, BTreeMap<u32, f32>>::new();
         for row in read_rows(dictionary)? {
             let data = DicdataElement::new(
@@ -182,7 +181,6 @@ impl Segmenter {
             let role = role(&row.word, row.lcid);
             let (lcid, rcid, value) = (row.lcid as usize, row.rcid as usize, row.value);
             let words = surfaces.entry(row.word).or_default();
-            // 読みが違うだけの語は、点数が高いほうだけ残す
             if let Some(word) = words
                 .iter_mut()
                 .find(|(w, _)| w.lcid == lcid && w.rcid == rcid)
@@ -368,7 +366,6 @@ fn far_pairs(before: &[u32], words: &[u32], homophones: &Homophones) -> Vec<(u32
         }
         let lefts = &all[at.saturating_sub(FAR_WORDS + 1)..at - 1];
         for (index, left) in lefts.iter().enumerate() {
-            // 同じ語が何度も出ても、1 回と数える。`right` と同じ語も数え、繰り返す語の表記がそろうようにする
             if !lefts[..index].contains(left) {
                 pairs.push((*left, *right));
             }
@@ -493,7 +490,6 @@ fn neighbor_scores(counts: &Counts, entries: &[Entry]) -> Vec<(u32, u32, f32)> {
             Some((*l, *r, score(0.0, l_side, r_side)?))
         })
     }));
-    // 表の中身を、並列の進み方に左右されないようにする
     scores.par_sort_unstable_by_key(|(l, r, _)| (*l, *r));
     scores
 }
@@ -577,7 +573,6 @@ fn far_group_scores(
         if difference > -FAR_MINIMUM_SCORE || word.1 < FAR_WORD_COUNT {
             continue;
         }
-        // この語といちばん合う語の 2 つで、割合がふだんと同じときの見込みと比べる
         let count = word.0 + best_word.0;
         let part = |(found, total): (f64, f64)| {
             if found > 0.0 {
@@ -591,7 +586,6 @@ fn far_group_scores(
             closest = closest.max(difference);
         }
     }
-    // いちばん合う語には、次に合う語との差を足す。ほかの左の語からの減点と打ち消し合う
     if closest.is_finite() {
         scores.push((left, group[best].1, -closest as f32));
     }

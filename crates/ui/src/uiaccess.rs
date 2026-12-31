@@ -1,6 +1,3 @@
-// obtain useraccess privileges from system applications
-// cf: https://github.com/killtimer0/uiaccess/
-
 use std::{ffi::c_void, ptr::addr_of_mut};
 
 use anyhow::Result;
@@ -94,7 +91,6 @@ pub fn duplicate_winlogon_token(
     unsafe {
         LookupPrivilegeValueW(None, SE_TCB_NAME, &mut privilege_set.Privilege[0].Luid)?;
 
-        // 失敗は Err で返る
         let snapshot = Owned::new(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?);
 
         let mut process_entry = PROCESSENTRY32W {
@@ -105,7 +101,6 @@ pub fn duplicate_winlogon_token(
         let mut next = Process32FirstW(*snapshot, &mut process_entry);
         while next.is_ok() {
             if is_winlogon(&process_entry.szExeFile) {
-                // 列挙の後に終わったものや、同じ名前の開けないプロセスは飛ばす
                 let Ok(process) = OpenProcess(
                     PROCESS_QUERY_LIMITED_INFORMATION,
                     false,
@@ -136,8 +131,6 @@ pub fn duplicate_winlogon_token(
                     &mut token_info_length,
                 )?;
 
-                // 別のセッション（コンソールと RDP、ユーザーの切り替え）の winlogon も列挙されるので飛ばす。
-                // SE_TCB を持たない同じ名前のプロセスも飛ばす
                 if privilege_result.as_bool() && token_session_id == session_id {
                     DuplicateTokenEx(
                         *token,
@@ -210,7 +203,6 @@ pub fn prepare_uiaccess_token() -> Result<()> {
         return Ok(());
     }
 
-    // 安全性: 空のハンドルは閉じない。作れたものだけを、抜けるときに閉じる
     let mut token_handle = unsafe { Owned::new(HANDLE::default()) };
     create_uiaccess_token(&mut token_handle)?;
 
@@ -235,7 +227,6 @@ pub fn prepare_uiaccess_token() -> Result<()> {
 
         println!("Process created with UIAccess token");
         let _ = CloseHandle(process_info.hThread);
-        // launcher はこのプロセスの終わりを ui の終わりとみなすので、起動した ui と一緒に終わる
         WaitForSingleObject(process_info.hProcess, INFINITE);
         let mut code = 1;
         let _ = GetExitCodeProcess(process_info.hProcess, &mut code);
@@ -261,7 +252,6 @@ mod tests {
         assert!(is_winlogon(&entry("WinLogon.EXE")));
         assert!(!is_winlogon(&entry("fakewinlogon.exe")));
         assert!(!is_winlogon(&entry("winlogon.exe.scr")));
-        // 下位の 8bit だけを見ると winlogon.exe になる名前
         assert!(!is_winlogon(&entry("\u{0177}inlogon.exe")));
         assert!(!is_winlogon(&entry("メモ帳.exe")));
     }

@@ -19,7 +19,6 @@ type Format = "microsoft-ime" | "google" | "atok";
 
 type ImportPreview = {
     file_name: string;
-    // 見出しの無いファイルは null（どの製品で書き出したかは分からない）
     format: Format | null;
     encoding: string;
     words: Word[];
@@ -80,13 +79,11 @@ function ImportSummary({ preview }: { preview: ImportPreview }) {
 
 /** ユーザー辞書の一覧の「インポート」と「エクスポート」。 */
 export function DictionaryTransfer({ count, onImported }: { count: number; onImported: (entries: Word[]) => void }) {
-    // 閉じる間の表示が消えないように、内容と開閉を分ける
     const [preview, setPreview] = useState<ImportPreview | null>(null);
     const [confirming, setConfirming] = useState(false);
     const [exporting, setExporting] = useState(false);
     const [reading, setReading] = useState(false);
 
-    // ファイルの選択は保存の順番待ちに入れない（ダイアログを開いている間、他の保存を止めないため）
     const pick = async () => {
         if (reading) return;
         setReading(true);
@@ -114,7 +111,6 @@ export function DictionaryTransfer({ count, onImported }: { count: number; onImp
             }
         });
 
-    // 直前の保存が終わってから読むように、順番待ちに入れる
     const exportAs = (format: Format) =>
         enqueue(async () => {
             try {

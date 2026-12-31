@@ -1,5 +1,5 @@
 //! 回数つきの (読み, 語) の表を JSON のファイル（`[[読み, 語, 回数], …]`。新しいものほど後ろ）に残す。
-//! 入力の履歴（`history`）と、覚えるまでの確定の回数（`selections`）が使う。
+//! 入力の履歴（`history`）、覚えるまでの確定の回数（`selections`）、選び直した表記（`choices`）が使う。
 
 use std::path::PathBuf;
 
@@ -39,7 +39,6 @@ impl Counts {
             match std::fs::read(path) {
                 Ok(bytes) => match serde_json::from_slice(&bytes) {
                     Ok(entries) => self.merge(entries),
-                    // 本文は入力した文字を含むので、ログには出さない
                     Err(_) => shared::log_error!("Failed to parse {}", self.name),
                 },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -58,7 +57,6 @@ impl Counts {
 
     /// ファイルの中身を、読めなかった間に数えた分の前に置く。両方にある件は、回数を足して後ろに残す。
     fn merge(&mut self, mut entries: Vec<(String, String, u32)>) {
-        // 読めなかった間に忘れたものは戻さない
         let before = entries.len();
         entries.retain(|(r, w, _)| {
             !self.forgotten.iter().any(|(reading, word)| {
@@ -112,14 +110,12 @@ impl Counts {
     }
 
     pub fn save(&mut self) {
-        // 読めていないファイルを、少ない件数で上書きしない
         if !self.loaded || !std::mem::take(&mut self.unsaved) {
             return;
         }
         let Some(path) = &self.path else {
             return;
         };
-        // 書いている途中で終わっても、前の内容を失わない。入力した語を含むので、書きかけは残さない
         let temporary = path.with_extension("tmp");
         let written = path
             .parent()
@@ -132,7 +128,6 @@ impl Counts {
             });
         if let Err(error) = written {
             shared::log_error!("Failed to save {}: {error}", self.name);
-            // 次の予約で書き直す
             self.unsaved = true;
         }
     }

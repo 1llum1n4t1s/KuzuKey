@@ -71,7 +71,6 @@ fn corrects_only_mistyped_input() {
     let mut on = engine(true);
     let mut off = engine(false);
 
-    // 正しい入力と、英単語・笑いは変わらない
     for romaji in [
         "kyouhaiitenkidesune",
         "watasinonamaehanakamuradesu",
@@ -89,7 +88,6 @@ fn corrects_only_mistyped_input() {
         );
     }
 
-    // 1 か所の打ち間違いは、直した候補を先頭に出す。打ったとおりの候補も残る
     for (romaji, expected) in [
         ("arigatpu", "ありがとう"),
         ("arigatougozaimsu", "ありがとうございます"),
@@ -102,7 +100,6 @@ fn corrects_only_mistyped_input() {
     ] {
         let (top, seconds) = typed(&mut on, romaji);
         eprintln!("TYPO {romaji} {seconds:.3}s {top:?}");
-        // Zenzai なしでは、かなが先頭になる語がある
         assert!(
             top[0] == expected || top[0] == "おつかれさまです",
             "{romaji}: {top:?}"
@@ -110,18 +107,15 @@ fn corrects_only_mistyped_input() {
         assert_eq!(top[1], typed(&mut off, romaji).0[0], "{romaji}");
     }
 
-    // 長音などの全角の打鍵より後の打ち間違いも直す
     let (top, _) = typed(&mut on, "koーhiー、arigatpu");
     assert_eq!(top[0], "コーヒー、ありがとう");
 
-    // 打ちかけの子音は、直した候補でも残る
     let (top, _) = typed(&mut on, "arigatpuk");
     assert_eq!(top[0], "ありがとうk");
     let composing = on.edit_clauses(Action::Start, 1);
     let clauses: String = composing.clauses.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(clauses, "ありがとうk");
 
-    // 直した読みで区切った後の打ち足しは、直す前の英字を戻さない（字数は同じ）
     typed(&mut on, "arigatpu");
     on.edit_clauses(Action::Start, 1);
     let inserted = on.insert_into_clause("a");
@@ -132,7 +126,6 @@ fn corrects_only_mistyped_input() {
         .collect();
     assert_eq!(reading, "ありがとうあ");
 
-    // 直せないもの（英単語）は、打ったとおりの候補のまま
     for romaji in ["google", "iphone"] {
         assert_eq!(
             typed(&mut on, romaji).0,
@@ -141,9 +134,6 @@ fn corrects_only_mistyped_input() {
         );
     }
 
-    // 読みの選び方を長さで補正する（短い読みに偏って「会議判事から」にならない）。英字が 2 か所に残る
-    // 入力も、1 か所ずつ直す
-    // （「hasnji」は「さんじ」「しんじ」のどちらにもなるので、辞書の点数が高いほうを先頭にする）
     let (top, _) = typed(&mut on, "arigtougozaimsu");
     assert_eq!(top[0], "ありがとうございます");
     let (top, _) = typed(&mut on, "kaigihasnjikarahajimemasu");
@@ -155,13 +145,10 @@ fn corrects_only_mistyped_input() {
     );
     assert_eq!(top[1], typed(&mut off, "kaigihasnjikarahajimemasu").0[0]);
 
-    // 全部かなになる打ち間違いは、打ったとおりの変換より辞書の点数が十分よいときだけ直す。確かなものは先頭に、
-    // 補正の説明を添えて出す。そうでなければ 2 番目に出す（打ったとおりの先頭は変えない）
     for (romaji, expected) in [
         ("arigatoi", "ありがとう"),
         ("benkyuo", "勉強"),
         ("wataahiha", "私は"),
-        // 前の打鍵で探し終えた範囲の外で、最後の語の読みを打ち間違えたもの
         ("wakariyasuti", "わかりやすい"),
     ] {
         let (top, _) = typed(&mut on, romaji);
@@ -183,7 +170,6 @@ fn corrects_only_mistyped_input() {
     let clauses: String = composing.clauses.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(clauses, "勉強");
 
-    // 文末の「ました」の打ちかけ（「しまし」）や、辞書にめずらしい語は、直さない
     for romaji in [
         "ashitaikimasi",
         "arigatougozaimasi",
@@ -201,7 +187,6 @@ fn corrects_only_mistyped_input() {
         );
     }
 
-    // 補正した候補を出した状態の Space は、直した読みで文節に分ける
     typed(&mut on, "kyouhaiitenkidseune");
     let composing = on.edit_clauses(Action::Start, 1);
     let clauses: Vec<String> = composing.clauses.iter().map(|c| c.text.clone()).collect();
@@ -236,7 +221,6 @@ fn learned_words_do_not_correct_correct_input() {
     engine.save_learning();
 
     let (top, _) = typed(&mut engine, "gotoni");
-    // 直した候補は、先頭にも 2 番目にも出さない
     assert!(top[0] == "ごとに" && top[1] != "フォトに", "{top:?}");
 
     drop(engine);
@@ -263,7 +247,6 @@ fn a_forgotten_word_does_not_come_back_from_the_corrections() {
         engine.commit_text("幹事", i32::try_from(index).unwrap());
     }
 
-    // 直した読み（かんじ）の変換を覚えた後で忘れ、読みの変わらない子音を足す
     let shown = type_keys(&mut engine, "kznji");
     let index = shown
         .iter()

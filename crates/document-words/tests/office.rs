@@ -46,7 +46,6 @@ fn cells_keep_every_use_of_a_word_and_skip_phonetics_and_numbers() {
         xlsx::text(&bytes, 1000).unwrap(),
         "戸主権\t断行派\t\n用益権\t戸主権\t戸主権\t\n"
     );
-    // 上限を超えたら、そこでやめる
     assert_eq!(xlsx::text(&bytes, 3).unwrap(), "戸主権\t");
 }
 
@@ -152,7 +151,6 @@ fn workbook_parts_are_found_from_the_relationships() {
     ]);
     assert_eq!(xlsx::text(&bytes, 100).unwrap(), "戸主権\t\n十\t\n");
 
-    // 指す先が使えないときは、決まった名前を読む
     for target in ["missing.xml", "../xl/strings.xml", "./strings.xml"] {
         let rels = relationships(&[("sharedStrings", target), ("worksheet", target)]);
         let bytes = zipped(&[
@@ -175,7 +173,6 @@ fn part_names_ignore_ascii_case() {
         ("xl/Worksheets/Sheet1.xml", sheet),
     ]);
     assert_eq!(xlsx::text(&bytes, 100).unwrap(), "戸主権\t\n");
-    // 大文字小文字だけが違う部品が 2 つあれば、同じ名前のほうを読む
     let other = inline_sheet("別");
     let own = inline_sheet("本");
     let bytes = zipped(&[
@@ -210,7 +207,6 @@ fn slides_are_found_from_the_relationships() {
 fn relationships_only_add_to_the_numbered_parts() {
     let first = inline_sheet("一");
     let second = inline_sheet("二");
-    // 2 件目の指し先が解決できなくても、番号の付いた部品は落とさない
     for target in [
         "./worksheets/sheet2.xml",
         "../xl/worksheets/sheet2.xml",
@@ -229,7 +225,6 @@ fn relationships_only_add_to_the_numbered_parts() {
         ]);
         assert_eq!(xlsx::text(&bytes, 100).unwrap(), "一\t\n二\t\n", "{target}");
     }
-    // 番号の付かない部品は、指し先の書き方を解決して読む
     for target in [
         "./worksheets/other2.xml",
         "../xl/worksheets/other2.xml",
@@ -244,7 +239,6 @@ fn relationships_only_add_to_the_numbered_parts() {
         ]);
         assert_eq!(xlsx::text(&bytes, 100).unwrap(), "一\t\n二\t\n", "{target}");
     }
-    // パッケージの外・外部の指し先は読まない。同じ部品は 1 回だけ読む
     let rels = r#"<Relationships><Relationship Type="r/worksheet" Target="../../xl/worksheets/other2.xml"/><Relationship Type="r/worksheet" Target="worksheets/other3.xml" TargetMode="External"/><Relationship Type="r/worksheet" Target="worksheets/sheet1.xml"/><Relationship Type="r/worksheet" Target="/XL/worksheets/SHEET1.xml"/></Relationships>"#;
     let bytes = zipped(&[
         ("xl/workbook.xml", "<workbook/>"),
@@ -287,7 +281,6 @@ fn targets_are_read_as_xml_and_match_encoded_part_names() {
 #[test]
 fn a_part_is_not_read_twice_under_another_spelling() {
     let (other, own) = (inline_sheet("別"), inline_sheet("本"));
-    // 長すぎる指し先は使わない
     let long = format!("{}worksheets/other.xml", "./".repeat(5000));
     let rels = relationships(&[("worksheet", "worksheets/Sheet1.xml"), ("worksheet", &long)]);
     let bytes = zipped(&[
@@ -303,7 +296,6 @@ fn a_part_is_not_read_twice_under_another_spelling() {
 #[test]
 fn many_unresolved_relationships_do_not_stall() {
     const COUNT: usize = 60_000;
-    // ASCII、非 ASCII、パーセントエンコードした非 ASCII
     let targets: Vec<String> = (0..COUNT)
         .map(|i| match i % 3 {
             0 => format!("worksheets/none{i}.xml"),
@@ -326,7 +318,6 @@ fn many_unresolved_relationships_do_not_stall() {
     let bytes = zipped(&entries);
     let started = std::time::Instant::now();
     assert_eq!(xlsx::text(&bytes, 100).unwrap(), "");
-    // 指し先ごとに全部の項目を調べると、数十秒以上になる
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
 

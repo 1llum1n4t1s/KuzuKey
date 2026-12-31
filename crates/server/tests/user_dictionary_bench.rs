@@ -128,7 +128,6 @@ fn measure_user_dictionary_loading_and_typing() {
     for count in [5_000_usize, 50_000, 100_000] {
         let (words, shortcuts) = synthetic(count);
         let user_sentence = {
-            // 辞書の中の読みを 2 つ含む文
             let first = words.iter().find(|e| e.ruby.chars().count() == 4).unwrap();
             let second = words
                 .iter()
@@ -152,7 +151,6 @@ fn measure_user_dictionary_loading_and_typing() {
             shortcuts.len()
         );
 
-        // --- 動的 ---
         let mut dynamic = converter();
         let (w, s) = (words.clone(), shortcuts.clone());
         let start = Instant::now();
@@ -167,7 +165,6 @@ fn measure_user_dictionary_loading_and_typing() {
         println!("{count} | keystroke dynamic: fixed sentence | {a:.2}");
         println!("{count} | keystroke dynamic: user-word sentence | {b:.2}");
 
-        // --- LOUDS（キャッシュなし） ---
         let root =
             std::env::temp_dir().join(format!("kuzukey-bench-{}-{count}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -190,7 +187,6 @@ fn measure_user_dictionary_loading_and_typing() {
             ms(start)
         );
 
-        // --- LOUDS（キャッシュあり） ---
         let start = Instant::now();
         let (louds_words, _) = louds.split_user_dictionary_entries(words.clone());
         let (louds_shortcuts, _) = louds.split_user_dictionary_entries(shortcuts.clone());
@@ -210,7 +206,6 @@ fn measure_user_dictionary_loading_and_typing() {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // ユーザー辞書の LOUDS が無いとき（比較の基準）
     let mut none = converter();
     none.update_user_dictionary_url(&no_user, true);
     let _ = per_keystroke_ms(&mut none, &no_user, "あ", 1);
@@ -219,7 +214,6 @@ fn measure_user_dictionary_loading_and_typing() {
         per_keystroke_ms(&mut none, &no_user, fixed, 3)
     );
 
-    // 既定辞書の存在しない louds/user{N}.loudstxt3 を開こうとする失敗の時間
     let missing = dictionary_directory().join("louds/user0.loudstxt3");
     assert!(!missing.exists());
     let start = Instant::now();

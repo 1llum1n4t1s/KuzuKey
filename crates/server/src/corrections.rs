@@ -102,7 +102,6 @@ impl Corrections {
             "after": correction.after,
         });
         self.pending.push(line.to_string());
-        // 書けない状態が続いても、増え続けないようにする
         if self.pending.len() > CAPACITY {
             self.pending.remove(0);
         }
@@ -118,7 +117,6 @@ impl Corrections {
         let earlier = match std::fs::read(path) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            // 読めないファイルを、少ない件数で上書きしない。次の予約で書き直す
             Err(error) => {
                 if !std::mem::replace(&mut self.unreadable, true) {
                     shared::log_error!("Failed to read the corrections: {error}");
@@ -135,7 +133,6 @@ impl Corrections {
         let kept = lines.get(lines.len().saturating_sub(CAPACITY)..);
         let mut contents = kept.unwrap_or_default().join("\n");
         contents.push('\n');
-        // 書いている途中で終わっても、前の内容を失わない。失敗したときは、書きかけを残さない
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)

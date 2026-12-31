@@ -12,7 +12,6 @@ const VALUE: f32 = -5.0;
 fn element(word: &UserWord, cid: CIDData, mid: MIDData) -> DicdataElement {
     DicdataElement::with_cid(
         word.word.clone(),
-        // エンジンの辞書は、読みをカタカナで持つ
         word.reading.to_katakana(),
         cid.cid(),
         mid.mid(),

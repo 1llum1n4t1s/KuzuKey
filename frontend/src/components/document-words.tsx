@@ -22,18 +22,15 @@ type Preview = { words: Found[]; max: number; unread: Unread[] };
 type Row = Found & { chosen: boolean };
 type AddResult = { dictionary: { entries: Word[] }; added: number; over_limit: number };
 
-// 登録できる読み（crates/shared の user_dictionary と同じ）
 const READING = /^[ぁ-ゖァ-ヶ・ー]{1,60}$/;
 const valid = (row: Row) => READING.test(row.reading.trim());
 
-// 読めなかったページの多い文書でも、表示が長くなりすぎないようにする
 const PAGES_SHOWN = 10;
 const unreadPages = ({ name, pages }: Unread) => {
     const rest = pages.length - PAGES_SHOWN;
     return `${name} の ${pages.slice(0, PAGES_SHOWN).join("・")} ページ${rest > 0 ? `（ほか ${rest} ページ）` : ""}`;
 };
 
-// 調べている途中の結果。ほかの画面へ移って戻っても、二重に始めず続きを待つ
 let searching: Promise<Preview | null> | null = null;
 
 /** ユーザー辞書の一覧の「文書から追加」。文書から言葉を拾い、選んだものだけを足す。 */
@@ -43,7 +40,6 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
     const [unread, setUnread] = useState<Unread[]>([]);
     const [choosing, setChoosing] = useState(false);
     const [reading, setReading] = useState(false);
-    // 読みか選択を直したか
     const [edited, setEdited] = useState(false);
 
     const mounted = useRef(false);
@@ -58,7 +54,6 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
                 if (mounted.current) searching = null;
             });
             if (found && mounted.current) {
-                // 読みが不確かな言葉は、確かめてから選んでもらう
                 setRows(found.words.map((word) => ({ ...word, chosen: !word.uncertain })));
                 setMax(found.max);
                 setUnread(found.unread);
@@ -82,7 +77,6 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
         return () => {
             mounted.current = false;
         };
-        // 画面を開いたときだけ
     }, []);
 
     const chosen = rows.filter((row) => row.chosen);
@@ -101,7 +95,6 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
                             : undefined,
                 });
             } catch (error) {
-                // 直した読みと選んだ語を失わないように、一覧に戻す
                 setChoosing(true);
                 toast("追加できませんでした", { description: describeError(error) });
             }
@@ -133,12 +126,10 @@ export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void 
             <AlertDialog open={choosing} onOpenChange={setChoosing}>
                 <AlertDialogContent
                     className="sm:max-w-2xl"
-                    // ページを移って戻った後の結果は、ボタンを押さずに開くので、閉じた後の行き先をここで決める
                     onCloseAutoFocus={(event) => {
                         event.preventDefault();
                         button.current?.focus();
                     }}
-                    // 変換を取り消す Esc、読みや選択を直した後の Esc では閉じない
                     onEscapeKeyDown={(event) => {
                         if (edited || event.isComposing || event.keyCode === 229) event.preventDefault();
                     }}

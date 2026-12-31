@@ -59,7 +59,6 @@ pub fn path(base: &str, session: u32) -> String {
 
 /// このプロセスのセッション。
 pub fn session_id() -> io::Result<u32> {
-    // 現在のトークンの擬似ハンドル（GetCurrentProcessToken）。何も開かないので、AppContainer でも読める
     let token = -4isize as HANDLE;
     let mut session = 0u32;
     let mut size = 0u32;
@@ -84,12 +83,9 @@ pub fn session_id() -> io::Result<u32> {
 pub fn open(base: &str) -> io::Result<File> {
     let session = session_id()?;
     let pipe = OpenOptions::new()
-        // server の DACL は AppContainer にパイプの追加作成を許さないので、
-        // GENERIC_WRITE（追加作成の権利を含む）は求めない
         .access_mode(GENERIC_READ | FILE_WRITE_DATA)
         .share_mode(0)
         .custom_flags(FILE_FLAG_OVERLAPPED)
-        // 相手には、こちらのなりすましを許さない
         .security_qos_flags(SECURITY_IDENTIFICATION)
         .open(path(base, session))?;
     let mut server = 0u32;
