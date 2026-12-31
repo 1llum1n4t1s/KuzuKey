@@ -25,6 +25,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 - 変換の順位・辞書・Zenzai の扱いを変えるときは、変更の前後で変換の品質を測る。測り方と注意は [docs/agents/quality-measurement.md](docs/agents/quality-measurement.md) を読む。
 - Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
 - CI（`actions.yml`）は PR と手動の起動だけで動き、版タグの `release.yml` はテストを走らせないので、リリース前に手元か手動の CI でテストを確かめる。
+- CI・キャッシュ・リリース署名や、`Makefile.toml` の `build` タスクを変える前に [docs/agents/release-ci.md](docs/agents/release-ci.md) を読む。
 
 ## 守ること
 
