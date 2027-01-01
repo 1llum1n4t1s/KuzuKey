@@ -24,6 +24,7 @@ const ESCALATION_MARGIN: f32 = 2.0;
 /// 打鍵ごとの変換での `ESCALATION_MARGIN`
 const KEYSTROKE_ESCALATION_MARGIN: f32 = 1.0;
 const GUIDED_READING: usize = 16;
+const GUIDED_ESCALATION_MARGIN: f32 = 2.5;
 const OVERTURNING_MARGIN: f32 = 0.5;
 
 /// 学習した語のうち、文の変換に使う読みの長さ。これより短い語は、同じ読みの別の語（「杯」と「はい」など）を巻き込む
@@ -320,6 +321,18 @@ fn guided_by_context(request: &SentenceRequest<'_>) -> bool {
     !request.left_context.is_empty() && request.reading.chars().count() <= GUIDED_READING
 }
 
+fn drops_alphabet(from: &[Sentence], to: &[Sentence]) -> bool {
+    let letters = |sentences: &[Sentence]| {
+        sentences.first().map_or(0, |best| {
+            best.iter()
+                .flat_map(|word| word.word.chars())
+                .filter(char::is_ascii_alphabetic)
+                .count()
+        })
+    };
+    letters(to) < letters(from)
+}
+
 impl SentenceModel for Mitsume {
     fn convert(&self, request: &SentenceRequest<'_>) -> Vec<Sentence> {
         let accurate = self.accurate.get();
@@ -334,8 +347,10 @@ impl SentenceModel for Mitsume {
         let Some((sentences, margin)) = run(&self.fast, request) else {
             return Vec::new();
         };
-        let limit = if guided || request.thorough {
+        let limit = if request.thorough {
             ESCALATION_MARGIN
+        } else if guided {
+            GUIDED_ESCALATION_MARGIN
         } else {
             KEYSTROKE_ESCALATION_MARGIN
         };
@@ -344,7 +359,8 @@ impl SentenceModel for Mitsume {
                 if let Some((better, certainty)) = run(&accurate, request) {
                     let decided = request.thorough
                         || margin < KEYSTROKE_ESCALATION_MARGIN
-                        || certainty >= OVERTURNING_MARGIN;
+                        || certainty >= OVERTURNING_MARGIN
+                        || !drops_alphabet(&sentences, &better);
                     if decided && !better.is_empty() {
                         return better;
                     }
@@ -508,6 +524,17 @@ mod tests {
         ] {
             assert_eq!(text(sentence(&words)), expected);
         }
+    }
+
+    #[test]
+    fn notices_when_the_alphabet_is_dropped() {
+        let lan = [sentence(&[("らん", "LAN"), ("けーぶる", "ケーブル")])];
+        let run = [sentence(&[("らん", "ラン"), ("けーぶる", "ケーブル")])];
+        let hot = [sentence(&[("あつい", "熱い")])];
+        let summer = [sentence(&[("あつい", "暑い")])];
+        assert!(drops_alphabet(&lan, &run));
+        assert!(!drops_alphabet(&run, &lan));
+        assert!(!drops_alphabet(&summer, &hot));
     }
 
     #[test]

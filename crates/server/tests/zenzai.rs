@@ -99,6 +99,30 @@ fn zenzai_changes_conversion_with_the_real_model() {
     }
 }
 
+#[test]
+#[ignore = "ニューラル変換のモデルが要る"]
+fn typing_picks_the_homophone_that_fits_the_left_text() {
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut engine = engine(&model, true);
+    engine.sentence_model().unwrap().wait();
+    for (left, reading, expected) in [
+        ("入れたばかりのお茶は", "あつい", "熱い"),
+        ("今年の夏はとても", "あつい", "暑い"),
+        ("試験の問題に", "かいとうする", "解答する"),
+        ("アンケートに", "かいとうする", "回答する"),
+        ("新しい部屋で", "らんけーぶる", "LANケーブル"),
+    ] {
+        engine.clear_text();
+        engine.forget_left();
+        engine.set_context(left, "");
+        let mut typed = Vec::new();
+        for key in reading.chars() {
+            typed = engine.append_text(&key.to_string()).suggestions;
+        }
+        assert_eq!(typed[0].text, expected, "{left}");
+    }
+}
+
 /// 文節だけを打って選び直した表記は、同じ読みを打つとモデルの選ぶ表記より先に出る（ADR-053）。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
