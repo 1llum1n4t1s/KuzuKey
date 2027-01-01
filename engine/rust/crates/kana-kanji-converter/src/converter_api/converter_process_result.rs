@@ -462,6 +462,30 @@ impl KanaKanjiConverter {
         }
 
         if zenzai_mode.enabled
+            && let Some(model) = &zenzai_mode.sentence_model
+        {
+            let zenzai_cache = self
+                .current_session_state()
+                .and_then(|state| state.zenzai_cache.clone());
+            if let Some((result, nodes, cache)) = self.converter.all_sentence_model(
+                input_data,
+                model,
+                zenzai_cache.as_ref(),
+                zenzai_mode,
+                &mut self.dicdata_store_state,
+            ) {
+                self.update_current_session_state(|state| {
+                    state.previous_input_data = Some(input_data.clone());
+                    state.zenzai_cache = Some(cache);
+                });
+                return Some(((result, nodes), true));
+            }
+            // モデルで変換したラティスには途中の経路が残っていないので、差分の計算に使わず、辞書だけで作り直す
+            self.update_current_session_state(|state| {
+                state.previous_input_data = None;
+                state.completed_data = None;
+            });
+        } else if zenzai_mode.enabled
             && let Some(model) = self.get_model(&zenzai_mode.weight_url)
         {
             let personalization =

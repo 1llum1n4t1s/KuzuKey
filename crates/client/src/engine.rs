@@ -5,6 +5,7 @@ pub(super) mod full_width;
 pub(super) mod input_mode;
 pub(super) mod ipc_service;
 pub(super) mod keymap;
+pub(super) mod pending;
 pub(super) mod rewrite;
 pub(super) mod rewrite_bar;
 pub(super) mod rewrite_shape;

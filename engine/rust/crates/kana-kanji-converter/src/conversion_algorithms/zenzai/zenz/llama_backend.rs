@@ -287,7 +287,7 @@ mod tests {
         }
     }
 
-    /// 実モデルで確かめる。環境変数 `KUZUKEY_ZENZ_GGUF` に同梱モデル（zenz-v3.2-small）の GGUF を指定して、
+    /// 実モデルで確かめる。環境変数 `KUZUKEY_ZENZ_GGUF` に、以前の同梱モデル（zenz-v3.2-small）の GGUF を指定して、
     /// `engine/rust` で `cargo test -p kana-kanji-converter --features zenzai-cpu --lib fork_only -- --ignored`。
     /// 期待値は、fork（azooKey/llama.cpp `10131b2`）の `llama-tokenize --ids --no-bos` の出力。
     #[test]

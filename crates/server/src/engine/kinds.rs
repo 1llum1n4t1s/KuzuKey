@@ -114,3 +114,7 @@ pub(super) fn romaji(keys: &str) -> String {
         })
         .collect()
 }
+
+pub(super) fn is_kanji(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
+}

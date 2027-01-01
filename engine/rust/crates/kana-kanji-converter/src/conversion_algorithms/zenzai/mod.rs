@@ -4,9 +4,14 @@
 //! 既定のビルドはそれと同じで、feature `zenzai` のときだけ llama.cpp でモデルを動かす。
 
 mod all_zenzai;
+pub mod sentence_model;
 pub mod zenz;
 
 pub use all_zenzai::{ZenzaiCache, word_split_by_model};
+pub use sentence_model::{
+    Sentence, SentenceModel, SentenceModelRef, SentenceRequest, SentenceWord, UserWord,
+    conversion_count,
+};
 
 /// `Kana2Kanji.PrefixConstraint.FixedPrefix`: 先頭の決まっている部分。
 /// モデルはこの表記を左文脈、この読みを入力済みとして扱い、評価しない。
@@ -25,6 +30,8 @@ pub struct PrefixConstraint {
     pub has_eos: bool,
     pub ignore_memory_and_user_dictionary: bool,
     pub fixed_prefix: Option<FixedPrefix>,
+    /// 学習・ユーザー辞書の語にも制約を掛けるか（本家に無い。ADR-068）
+    pub covers_every_word: bool,
 }
 
 impl PrefixConstraint {
@@ -41,6 +48,16 @@ impl PrefixConstraint {
             has_eos,
             ignore_memory_and_user_dictionary,
             fixed_prefix,
+            covers_every_word: false,
+        }
+    }
+
+    /// 表記の全体が `text` になる経路だけを通す制約（本家に無い。ADR-068）
+    #[must_use]
+    pub fn whole_text(text: &str) -> Self {
+        Self {
+            covers_every_word: true,
+            ..Self::new(text.as_bytes().to_vec(), true, false, None)
         }
     }
 

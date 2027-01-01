@@ -81,8 +81,8 @@ function Version() {
                 <dl className="grid flex-1 grid-cols-[auto_1fr] gap-x-6 gap-y-3 py-1.5 text-sm">
                     <dt className="text-muted-foreground">バージョン</dt>
                     <dd className="tabular-nums select-text">{version}</dd>
-                    <dt className="text-muted-foreground">Zenzai モデル</dt>
-                    <dd className="select-text">zenz-v3.2-small</dd>
+                    <dt className="text-muted-foreground">変換モデル</dt>
+                    <dd className="select-text">Mitsume v1</dd>
                 </dl>
                 <Button ref={checkButton} variant="secondary" className="aria-disabled:opacity-50" onClick={checkUpdate} aria-disabled={busy}>
                     {check.state === "checking" ? "確認中…" : "アップデート確認"}
@@ -209,8 +209,10 @@ export const About = () => {
                         <div className="mt-3 space-y-3">
                             <pre className="font-mono text-[11px] leading-4 whitespace-pre-wrap select-text">{license}</pre>
                             <p>
-                                Zenzai のモデル: <Link href="https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf">Miwa-Keita/zenz-v3.2-small-gguf</Link>（
-                                <Link href="https://creativecommons.org/licenses/by-sa/4.0/legalcode.ja">CC BY-SA 4.0</Link>）。ku-nlp の{" "}
+                                ニューラル変換のモデル: <Link href="https://huggingface.co/sizumita/mitsume-v1-medium">sizumita/mitsume-v1-medium</Link>・
+                                <Link href="https://huggingface.co/sizumita/mitsume-v1-nano">mitsume-v1-nano</Link>（
+                                <Link href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</Link>）。辞書の{" "}
+                                <Link href="https://github.com/WorksApplications/SudachiDict">SudachiDict</Link>（Apache License 2.0）と Mozc（BSD 3-Clause）から作られています。同梱せず、有効にするとダウンロードします。実行ファイルに含まれる単漢字・記号の表の条文は、インストール先の licenses フォルダーにあります。ku-nlp の{" "}
                                 <Link href="https://huggingface.co/ku-nlp/gpt2-small-japanese-char">gpt2-small-japanese-char</Link>（CC BY-SA 4.0）のトークナイザーデータも使っています。
                             </p>
                             <p>

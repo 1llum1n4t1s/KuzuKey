@@ -9,10 +9,16 @@ pub mod dictionary_sync;
 mod digits;
 pub mod engine;
 mod history;
+#[cfg(feature = "zenzai")]
+mod idle_release;
+mod model_fetch;
+pub mod neural_model;
 pub mod proofread;
 pub mod reading;
 pub mod rewrite;
 mod selections;
+#[cfg(feature = "zenzai")]
+pub mod sentence_model;
 pub mod service;
 pub mod settings;
 pub mod settings_app;

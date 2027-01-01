@@ -7,6 +7,7 @@ use super::KeyboardLanguage;
 use super::kana_kanji_converter::KanaKanjiConverter;
 use super::replacer::TextReplacer;
 use super::special_conversion::SpecialCandidateProvider;
+use crate::conversion_algorithms::zenzai::SentenceModelRef;
 use crate::dictionary_management::entry::DicdataElement;
 use crate::dictionary_management::learning_type::LearningType;
 
@@ -206,6 +207,8 @@ pub struct ZenzaiMode {
     pub defer_pending_input: bool,
     pub personalization_mode: Option<PersonalizationMode>,
     pub version_dependent_mode: ZenzaiVersionDependentMode,
+    /// 文を丸ごと変換するモデル（本家に無い。ADR-068）。あれば `weight_url` のモデルの代わりに使う。既定は無し
+    pub sentence_model: Option<SentenceModelRef>,
 }
 
 impl ZenzaiMode {
@@ -220,6 +223,7 @@ impl ZenzaiMode {
             defer_pending_input: false,
             personalization_mode: None,
             version_dependent_mode: ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode::default()),
+            sentence_model: None,
         }
     }
 
@@ -240,6 +244,7 @@ impl ZenzaiMode {
             defer_pending_input: false,
             personalization_mode,
             version_dependent_mode,
+            sentence_model: None,
         }
     }
 }

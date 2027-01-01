@@ -13,7 +13,7 @@ impl Fixture {
     fn new(name: &str, candidates: &str) -> Self {
         let settings = format!(r#"{{"learning":{{"enable":false}},"candidates":{candidates}}}"#);
         let home = common::Home::new(&format!("kinds-{name}"), &settings);
-        let engine = home.into_engine("./zenz.gguf");
+        let engine = home.into_engine("./none");
         Self { engine }
     }
 

@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn only_bundled_names_are_readable() {
         for name in [
-            "../zenz.gguf",
+            "../lexicon.dict",
             "settings.json",
             "IBMPlexSansJP-Thin.woff2",
             "",

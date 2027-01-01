@@ -55,6 +55,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     service.warm_predictions_later();
     service.start_dictionary_sync();
     service.start_rewrite();
+    service.start_neural_model();
 
     println!("KuzuKeyServer listening");
 

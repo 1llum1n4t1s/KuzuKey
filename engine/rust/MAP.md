@@ -192,7 +192,7 @@ Swift のソース → Rust（`src/conversion_algorithms/`）: `Lattice.swift` �
 
 Swift のソース → Rust（`src/conversion_algorithms/zenzai/`）: `Zenzai/zenzai.swift`（`extension Kana2Kanji` と `ZenzaiCache`）→ `all_zenzai.rs`、`Zenz/Zenz.swift` → `zenz/zenz.rs`、`Zenz/ZenzContext.swift` → `zenz/zenz_context.rs`、`Zenz/ZenzCandidateEvaluator.swift` → `zenz/zenz_candidate_evaluator.rs`、`Zenz/ZenzaiTypoCandidateGenerator.swift` → `zenz/zenzai_typo_candidate_generator.rs`、`Zenz/ZenzPromptBuilder.swift` → `zenz/zenz_prompt_builder.rs`、`Zenz/ZenzInputTextGenerator.swift` → `zenz/zenz_input_text_generator.rs`、`Zenz/ZenzPureGreedyDecoder.swift` → `zenz/zenz_pure_greedy_decoder.rs`、`Zenz/ZenzCompatibleInputLanguageModelContext.swift` → `zenz/zenz_compatible_input_language_model_context.rs`、`Zenz/FixedSizeHeap.swift` → `zenz/fixed_size_heap.rs`、`Zenz/NeuralRuntime.swift` → `zenz/neural_runtime.rs`（feature `zenzai` のときの llama.cpp 呼び出しは `zenz/llama_backend.rs`）。swift-collections 1.7.7 の `Heap`（Apache-2.0）の手移植は `zenz/heap.rs`。
 
-既定のビルドは元の Windows ビルド（Zenzai のトレイトなし）と同じで、`NeuralRuntime` は空の実装（モデルを読めず `couldNotLoadModel`）。llama.cpp で動かすのは feature `zenzai`（CPU 固定は `zenzai-cpu`）。
+既定のビルドは元の Windows ビルド（Zenzai のトレイトなし）と同じで、`NeuralRuntime` は空の実装（モデルを読めず `couldNotLoadModel`）。llama.cpp で動かすのは feature `zenzai`（CPU 固定は `zenzai-cpu`）。配布版の server は、どちらの実装も使わず、本家に無い `sentence_model.rs` に Mitsume を渡す（ADR-068）。
 
 | Swift（クラス.テスト） | Rust（ファイル::関数） |
 | --- | --- |

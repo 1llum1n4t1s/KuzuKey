@@ -20,7 +20,7 @@ if (-not ((Test-Path -LiteralPath $bench) -and ((Get-FileHash -LiteralPath $benc
     Move-Item -Force -LiteralPath "$bench.part" -Destination $bench
 }
 
-$env:KUZUKEY_ZENZ_GGUF = Join-Path $root 'target/zenz/zenz.gguf'
+$env:KUZUKEY_MODEL = Join-Path $root 'target/model'
 $env:KUZUKEY_QUALITY_NAME = $Name
 $env:KUZUKEY_QUALITY_BASE = if ($Base) { $Base } else { $null }
 $env:KUZUKEY_QUALITY_ZENZAI = $Zenzai

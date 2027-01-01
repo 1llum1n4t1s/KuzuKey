@@ -11,7 +11,7 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 
 </div>
 
-**KuzuKey** は、[AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) を Rust に移植した変換エンジン（ニューラルかな漢字変換 **Zenzai** を含む）を使う、Windows 向けの日本語 IME です。
+**KuzuKey** は、[AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) を Rust に移植した変換エンジンに、ニューラルかな漢字変換 [Mitsume](https://github.com/sizumita/mitsume-engine) を組み合わせた、Windows 向けの日本語 IME です。
 
 > 🍡 名前は葛餅（くずもち）＋ Key から。
 
@@ -20,7 +20,7 @@ KuzuKey は、入力しながら変換結果が見える「ライブ変換」を
 ## 機能
 
 - ライブ変換
-- Zenzai を使ったニューラルかな漢字変換（追加の導入は不要。CPU だけで動きます。既定は無効）
+- ニューラルかな漢字変換（追加の導入は不要。CPU だけで動きます。既定は無効）
 - 選んでいる候補の語釈（意味）の表示
 - 学習機能
 - ユーザー辞書（自分の Google ドライブか、選んだフォルダー経由で、ほかの端末と同期できます。語はそのまま保存されるので、自分だけが使うアカウントやフォルダーを選んでください）
@@ -52,7 +52,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - 片仮名の日本語名で引くゲームタイトル: [Wikidata](https://www.wikidata.org/) — CC0。インストーラーに同梱します
 - 苗字と下の名前: [JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) から抜き出したデータ — **CC BY-SA 4.0**。インストーラーに同梱します
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) — MIT
-- Zenzai モデル [zenz-v3.2-small](https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)（Miwa-Keita 氏）— **CC BY-SA 4.0**。インストーラーに同梱します
+- ニューラル変換のモデルとエンジン [Mitsume v1](https://github.com/sizumita/mitsume-engine)（sizumita 氏）— Apache License 2.0。モデルの辞書は [SudachiDict](https://github.com/WorksApplications/SudachiDict)（Apache License 2.0）と Mozc（BSD 3-Clause）から作られています。同梱せず、有効にしたときにダウンロードします
 - [ku-nlp/gpt2-small-japanese-char](https://huggingface.co/ku-nlp/gpt2-small-japanese-char) のトークナイザーデータ — CC BY-SA 4.0
 - 言い換え・翻訳のモデル [Hy-MT3-1.8B](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)（Tencent）— Apache License 2.0。同梱せず、有効にしたときにダウンロードします
 - [Wiktionary 日本語版](https://ja.wiktionary.org/)・[日本語 WordNet](https://bond-lab.github.io/wnja/)・[Wikipedia 日本語版](https://ja.wikipedia.org/) から作った語釈データ — **CC BY-SA 4.0**（日本語 WordNet の部分は NICT のライセンス）。これらに無いよく使う語の一部は AI（Claude）が書いています。インストーラーに同梱します
@@ -67,6 +67,7 @@ KuzuKey は [MIT License](LICENSE) です。主に次のものを利用してい
 - 不具合を調べるためのログを `%APPDATA%\KuzuKey\logs\` に残します（部品ごとに 1 ファイル 256 KB まで、古い分を 1 つ）。起動、変換サーバーの終了、警告、エラー、異常終了した場所だけで、入力した文字や変換候補は記録しません。管理者として動くアプリやサンドボックス内のアプリで起きたことは、残らないことがあります。
 - 設定アプリの「バージョン」の「お問い合わせフォームを開く」から送ったときだけ、入力したお名前・メールアドレス・種別・内容と、KuzuKey と Windows の版を [Kagayoi Support](https://support.kagayoi.com) へ送ります。「ログを添付する」をオンにした場合は、KuzuKey の動作ログも送ります（オフが初期値で、送る前に中身を確認できます）。入力履歴は付けません。
 - インストーラーは追加のファイルをダウンロードしません。
+- ニューラル変換（既定は無効）を有効にすると、モデルを Hugging Face からダウンロードします。入力した文章は PC の中で処理し、外部へ送りません。モデル（約 630 MB）は `%LOCALAPPDATA%\KuzuKey\models\mitsume-v1\` に保存し、無効にしてもアンインストールしても残ります。
 - 文章の言い換え（既定はオフ）をオンにすると、モデルを Hugging Face からダウンロードします。選んだ文章は PC の中で処理し、外部へ送らず、ログにも書きません。モデル（約 1.35 GB）は `%LOCALAPPDATA%\KuzuKey\models\` に保存し、オフにしてもアンインストールしても残ります。
 - 画面表示に使う Microsoft Edge WebView2 の動作は、Microsoft の定めに従います。
 

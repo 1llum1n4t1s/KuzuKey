@@ -75,7 +75,7 @@ runs:
           client   = @('build_client')
           'client-x86' = @('build_x86')
           settings = @('build_tauri')
-          data     = @('fetch_zenz', 'fetch_fonts', 'fetch_gloss', 'fetch_dictionary')
+          data     = @('fetch_fonts', 'fetch_gloss', 'fetch_dictionary')
         }[$env:PART]
         if (-not $tasks) { throw "知らない part です: $env:PART" }
         # 署名する版で空のままビルドすると、Google ドライブの同期が使えない版になる。
@@ -100,7 +100,7 @@ runs:
           client   = @('target/release/kuzukey_windows.dll', 'target/release/launcher.exe', 'target/release/ui.exe')
           'client-x86' = @('target/i686-pc-windows-msvc/release/kuzukey_windows.dll')
           settings = @('target/release/frontend.exe')
-          data     = @('target/zenz/zenz.gguf', 'target/fonts', 'target/gloss', 'target/dictionary')
+          data     = @('target/fonts', 'target/gloss', 'target/dictionary')
         }[$env:PART]
         foreach ($file in $files) {
           $destination = Join-Path $env:RUNNER_TEMP "part/$file"

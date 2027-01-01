@@ -19,10 +19,12 @@ windows = { version = "0.101", features = ["Globalization", "Win32_System_WinRT"
 kana-kanji-converter = { path = "../../engine/rust/crates/kana-kanji-converter" }
 kana-kanji-converter-default-dictionary = { path = "../../engine/rust/crates/kana-kanji-converter-default-dictionary" }
 swift-utils = { path = "../../engine/rust/crates/swift-utils" }
+mitsume-core = { path = "../../third_party/mitsume-engine/mitsume-core", optional = true }
+mitsume-ggml = { path = "../../third_party/mitsume-engine/mitsume-ggml", optional = true }
 
 [features]
 default = []
-zenzai = ["kana-kanji-converter/zenzai", "rewrite/llama"]
+zenzai = ["kana-kanji-converter/zenzai", "rewrite/llama", "dep:mitsume-core", "dep:mitsume-ggml"]
 zenzai-cpu = ["zenzai", "kana-kanji-converter/zenzai-cpu"]
 
 [dev-dependencies]

@@ -2,27 +2,24 @@
 //! その起動・停止と、モデルを取得する専用スレッドを扱う。変換エンジンのロックと要求の列には入らない。
 //! 入力した文章と案は、ログにもエラーにも書かない。
 
-use std::cell::Cell;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use rewrite::download::{FetchError, Progress};
 use rewrite::model::{self, MODEL};
 use rewrite::prompt::Style;
 use rewrite::worker::{Failure, Reply, Request};
-use shared::proto::get_rewrite_status_response::{Error, State};
 use shared::proto::{GetRewriteStatusResponse, RewriteRequest, RewriteStyle, RewriteUpdate};
 use tokio::sync::mpsc as updates;
 use tonic::codegen::tokio_stream::Stream;
 use tonic::Status;
 
-use crate::dictionary_sync::Waker;
+use crate::model_fetch::ModelFetch;
 use crate::settings::rewrite_enabled;
 
 /// 子プロセスを待つ時間。
@@ -44,38 +41,6 @@ const LIMITS: Limits = Limits {
     load: Duration::from_secs(120),
     idle: Duration::from_secs(60),
 };
-/// 設定ファイルが直接書き換えられたときに気づくまでの時間（ふつうは UpdateConfig で起こされる）。
-const POLL_SETTINGS: Duration = Duration::from_secs(60);
-/// 通信の失敗で取得できなかったときに、自動で取り直すまでの時間。
-const NETWORK_RETRY: Duration = Duration::from_secs(5 * 60);
-
-/// 受信が最長記録を超えないまま通信の失敗がこの回数続いたら、自動の取り直しをやめる。
-const STALLED_ROUNDS: u32 = 3;
-
-/// 自動の取り直しを続けるかの判断。Range が使われず毎回最初から取り直して切れる環境で、大量の通信を
-/// 繰り返さないようにする。
-#[derive(Default)]
-struct Stall {
-    longest: u64,
-    rounds: u32,
-}
-
-impl Stall {
-    /// 通信の失敗の後も自動で取り直すか。`received` はこの巡で受け取った中での最大の長さ。何も受け取れない
-    /// 失敗（接続できない）は通信量が無いので数えない。
-    fn retries(&mut self, received: Option<u64>) -> bool {
-        match received {
-            Some(length) if length > self.longest => {
-                self.longest = length;
-                self.rounds = 0;
-            }
-            Some(_) => self.rounds += 1,
-            None => {}
-        }
-        self.rounds < STALLED_ROUNDS
-    }
-}
-
 /// 起動した子プロセス。
 pub struct Process {
     pub input: Box<dyn Write + Send>,
@@ -501,76 +466,28 @@ impl Manager {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Phase {
-    state: State,
-    received: u64,
-    error: Error,
-}
-
-/// モデルの状態。取得のスレッドと要求が共有する。
-struct Model {
-    /// 設定を読んでから `enabled` に反映するまでを、1 つずつにする
-    setting: Mutex<()>,
-    enabled: AtomicBool,
-    retry: AtomicBool,
-    phase: Mutex<Phase>,
-    waker: Waker,
-}
-
-impl Model {
-    fn phase(&self) -> MutexGuard<'_, Phase> {
-        self.phase.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn set(&self, state: State, received: u64, error: Error) {
-        *self.phase() = Phase {
-            state,
-            received,
-            error,
-        };
-    }
-
-    fn setting(&self) -> MutexGuard<'_, ()> {
-        self.setting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// 設定を読んで反映する。オフなら子プロセスを終える。読めないときは変えない。
-    /// 読み込みと反映の間に別のスレッドが反映すると、古い値で上書きするので、まとめて排他にする。
-    fn apply_setting(&self, supervisor: &Supervisor, settings_file: Option<&std::path::Path>) {
-        let _setting = self.setting();
-        let Some(enabled) = rewrite_enabled(settings_file) else {
-            return;
-        };
-        let was = self.enabled.swap(enabled, Ordering::AcqRel);
-        if !enabled {
+/// 設定を読んで反映する。オフなら子プロセスを終える。
+fn apply_setting(model: &ModelFetch, supervisor: &Supervisor, file: Option<&Path>) {
+    model.apply_setting(|| {
+        let enabled = rewrite_enabled(file);
+        if enabled == Some(false) {
             supervisor.stop();
-        } else if !was {
-            self.set(State::Verifying, 0, Error::None);
         }
-    }
+        enabled
+    });
 }
 
 pub struct Rewriter {
     settings_file: Option<PathBuf>,
-    model: Arc<Model>,
+    model: Arc<ModelFetch>,
     supervisor: Arc<Supervisor>,
 }
 
 impl Rewriter {
     /// 取得のスレッドを始める。オンならすぐ、モデルを確かめて、無ければ取得する。
     pub fn start(settings_file: Option<PathBuf>) -> Self {
-        let model = Arc::new(Model {
-            setting: Mutex::new(()),
-            enabled: AtomicBool::new(rewrite_enabled(settings_file.as_deref()).unwrap_or(false)),
-            retry: AtomicBool::new(false),
-            phase: Mutex::new(Phase {
-                state: State::Off,
-                received: 0,
-                error: Error::None,
-            }),
-            waker: Waker::default(),
-        });
+        let enabled = rewrite_enabled(settings_file.as_deref()).unwrap_or(false);
+        let model = Arc::new(ModelFetch::new("rewrite", MODEL.size, enabled));
         let distrusted = Arc::clone(&model);
         let supervisor = Arc::new(Supervisor::new(
             Box::new(launch_worker),
@@ -578,8 +495,7 @@ impl Rewriter {
             move || {
                 if let Some(directory) = model::directory() {
                     model::distrust(&MODEL, &directory);
-                    distrusted.set(State::Verifying, 0, Error::None);
-                    distrusted.waker.wake();
+                    distrusted.verify_again();
                 }
             },
         ));
@@ -591,7 +507,19 @@ impl Rewriter {
             );
             let spawned = std::thread::Builder::new()
                 .name("rewrite-model".to_string())
-                .spawn(move || fetch_model(&model, &supervisor, file.as_deref()));
+                .spawn(move || {
+                    let Some(directory) = model::directory() else {
+                        model.fail_without_a_place();
+                        return;
+                    };
+                    model.run(
+                        &|| apply_setting(&model, &supervisor, file.as_deref()),
+                        &|cancelled, progress| {
+                            rewrite::download::fetch(&MODEL, &directory, cancelled, progress)
+                        },
+                        &|| true,
+                    );
+                });
             if let Err(error) = spawned {
                 shared::log_error!("Failed to start the model download thread: {error}");
             }
@@ -605,45 +533,18 @@ impl Rewriter {
 
     /// 設定が変わったかもしれない。オフなら取得をやめて、子プロセスを終える。
     pub fn config_changed(&self) {
-        self.model
-            .apply_setting(&self.supervisor, self.settings_file.as_deref());
-        self.model.waker.wake();
+        apply_setting(&self.model, &self.supervisor, self.settings_file.as_deref());
+        self.model.wake();
     }
 
     /// 言い換えが使える。
     pub fn ready(&self) -> bool {
-        rewrite::supported()
-            && self.model.enabled.load(Ordering::Acquire)
-            && self.model.phase().state == State::Ready
+        rewrite::supported() && self.model.ready()
     }
 
     /// `retry` は、失敗した取得をもう一度始める。
     pub fn status(&self, retry: bool) -> GetRewriteStatusResponse {
-        if retry {
-            let mut phase = self.model.phase();
-            if phase.state == State::Failed {
-                phase.state = State::Verifying;
-                phase.error = Error::None;
-                self.model.retry.store(true, Ordering::Release);
-                self.model.waker.wake();
-            }
-        }
-        let mut phase = *self.model.phase();
-        if !rewrite::supported() {
-            phase.state = State::Unsupported;
-        } else if !self.model.enabled.load(Ordering::Acquire) {
-            phase.state = State::Off;
-        }
-        GetRewriteStatusResponse {
-            state: phase.state.into(),
-            received: phase.received,
-            total: MODEL.size,
-            error: if phase.state == State::Failed {
-                phase.error.into()
-            } else {
-                Error::None.into()
-            },
-        }
+        self.model.status(rewrite::supported(), retry)
     }
 
     /// # Errors
@@ -670,77 +571,6 @@ impl Rewriter {
             return Err(Status::invalid_argument("the text cannot be rewritten"));
         }
         Ok(self.supervisor.start(text, style))
-    }
-}
-
-/// 取得の専用スレッド。
-fn fetch_model(model: &Model, supervisor: &Supervisor, settings_file: Option<&std::path::Path>) {
-    let Some(directory) = model::directory() else {
-        model.set(State::Failed, 0, Error::Storage);
-        return;
-    };
-    let mut delay = Duration::ZERO;
-    let mut retry_at: Option<Instant> = None;
-    let mut logged = None;
-    let mut stall = Stall::default();
-    loop {
-        model.waker.wait(delay);
-        delay = POLL_SETTINGS;
-        model.apply_setting(supervisor, settings_file);
-        if !model.enabled.load(Ordering::Acquire) {
-            model.set(State::Off, 0, Error::None);
-            (retry_at, logged) = (None, None);
-            continue;
-        }
-        let retry = model.retry.swap(false, Ordering::AcqRel);
-        let failed = model.phase().state == State::Failed;
-        if retry || !failed {
-            (logged, stall) = (None, Stall::default());
-        }
-        if failed && !retry && retry_at.is_none_or(|at| Instant::now() < at) {
-            continue;
-        }
-        retry_at = None;
-        let longest = Cell::new(None);
-        let result = rewrite::download::fetch(
-            &MODEL,
-            &directory,
-            &|| !model.enabled.load(Ordering::Acquire),
-            &|progress| match progress {
-                Progress::Resuming(received) => {
-                    model.set(State::Downloading, received, Error::None);
-                }
-                Progress::Downloading(received) => {
-                    longest.set(longest.get().max(Some(received)));
-                    model.set(State::Downloading, received, Error::None);
-                }
-                Progress::Verifying => model.set(State::Verifying, MODEL.size, Error::None),
-            },
-        );
-        let received = model.phase().received;
-        match result {
-            Ok(()) => {
-                logged = None;
-                model.set(State::Ready, MODEL.size, Error::None);
-            }
-            Err(FetchError::Cancelled) => model.set(State::Off, 0, Error::None),
-            Err(error) => {
-                if logged != Some(error) {
-                    shared::log_error!("Failed to get the rewrite model: {error:?}");
-                    logged = Some(error);
-                }
-                if error == FetchError::Network && stall.retries(longest.get()) {
-                    retry_at = Some(Instant::now() + NETWORK_RETRY);
-                }
-                let error = match error {
-                    FetchError::Network => Error::Network,
-                    FetchError::DiskFull => Error::DiskFull,
-                    FetchError::Corrupt => Error::Corrupt,
-                    FetchError::Cancelled | FetchError::Storage => Error::Storage,
-                };
-                model.set(State::Failed, received, error);
-            }
-        }
     }
 }
 

@@ -8,8 +8,10 @@ use kana_kanji_converter::converter_api::convert_request_options::{Metadata, Zen
 use kana_kanji_converter::converter_api::replacer::TextReplacer;
 use kana_kanji_converter::converter_api::{
     Candidate, ConversionSessionID, ConvertRequestOptions, KanaKanjiConverter, KeyboardLanguage,
-    PredictionMode, TypoCorrectionMode, ZenzaiV3DependentMode, ZenzaiVersionDependentMode,
+    PredictionMode, TypoCorrectionMode,
 };
+#[cfg(feature = "zenzai")]
+use kana_kanji_converter::converter_api::{ZenzaiV3DependentMode, ZenzaiVersionDependentMode};
 use kana_kanji_converter::dictionary_management::learning_memory::{
     LearningConfig, LearningMemoryError,
 };
@@ -52,7 +54,6 @@ mod clause_edit;
 mod correction;
 mod correction_records;
 mod dictionary_spelling;
-mod dictionary_words;
 mod kinds;
 mod learning;
 mod left;
@@ -64,15 +65,15 @@ mod volitional;
 
 use chosen::mark_chosen;
 use correction::Correction;
-use dictionary_words::is_kanji;
-use kinds::{has_kana, is_kana, romaji};
+use kinds::{has_kana, is_kana, is_kanji, romaji};
 
 /// server が起動時に読むファイルの場所。
 #[derive(Clone, Debug)]
 pub struct EnginePaths {
     pub dictionary_directory: PathBuf,
     pub emoji_dictionary_file: PathBuf,
-    pub zenzai_weight_file: PathBuf,
+    /// 文を変換するモデル（docs/agents/mitsume-model.md）。取得が終わるまでは無い
+    pub model_directory: PathBuf,
     pub settings_file: Option<PathBuf>,
     /// 入力の履歴。None ならファイルに残さない
     pub history_file: Option<PathBuf>,
@@ -85,19 +86,37 @@ impl EnginePaths {
             dictionary_directory: shared::bundled_dir(directory, "Dictionary"),
             emoji_dictionary_file: shared::bundled_dir(directory, "EmojiDictionary")
                 .join("emoji_all_E15.1.txt"),
-            zenzai_weight_file: directory.join("zenz.gguf"),
+            model_directory: crate::neural_model::directory().unwrap_or_default(),
             settings_file,
             history_file: None,
         }
     }
 }
 
-/// 打鍵ごとの変換で使う Zenzai の推論回数。1 回なので、モデルが 1 字目で辞書の先頭候補を断ると、
-/// その字で始まる辞書の最良の列を見直さずに先頭に出す（ADR-041）。
+/// 左の文章の前に置く、変換プロファイルの長さの上限。モデルが見る左の文章は 120 字まで。
+#[cfg(feature = "zenzai")]
+const MAX_PROFILE_CHARS: usize = 60;
+#[cfg(feature = "zenzai")]
+const MAX_CONTEXT_CHARS: usize = 120;
+
+/// 変換プロファイルを、入力欄の文章の前に書いた文章にする。
+#[cfg(feature = "zenzai")]
+fn with_profile(profile: &str, context: &str) -> String {
+    let profile: String = profile.trim().chars().take(MAX_PROFILE_CHARS).collect();
+    if profile.is_empty() {
+        return context.to_string();
+    }
+    let room = MAX_CONTEXT_CHARS - 1 - profile.chars().count();
+    let skipped = context.chars().count().saturating_sub(room);
+    let context: String = context.chars().skip(skipped).collect();
+    format!("{profile}\n{context}")
+}
+
+/// 打鍵ごとの変換で `ZenzaiMode` に渡す推論回数。1 なら、大きいモデルを使う条件を厳しくして、速さを優先する。
 const KEYSTROKE_INFERENCE_LIMIT: isize = 1;
 
-/// 再変換と、Space 変換で読み全体を引き直すときの Zenzai の推論回数。利用者が明示的に求める変換なので、
-/// 打鍵ごとの変換より時間をかけて、モデルの断った字の後を探し直す（docs/design/zenzai-inference.md）。
+/// 再変換と、Space 変換で読み全体を引き直すときの推論回数。利用者が明示的に求める変換なので時間をかけ、
+/// 2 以上なら、迷うときに大きいモデルでじっくり変換し直す（docs/design/neural-conversion.md）。
 const WHOLE_INFERENCE_LIMIT: isize = 4;
 
 pub struct Engine {
@@ -134,11 +153,13 @@ pub struct Engine {
     typo_tuning: typo::Tuning,
     /// 直前の補正の探索の記録（計測用）
     typo_trace: typo::Trace,
-    /// 次の変換で使う Zenzai の推論回数
+    /// 文を変換するモデルがそろっている
+    model_ready: bool,
+    /// 次の変換で `ZenzaiMode` に渡す推論回数
     zenzai_inference_limit: isize,
-    /// 直前に辞書だけで変換した先頭。打ちかけのローマ字が残る打鍵で使う（`dictionary_words.rs`）
+    /// 直前に辞書だけで変換した先頭。打ちかけのローマ字が残る打鍵で使う（`dictionary_spelling.rs`）
     dictionary_top: Option<Candidate>,
-    /// 先頭の候補を並べ直した（`dictionary_words.rs`・`volitional.rs`）
+    /// 先頭の候補を並べ直した（`dictionary_spelling.rs`・`volitional.rs`）
     reordered: bool,
     /// ほかの区切り方の候補を求める変換のセッション
     alternatives_session: Option<ConversionSessionID>,
@@ -220,7 +241,7 @@ impl Engine {
             );
         }
         if !cfg!(feature = "zenzai") {
-            println!("This build does not include Zenzai");
+            println!("This build does not include the sentence model");
         }
 
         let mut engine = Self {
@@ -246,6 +267,7 @@ impl Engine {
             scored_readings: HashMap::new(),
             typo_tuning: typo::Tuning::default(),
             typo_trace: typo::Trace::default(),
+            model_ready: false,
             zenzai_inference_limit: KEYSTROKE_INFERENCE_LIMIT,
             dictionary_top: None,
             reordered: false,
@@ -298,7 +320,10 @@ impl Engine {
 
     pub fn append_text(&mut self, text: &str) -> proto::ComposingText {
         self.drop_clauses();
-        self.insert_typed(text);
+        // まとめて送られた分も、1 字ずつ打ったのと同じ結果にする
+        for char in text.chars() {
+            self.insert_typed(char.encode_utf8(&mut [0; 4]));
+        }
         let response = self.convert();
         self.with_predictions(response)
     }
@@ -600,6 +625,7 @@ impl Engine {
             self.settings_unread = !self.settings.load(path);
             self.settings_loaded |= !self.settings_unread;
         }
+        self.model_ready = self.paths.model_directory.is_dir();
         self.correction = None;
         self.scored_readings.clear();
         if self.uses_zenzai() != used_zenzai {
@@ -607,6 +633,12 @@ impl Engine {
             self.right_context.clear();
             self.left_end.clear();
         }
+    }
+
+    /// 文を変換するモデルがそろったので、使い始める。
+    pub fn use_arrived_model(&mut self) {
+        self.load_settings();
+        self.forget_alternatives();
     }
 
     /// 読めなかった設定を読み直す。辞書は、`dictionary_changed` か、待っているもの（`waiting`）が
@@ -669,9 +701,12 @@ impl Engine {
         });
     }
 
-    /// Zenzai で変換するか。
+    /// ニューラル変換を使うか。モデルの取得が終わるまでは使わない。
     pub fn uses_zenzai(&self) -> bool {
-        cfg!(feature = "zenzai") && self.settings.enable && shared::cpu_supports_zenzai()
+        cfg!(feature = "zenzai")
+            && self.settings.enable
+            && self.model_ready
+            && shared::cpu_supports_zenzai()
     }
 
     #[cfg(test)]
@@ -808,24 +843,33 @@ impl Engine {
         self.stop_composition();
     }
 
+    /// ニューラル変換を使う設定なら、文を変換するモデル。
+    #[cfg(feature = "zenzai")]
+    pub fn sentence_model(&self) -> Option<std::sync::Arc<crate::sentence_model::Mitsume>> {
+        if !self.uses_zenzai() {
+            return None;
+        }
+        crate::sentence_model::open(&self.paths.model_directory)
+    }
+
     fn options(&self) -> ConvertRequestOptions {
-        let zenzai_mode = if self.uses_zenzai() {
-            ZenzaiMode::on(
-                self.paths.zenzai_weight_file.clone(),
+        #[cfg(feature = "zenzai")]
+        let zenzai_mode = self.sentence_model().map_or_else(ZenzaiMode::off, |model| {
+            let mut mode = ZenzaiMode::on(
+                PathBuf::new(),
                 self.zenzai_inference_limit,
                 true,
                 None,
                 ZenzaiVersionDependentMode::V3(ZenzaiV3DependentMode {
-                    profile: Some(self.settings.profile.clone()),
-                    left_side_context: Some(self.context.clone()),
-                    right_side_context: Some(self.right_context.clone())
-                        .filter(|context| !context.is_empty()),
+                    left_side_context: Some(with_profile(&self.settings.profile, &self.context)),
                     ..Default::default()
                 }),
-            )
-        } else {
-            ZenzaiMode::off()
-        };
+            );
+            mode.sentence_model = Some(crate::sentence_model::reference(&model));
+            mode
+        });
+        #[cfg(not(feature = "zenzai"))]
+        let zenzai_mode = ZenzaiMode::off();
 
         let mut options = ConvertRequestOptions::new(
             10,
@@ -940,6 +984,7 @@ impl Engine {
             self.lead_with_a_sentence(&hiragana, &mut suggestions);
         }
         self.prefer_dictionary_spelling(&hiragana, &mut suggestions);
+        self.lead_with_a_dictionary_word(&hiragana, &mut suggestions);
         if self.settings.typo_correction {
             self.add_correction(&input, &hiragana, &mut suggestions);
         }
@@ -1057,7 +1102,7 @@ mod tests {
             dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
             emoji_dictionary_file: storage
                 .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
-            zenzai_weight_file: PathBuf::new(),
+            model_directory: PathBuf::new(),
             settings_file: Some(directory.join("settings.json")),
             history_file: None,
         })
@@ -1255,7 +1300,7 @@ mod tests {
             dictionary_directory,
             emoji_dictionary_file: storage
                 .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
-            zenzai_weight_file: PathBuf::new(),
+            model_directory: PathBuf::new(),
             settings_file: Some(directory.join("settings.json")),
             history_file: None,
         }
@@ -1348,6 +1393,29 @@ mod tests {
             .map(|key| engine.append_text(&key.to_string()).suggestions)
             .last()
             .unwrap()
+    }
+
+    #[test]
+    fn text_sent_at_once_is_the_same_as_typed_keys() {
+        let (mut engine, directory) = learning_engine("sent-at-once");
+        for keys in ["arigatougozaimasu", "kusawwww", "nwwa", "１ji"] {
+            let mut typed = None;
+            for key in keys.chars() {
+                typed = Some(engine.append_text(&key.to_string()));
+            }
+            let typed = typed.unwrap();
+            engine.clear_text();
+            let sent = engine.append_text(keys);
+            engine.clear_text();
+            assert_eq!(sent.hiragana, typed.hiragana, "{keys}");
+            assert_eq!(sent.input, typed.input, "{keys}");
+            assert_eq!(
+                sent.suggestions[0].text, typed.suggestions[0].text,
+                "{keys}"
+            );
+        }
+        drop(engine);
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     fn find(suggestions: &[proto::Suggestion], text: &str) -> (i32, i32) {

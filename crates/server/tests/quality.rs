@@ -6,7 +6,6 @@
 
 #![cfg(feature = "zenzai-cpu")]
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use kuzukey_server::engine::Engine;
@@ -14,6 +13,8 @@ use kuzukey_server::reading::Segment;
 use unicode_normalization::UnicodeNormalization;
 
 mod common;
+
+use common::root;
 
 struct Item {
     group: &'static str,
@@ -26,10 +27,6 @@ struct Scored {
     top1: bool,
     top10: bool,
     cer: f64,
-}
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn hiragana(text: &str) -> String {
@@ -197,7 +194,7 @@ fn compare(base: &str, mode: &str, name: &str, rows: &[String]) {
 #[test]
 #[ignore = "Zenzai のモデルと AJIMEE-Bench が要る"]
 fn measure_quality() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
     let zenzai = std::env::var("KUZUKEY_QUALITY_ZENZAI").as_deref() != Ok("off");
     let name = std::env::var("KUZUKEY_QUALITY_NAME").unwrap_or_else(|_| "current".to_string());
 
@@ -210,8 +207,14 @@ fn measure_quality() {
         r#"{{"zenzai":{{"enable":{zenzai},"profile":""}},"learning":{{"enable":false}},"input":{{"typo_correction":{typo}}}}}"#
     );
     std::fs::write(&settings, json).unwrap();
-    let mut engine = Engine::new(common::paths(zenz, Some(settings))).unwrap();
+    let mut engine = Engine::new(common::paths(model, Some(settings))).unwrap();
     engine.load_config();
+    let start = Instant::now();
+    if let Some(model) = engine.sentence_model() {
+        let fast = start.elapsed().as_millis();
+        model.wait();
+        println!("load: {fast} ms, all {} ms", start.elapsed().as_millis());
+    }
 
     let items = items();
     for (mode, typed, reconvert) in [
@@ -219,6 +222,9 @@ fn measure_quality() {
         ("whole", false, false),
         ("reconvert", false, true),
     ] {
+        if std::env::var("KUZUKEY_QUALITY_MODE").is_ok_and(|only| only != mode) {
+            continue;
+        }
         let mut times = Vec::new();
         let mut rows = Vec::new();
         let mut scores = Vec::new();

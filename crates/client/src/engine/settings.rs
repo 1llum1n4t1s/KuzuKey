@@ -76,20 +76,7 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
         },
         Err(error) => {
             tracing::warn!("Failed to get the config from the server: {error}");
-            let (live_conversion, keys) = load_file();
-            ClientConfig {
-                live_conversion,
-                keys,
-                context_at_start: false,
-                rewrite: false,
-                rewrite_button: false,
-                translate_to: RewriteStyle::English,
-                theme: String::new(),
-                font_family: String::new(),
-                bold: false,
-                start_in_kana: false,
-                from_server: false,
-            }
+            from_file()
         }
     };
     {
@@ -97,6 +84,29 @@ pub fn get(ipc_service: &mut IPCService) -> ClientConfig {
         *cache = Some((Instant::now(), config.clone()));
     }
     config
+}
+
+/// server に尋ねずに、最後に受け取った設定を返す。無ければファイルを読む。
+pub fn last() -> ClientConfig {
+    let cached = lock_cache().as_ref().map(|(_, config)| config.clone());
+    cached.unwrap_or_else(from_file)
+}
+
+fn from_file() -> ClientConfig {
+    let (live_conversion, keys) = load_file();
+    ClientConfig {
+        live_conversion,
+        keys,
+        context_at_start: false,
+        rewrite: false,
+        rewrite_button: false,
+        translate_to: RewriteStyle::English,
+        theme: String::new(),
+        font_family: String::new(),
+        bold: false,
+        start_in_kana: false,
+        from_server: false,
+    }
 }
 
 /// 「言い換え」ボタンを出さないと分かった（尋ねられなかった場合を含む）後、選択のたびに尋ね直さない時間

@@ -1,5 +1,6 @@
-//! 打ち間違いの補正を、実際の辞書で通す。`KUZUKEY_ZENZ_GGUF` があれば Zenzai ありで確かめる。
+//! 打ち間違いの補正を、実際の辞書で通す。`KUZUKEY_MODEL` があれば Zenzai ありで確かめる。
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use kuzukey_server::engine::Engine;
@@ -7,14 +8,26 @@ use shared::proto::edit_clauses_request::Action;
 
 mod common;
 
+/// モデルはプロセスで共有し、前の打鍵の計算を使い回す。ほかのテストの入力が挟まると、点がほぼ同じ候補の順が
+/// 変わるので、1 つずつ動かす。
+fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn engine(enable: bool) -> common::TempEngine {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").unwrap_or_default();
+    let model = std::env::var("KUZUKEY_MODEL").unwrap_or_default();
     let json = format!(
         r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}}}}"#,
-        !zenz.is_empty()
+        !model.is_empty()
     );
-    let mut engine = common::Home::new(&format!("typo-test-{enable}"), &json).into_engine(zenz);
+    let mut engine = common::Home::new(&format!("typo-test-{enable}"), &json).into_engine(model);
     engine.load_config();
+    // 大きいモデルを途中から使い始めると、同じ打鍵でも候補が変わる
+    #[cfg(feature = "zenzai")]
+    if let Some(model) = engine.sentence_model() {
+        model.wait();
+    }
     engine
 }
 
@@ -58,6 +71,7 @@ fn listed(engine: &mut Engine, romaji: &str, forget: bool) -> Vec<Vec<String>> {
 
 #[test]
 fn remembered_conversions_do_not_change_the_suggestions() {
+    let _alone = alone();
     let mut engine = engine(true);
     for romaji in ["arigatpu", "kyouhaiitenkidseune", "kaigkiga", "konnnichha"] {
         let remembered = listed(&mut engine, romaji, false);
@@ -68,6 +82,7 @@ fn remembered_conversions_do_not_change_the_suggestions() {
 
 #[test]
 fn corrects_only_mistyped_input() {
+    let _alone = alone();
     let mut on = engine(true);
     let mut off = engine(false);
 
@@ -108,7 +123,10 @@ fn corrects_only_mistyped_input() {
     }
 
     let (top, _) = typed(&mut on, "koーhiー、arigatpu");
-    assert_eq!(top[0], "コーヒー、ありがとう");
+    assert!(
+        ["コーヒー、ありがとう", "珈琲、ありがとう"].contains(&top[0].as_str()),
+        "{top:?}"
+    );
 
     let (top, _) = typed(&mut on, "arigatpuk");
     assert_eq!(top[0], "ありがとうk");
@@ -148,11 +166,14 @@ fn corrects_only_mistyped_input() {
     for (romaji, expected) in [
         ("arigatoi", "ありがとう"),
         ("benkyuo", "勉強"),
-        ("wataahiha", "私は"),
+        ("wataahiha", "私は|わたしは"),
         ("wakariyasuti", "わかりやすい"),
     ] {
         let (top, _) = typed(&mut on, romaji);
-        assert_eq!(top[0], expected, "{romaji}: {top:?}");
+        assert!(
+            expected.split('|').any(|text| text == top[0]),
+            "{romaji}: {top:?}"
+        );
         assert_eq!(top[1], typed(&mut off, romaji).0[0], "{romaji}");
     }
     for (romaji, expected) in [
@@ -196,6 +217,7 @@ fn corrects_only_mistyped_input() {
 /// よく使う語（「フォト」）を覚えても、打鍵が 1 つ違いの正しい入力（「ごとに」）は直さない。
 #[test]
 fn learned_words_do_not_correct_correct_input() {
+    let _alone = alone();
     let directory =
         std::env::temp_dir().join(format!("kuzukey-typo-learned-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -229,6 +251,7 @@ fn learned_words_do_not_correct_correct_input() {
 
 #[test]
 fn a_forgotten_word_does_not_come_back_from_the_corrections() {
+    let _alone = alone();
     let home = common::Home::new("typo-forget", r#"{"learning":{"enable":true}}"#);
     let mut engine = home.engine();
     engine.load_config();

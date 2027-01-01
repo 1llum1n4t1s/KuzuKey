@@ -1,4 +1,4 @@
-use super::input_mode::InputMode;
+use super::{input_mode::InputMode, ipc_service::Wait};
 
 /// 再変換のために選択されていた文字列。文書の本文なので、ログに中身を出さない。
 #[derive(Clone, PartialEq)]
@@ -31,6 +31,8 @@ pub enum ClientAction {
     TypeAfterSelection(String),
 
     AppendText(String),
+    /// server に送れていない文字を、入力の初めから送り直す
+    Resend(Wait),
     /// 入力中にせず、そのまま挿入する。
     InsertText(String),
     RemoveText,
@@ -103,6 +105,7 @@ impl ClientAction {
             ClientAction::StartComposition
                 | ClientAction::Reconvert(_)
                 | ClientAction::CommitAndType(_)
+                | ClientAction::Resend(_)
         )
     }
 
@@ -113,6 +116,7 @@ impl ClientAction {
     pub fn uses_context(&self) -> bool {
         match self {
             ClientAction::AppendText(_)
+            | ClientAction::Resend(_)
             | ClientAction::RemoveText
             | ClientAction::MoveCursor(_)
             | ClientAction::ShrinkText(_)

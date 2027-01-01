@@ -289,6 +289,22 @@ impl Lattice {
         }
     }
 
+    /// `predicate` を満たすノードだけの写し。ノードは元と共有する（本家に無い。ADR-068）
+    #[must_use]
+    pub fn filtered(&self, mut predicate: impl FnMut(&LatticeNodeRef) -> bool) -> Self {
+        let mut filter = |nodes: &Vec<LatticeNodeRef>| {
+            nodes
+                .iter()
+                .filter(|node| predicate(node))
+                .cloned()
+                .collect()
+        };
+        Self {
+            input_indexed_nodes: self.input_indexed_nodes.iter().map(&mut filter).collect(),
+            surface_indexed_nodes: self.surface_indexed_nodes.iter().map(&mut filter).collect(),
+        }
+    }
+
     /// `merge(_:)`
     pub fn merge(&mut self, lattice: &Self) {
         fn merge_into(target: &mut Vec<Vec<LatticeNodeRef>>, source: &[Vec<LatticeNodeRef>]) {

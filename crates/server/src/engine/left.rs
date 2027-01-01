@@ -6,7 +6,7 @@
 
 use kana_kanji_converter::dictionary_management::entry::CIDData;
 
-use super::dictionary_words::is_kanji;
+use super::kinds::is_kanji;
 use super::*;
 
 /// 覚えておく単語の数の上限
@@ -23,7 +23,7 @@ impl Engine {
         self.unit.invalidate();
     }
 
-    /// 変換に渡す左の単語。Zenzai は左の文章を自分で見るので、使わない。
+    /// 変換に渡す左の単語。モデルは左の文章を自分で見るので、使わない。
     pub(super) fn left_words(&self) -> Vec<DicdataElement> {
         if self.uses_zenzai() {
             Vec::new()

@@ -3,7 +3,7 @@
 ## 画面と配色
 
 - 画面は `components/page.tsx`（`Page`・`Section`・`Card`・`SettingRow`・`SwitchRow`・`SubRow`・`LoadState`）と `components/option-select.tsx` の部品で組み、面や選択欄のクラスを直書きしない。行を並べる面は `SettingCard`（区切り線を引く）を使う。ページの見出しとアイコン（lucide。行のアイコンと重ねない）は `lib/menu.ts` から取る。
-- 項目の置き場所: 打ち方・文字の幅・入力モードは「入力」、Zenzai・補正・候補は「変換」、学習と記録は「学習」、言い換え・翻訳は始めるキーも含めて「言い換え・翻訳」、キーの割り当ては「キー設定」、見た目は「外観」、版・更新（自動と手動）・問い合わせ・ライセンスは「バージョン」。同じ情報を 2 つのページに出さない。`/`（指定なしの既定）・`/dictionary`・`/about?updated` は Rust 側が開くので、パスを変えない。
+- 項目の置き場所: 打ち方・文字の幅・入力モードは「入力」、ニューラル変換・補正・候補は「変換」、学習と記録は「学習」、言い換え・翻訳は始めるキーも含めて「言い換え・翻訳」、キーの割り当ては「キー設定」、見た目は「外観」、版・更新（自動と手動）・問い合わせ・ライセンスは「バージョン」。同じ情報を 2 つのページに出さない。`/`（指定なしの既定）・`/dictionary`・`/about?updated` は Rust 側が開くので、パスを変えない。
 - 押した本人が使えなくなる操作（処理中のボタン、オフにすると戻せないスイッチ）は、`disabled` でなく `aria-disabled` にしてハンドラーで無視する（`disabled` はキーボードのフォーカスを失う）。押すと消えるボタンは、次に使う場所へフォーカスを移す（移すのは描画が確定した後。`requestAnimationFrame` は描画より先に動くことがある）。応答を待った後は、フォーカスが消えたときだけ移す（利用者が移った先から奪わない）。トリガーの無い確認ダイアログは `ui/alert-dialog.tsx` が開く前の要素へ戻す。
 - 左のメニューはページ移動の唯一の手段なので、窓が狭くても隠さない（Windows の文字の拡大で CSS 上の幅が縮むため）。640px 未満ではアイコンだけにし、名前は読み上げと `title` に残す。
 - 設定ファイルは `get_config` のたびに読む（外で書き換えた内容を次の保存で戻さないため）。無い項目を補う書き戻しは、起動時だけ、2 つ目の起動でないと分かってから（Tauri の `setup`）行う（先に読んだ古い内容で、1 つ目の保存を上書きしないため）。
@@ -12,9 +12,9 @@
 
 ## 文章の言い換え
 
-- `pages/rewrite.tsx` は、表示している間だけ `rewrite_status`（`src-tauri/src/ipc.rs`）を 1 秒ごとに呼ぶ。更新前の server（`Unimplemented`）とつながらない server も、状態として画面に出す。
+- モデルの状態と進み具合は `components/model-status.tsx` に置き、ニューラル変換（`components/zenzai-settings.tsx`）と共用する。表示している間だけ `rewrite_status`・`neural_model_status`（`src-tauri/src/ipc.rs`）を 1 秒ごとに呼ぶ。更新前の server（`Unimplemented`）とつながらない server も、状態として画面に出す。
 - スイッチはオンをすぐ保存し、取得に失敗しても戻さない（画面を閉じても server が取得を続けるため）。使えるかどうかは server の `GetClientConfig.rewrite` が決める。モデルの取得は server が行い、設定アプリは行わない。
-- 「選択した文章の上にボタンを出す」（`rewrite.selection_button`）と「始めるキー」（`keys.rewrite`）と「翻訳先の言語」（`rewrite.translate_to`）は、言い換えがオフの間は切り替えられない（Zenzai の変換プロファイルと同じく、項目は出したまま無効にする）。
+- 「選択した文章の上にボタンを出す」（`rewrite.selection_button`）と「始めるキー」（`keys.rewrite`）と「翻訳先の言語」（`rewrite.translate_to`）は、言い換えがオフの間は切り替えられない（ニューラル変換の変換プロファイルと同じく、項目は出したまま無効にする）。
 
 ## ファイルとダイアログ
 

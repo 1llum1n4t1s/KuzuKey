@@ -6,7 +6,7 @@ use kuzukey_server::engine::Engine;
 
 #[test]
 fn offers_english_after_katakana() {
-    let mut engine = Engine::new(common::paths("./zenz.gguf", None)).unwrap();
+    let mut engine = Engine::new(common::paths("./none", None)).unwrap();
     for (reading, katakana, english) in [
         ("でとねーたー", "デトネーター", "detonator"),
         ("とらんすれーたー", "トランスレーター", "translator"),
@@ -34,7 +34,7 @@ fn offers_english_after_katakana() {
 /// 表から足した英単語も、片仮名の先頭候補のすぐ後ろに並ぶ（点数のままだと、読みを区切った候補より後ろになる）
 #[test]
 fn english_from_the_table_follows_the_katakana_word() {
-    let mut engine = Engine::new(common::paths("./zenz.gguf", None)).unwrap();
+    let mut engine = Engine::new(common::paths("./none", None)).unwrap();
     for (reading, katakana, english) in [
         ("あふたー", "アフター", "after"),
         ("あふたぬーん", "アフタヌーン", "afternoon"),
@@ -52,7 +52,7 @@ fn english_from_the_table_follows_the_katakana_word() {
 
 #[test]
 fn offers_capitalized_english_next_to_the_word() {
-    let mut engine = Engine::new(common::paths("./zenz.gguf", None)).unwrap();
+    let mut engine = Engine::new(common::paths("./none", None)).unwrap();
     let texts: Vec<String> = engine
         .append_text("さぽーと")
         .suggestions

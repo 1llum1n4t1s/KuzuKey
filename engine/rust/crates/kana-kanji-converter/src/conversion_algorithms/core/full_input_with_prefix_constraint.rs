@@ -102,6 +102,15 @@ impl Kana2Kanji {
         let fixed_byte_count = constraint.fixed_prefix.map_or(0, |fixed| fixed.byte_count);
         let enforces_constraint_on_static_dictionary =
             !constraint.ignore_memory_and_user_dictionary;
+        let is_constrained = |metadata: DicdataElementMetadata| {
+            constraint.covers_every_word
+                || (enforces_constraint_on_static_dictionary && is_static_dictionary(metadata))
+        };
+        // 本家は、2語目以降の語で表記の終わりに届く経路を通さない。全文の制約ではそれを通す
+        let can_precede_eos = |total: usize| {
+            total < constraint_length
+                || (constraint.covers_every_word && total == constraint_length)
+        };
         for (is_head, node_array) in lattice.indexed_nodes(&lattice_indices) {
             for node in &node_array {
                 let mut node_guard = node.lock();
@@ -127,9 +136,7 @@ impl Kana2Kanji {
                         constraint_bytes,
                     );
                     if next_index.surface_index() == Some(surface_count) {
-                        if enforces_constraint_on_static_dictionary
-                            && is_static_dictionary(node_guard.data.metadata)
-                        {
+                        if is_constrained(node_guard.data.metadata) {
                             let condition = if constraint.has_eos {
                                 match_state.0 == constraint_length
                                     && match_state.1 == constraint_length
@@ -187,9 +194,7 @@ impl Kana2Kanji {
                         {
                             continue;
                         }
-                        if enforces_constraint_on_static_dictionary
-                            && is_static_dictionary(next_guard.data.metadata)
-                        {
+                        if is_constrained(next_guard.data.metadata) {
                             if match_state.0 != match_state.1.min(constraint_length) {
                                 continue;
                             }
@@ -204,7 +209,7 @@ impl Kana2Kanji {
                             }
                             let new_total = match_state.1 + next_length;
                             let is_compatible = if constraint.has_eos {
-                                matched == new_total && new_total < constraint_length
+                                matched == new_total && can_precede_eos(new_total)
                             } else {
                                 matched == constraint_length
                                     || (new_total <= constraint_length && matched == new_total)
@@ -270,9 +275,7 @@ impl Kana2Kanji {
                         .get_input_end_value(&node_guard.data, node_guard.range);
                     for index in 0..node_guard.prevs.len() {
                         let (matched, total) = *at_ref(&mt_per_prev, index);
-                        if enforces_constraint_on_static_dictionary
-                            && is_static_dictionary(node_guard.data.metadata)
-                        {
+                        if is_constrained(node_guard.data.metadata) {
                             let condition = if constraint.has_eos {
                                 matched == constraint_length && total == constraint_length
                             } else {
@@ -360,9 +363,7 @@ impl Kana2Kanji {
                                 continue;
                             }
                             let (matched_prev, total_prev) = *at_ref(&mt_per_prev, index);
-                            if enforces_constraint_on_static_dictionary
-                                && is_static_dictionary(next_guard.data.metadata)
-                            {
+                            if is_constrained(next_guard.data.metadata) {
                                 if matched_prev != total_prev.min(constraint_length) {
                                     continue;
                                 }
@@ -377,7 +378,7 @@ impl Kana2Kanji {
                                 }
                                 let new_total = total_prev + next_len;
                                 let ok = if constraint.has_eos {
-                                    matched_ext == new_total && new_total < constraint_length
+                                    matched_ext == new_total && can_precede_eos(new_total)
                                 } else {
                                     matched_ext == constraint_length
                                         || (new_total <= constraint_length

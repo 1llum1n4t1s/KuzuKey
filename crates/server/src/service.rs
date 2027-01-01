@@ -22,6 +22,7 @@ use shared::proto::{GetRewriteStatusRequest, GetRewriteStatusResponse, RewriteRe
 use tonic::{Request, Response, Status};
 
 use crate::engine::Engine;
+use crate::neural_model::NeuralModel;
 use crate::rewrite::{RewriteStream, Rewriter};
 
 /// 確定してから、学習をファイルに書くまでの時間。続けて確定する間は、まとめて 1 回で書く
@@ -39,6 +40,7 @@ pub struct MyKuzukeyService {
     context_at_start: Arc<AtomicBool>,
     dictionary_sync: OnceLock<Arc<crate::dictionary_sync::Waker>>,
     rewriter: OnceLock<Arc<Rewriter>>,
+    neural_model: OnceLock<NeuralModel>,
 }
 
 /// エンジンが panic して poison になっていたら、入力中の状態を捨てて使い続ける。
@@ -61,6 +63,7 @@ impl MyKuzukeyService {
             order: Arc::default(),
             dictionary_sync: OnceLock::new(),
             rewriter: OnceLock::new(),
+            neural_model: OnceLock::new(),
         }
     }
 
@@ -68,6 +71,32 @@ impl MyKuzukeyService {
     pub fn start_rewrite(&self) {
         self.rewriter
             .get_or_init(|| Arc::new(Rewriter::start(self.settings_file.clone())));
+    }
+
+    /// ニューラル変換のモデルの取得を受け持つ（2 回目以降は何もしない）。
+    pub fn start_neural_model(&self) {
+        self.neural_model.get_or_init(|| {
+            let engine = Arc::clone(&self.engine);
+            let context_at_start = Arc::clone(&self.context_at_start);
+            NeuralModel::start(self.settings_file.clone(), move || {
+                // 読み込みの間、変換を待たせない
+                #[cfg(feature = "zenzai")]
+                if let Some(directory) = crate::neural_model::directory() {
+                    crate::sentence_model::refresh(&directory);
+                }
+                {
+                    let mut engine = lock(&engine);
+                    engine.use_arrived_model();
+                    context_at_start.store(!engine.uses_zenzai(), Ordering::Relaxed);
+                }
+                #[cfg(feature = "zenzai")]
+                let loaded = crate::neural_model::directory()
+                    .is_some_and(|directory| crate::sentence_model::wait(&directory));
+                #[cfg(not(feature = "zenzai"))]
+                let loaded = true;
+                loaded
+            })
+        });
     }
 
     /// ユーザー辞書の同期のスレッドを始める（2 回目以降は何もしない）。同期は変換用のロックの外で動き、
@@ -95,6 +124,9 @@ impl MyKuzukeyService {
     pub async fn apply_config(&self, reset_learning: bool) -> Result<(), Status> {
         if let Some(rewriter) = self.rewriter.get() {
             rewriter.config_changed();
+        }
+        if let Some(model) = self.neural_model.get() {
+            model.config_changed();
         }
         let context_at_start = Arc::clone(&self.context_at_start);
         self.run(move |engine| {
@@ -392,6 +424,17 @@ impl KuzukeyService for MyKuzukeyService {
         Ok(Response::new(rewriter.status(request.into_inner().retry)))
     }
 
+    async fn get_neural_model_status(
+        &self,
+        request: Request<GetRewriteStatusRequest>,
+    ) -> Result<Response<GetRewriteStatusResponse>, Status> {
+        let model = self
+            .neural_model
+            .get()
+            .ok_or_else(|| Status::unavailable("the model download has not started"))?;
+        Ok(Response::new(model.status(request.into_inner().retry)))
+    }
+
     async fn forget_candidate(
         &self,
         request: Request<ForgetCandidateRequest>,
@@ -443,7 +486,11 @@ mod tests {
             dictionary_directory: storage.join("azooKey_dictionary_storage/Dictionary"),
             emoji_dictionary_file: storage
                 .join("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt"),
-            zenzai_weight_file: PathBuf::new(),
+            model_directory: settings_file
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .map(|directory| directory.join("model"))
+                .unwrap_or_default(),
             settings_file,
             history_file: None,
         })
@@ -461,10 +508,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wants_context_only_at_the_start_until_the_model_arrives() {
+        let directory =
+            std::env::temp_dir().join(format!("kuzukey-arrival-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let settings = directory.join("settings.json");
+        std::fs::write(&settings, r#"{"zenzai":{"enable":true}}"#).unwrap();
+        let service = service(Some(settings));
+        service
+            .update_config(Request::new(UpdateConfigRequest::default()))
+            .await
+            .unwrap();
+        assert!(context_at_start(&service).await);
+        let uses = service.run(|engine| engine.uses_zenzai()).await.unwrap();
+        assert!(!uses);
+
+        std::fs::create_dir(directory.join("model")).unwrap();
+        let uses = service
+            .run(|engine| {
+                engine.use_arrived_model();
+                engine.uses_zenzai()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            uses,
+            cfg!(feature = "zenzai") && shared::cpu_supports_zenzai()
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
     async fn wants_context_only_at_the_start_unless_zenzai_is_used() {
         let directory =
             std::env::temp_dir().join(format!("kuzukey-context-test-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::create_dir_all(directory.join("model")).unwrap();
         let settings = directory.join("settings.json");
         let write = |enable: bool| {
             let json = format!(r#"{{"zenzai":{{"enable":{enable}}}}}"#);
@@ -546,6 +624,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // 最初のファイルができても、保存はまだ続いている
+        drop(lock(&service.engine));
         drop(service);
         std::fs::remove_dir_all(&directory).unwrap();
     }

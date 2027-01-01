@@ -61,6 +61,37 @@ fn free_space(directory: &Path) -> io::Result<u64> {
     }
 }
 
+/// `directory` に正しいファイルがあるか。検証済みの印が無ければハッシュを照合し、正しければ印を書き、違えば消す。
+pub fn verify(
+    spec: &Spec,
+    directory: &Path,
+    cancelled: &dyn Fn() -> bool,
+    progress: &dyn Fn(Progress),
+) -> Result<bool, FetchError> {
+    if model::is_trusted(spec, directory) {
+        return Ok(true);
+    }
+    let path = directory.join(spec.file_name);
+    if !path.exists() {
+        return Ok(false);
+    }
+    progress(Progress::Verifying);
+    let mut file = File::open(&path).map_err(storage)?;
+    let matched = model::matches(spec, &mut file, cancelled).map_err(storage)?;
+    drop(file);
+    match matched {
+        None => Err(FetchError::Cancelled),
+        Some(true) => {
+            model::trust(spec, directory).map_err(storage)?;
+            Ok(true)
+        }
+        Some(false) => {
+            std::fs::remove_file(&path).map_err(storage)?;
+            Ok(false)
+        }
+    }
+}
+
 /// `spec` の検証済みのファイルを `directory` に用意する。
 pub fn fetch(
     spec: &Spec,
@@ -68,25 +99,15 @@ pub fn fetch(
     cancelled: &dyn Fn() -> bool,
     progress: &dyn Fn(Progress),
 ) -> Result<(), FetchError> {
-    if model::is_trusted(spec, directory) {
+    let path = directory.join(spec.file_name);
+    let existed = path.exists();
+    if verify(spec, directory, cancelled, progress)? {
         return Ok(());
     }
-    std::fs::create_dir_all(directory).map_err(storage)?;
-    let path = directory.join(spec.file_name);
-    if path.exists() {
-        progress(Progress::Verifying);
-        let mut file = File::open(&path).map_err(storage)?;
-        let matched = model::matches(spec, &mut file, cancelled).map_err(storage)?;
-        drop(file);
-        return match matched {
-            None => Err(FetchError::Cancelled),
-            Some(true) => model::trust(spec, directory).map_err(storage),
-            Some(false) => {
-                std::fs::remove_file(&path).map_err(storage)?;
-                Err(FetchError::Corrupt)
-            }
-        };
+    if existed {
+        return Err(FetchError::Corrupt);
     }
+    std::fs::create_dir_all(directory).map_err(storage)?;
 
     let part = directory.join(format!("{}.part", spec.file_name));
     let mut file = OpenOptions::new()

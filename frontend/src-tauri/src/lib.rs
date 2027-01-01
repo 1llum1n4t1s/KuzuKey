@@ -359,30 +359,23 @@ async fn reset_learning(state: tauri::State<'_, AppState>) -> Result<(), String>
 async fn rewrite_status(
     state: tauri::State<'_, AppState>,
     retry: bool,
-) -> Result<ipc::RewriteStatus, String> {
+) -> Result<ipc::ModelStatus, String> {
     let mut ipc = state.ipc.clone();
     tauri::async_runtime::spawn_blocking(move || ipc.rewrite_status(retry))
         .await
         .map_err(|error| error.to_string())
 }
 
-/// 使えないときは、画面にそのまま出す理由を返す。
+/// ニューラル変換のモデルの状態。`retry` は、失敗した取得をもう一度始めさせる。
 #[tauri::command]
-fn zenzai_available() -> Result<(), String> {
-    if !shared::cpu_supports_zenzai() {
-        return Err(
-            "この PC の CPU は Zenzai に必要な命令（AVX2 など）に対応していないため、使えません"
-                .to_string(),
-        );
-    }
-    let model_exists = shared::install_dir().is_some_and(|dir| dir.join("zenz.gguf").is_file());
-    if !model_exists {
-        return Err(
-            r"モデル（zenz.gguf）が KuzuKey の導入先に無いため、使えません。KuzuKey をインストールし直してください"
-                .to_string(),
-        );
-    }
-    Ok(())
+async fn neural_model_status(
+    state: tauri::State<'_, AppState>,
+    retry: bool,
+) -> Result<ipc::ModelStatus, String> {
+    let mut ipc = state.ipc.clone();
+    tauri::async_runtime::spawn_blocking(move || ipc.neural_model_status(retry))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -554,7 +547,7 @@ pub fn run() {
             add_user_dictionary_words,
             export_user_dictionary,
             reset_learning,
-            zenzai_available,
+            neural_model_status,
             rewrite_status,
             list_apps,
             choose_app,

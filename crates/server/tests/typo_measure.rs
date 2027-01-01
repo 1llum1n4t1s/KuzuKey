@@ -8,9 +8,8 @@
 //! ```
 //!
 //! 環境変数: `KZ_TUNING`（`length_bonus,search_below,adopt,adopt_first,keep[,budget_ms]`）、`KZ_LIMIT`（件数）、
-//! `KZ_SEED`（種）、`KUZUKEY_ZENZ_GGUF`（Zenzai ありにするモデル。`zenzai-cpu` の機能が要る）。
+//! `KZ_SEED`（種）、`KUZUKEY_MODEL`（Zenzai ありにするモデル。`zenzai-cpu` の機能が要る）。
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use kuzukey_server::engine::Engine;
@@ -18,13 +17,11 @@ use kuzukey_server::typo::{self, Tuning};
 
 mod common;
 
+use common::root;
+
 struct Item {
     context: String,
     reading: String,
-}
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn hiragana(text: &str) -> String {
@@ -243,17 +240,17 @@ fn broken(keys: &str, rng: &mut Rng) -> Option<(&'static str, String)> {
 }
 
 fn engine(enable: bool, tuning: Tuning) -> Engine {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").unwrap_or_default();
+    let model = std::env::var("KUZUKEY_MODEL").unwrap_or_default();
     let directory = std::env::temp_dir().join("kuzukey-typo-impl");
     std::fs::create_dir_all(&directory).unwrap();
     let settings = directory.join(format!("measure-{enable}.json"));
     let charset = std::env::var("KZ_CHARSET").unwrap_or_else(|_| "no-surrogate".to_string());
     let json = format!(
         r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}},"candidates":{{"charset":"{charset}"}}}}"#,
-        !zenz.is_empty()
+        !model.is_empty()
     );
     std::fs::write(&settings, json).unwrap();
-    let mut engine = Engine::new(common::paths(zenz, Some(settings))).unwrap();
+    let mut engine = Engine::new(common::paths(model, Some(settings))).unwrap();
     engine.load_config();
     engine.set_typo_tuning(tuning);
     engine

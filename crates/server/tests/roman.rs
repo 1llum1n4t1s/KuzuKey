@@ -5,8 +5,8 @@ mod common;
 fn readings(recovery: bool, inputs: &[&str]) -> Vec<String> {
     let json = format!(r#"{{"input":{{"roman_recovery":{recovery}}}}}"#);
     let home = common::Home::new(&format!("roman-test-{recovery}"), &json);
-    let zenz = home.path().join("zenz.gguf");
-    let mut engine = home.into_engine(zenz);
+    let model = home.path().join("none");
+    let mut engine = home.into_engine(model);
 
     inputs
         .iter()

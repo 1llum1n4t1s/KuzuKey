@@ -43,6 +43,8 @@ pub const TIMER_DELAY: usize = 2;
 pub const TIMER_WATCH: usize = 3;
 /// 言い換えの対象の見張り
 pub const TIMER_REWRITE: usize = 4;
+/// server に送れていない文字の送り直し
+pub const TIMER_PENDING: usize = 5;
 /// 取り込めないときに、やり直すまでの時間
 const RETRY_MILLIS: u32 = 50;
 
@@ -191,6 +193,7 @@ fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
             }
             TIMER_WATCH => factory.on_bar_watch(hwnd),
             TIMER_REWRITE => factory.on_rewrite_watch(hwnd),
+            TIMER_PENDING => factory.on_pending_timer(hwnd),
             _ => {}
         },
         _ => factory.on_candidate_click(generation, lparam.0),

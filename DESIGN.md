@@ -2,7 +2,7 @@
 
 ## 目的
 
-KuzuKey は Windows の TSF（Text Services Framework）上で動く日本語 IME です。かな漢字変換には AzooKeyKanaKanjiConverter を Rust に移植したエンジンを使います（ニューラル変換 Zenzai は CPU 専用で、既定は無効）。現在のコードは azooKey-Windows のソースを取り込んだもので、ここから作り直していきます（出典は `NOTICE.md`）。
+KuzuKey は Windows の TSF（Text Services Framework）上で動く日本語 IME です。かな漢字変換には AzooKeyKanaKanjiConverter を Rust に移植したエンジンを使います（ニューラル変換は Mitsume。CPU 専用で、既定は無効）。現在のコードは azooKey-Windows のソースを取り込んだもので、ここから作り直していきます（出典は `NOTICE.md`）。
 
 ## 構成要素
 
@@ -29,7 +29,7 @@ server と ui は、ほかのアプリが CPU を使い切っていても入力�
 - **校正支援と候補の絞り込みは server だけが持つ**: 判定と設定の読み込みを 1 か所にまとめるためです。client は説明の文字列を渡し、ui は表示するだけです。
 - **Google ドライブの同期は、手元の写しを同期フォルダーとして扱う**: 開発者のサーバーを通さずに同期し、合成の処理をフォルダー同期と共用するためです。許可は KuzuKey が作ったファイルだけの `drive.file` にするので、Google ドライブのアプリが置いたファイルは見えず、そのフォルダーを選んだ端末とはそろいません。仕組みは [docs/agents/dictionary-sync.md](docs/agents/dictionary-sync.md) にあります。
 - **ログは手元に残し、利用者が選んだときだけ送る**: 不具合を調べるため、警告やエラーを `%APPDATA%\KuzuKey\logs` に書きます。利用者が書き換えられる場所なので、昇格したプロセスは書きません。代わりに、管理者として動くアプリで起きたことは残りません。
-- **Zenzai は CPU だけの静的リンクにする**: llama.cpp を server に静的に組み込み、モデルをインストーラーに同梱します。GPU は SDK とバイナリの分割が要るので対象外で、AVX2 などの無い CPU では使えません。モデルとスレッド数の選び方は [docs/design/zenzai-inference.md](docs/design/zenzai-inference.md) にあります。
+- **ニューラル変換は CPU だけの静的リンクにする**: Mitsume のエンジンと ggml を server に静的に組み込み、モデルは有効にした利用者の PC が取得します。GPU は SDK とバイナリの分割が要るので対象外で、AVX2 などの無い CPU では使えません。モデルの選び方は [docs/design/neural-conversion.md](docs/design/neural-conversion.md) にあります。
 - **言い換えのモデルは同梱せず、推論は子プロセスにする**: 使う人だけが取得し、使わないときはメモリを返せるようにするためです。llama.cpp の異常終了が server（IME）を巻き込まないようにする目的もあります。理由は [docs/design/rewrite.md](docs/design/rewrite.md) にあります。詳細: [一覧と確定](docs/design/rewrite-list-and-commit.md)、[モデルの取得](docs/design/rewrite-model-download.md)、[モデルと指示](docs/design/rewrite-model.md)、[実測と設定値](docs/design/rewrite-performance.md)、[選択の上のボタン](docs/design/rewrite-selection-button.md)、[受け付けと案の検査](docs/design/rewrite-text-checks.md)。
 - **変換候補の点数と並びは、Mozc の点数・単語の相性・辞書だけの変換で補う**: 同音語や区切りの誤りを減らすためです。特定の語や文を名指しした点数は置きません。代わりに辞書が約 175 MB になります。理由と仕組みは [docs/design/conversion-scoring.md](docs/design/conversion-scoring.md) にあります。
 - **変換エンジンは Rust 移植版を server から直接呼ぶ**: Swift for Windows への依存をなくすため、`engine/rust` に移植した（ADR-027 で Swift への fallback を外した）。同一性は Swift 版 `anco` の入出力を記録して Rust 版で再生して確かめ、同点候補の順序だけは辞書の出現順に固定する（決定記録は `engine/rust/DECISIONS.md`）。

@@ -1,5 +1,5 @@
 //! 選び直した 1 文節の表記を先頭に出すことと、日付の候補。同梱する辞書を使う。
-//! `KUZUKEY_ZENZ_GGUF` にモデルを指定し、`zenzai-cpu` の機能を付けると、Zenzai ありで確かめる。
+//! `KUZUKEY_MODEL` にモデルを指定し、`zenzai-cpu` の機能を付けると、Zenzai ありで確かめる。
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
@@ -17,17 +17,17 @@ fn engine(name: &str) -> TempEngine {
 
 /// `choices` は choices.json の中身（空なら置かない）。エンジンの記憶は無い。
 fn engine_with_choices(name: &str, choices: &str) -> TempEngine {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").unwrap_or_default();
+    let model = std::env::var("KUZUKEY_MODEL").unwrap_or_default();
     let settings = format!(
         r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":true,"threshold":1,"record_corrections":true}}}}"#,
-        !zenz.is_empty()
+        !model.is_empty()
     );
     let home = Home::new(name, &settings);
     if !choices.is_empty() {
         std::fs::create_dir_all(home.path().join("learning")).unwrap();
         std::fs::write(home.path().join("learning/choices.json"), choices).unwrap();
     }
-    let mut engine = home.into_engine(zenz);
+    let mut engine = home.into_engine(model);
     engine.load_config();
     engine
 }
@@ -79,16 +79,16 @@ fn choose_in_clause(engine: &mut Engine, reading: &str, word: &str) {
 #[test]
 fn a_corrected_word_leads_after_it_is_saved() {
     let mut engine = engine("chosen-leads");
-    for (reading, word) in [
-        ("はし", "箸"),
-        ("ぶん", "文"),
-        ("いじょう", "異常"),
-        ("からだ", "身体"),
+    for (reading, word, other) in [
+        ("はし", "箸", "橋"),
+        ("ぶん", "文", "分"),
+        ("いじょう", "異常", "以上"),
+        ("からだ", "身体", "体"),
     ] {
         for in_clause in [false, true] {
             engine.reset_learning().unwrap();
             let first = typed(&mut engine, reading)[0].text.clone();
-            let word = if first == word { "橋" } else { word };
+            let word = if first == word { other } else { word };
             for _ in 0..3 {
                 choose(&mut engine, reading, &first);
             }

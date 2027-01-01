@@ -42,6 +42,15 @@ pub fn is_timeout(error: &anyhow::Error) -> bool {
     error.downcast_ref::<TimedOut>().is_some()
 }
 
+/// 送り直しで、応答を待つ長さ。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wait {
+    /// 打鍵の途中や、打っていない間。アプリを長く止めない
+    Short,
+    /// 確定や変換のキー
+    Long,
+}
+
 /// 待つ時間と、切れたときに相手を固まったとみなすか。
 #[derive(Clone, Copy)]
 enum Limit {
@@ -71,6 +80,16 @@ fn within<T>(
             }
             Err(TimedOut.into())
         }
+    }
+}
+
+/// CPU が混んでいても、応答を受け取るスレッドが待たされないようにする。受け取るだけで、計算はしない。
+fn raise_thread() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    };
+    if let Err(error) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) } {
+        tracing::debug!("Failed to raise the thread priority: {error:?}");
     }
 }
 
@@ -191,27 +210,41 @@ pub fn is_disconnected(error: &anyhow::Error) -> bool {
     })
 }
 
+/// つながらなかった理由が、遅いだけか、動いていないかを残す。
+fn note_failed_connection(error: &anyhow::Error) {
+    if let Ok(mut state) = IMEState::get() {
+        if is_timeout(error) {
+            state.mark_slow(Instant::now());
+        } else {
+            state.slow = None;
+        }
+    }
+}
+
 impl IPCService {
     pub fn new() -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
+            .on_thread_start(raise_thread)
             .enable_all()
             .build()?;
 
         let server = Endpoint::try_from("http://[::]:50051")?;
         let ui = Endpoint::try_from("http://[::]:50052")?;
-        let (server_channel, ui_channel) = runtime.block_on(async {
-            tokio::time::timeout(CONNECT_TIMEOUT, async {
-                let server = server
-                    .connect_with_connector(service_fn(|_| connect(shared::pipe::SERVER)))
-                    .await?;
-                let ui = ui
-                    .connect_with_connector(service_fn(|_| connect(shared::pipe::UI)))
-                    .await?;
-                Ok::<_, tonic::transport::Error>((server, ui))
+        let (server_channel, ui_channel) = runtime
+            .block_on(async {
+                tokio::time::timeout(CONNECT_TIMEOUT, async {
+                    let server = server
+                        .connect_with_connector(service_fn(|_| connect(shared::pipe::SERVER)))
+                        .await?;
+                    let ui = ui
+                        .connect_with_connector(service_fn(|_| connect(shared::pipe::UI)))
+                        .await?;
+                    Ok::<_, tonic::transport::Error>((server, ui))
+                })
+                .await
             })
-            .await
-        })??;
+            .map_err(|_| TimedOut)??;
 
         let kuzukey_client = KuzukeyServiceClient::new(server_channel);
         let window_client = WindowServiceClient::new(ui_channel);
@@ -250,6 +283,7 @@ impl IPCService {
             Ok(ipc_service) => ipc_service.keep(false),
             Err(error) => {
                 tracing::debug!("Failed to connect to the server: {error:?}");
+                note_failed_connection(&error);
                 None
             }
         }
@@ -265,8 +299,28 @@ impl IPCService {
             Ok(ipc_service) => {
                 ipc_service.keep(true);
             }
-            Err(error) => tracing::error!("Failed to initialize IPC service: {error:?}"),
+            Err(error) => {
+                tracing::error!("Failed to initialize IPC service: {error:?}");
+                note_failed_connection(&error);
+            }
         }
+    }
+
+    /// 期限切れの印が無い接続にする。印があるか、接続が無ければ、つなぎ直す。
+    pub fn ensure_responsive() -> bool {
+        let usable = || {
+            IMEState::get().is_ok_and(|state| {
+                state
+                    .ipc_service
+                    .as_ref()
+                    .is_some_and(|service| !service.is_stuck())
+            })
+        };
+        if usable() {
+            return true;
+        }
+        Self::reconnect();
+        usable()
     }
 
     /// 保存した接続を捨てる。次のキーからは、`connected()` の間隔でつなぎ直す（その間のキーはアプリに通す）。
@@ -282,7 +336,7 @@ impl IPCService {
         drop(previous);
     }
 
-    fn is_stuck(&self) -> bool {
+    pub(super) fn is_stuck(&self) -> bool {
         self.server_stuck.load(Ordering::Relaxed) || self.ui_stuck.load(Ordering::Relaxed)
     }
 
@@ -291,6 +345,9 @@ impl IPCService {
         let stuck = IMEState::get()
             .is_ok_and(|state| state.ipc_service.as_ref().is_some_and(Self::is_stuck));
         if stuck {
+            if let Ok(mut state) = IMEState::get() {
+                state.mark_slow(Instant::now());
+            }
             Self::discard();
         }
     }
@@ -313,6 +370,23 @@ impl IPCService {
 }
 
 impl IPCService {
+    /// 前の入力を捨てさせる。遅れている要求を全部終えてから応答するので、追い付いたかの確かめを兼ねる。
+    pub fn catch_up(&mut self, wait: Wait) -> anyhow::Result<()> {
+        let limit = match wait {
+            Wait::Short => Limit::Passing(CONNECT_TIMEOUT),
+            Wait::Long => Limit::Marking(SERVER_TIMEOUT),
+        };
+        within(
+            &self.runtime,
+            &self.server_stuck,
+            limit,
+            self.kuzukey_client.clear_text(tonic::Request::new(
+                shared::proto::ClearTextRequest::default(),
+            )),
+        )?;
+        Ok(())
+    }
+
     #[tracing::instrument]
     pub fn append_text(&mut self, text: String) -> anyhow::Result<Candidates> {
         let request = tonic::Request::new(shared::proto::AppendTextRequest {
@@ -801,6 +875,19 @@ mod tests {
         assert!(service.is_stuck());
         assert!(elapsed >= SERVER_TIMEOUT + UI_TIMEOUT, "{elapsed:?}");
         assert!(elapsed < Duration::from_secs(9), "{elapsed:?}");
+    }
+
+    #[test]
+    fn a_short_catch_up_keeps_the_connection() {
+        let (mut service, _peers) = silent_service();
+        let started = Instant::now();
+        let error = service.catch_up(Wait::Short).expect_err("times out");
+        assert!(is_timeout(&error), "{error:?}");
+        assert!(!service.is_stuck());
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        assert!(service.catch_up(Wait::Long).is_err());
+        assert!(service.is_stuck());
     }
 
     #[test]

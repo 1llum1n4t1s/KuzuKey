@@ -14,6 +14,7 @@ use super::{
         IPCService,
     },
     keymap::{self, Mapped, Modifiers, Template},
+    pending::{self, Pending},
     rewrite,
     state::IMEState,
     text_util::{form_text, to_katakana},
@@ -102,6 +103,8 @@ pub struct Composition {
     pub rewrite_target: Option<rewrite::Target>,
     /// 言い換え方ごとの案
     pub rewrite: rewrite::Session,
+    /// server の応答を待っている間に打った、まだ送れていない文字
+    pub pending: Option<Pending>,
 }
 
 impl Composition {
@@ -233,7 +236,7 @@ fn clause_spans(clauses: &[Clause]) -> (Vec<String>, Vec<bool>) {
 }
 
 /// 打った文字。ひらがなのときは、記号を全角にする。
-fn typed(mode: &InputMode, text: &str) -> String {
+pub(super) fn typed(mode: &InputMode, text: &str) -> String {
     match mode {
         InputMode::Kana => to_fullwidth(text, false),
         InputMode::Latin => text.to_string(),
@@ -250,7 +253,7 @@ fn step_selection(current: i32, step: i32, count: usize) -> i32 {
 }
 
 /// 打った数字の文字。
-fn digit_text(number: i8, wide: bool) -> String {
+pub(super) fn digit_text(number: i8, wide: bool) -> String {
     u32::try_from(number)
         .ok()
         .filter(|_| wide)
@@ -1077,8 +1080,14 @@ impl TextServiceFactory {
             return Ok(None);
         };
 
+        if self.is_pending() {
+            return Ok(self
+                .takes_pending_key(wparam)?
+                .then(|| (vec![], CompositionState::Composing)));
+        }
+
         let mut ipc_service = match self.connected() {
-            Some(ipc_service) => ipc_service,
+            Some(ipc_service) => Some(ipc_service),
             None => {
                 let rewriting = self.is_rewriting();
                 let in_input = self.in_input();
@@ -1088,7 +1097,8 @@ impl TextServiceFactory {
                     None
                 };
                 match stored {
-                    Some(ipc_service) => ipc_service,
+                    Some(ipc_service) => Some(ipc_service),
+                    None if !rewriting && !in_input && self.can_start_pending() => None,
                     None => return Ok(key_without_server(rewriting, in_input)),
                 }
             }
@@ -1115,7 +1125,10 @@ impl TextServiceFactory {
         let mut wide_digit = false;
         let mut can_rewrite = false;
         if composing || configurable {
-            let config = super::settings::get(&mut ipc_service);
+            let config = match ipc_service.as_mut() {
+                Some(ipc_service) => super::settings::get(ipc_service),
+                None => super::settings::last(),
+            };
             can_rewrite = config.rewrite;
             let keys = config.keys;
             template = Template::of(&keys);
@@ -1173,7 +1186,12 @@ impl TextServiceFactory {
             wide_digit,
             selection,
         };
-        Ok(decide(&composition, &mode, action, &key))
+        let decided = decide(&composition, &mode, action, &key);
+        Ok(decided.filter(|(actions, _)| {
+            ipc_service.is_some()
+                || pending::starts_typing(actions).is_some()
+                || pending::switches_mode(actions).is_some()
+        }))
     }
 
     #[tracing::instrument(skip(self))]
@@ -1185,6 +1203,12 @@ impl TextServiceFactory {
         };
 
         self.apply_rewrite_updates();
+
+        if self.is_pending() {
+            if let Some(handled) = self.handle_pending_key(wparam)? {
+                return Ok(handled);
+            }
+        }
 
         let Some((actions, transition)) = self.process_key(context, wparam)? else {
             return Ok(false);
@@ -1198,6 +1222,22 @@ impl TextServiceFactory {
             let composing = text_service.borrow_composition()?.state != CompositionState::None;
             composing
         };
+        if !composing {
+            if let Some(text) = pending::starts_typing(&actions) {
+                if IMEState::get().is_ok_and(|state| state.ipc_service.is_none())
+                    && self.connected().is_none()
+                {
+                    return Ok(self.start_pending(text));
+                }
+            }
+            if let Some(mode) = pending::switches_mode(&actions) {
+                if IMEState::get().is_ok_and(|state| state.ipc_service.is_none())
+                    && self.connected().is_none()
+                {
+                    return self.switch_mode_while_slow(mode);
+                }
+            }
+        }
         let result = self.handle_action(&actions, transition);
         self.settle_action(result, composing, &actions)
     }
@@ -1212,7 +1252,13 @@ impl TextServiceFactory {
     ) -> Result<bool> {
         if let Err(error) = result {
             if is_timeout(&error) {
+                if self.is_pending() {
+                    return Ok(true);
+                }
                 let ended = !self.in_input();
+                if let Some(text) = pending::typed_text(actions).filter(|_| ended) {
+                    return Ok(self.start_pending(text));
+                }
                 return Ok(!passes_timed_out_key(&error, composing, actions, ended));
             }
             if !is_disconnected(&error) {
@@ -1403,10 +1449,29 @@ impl TextServiceFactory {
         let busy = self.busy();
         let ending = transition == CompositionState::None;
         let result = self.run_actions(actions, transition);
+        if result.is_ok() {
+            if let Ok(mut state) = IMEState::get() {
+                let stuck = state.ipc_service.as_ref().is_some_and(IPCService::is_stuck);
+                if !stuck && actions.iter().any(ClientAction::types_text) {
+                    state.slow = None;
+                }
+            }
+        }
         if let Err(error) = &result {
             let timed_out = is_timeout(error);
             if timed_out {
-                tracing::warn!("The server or the ui did not respond: {error:?}");
+                if matches!(actions, [ClientAction::Resend(_)]) {
+                    tracing::debug!("The server is still slow: {error:?}");
+                } else {
+                    tracing::warn!("The server or the ui did not respond: {error:?}");
+                }
+                if let Ok(mut state) = IMEState::get() {
+                    state.mark_slow(std::time::Instant::now());
+                }
+            }
+            if timed_out && self.keep_pending(actions) {
+                drop(busy);
+                return result;
             }
             if timed_out || (ending && self.in_input()) {
                 let mut ipc_service = IMEState::get()
@@ -1426,6 +1491,26 @@ impl TextServiceFactory {
         self.drop_finished_rewrite();
         drop(busy);
         result
+    }
+
+    /// 期限の切れた操作の文字を、入力を終えずにためるか。
+    fn keep_pending(&self, actions: &[ClientAction]) -> bool {
+        if matches!(actions, [ClientAction::Resend(_)]) {
+            return self.is_pending();
+        }
+        let pending = self.borrow().ok().and_then(|text_service| {
+            let composition = text_service.borrow_composition().ok()?;
+            let mode = IMEState::get().ok()?.input_mode.clone();
+            pending::continues_typing(&composition, &mode, actions)
+        });
+        let Some(pending) = pending else {
+            return false;
+        };
+        let shown = self.set_text(&pending.text(), "");
+        let kept = shown.and_then(|()| self.store_pending(pending));
+        let ok = kept.is_ok();
+        warn_on_error("keep the typed text", kept);
+        ok
     }
 
     fn run_actions(&self, actions: &[ClientAction], transition: CompositionState) -> Result<()> {
@@ -1476,6 +1561,9 @@ impl TextServiceFactory {
         let selecting = actions.iter().all(ClientAction::keeps_expanded_list);
         let mut expanded = composition.expanded && selecting;
 
+        if let [ClientAction::Resend(wait)] = actions {
+            ipc_service.catch_up(*wait)?;
+        }
         if actions.iter().any(ClientAction::uses_context)
             && (actions.iter().any(ClientAction::starts_input)
                 || !super::settings::get(&mut ipc_service).context_at_start)
@@ -1696,6 +1784,22 @@ impl TextServiceFactory {
                         ipc_service.clear_text(committed, committed_index, unknown),
                     );
                 }
+                ClientAction::Resend(_) => {
+                    let Some(pending) = composition.pending.as_ref() else {
+                        return Ok(());
+                    };
+                    candidates = ipc_service.append_text(format!("{raw_input}{}", pending.tail))?;
+                    (selection_index, corresponding_count) = live_selection(&candidates);
+                    manual = !super::settings::get(&mut ipc_service).live_conversion;
+                    overridden = false;
+                    clause_list_open = false;
+                    (preview, suffix) =
+                        self.show_input(&mut ipc_service, &candidates, manual, true)?;
+                    raw_input = candidates.input.clone();
+                    raw_hiragana = candidates.hiragana.clone();
+                    after_cursor = candidates.after_cursor.clone();
+                    warn_on_error("locate the composition", self.update_pos());
+                }
                 ClientAction::AppendText(text) => {
                     clauses.clear();
                     let sent = typed(&mode, text);
@@ -1744,7 +1848,7 @@ impl TextServiceFactory {
                     raw_hiragana = candidates.hiragana.clone();
                     after_cursor = candidates.after_cursor.clone();
                     if std::mem::take(&mut started) {
-                        self.update_pos()?;
+                        warn_on_error("locate the composition", self.update_pos());
                     }
                 }
                 ClientAction::CancelText => {
@@ -2466,6 +2570,7 @@ impl TextServiceFactory {
         composition.candidates = candidates;
         composition.suffix = suffix.clone();
         composition.corresponding_count = corresponding_count;
+        composition.pending = None;
 
         Ok(())
     }

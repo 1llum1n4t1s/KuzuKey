@@ -220,7 +220,7 @@ impl Engine {
         options
     }
 
-    /// 直した読みを表示するときの設定（ほかの候補と同じ、Zenzai か左の文を使う）。
+    /// 直した読みを表示するときの設定（ほかの候補と同じ、モデルか左の文を使う）。
     fn display_options(&self) -> ConvertRequestOptions {
         let mut options = self.sentence_options();
         options.require_japanese_prediction = PredictionMode::Disabled;
@@ -229,7 +229,7 @@ impl Engine {
     }
 
     /// 直した読み `kana`（打ちかけを含む）の候補を作る。表示する文字列は、ほかの候補と同じ設定
-    /// （Zenzai か左の文）で変換する。
+    /// （モデルか左の文）で変換する。
     fn correction_of(
         &mut self,
         kana: String,

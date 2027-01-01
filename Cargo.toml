@@ -21,7 +21,20 @@ exclude = ["engine", "third_party"]
 [patch.crates-io]
 llama-cpp-sys-2 = { path = "third_party/llama-cpp-sys-2" }
 
+# デバッグ情報は、スタックトレースの行番号だけにする（全部入れると target が数百 GB に膨らむため）
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.dev.package.kana-kanji-converter]
+opt-level = 2
+
+[profile.dev.package.mitsume-core]
+opt-level = 2
+
+[profile.dev.package.mitsume-ggml]
 opt-level = 2
 
 [profile.dev.package.swift-utils]

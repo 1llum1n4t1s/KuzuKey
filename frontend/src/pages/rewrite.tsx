@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useRef } from "react";
 import { Command, Globe, TextSelect, WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { ModelStatus, useModelStatus } from "@/components/model-status";
 import { OptionSelect } from "@/components/option-select";
 import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
 import { useConfig } from "@/lib/config";
@@ -10,84 +10,11 @@ import { useConfig } from "@/lib/config";
 const LICENSE_URL =
     "https://huggingface.co/tencent/Hy-MT3-1.8B/blob/3e6f986e50bc409f31168973183bf653b236174d/LICENSE.txt";
 
-type Status = {
-    state: "off" | "unsupported" | "downloading" | "verifying" | "ready" | "failed" | "outdated" | "unreachable";
-    received: number;
-    total: number;
-    error: "network" | "disk_full" | "corrupt" | "storage" | null;
-};
-
-const FAILURES = {
-    network: "ダウンロードできませんでした。インターネットの接続を確かめてください。しばらくすると自動でやり直します。続くときは「もう一度ダウンロード」を押してください",
-    disk_full: "空き容量が足りないため、ダウンロードできませんでした。空きを作ってから、もう一度お試しください",
-    corrupt: "ダウンロードしたファイルが壊れていました",
-    storage: "モデルを保存できませんでした。%LOCALAPPDATA%\\KuzuKey\\models に書き込めるか確かめてください",
-};
-
 const LANGUAGES = [
     { value: "english", label: "英語" },
     { value: "chinese", label: "中国語（簡体字）" },
     { value: "korean", label: "韓国語" },
 ];
-
-const POLL_MS = 1000;
-
-const megabytes = (bytes: number) => Math.round(bytes / 1_000_000).toLocaleString("ja-JP");
-
-/** 画面に出す状態の文。`enable` は設定のスイッチ。 */
-function describe(status: Status | null, enable: boolean) {
-    if (status === null) return "状態を確認中…";
-    switch (status.state) {
-        case "unsupported":
-            return "この PC の CPU は言い換えに必要な命令（AVX2 など）に対応していないため、使えません";
-        case "outdated":
-            return "変換サーバーが古いため、まだ使えません。Windows にサインインし直すと使えます";
-        case "unreachable":
-            return "変換サーバーにつながりません。Windows にサインインし直してください";
-        case "off":
-            return enable ? "準備中…" : "オフ";
-        case "downloading":
-            return "モデルをダウンロード中";
-        case "verifying":
-            return "ダウンロードしたモデルを確認中…";
-        case "ready":
-            return "利用可能";
-        case "failed":
-            return status.error ? FAILURES[status.error] : "ダウンロードできませんでした";
-    }
-}
-
-/** 表示している間、モデルの状態を時々尋ねる。`retry` は失敗した取得をやり直す。 */
-function useRewriteStatus() {
-    const [status, setStatus] = useState<Status | null>(null);
-    const latest = useRef(0);
-
-    const ask = useCallback(async (retry: boolean) => {
-        const ticket = ++latest.current;
-        try {
-            const next = await invoke<Status>("rewrite_status", { retry });
-            if (ticket === latest.current) setStatus(next);
-        } catch (error) {
-            console.error("Failed to get the rewrite status:", error);
-        }
-    }, []);
-
-    useEffect(() => {
-        let timer: number | undefined;
-        let stopped = false;
-        const poll = async () => {
-            if (!document.hidden) await ask(false);
-            if (!stopped) timer = window.setTimeout(poll, POLL_MS);
-        };
-        poll();
-        return () => {
-            stopped = true;
-            window.clearTimeout(timer);
-        };
-    }, [ask]);
-
-    return { status, retry: () => ask(true) };
-}
 
 const REWRITE_KEYS = [
     { value: "ctrl-henkan", label: "Ctrl + 変換" },
@@ -98,15 +25,8 @@ const REWRITE_KEYS = [
 /** 文章の言い換えと翻訳。オンにすると server がモデルをダウンロードする。 */
 export const Rewrite = () => {
     const { config, error, reload, change } = useConfig();
-    const { status, retry } = useRewriteStatus();
-    const failed = status?.state === "failed";
+    const { status, retry } = useModelStatus("rewrite_status");
     const enableSwitch = useRef<HTMLButtonElement>(null);
-    const retried = useRef(false);
-    useLayoutEffect(() => {
-        if (failed || !retried.current) return;
-        retried.current = false;
-        if (document.activeElement === document.body) enableSwitch.current?.focus();
-    }, [failed]);
 
     if (!config) {
         return (
@@ -117,7 +37,6 @@ export const Rewrite = () => {
     }
 
     const enable = config.rewrite.enable;
-    const downloading = status?.state === "downloading" && status.total > 0;
 
     return (
         <Page>
@@ -150,36 +69,13 @@ export const Rewrite = () => {
                         </p>
                         <p>意味が変わることがあります。選ぶ前に確かめてください</p>
                     </SubRow>
-                    <SubRow className="space-y-2 text-xs">
-                        <p role="status" className={failed ? "text-destructive" : undefined}>
-                            {describe(status, enable)}
-                        </p>
-                        {downloading && (
-                            <div className="flex items-center gap-3">
-                                <progress
-                                    aria-label="モデルのダウンロード"
-                                    className="h-2 flex-1 accent-primary"
-                                    max={status.total}
-                                    value={status.received}
-                                />
-                                <span className="tabular-nums text-muted-foreground">
-                                    {Math.floor((status.received / status.total) * 100)}%（{megabytes(status.received)} /{" "}
-                                    {megabytes(status.total)} MB）
-                                </span>
-                            </div>
-                        )}
-                        {failed && (
-                            <Button
-                                size="sm"
-                                onClick={() => {
-                                    retried.current = true;
-                                    void retry();
-                                }}
-                            >
-                                もう一度ダウンロード
-                            </Button>
-                        )}
-                    </SubRow>
+                    <ModelStatus
+                        status={status}
+                        retry={retry}
+                        enable={enable}
+                        feature="言い換え"
+                        focus={enableSwitch}
+                    />
                     <SubRow className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
                         <p>モデルのライセンスは Apache License 2.0 です</p>
                         <Button asChild variant="secondary" size="sm">

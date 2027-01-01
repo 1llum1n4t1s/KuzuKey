@@ -85,6 +85,7 @@ Filename: "{sys}\icacls.exe"; \
   Flags: runhidden postinstall runascurrentuser
 
 [UninstallDelete]
+Type: files; Name: "{app}\zenz.gguf"
 Type: files; Name: "{app}\launch.vbs"
 Type: files; Name: "{app}\reopen-settings"
 Type: files; Name: "{app}\update.vbs"
@@ -582,6 +583,7 @@ begin
       DiscardOtherBundledDirs('Dictionary');
       DiscardOtherBundledDirs('EmojiDictionary');
       DiscardOtherBundledDirs('Gloss');
+      DeleteFile(ExpandConstant('{app}\zenz.gguf'));
     end;
     ReleaseInstanceMutex;
   end;

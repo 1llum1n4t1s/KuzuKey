@@ -1,5 +1,5 @@
 //! ライブ変換中の最初の Space（文節変換の開始）で、表示している文字列が変わらないことを確かめる。
-//! モデル（`target/zenz/zenz.gguf`）と feature `zenzai-cpu` が要る。環境変数 `KUZUKEY_ZENZ_GGUF` にモデルを指定して
+//! モデル（`target/model`。`cargo make fetch_model`）と feature `zenzai-cpu` が要る。環境変数 `KUZUKEY_MODEL` にモデルを指定して
 //! `cargo test -p kuzukey-server --features zenzai-cpu --test clause_start -- --ignored`。
 #![cfg(feature = "zenzai-cpu")]
 
@@ -7,18 +7,18 @@ use shared::proto::edit_clauses_request::Action;
 
 mod common;
 
-fn engine(zenz: &str) -> common::TempEngine {
+fn engine(model: &str) -> common::TempEngine {
     let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"}}"#;
-    let mut engine = common::Home::new("clause-start-test", json).into_engine(zenz);
+    let mut engine = common::Home::new("clause-start-test", json).into_engine(model);
     engine.load_config();
     engine
 }
 
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn first_space_keeps_the_shown_text() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
-    let mut engine = engine(&zenz);
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut engine = engine(&model);
     let mut different = Vec::new();
     for romaji in [
         "kyouhaiitenki",

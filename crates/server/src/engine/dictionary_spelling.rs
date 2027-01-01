@@ -1,6 +1,6 @@
-//! 辞書だけの変換が片仮名にする語は、Zenzai が英字の表記（「ぼっくす」の「BOX」）を選んでも片仮名を先頭にする。
+//! 辞書だけの変換が片仮名にする語は、モデルが英字の表記（「ぼっくす」の「BOX」）を選んでも片仮名を先頭にする。
 //! 「しーえむ」の「CM」や「らんけーぶる」の「LANケーブル」のように、辞書も英字にするものは変えない。
-//! 「プリズム1から」の続きの「ぷりずむにせ」で Zenzai が選ぶ「プリズム2せ」も、辞書が「に」と読むなら「に」を先頭にする。
+//! 「プリズム1から」の続きの「ぷりずむにせ」でモデルが選ぶ「プリズム2せ」も、辞書が「に」と読むなら「に」を先頭にする。
 
 use kana_kanji_converter::converter_api::candidate::Candidate;
 use kana_kanji_converter::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
@@ -8,6 +8,85 @@ use kana_kanji_converter::dictionary_management::entry::{DicdataElement, Dicdata
 use super::*;
 
 impl Engine {
+    /// 左に文章が無く、読み全体（打ちかけのローマ字を除く）が辞書の 1 語なら、その語を先頭にする。文を変換する
+    /// モデルは、前後の無い 1 語を「芦田」（明日）・「ソレ」・「土師」（橋）のような、まれな表記にしやすい。
+    pub(super) fn lead_with_a_dictionary_word(
+        &mut self,
+        reading: &str,
+        suggestions: &mut Vec<proto::Suggestion>,
+    ) {
+        if !self.uses_zenzai() || !self.context.is_empty() || suggestions.is_empty() {
+            return;
+        }
+        let Some(dictionary) = self.dictionary_top.clone() else {
+            return;
+        };
+        let body = typo::body(reading);
+        if dictionary.data.len() != 1 || !reads_as(&dictionary, body) {
+            return;
+        }
+        if body == reading {
+            let wire = i32::try_from(self.composing_text.input().len()).unwrap_or(i32::MAX);
+            self.lead_with(dictionary, 0, wire, reading, suggestions);
+            return;
+        }
+        // 打ちかけの打鍵は、直前の打鍵の先頭に打ちかけを足した候補（予測の後のこともある）を差し替える
+        let Some((at, wire, mut candidate)) = self
+            .last_candidates
+            .iter()
+            .enumerate()
+            .find(|(_, (_, _, candidate))| reads_as(candidate, reading))
+            .map(|(at, (_, wire, candidate))| (at, *wire, candidate.clone()))
+        else {
+            return;
+        };
+        let mut ruby = String::new();
+        let Some(words) = candidate.data.iter().position(|element| {
+            ruby.push_str(&element.ruby);
+            ruby.to_hiragana() == body
+        }) else {
+            return;
+        };
+        candidate.data.splice(..=words, dictionary.data);
+        candidate.text = candidate.data.iter().map(|e| e.word.as_str()).collect();
+        self.lead_with(candidate, at, wire, reading, suggestions);
+    }
+
+    /// `candidate` を `at` 番目に置く。同じ表記が後ろにあれば、そこから移す。
+    fn lead_with(
+        &mut self,
+        candidate: Candidate,
+        at: usize,
+        wire: i32,
+        reading: &str,
+        suggestions: &mut Vec<proto::Suggestion>,
+    ) {
+        let text = construct_candidate_string(&candidate, &characters(reading));
+        if let Some(index) = suggestions
+            .iter()
+            .position(|s| s.text == text && s.subtext.is_empty())
+        {
+            if index <= at {
+                return;
+            }
+            suggestions.remove(index);
+            self.last_candidates.remove(index);
+        }
+        suggestions.insert(
+            at,
+            proto::Suggestion {
+                text: text.clone(),
+                subtext: String::new(),
+                corresponding_count: wire,
+                learned: learned(&candidate),
+                reading: reading.to_string(),
+                note: String::new(),
+            },
+        );
+        self.last_candidates.insert(at, (text, wire, candidate));
+        self.reordered = true;
+    }
+
     /// 先頭の候補の英字の語を片仮名に、助詞の「に」などの誤変換の数をかなに替えた候補を先頭にする。元の候補は次に残す。
     pub(super) fn prefer_dictionary_spelling(
         &mut self,
@@ -27,37 +106,18 @@ impl Engine {
         let Some(candidate) = self.in_dictionary_spelling(&top) else {
             return;
         };
-        let text = construct_candidate_string(&candidate, &characters(reading));
-        if let Some(index) = suggestions.iter().position(|s| s.text == text) {
-            suggestions.remove(index);
-            self.last_candidates.remove(index);
-        }
-        suggestions.insert(
-            0,
-            proto::Suggestion {
-                text: text.clone(),
-                subtext: String::new(),
-                corresponding_count: wire,
-                learned: learned(&candidate),
-                reading: reading.to_string(),
-                note: String::new(),
-            },
-        );
-        self.last_candidates.insert(0, (text, wire, candidate));
-        self.reordered = true;
+        self.lead_with(candidate, 0, wire, reading, suggestions);
     }
 
     /// 英字の語のうち、同じ範囲を辞書だけの変換が片仮名の 1 語にしているものを、その語に、
-    /// 助詞などにしている 1 桁の数（`digits::strays`）を、その語に替えた候補。続きの無い数は、番号かもしれないので残す。
+    /// 助詞などにしている 1 桁の数（`digits::strays`）を、その語に替えた候補。
     /// 替える語が無ければ None。
     pub(super) fn in_dictionary_spelling(&mut self, candidate: &Candidate) -> Option<Candidate> {
         let dictionary = self.dictionary_top.clone()?;
         let mut replacement = candidate.clone();
         let mut replaced = false;
         let mut start = String::new();
-        let mut strays = digits::strays(self.word_before(), &candidate.data, None);
-        strays.pop();
-        strays.push(false);
+        let strays = digits::strays(self.word_before(), &candidate.data, None);
         for (element, stray) in replacement.data.iter_mut().zip(strays) {
             let ruby = element.ruby.clone();
             if stray {

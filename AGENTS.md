@@ -5,7 +5,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## 構成
 
 - `crates/client`: TSF テキストサービス（`kuzukey_windows.dll`）。x64 と x86（`i686-pc-windows-msvc`）の両方でビルドされる。
-- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`（導入先では `-<版>` が付く）。`tests/` のテストは配布するものと同じ辞書を使うので、先に `scripts/Build-Dictionary.ps1` を実行する（`src` の中のテストはサブモジュールの辞書を使う）。Zenzai は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける）。モデルか `llama-cpp-2` を変える前に [docs/agents/zenzai-model.md](docs/agents/zenzai-model.md) を読む。
+- `crates/server`: 変換サーバー（`kuzukey-server.exe`）。`engine/rust` の変換エンジン（Rust 移植）を path 依存で直接呼ぶ。辞書は exe の隣の `Dictionary`・`EmojiDictionary`（導入先では `-<版>` が付く）。`tests/` のテストは配布するものと同じ辞書を使うので、先に `scripts/Build-Dictionary.ps1` を実行する（`src` の中のテストはサブモジュールの辞書を使う）。ニューラル変換（Mitsume。設定と feature の名前は `zenzai` のまま）は feature `zenzai-cpu` のときだけ有効（全体ビルドが付ける）。モデル・`third_party/mitsume-engine`・`llama-cpp-2` を変える前に [docs/agents/mitsume-model.md](docs/agents/mitsume-model.md) を読む。
 - `crates/ui`: 候補ウィンドウ・入力モード表示（`ui.exe`。tao + wry の WebView2）。見た目（フォント・配色）・語釈の表示・一覧のキー操作とクリック（client 側も）を変える前に [docs/agents/candidate-window.md](docs/agents/candidate-window.md) を読む。
 - `crates/gloss`: 候補ウィンドウに出す語釈の辞書（`Gloss\gloss.bin`。導入先では `Gloss-<版>`）の形式・読み込みと、それを作る `gloss-build`。変える前に [docs/agents/gloss-lookup.md](docs/agents/gloss-lookup.md)（出典・ライセンス表示を含む）を読む。Wikipedia 由来の語釈データ、その抽出コード、ダンプ、変換辞書の Mozc のコミットを変える前に [docs/agents/gloss-wikipedia.md](docs/agents/gloss-wikipedia.md) を読む。
 - `crates/rewrite`: 文章の言い換え（プロンプト・検査・モデルの取得・推論。推論は server の子プロセス）。モデル・プロンプト・取得・子プロセスを変える前に [docs/design/rewrite.md](docs/design/rewrite.md) を読む。
@@ -22,7 +22,7 @@ KuzuKey は azooKey-Windows（取り込み元コミットは `NOTICE.md`）を�
 ## コマンド
 
 - 全体ビルド: `cargo make build --release`（引数を省くとデバッグビルド）。手順の正本は `.github/workflows/actions.yml`。順序・必要なツール・依存更新・署名は [docs/agents/build-and-release.md](docs/agents/build-and-release.md) を読む。
-- 変換の順位・辞書・Zenzai の扱いを変えるときは、変更の前後で変換の品質を測る。測り方と注意は [docs/agents/quality-measurement.md](docs/agents/quality-measurement.md) を読む。
+- 変換の順位・辞書・ニューラル変換の扱いを変えるときは、変更の前後で変換の品質を測る。測り方と注意は [docs/agents/quality-measurement.md](docs/agents/quality-measurement.md) を読む。
 - Rust だけを確かめるなら `cargo build -p <crate>` で足りる。整形は `cargo fmt`（全体ビルドでも走る）。
 - CI（`actions.yml`）は PR と手動の起動だけで動き、版タグの `release.yml` はテストを走らせないので、リリース前に手元か手動の CI でテストを確かめる。
 - CI・キャッシュ・リリース署名や、`Makefile.toml` の `build` タスクを変える前に [docs/agents/release-ci.md](docs/agents/release-ci.md) を読む。

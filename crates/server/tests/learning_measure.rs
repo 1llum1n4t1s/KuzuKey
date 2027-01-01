@@ -7,12 +7,11 @@
 //! cargo test --release -p kuzukey-server --test learning_measure -- --ignored --nocapture
 //! ```
 //!
-//! 環境変数: `KUZUKEY_ZENZ_GGUF`（Zenzai ありにするモデル。`zenzai-cpu` の機能が要る）、
-//! `KZ_LIMIT`（効き目を測る読みの数。既定は 300）、`KZ_SHOW`（あれば変わった文を出す）、
+//! 環境変数: `KUZUKEY_MODEL`（Zenzai ありにするモデル。`zenzai-cpu` の機能が要る）、
+//! `KZ_LIMIT`（効き目を測る読みの数。既定は 300）、`KZ_HARM`（害を測る文の数。既定は全部）、
+//! `KZ_NORECALL`（あれば害だけを測る）、`KZ_SHOW`（あれば変わった文を出す）、
 //! `KZ_SAVE`（あれば、確定するたびに学習を保存してから打ち直す）。
 //! AJIMEE-Bench は `scripts/Measure-Quality.ps1` が `target/quality/ajimee.json` に取得する。
-
-use std::path::Path;
 
 use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
@@ -38,7 +37,7 @@ fn table(data: &str) -> Vec<Item> {
 }
 
 fn bench() -> Vec<Item> {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/quality/ajimee.json");
+    let file = common::root().join("target/quality/ajimee.json");
     let text = std::fs::read_to_string(file)
         .expect("先に scripts/Measure-Quality.ps1 で AJIMEE-Bench を取得してください");
     let bench: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -209,17 +208,27 @@ fn recall_in_sentence(engine: &mut Engine, items: &[Item], limit: usize) {
     }
 }
 
+/// 全体からまんべんなく選んだ `limit` 件まで。
+fn evenly(items: Vec<Item>, limit: usize) -> Vec<Item> {
+    let step = items.len().div_ceil(limit).max(1);
+    items.into_iter().step_by(step).collect()
+}
+
 #[test]
 #[ignore = "AJIMEE-Bench が要り、時間がかかる"]
 fn measure_learning() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").unwrap_or_default();
+    let model = std::env::var("KUZUKEY_MODEL").unwrap_or_default();
     let limit = std::env::var("KZ_LIMIT").map_or(300, |limit| limit.parse().unwrap());
     let json = format!(
         r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":true,"threshold":1}},"input":{{"typo_correction":false}}}}"#,
-        !zenz.is_empty()
+        !model.is_empty()
     );
-    let mut engine = common::Home::new("learning-measure", &json).into_engine(zenz);
+    let mut engine = common::Home::new("learning-measure", &json).into_engine(model);
     engine.load_config();
+    #[cfg(feature = "zenzai")]
+    if let Some(model) = engine.sentence_model() {
+        model.wait();
+    }
 
     let mut written = table(include_str!("data/quality-daily.tsv"));
     written.extend(table(include_str!("data/quality-spoken.tsv")));
@@ -265,9 +274,16 @@ fn measure_learning() {
         }
     }
 
-    recall_in_sentence(&mut engine, &written, limit);
-    recall_in_sentence(&mut engine, &other, limit);
+    if std::env::var_os("KZ_NORECALL").is_none() {
+        recall_in_sentence(&mut engine, &written, limit);
+        recall_in_sentence(&mut engine, &other, limit);
+    }
 
+    if let Ok(limit) = std::env::var("KZ_HARM") {
+        let limit = limit.parse().unwrap();
+        written = evenly(written, limit);
+        other = evenly(other, limit);
+    }
     harm(&mut engine, "written->other", &written, &other);
     harm(&mut engine, "other->written", &other, &written);
 }

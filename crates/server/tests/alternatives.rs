@@ -8,7 +8,7 @@ use shared::proto::Suggestion;
 mod common;
 
 fn engine(settings_file: Option<PathBuf>) -> Engine {
-    Engine::new(common::paths("./zenz.gguf", settings_file)).unwrap()
+    Engine::new(common::paths("./none", settings_file)).unwrap()
 }
 
 fn type_keys(engine: &mut Engine, keys: &str) -> Vec<Suggestion> {

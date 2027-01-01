@@ -87,28 +87,10 @@ sigilune sign --skip-signed @files
 exit $LASTEXITCODE
 """
 
-[tasks.fetch_zenz]
-description = "Download the Zenz model into target/zenz"
-script_runner = "pwsh"
-script_runner_args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
-script_extension = "ps1"
-script = """
-$ErrorActionPreference = "Stop"
-$ProgressPreference = "SilentlyContinue"
-$dir = "target/zenz"
-$file = "$dir/zenz.gguf"
-$sha = "29C223D4C23327B80FD13EBB5AB2555057A46317997D5DA391584FFBEF0DB673"
-$url = "https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf"
-if ((Test-Path $file) -and ((Get-FileHash $file).Hash -eq $sha)) { exit 0 }
-New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest -Uri $url -OutFile "$file.part" -MaximumRetryCount 5 -RetryIntervalSec 10
-if ((Get-FileHash "$file.part").Hash -ne $sha) {
-    Remove-Item "$file.part" -Force
-    Write-Error "SHA-256 of the downloaded Zenz model does not match"
-    exit 1
-}
-Move-Item -Force "$file.part" $file
-"""
+[tasks.fetch_model]
+description = "Download the conversion model into target/model for tests and measurements"
+command = "pwsh"
+args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts/Build-Model.ps1"]
 
 [tasks.fetch_fonts]
 description = "Download the bundled IBM Plex Sans JP font files into target/fonts"
@@ -218,7 +200,11 @@ cp installer/remove-old-install.ps1 build
 # The settings app. "tauri build" is always a release build.
 cp target/release/frontend.exe build/kuzukey-settings.exe
 
-cp target/zenz/zenz.gguf build
+# Notices of the tables and the engine that kuzukey-server.exe contains.
+mkdir build/licenses -Force
+cp third_party/mitsume-engine/LICENSE build/licenses/mitsume-engine.txt
+cp third_party/mitsume-engine/mitsume-core/data/single_kanji.LICENSE build/licenses/mitsume-single-kanji.txt
+cp third_party/mitsume-engine/mitsume-core/data/signs.LICENSE build/licenses/mitsume-signs.txt
 mkdir build/fonts -Force
 cp target/fonts/* build/fonts
 
@@ -238,16 +224,21 @@ icacls build/x86/kuzukey_windows.dll /grant "*S-1-15-2-1:(RX)"
 """
 args = ["${@}"]
 
+[tasks.limit_target]
+description = "Remove old build outputs when target grows too large"
+command = "pwsh"
+args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "scripts/Limit-Target.ps1"]
+
 [tasks.build]
 clear = true
 description = "Run the flow"
 dependencies = [
+    "limit_target",
     "format",
     "build_server",
     "build_client",
     "build_x86",
     "build_tauri",
-    "fetch_zenz",
     "fetch_fonts",
     "fetch_gloss",
     "fetch_dictionary",

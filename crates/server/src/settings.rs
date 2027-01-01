@@ -261,16 +261,26 @@ fn dictionary_sync_settings_from(bytes: &[u8]) -> DictionarySyncSettings {
     }
 }
 
-/// 言い換えがオンか（`rewrite.enable`）。ファイルや項目が無い・型が違う・壊れているときはオフ。
-/// ファイルがあるのに読めないときは `None`（今の状態を変えない）。
+/// 言い換えがオンか（`rewrite.enable`）。読み方は `enabled`。
 pub fn rewrite_enabled(path: Option<&Path>) -> Option<bool> {
+    enabled(path, "rewrite")
+}
+
+/// ニューラル変換が有効か（`zenzai.enable`）。読み方は `enabled`。
+pub fn neural_enabled(path: Option<&Path>) -> Option<bool> {
+    enabled(path, "zenzai")
+}
+
+/// `section` の `enable`。ファイルや項目が無い・型が違う・壊れているときはオフ。
+/// ファイルがあるのに読めないときは `None`（今の状態を変えない）。
+fn enabled(path: Option<&Path>, section: &str) -> Option<bool> {
     let Some(path) = path else {
         return Some(false);
     };
     match std::fs::read(path) {
         Ok(bytes) => Some(
             shared::parse_settings_json(&bytes)
-                .and_then(|value| value["rewrite"]["enable"].as_bool())
+                .and_then(|value| value[section]["enable"].as_bool())
                 .unwrap_or(false),
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),

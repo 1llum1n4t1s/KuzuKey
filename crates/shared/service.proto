@@ -233,7 +233,7 @@ message RewriteUpdate {
   string text = 1;
 }
 
-// 言い換えのモデルの状態。設定アプリが表示に使う。
+// 言い換えとニューラル変換の、モデルの状態。設定アプリが表示に使う。
 message GetRewriteStatusRequest {
   bool retry = 1; // 失敗した取得を、もう一度始める
 }
@@ -252,6 +252,7 @@ message GetRewriteStatusResponse {
     DISK_FULL = 2;
     CORRUPT = 3; // 取得したファイルのハッシュが合わない
     STORAGE = 4; // 保存先に書けない
+    LOAD = 5; // 取得したモデルを読み込めない
   }
   State state = 1;
   uint64 received = 2; // バイト
@@ -275,4 +276,5 @@ service KuzukeyService {
   rpc Reconvert (ReconvertRequest) returns (EditClausesResponse);
   rpc Rewrite (RewriteRequest) returns (stream RewriteUpdate);
   rpc GetRewriteStatus (GetRewriteStatusRequest) returns (GetRewriteStatusResponse);
+  rpc GetNeuralModelStatus (GetRewriteStatusRequest) returns (GetRewriteStatusResponse);
 }

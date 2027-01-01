@@ -99,12 +99,12 @@ impl TextServiceFactory {
         Busy(count)
     }
 
-    fn is_busy(&self) -> bool {
+    pub(crate) fn is_busy(&self) -> bool {
         self.rewrite_busy.get().is_ok_and(|count| count.get() > 0)
     }
 
     /// 通知の窓。無ければ作る。
-    fn ensure_rewrite_window(&self) -> anyhow::Result<HWND> {
+    pub(crate) fn ensure_rewrite_window(&self) -> anyhow::Result<HWND> {
         let existing = self
             .borrow()?
             .rewrite_window
@@ -502,6 +502,9 @@ impl TextServiceFactory {
         let busy = self.is_busy();
         let text_service = self.borrow().ok()?;
         let composition = text_service.borrow_composition().ok()?;
+        if composition.pending.is_some() {
+            return None;
+        }
         let row = accepted_forget(busy, &composition, generation, index)?;
         Some((row, composition.state.clone()))
     }

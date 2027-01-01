@@ -18,5 +18,5 @@ crates.io の `llama-cpp-sys-2` 0.1.161 の写しに、`zenz-hc4`（zenz-v3.5）
 
 ## llama-cpp-2 を上げるとき
 
-新しい版の crate を写し直して上の変更を当て、`engine/rust` と `crates/server` の実モデルのテスト（`KUZUKEY_ZENZ_GGUF`）を通す。
+新しい版の crate を写し直して上の変更を当て、`crates/server` の実モデルのテスト（`KUZUKEY_MODEL`。[docs/agents/mitsume-model.md](../../docs/agents/mitsume-model.md)）と、言い換えのテストを通す。`engine/rust` の実モデルのテスト（`KUZUKEY_ZENZ_GGUF`）は、今は同梱していない zenz-v3.2-small の GGUF を別に取得したときだけ通せる。
 上流が `zenz-hc4` を持ったら、この写しと `[patch.crates-io]` を消し、`.github/dependabot.yml` の除外も戻す。

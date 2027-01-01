@@ -1,7 +1,7 @@
 //! 読み全体の、ほかの区切り方・表記の候補。
 //!
-//! Zenzai は先頭の字から順に表記を決めるので、決まった表記に合わない区切り（「統括良すぎて」に対する
-//! 「透過強すぎて」）の文が候補から消える。辞書だけで変換した上位の文を足して、選べるようにする。
+//! モデルはよい順に数個の文しか返さないので、ほかの区切り（「統括良すぎて」に対する「透過強すぎて」）の文が
+//! 候補に出ないことがある。辞書だけで変換した上位の文を足して、選べるようにする。
 
 use kana_kanji_converter::converter_api::RequestQuery;
 
@@ -9,7 +9,7 @@ use super::*;
 
 impl Engine {
     /// 辞書だけで変換した上位の文（`n_best` 件まで）を、エンジンが返した文の候補のすぐ後ろに足す。
-    /// 同じ文が後ろにあれば、足す代わりに前へ動かす。先頭を変えるのは `dictionary_words.rs` だけ。
+    /// 同じ文が後ろにあれば、足す代わりに前へ動かす。先頭は変えない。
     pub(super) fn add_alternatives(
         &mut self,
         reading: &str,
@@ -20,11 +20,6 @@ impl Engine {
         }
         let body = typo::body(reading);
         if body != reading {
-            if let Some(dictionary) = self.dictionary_top.clone() {
-                if reads_as(&dictionary, body) {
-                    self.keep_dictionary_words(reading, &dictionary, suggestions);
-                }
-            }
             return;
         }
         let mut options = self.sentence_options();
@@ -96,9 +91,6 @@ impl Engine {
             );
             self.last_candidates.insert(at, (text, wire, candidate));
             at += 1;
-        }
-        if let Some(dictionary) = self.dictionary_top.clone() {
-            self.keep_dictionary_words(reading, &dictionary, suggestions);
         }
     }
 

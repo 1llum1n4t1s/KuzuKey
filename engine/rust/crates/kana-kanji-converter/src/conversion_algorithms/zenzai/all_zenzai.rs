@@ -62,7 +62,7 @@ impl std::fmt::Debug for ZenzaiCache {
     }
 }
 
-fn is_user_word(data: &crate::dictionary_management::entry::DicdataElement) -> bool {
+pub(super) fn is_user_word(data: &crate::dictionary_management::entry::DicdataElement) -> bool {
     !(data.metadata
         & (DicdataElementMetadata::IS_LEARNED | DicdataElementMetadata::IS_FROM_USER_DICTIONARY))
         .is_empty()
@@ -467,7 +467,7 @@ fn kept_katakana_words(candidate: &Candidate, lattice: &Lattice) -> Vec<KeptKata
 }
 
 /// `(Int, Candidate)?` の最良（`value` が厳密に大きいものだけが置き換える）
-fn best_candidate(candidates: &[Candidate]) -> Option<(usize, Candidate)> {
+pub(super) fn best_candidate(candidates: &[Candidate]) -> Option<(usize, Candidate)> {
     let mut best: Option<(usize, Candidate)> = None;
     for (i, cand) in candidates.iter().enumerate() {
         match &best {

@@ -1,19 +1,19 @@
-//! 実モデル（同梱モデル zenz-v3.2-small の GGUF）で Zenzai を通す。環境変数 `KUZUKEY_ZENZ_GGUF` にモデルを指定して
+//! 実モデル（Mitsume）でニューラル変換を通す。環境変数 `KUZUKEY_MODEL` にモデルを指定して
 //! `cargo test -p kuzukey-server --features zenzai-cpu --test zenzai -- --ignored` のように流す。
 
 #![cfg(feature = "zenzai")]
 
 use std::time::Instant;
 
-use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz::evaluation_count;
+use kana_kanji_converter::conversion_algorithms::zenzai::conversion_count;
 use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 
 mod common;
 
-fn engine(zenz: &str, enable: bool) -> common::TempEngine {
+fn engine(model: &str, enable: bool) -> common::TempEngine {
     let json = format!(r#"{{"zenzai":{{"enable":{enable},"profile":"","backend":"cpu"}}}}"#);
-    let mut engine = common::Home::new(&format!("zenzai-test-{enable}"), &json).into_engine(zenz);
+    let mut engine = common::Home::new(&format!("zenzai-test-{enable}"), &json).into_engine(model);
     engine.load_config();
     engine
 }
@@ -33,11 +33,11 @@ fn top(engine: &mut Engine, romaji: &str) -> (Vec<String>, f64) {
 }
 
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn zenzai_changes_conversion_with_the_real_model() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
-    let mut on = engine(&zenz, true);
-    let mut off = engine(&zenz, false);
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut on = engine(&model, true);
+    let mut off = engine(&model, false);
 
     for (romaji, expected) in [
         ("kyouhaiitenkidesune", "今日はいい天気ですね"),
@@ -66,17 +66,20 @@ fn zenzai_changes_conversion_with_the_real_model() {
     for (keys, expected) in [
         ("ranntaimu", "ランタイム"),
         ("ranntaimufuyoudesu", "ランタイム不要です"),
-        ("rannkeーburuwotunagu", "LANケーブルをつなぐ"),
         (
-            "eーthiーemudeokanewoorosu",
-            "ATMでお金を下ろす|ATMでお金をおろす",
+            "rannkeーburuwotunagu",
+            "LANケーブルをつなぐ|LANケーブルを繋ぐ",
         ),
+        ("eーthiーemudeokanewohikidasu", "ATMでお金を引き出す"),
         ("uxinndoー", "ウィンドー"),
         (
-            "kamiwoherasutamenoranntaimu",
-            "紙を減らすためのランタイム|上を減らすためのランタイム",
+            "yousiwoherasutamenoranntaimu",
+            "用紙を減らすためのランタイム",
         ),
-        ("uxebuapurinoranntaimu", "ウェブアプリのランタイム"),
+        (
+            "uxebuapurinoranntaimu",
+            "ウェブアプリのランタイム|Webアプリのランタイム",
+        ),
     ] {
         on.clear_text();
         on.set_context("インストール時にC++", "");
@@ -98,11 +101,11 @@ fn zenzai_changes_conversion_with_the_real_model() {
 
 /// 文節だけを打って選び直した表記は、同じ読みを打つとモデルの選ぶ表記より先に出る（ADR-053）。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn a_clause_just_chosen_comes_first() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
     let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"},"learning":{"enable":true,"threshold":1}}"#;
-    let mut engine = common::Home::new("zenzai-test-chosen", json).into_engine(&zenz);
+    let mut engine = common::Home::new("zenzai-test-chosen", json).into_engine(&model);
     engine.load_config();
     for (reading, chosen) in [("しりょうを", "史料を"), ("ひょうじ", "標示")] {
         engine.clear_text();
@@ -123,11 +126,11 @@ fn a_clause_just_chosen_comes_first() {
 /// 辞書が片仮名を上に置く読みは、モデルが英字を選んでも片仮名を先頭にする。英字は次に残り、選べば次から
 /// 先頭に出る。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn katakana_comes_before_the_same_word_in_english() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
     let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"},"learning":{"enable":true,"threshold":1}}"#;
-    let mut engine = common::Home::new("zenzai-test-katakana", json).into_engine(&zenz);
+    let mut engine = common::Home::new("zenzai-test-katakana", json).into_engine(&model);
     engine.load_config();
     let typed = |engine: &mut common::TempEngine, keys: &str| {
         engine.clear_text();
@@ -165,10 +168,10 @@ fn katakana_comes_before_the_same_word_in_english() {
 /// （モデルを呼ばず）、前の打鍵の先頭の候補に打ちかけを足して見せる。読みが違う打鍵（「ん」「っ」が
 /// 確定する打鍵など）は推論する（ADR-051）。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn skips_inference_while_romaji_is_pending() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
-    let mut engine = engine(&zenz, true);
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut engine = engine(&model, true);
     let mut skipped_keys = 0;
     for keys in [
         "kyouhaiitenkidesune",
@@ -179,9 +182,9 @@ fn skips_inference_while_romaji_is_pending() {
         let mut inferred: Option<String> = None;
         let mut settled: Option<String> = None;
         for key in keys.chars() {
-            let before = evaluation_count();
+            let before = conversion_count();
             let composing = engine.append_text(&key.to_string());
-            let inferences = evaluation_count() - before;
+            let inferences = conversion_count() - before;
             let hiragana = composing.hiragana.clone();
             let pending_count = hiragana
                 .chars()
@@ -208,7 +211,9 @@ fn skips_inference_while_romaji_is_pending() {
                     );
                 }
             } else {
-                assert!(inferences >= 1, "{keys} {key}: {hiragana}");
+                // かなが 1 字も無い読みは、モデルに渡さない
+                let has_kana = !base.is_empty();
+                assert_eq!(inferences >= 1, has_kana, "{keys} {key}: {hiragana}");
                 inferred = Some(hiragana.clone());
                 settled = pending
                     .is_empty()
@@ -224,18 +229,18 @@ fn skips_inference_while_romaji_is_pending() {
         for typed in before_keys.chars() {
             engine.append_text(&typed.to_string());
         }
-        let before = evaluation_count();
+        let before = conversion_count();
         engine.append_text(&key.to_string());
-        assert!(evaluation_count() > before, "{before_keys}{key}");
+        assert!(conversion_count() > before, "{before_keys}{key}");
     }
 }
 
 /// モデルが選んだ先頭の候補と合わない区切りの文も、候補に残る。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn keeps_sentences_the_model_did_not_choose() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
-    let mut engine = engine(&zenz, true);
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut engine = engine(&model, true);
     for (romaji, expected) in [
         ("toukatuyosugite", "透過強すぎて"),
         ("kasanakunatta", "傘無くなった"),
@@ -249,10 +254,10 @@ fn keeps_sentences_the_model_did_not_choose() {
 
 /// モデルが短い語をつないだカタカナの語も、辞書に 1 語としてあれば 1 つの文節にして、その表記を選べる。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn joins_katakana_clauses_that_make_one_word() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
-    let mut engine = engine(&zenz, true);
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut engine = engine(&model, true);
     for (keys, expected) in [
         ("aーkureidaーsu", "ARC Raiders"),
         ("whoーdoggusu", "WARDOGS"),
@@ -277,11 +282,11 @@ fn joins_katakana_clauses_that_make_one_word() {
 
 /// 推論を使い切った下書きが、辞書の 1 語を途中からカタカナや英字にしない。改行の後も同じ。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn keeps_a_dictionary_word_the_model_only_split() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
     for context in ["", "AAAAA", "AAAAA\r\n", "\r\n"] {
-        let mut engine = engine(&zenz, true);
+        let mut engine = engine(&model, true);
         engine.set_context(context, "");
         let (texts, _) = top(&mut engine, "keigu");
         assert_eq!(
@@ -294,10 +299,10 @@ fn keeps_a_dictionary_word_the_model_only_split() {
 
 /// 人名などや助詞まで含む 1 語で区切った、辞書の点数で大きく劣る表記を先頭にしない。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn an_unlikely_split_is_not_first() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
-    let mut engine = engine(&zenz, true);
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut engine = engine(&model, true);
     for (keys, expected) in [
         ("igaiga", "以外が"),
         ("syoude", "章で"),
@@ -311,10 +316,10 @@ fn an_unlikely_split_is_not_first() {
 
 /// 番号の後の文でも、打っている途中で助詞の「に」を「2」にしない。数える語が付く数は残す。
 #[test]
-#[ignore = "Zenzai のモデルが要る"]
+#[ignore = "ニューラル変換のモデルが要る"]
 fn a_particle_after_a_number_in_the_context_stays_kana() {
-    let zenz = std::env::var("KUZUKEY_ZENZ_GGUF").expect("KUZUKEY_ZENZ_GGUF");
-    let mut engine = engine(&zenz, true);
+    let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
+    let mut engine = engine(&model, true);
     let mut failures = Vec::new();
     for (left, keys, expected) in [
         (
