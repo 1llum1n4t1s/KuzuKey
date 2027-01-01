@@ -14,6 +14,7 @@
 - `libc` の型を `std::ffi` にし、`Cargo.toml` を書き直した。
 - `GgmlRuntime::open(モデル, 共有, 設定)`: 辞書と語彙（`lexicon.dict`・`english.dat`・`vocab.json`）を、nano と medium で共有するフォルダーから読む。
 - `GgmlRuntime::set_rev_gate`: 逆向きの計算をする条件を、変換ごとに変える。
+- C++ の例外（メモリ不足など）を、計算用のスレッドと `mg_*` の関数の中で受け止め、失敗として返す。Rust へ抜けると、プロセスごと終了するため。`build.rs` の `/EHs` もこのため。
 
 ## 上げるとき
 

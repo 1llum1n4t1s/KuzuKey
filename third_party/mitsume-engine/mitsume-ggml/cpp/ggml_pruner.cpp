@@ -543,7 +543,7 @@ inline void direct_scores_head(MgPruner * p, const float * q_in, int32_t E, int3
 extern "C" {
 
 MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * tensors,
-                            size_t tensor_count, char * err_buf, size_t err_cap) {
+                            size_t tensor_count, char * err_buf, size_t err_cap) try {
     if (!cfg || !tensors) {
         set_err(err_buf, err_cap, "null arguments");
         return nullptr;
@@ -558,7 +558,8 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
         return &it->second;
     };
 
-    auto * p = new MgPruner();
+    auto owned = std::make_unique<MgPruner>();
+    auto * p = owned.get();
     p->cfg = *cfg;
     p->runner.init(cfg->device_mode, cfg->n_threads, 2048);
 
@@ -574,13 +575,13 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
         const MgTensorView * v_ch = get_req("char_emb_head.weight");
         const MgTensorView * v_ct = get_req("char_emb_tail.weight");
         const MgTensorView * v_cp = get_req("char_emb_tail_proj.weight");
-        if (!v_ch || !v_ct || !v_cp) { delete p; return nullptr; }
+        if (!v_ch || !v_ct || !v_cp) { return nullptr; }
         const int32_t n_head = (int32_t)v_ch->shape[0];
         const int32_t n_tail = (int32_t)v_ct->shape[0];
         const int32_t r_tail = (int32_t)v_ct->shape[1];
         if (v_ch->shape[1] != D || v_cp->shape[0] != D || v_cp->shape[1] != r_tail) {
             set_err(err_buf, err_cap, "pruner bad 2-band char_emb shapes");
-            delete p; return nullptr;
+            return nullptr;
         }
         std::vector<float> h_f = view_to_f32(*v_ch);
         std::vector<float> t_f = view_to_f32(*v_ct);
@@ -602,7 +603,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
     const MgTensorView * v_seg = get_req("seg_emb.weight");
     const MgTensorView * v_pos = get_req("pos_emb.weight");
     const MgTensorView * v_slen = get_req("surf_len_emb.weight");
-    if (!v_seg || !v_pos || !v_slen) { delete p; return nullptr; }
+    if (!v_seg || !v_pos || !v_slen) { return nullptr; }
     p->seg_emb = view_to_f32(*v_seg);
     p->pos_emb = view_to_f32(*v_pos);
     p->surf_len_emb = view_to_f32(*v_slen);
@@ -610,7 +611,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
     const char * ft_names[5] = {"kind_emb.weight", "rank_emb.weight", "mcost_emb.weight", "scost_emb.weight", "len_emb.weight"};
     for (int i = 0; i < 5; ++i) {
         const MgTensorView * vt = get_req(ft_names[i]);
-        if (!vt) { delete p; return nullptr; }
+        if (!vt) { return nullptr; }
         p->feat_rows[i] = (int32_t)vt->shape[0];
         p->feat_tables[i] = view_to_f32(*vt);
     }
@@ -619,7 +620,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
         p->style_tables.resize(cfg->style_axes);
         for (int a = 0; a < cfg->style_axes; ++a) {
             const MgTensorView * vs = get_req("style_emb_" + std::to_string(a) + ".weight");
-            if (!vs) { delete p; return nullptr; }
+            if (!vs) { return nullptr; }
             p->style_tables[a] = view_to_f32(*vs);
             for (float & x : p->style_tables[a]) x *= cfg->style_scale;
         }
@@ -629,7 +630,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
         p->history_rows.resize(7);
         for (int c = 0; c < 7; ++c) {
             const MgTensorView * vh = get_req("hist_emb_" + std::to_string(c) + ".weight");
-            if (!vh) { delete p; return nullptr; }
+            if (!vh) { return nullptr; }
             p->history_rows[c] = (int32_t)vh->shape[0];
             p->history_tables[c] = view_to_f32(*vh);
             for (float & x : p->history_tables[c]) x *= cfg->history_scale;
@@ -649,7 +650,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
             p->word_emb_scale = view_to_f32(it_sc->second);
         } else {
             const MgTensorView * vw = get_req("word_emb.weight");
-            if (!vw) { delete p; return nullptr; }
+            if (!vw) { return nullptr; }
             p->word_int8 = false;
             p->word_dim = (int32_t)vw->shape[1];
             p->word_emb_f32 = view_to_f32(*vw);
@@ -765,14 +766,14 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
         !reg_ln("enc_norm", p->enc_norm) ||
         !reg_ln("edge_norm", p->edge_norm) ||
         !reg_scores("", p->final_scores)) {
-        delete p; return nullptr;
+        return nullptr;
     }
     p->edge_norm_w_host = view_to_f32(*get_req("edge_norm.weight"));
     p->edge_norm_b_host = view_to_f32(*get_req("edge_norm.bias"));
 
     if (p->has_word_emb) {
         p->word_proj_w = reg_2d("word_proj.weight");
-        if (!p->word_proj_w) { delete p; return nullptr; }
+        if (!p->word_proj_w) { return nullptr; }
     }
     if (cfg->self_cond && cfg->inter_layer > 0) {
         if (!reg_ln("inter_norm", p->inter_norm) ||
@@ -780,7 +781,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
             !reg_span("inter_span_proj", p->inter_span_proj, p->inter_span_proj_b_host) ||
             !reg_lin("cond_proj", p->cond_proj) ||
             !reg_scores("inter_", p->inter_scores)) {
-            delete p; return nullptr;
+            return nullptr;
         }
         p->cond_proj_w_host = view_to_f32(*get_req("cond_proj.weight"));
         p->cond_proj_b_host = view_to_f32(*get_req("cond_proj.bias"));
@@ -793,11 +794,11 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
             !reg_ln(n + "norm2", p->enc_layers[i].norm2) ||
             !reg_lin(n + "linear1", p->enc_layers[i].fc1) ||
             !reg_lin(n + "linear2", p->enc_layers[i].fc2)) {
-            delete p; return nullptr;
+            return nullptr;
         }
     }
     if (cfg->has_edge_stack) {
-        if (!reg_ln("stack.memory_norm", p->stack_mem_norm)) { delete p; return nullptr; }
+        if (!reg_ln("stack.memory_norm", p->stack_mem_norm)) { return nullptr; }
         p->stack_layers.resize(cfg->stack_layers);
         for (int i = 0; i < cfg->stack_layers; ++i) {
             std::string n = "stack.layers." + std::to_string(i) + ".";
@@ -812,7 +813,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
                 !reg_ln(n + "norm3", sl.norm3) ||
                 !reg_lin(n + "linear1", sl.fc1) ||
                 !reg_lin(n + "linear2", sl.fc2)) {
-                delete p; return nullptr;
+                return nullptr;
             }
             sl.rel_emb = view_to_f32(*v_rel);
             sl.marg_scale = view_to_f32(*v_ms);
@@ -822,7 +823,7 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
     p->weight_buf = ggml_backend_alloc_ctx_tensors(p->weight_ctx, p->runner.backend);
     if (!p->weight_buf) {
         set_err(err_buf, err_cap, "failed to allocate ggml pruner weight buffer");
-        delete p; return nullptr;
+        return nullptr;
     }
     for (auto & kv : uploads) {
         upload_tensor_f32(kv.first, kv.second.data());
@@ -848,7 +849,13 @@ MgPruner * mg_pruner_create(const MgPrunerConfig * cfg, const MgTensorView * ten
         p->runner.name += "+direct";
 #endif
     }
-    return p;
+    return owned.release();
+} catch (const std::exception & error) {
+    set_err(err_buf, err_cap, error.what());
+    return nullptr;
+} catch (...) {
+    set_err(err_buf, err_cap, "unknown exception");
+    return nullptr;
 }
 
 void mg_pruner_destroy(MgPruner * p) { delete p; }
@@ -870,7 +877,7 @@ int32_t mg_pruner_lower(
     const uint8_t * style, size_t style_width,
     const uint8_t * history, size_t history_width,
     float * out_phi, float * out_left, float * out_right
-) {
+) try {
     if (!p || n_tokens == 0 || n_edges == 0) return -1;
     const int32_t D = p->cfg.d_model;
     const int32_t T = (int32_t)n_tokens;
@@ -1087,6 +1094,8 @@ int32_t mg_pruner_lower(
         }
     }
     return 0;
+} catch (...) {
+    return -1;
 }
 
 int32_t mg_pruner_upper(
@@ -1097,7 +1106,7 @@ int32_t mg_pruner_upper(
     const float * stack_log_m,
     size_t stack_k,
     float * out_phi, float * out_left, float * out_right
-) {
+) try {
     if (!p || !out_phi || !out_left || !out_right) return -1;
     const int32_t D = p->cfg.d_model;
     const int32_t T = (int32_t)p->last_tokens;
@@ -1329,6 +1338,8 @@ int32_t mg_pruner_upper(
     read_score_head(p, head, E, out_phi, out_left, out_right);
     ggml_free(hctx);
     return 0;
+} catch (...) {
+    return -1;
 }
 
 } // extern "C"

@@ -341,7 +341,7 @@ std::vector<uint8_t> concat_kv_raw(const uint8_t * a, int32_t stride_a, int32_t 
 extern "C" {
 
 MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * tensors,
-                            size_t tensor_count, char * err_buf, size_t err_cap) {
+                            size_t tensor_count, char * err_buf, size_t err_cap) try {
     if (!cfg || !tensors) {
         set_err(err_buf, err_cap, "null arguments");
         return nullptr;
@@ -356,7 +356,8 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
         return &it->second;
     };
 
-    auto * lm = new MgCharLM();
+    auto owned = std::make_unique<MgCharLM>();
+    auto * lm = owned.get();
     lm->cfg = *cfg;
     // Auto without a usable GPU is CPU, direct kernels included.
     lm->runner.init_gpu(cfg->device_mode);
@@ -383,12 +384,11 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
         std::string err;
         if (!d->init(*cfg, tmap, err)) {
             set_err(err_buf, err_cap, err);
-            delete lm;
             return nullptr;
         }
         lm->runner.name = d->backend_label;
         lm->direct_sme2 = std::move(d);
-        return lm;
+        return owned.release();
     }
     lm->runner.init(has_gpu ? cfg->device_mode : MG_DEVICE_CPU, cfg->n_threads, (size_t)cfg->layers * 96 + 128);
     lm->kv_type = lm->runner.is_cpu ? GGML_TYPE_F32 : GGML_TYPE_F16;
@@ -420,18 +420,18 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
 
     std::vector<std::pair<ggml_tensor *, std::vector<float>>> uploads;
     const MgTensorView * v_nw = get_req("norm.weight");
-    if (!v_nw) { delete lm; return nullptr; }
+    if (!v_nw) { return nullptr; }
 
     std::vector<float> emb_f32;
     std::string emb_err;
     if (!load_charlm_emb_f32(tmap, D, emb_f32, lm->emb_rows, lm->emb_dim, emb_err)) {
         set_err(err_buf, err_cap, emb_err);
-        delete lm; return nullptr;
+        return nullptr;
     }
     lm->kv_heads = (cfg->kv_heads > 0 ? cfg->kv_heads : cfg->heads);
     if (cfg->heads % lm->kv_heads != 0) {
         set_err(err_buf, err_cap, "charlm heads not divisible by kv_heads");
-        delete lm; return nullptr;
+        return nullptr;
     }
     lm->use_rmsnorm = (tmap.find("norm.bias") == tmap.end());
     lm->is_swiglu = (tmap.find("blocks.0.fc_gate.weight") != tmap.end() ||
@@ -442,7 +442,7 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
     lm->norm_w = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
     if (!lm->use_rmsnorm) {
         const MgTensorView * v_nb = get_req("norm.bias");
-        if (!v_nb) { delete lm; return nullptr; }
+        if (!v_nb) { return nullptr; }
         lm->norm_b = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
         uploads.emplace_back(lm->norm_b, view_to_f32(*v_nb));
     }
@@ -452,7 +452,7 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
         std::string ep_err;
         if (!load_matrix_f32(tmap, "emb_proj", (int64_t)D, (int64_t)E, ep_in, ep_err)) {
             set_err(err_buf, err_cap, ep_err);
-            delete lm; return nullptr;
+            return nullptr;
         }
         std::vector<float> ep_out((size_t)E * D);
         for (int32_t d = 0; d < D; ++d) {
@@ -486,7 +486,7 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
                                    ln1w, ln1b, ln2w, ln2b,
                                    w_qkv, w_proj, w_fc_gate, w_fc1, w_fc2, w_err)) {
             set_err(err_buf, err_cap, w_err);
-            delete lm; return nullptr;
+            return nullptr;
         }
         const ggml_type q_ffn_layer = pick_lm_quant(cfg->quant_mode, F);
         blk.ln1_w = ggml_new_tensor_1d(lm->weight_ctx, GGML_TYPE_F32, D);
@@ -525,13 +525,13 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
     lm->weight_buf = ggml_backend_alloc_ctx_tensors(lm->weight_ctx, lm->runner.backend);
     if (!lm->weight_buf) {
         set_err(err_buf, err_cap, "failed to allocate ggml charlm weight buffer");
-        delete lm; return nullptr;
+        return nullptr;
     }
     if (n_repacked > 0 && repack_buft && lm->repack_ctx) {
         lm->repack_buf = ggml_backend_alloc_ctx_tensors_from_buft(lm->repack_ctx, repack_buft);
         if (!lm->repack_buf) {
             set_err(err_buf, err_cap, "failed to allocate ggml charlm repack buffer");
-            delete lm; return nullptr;
+            return nullptr;
         }
         lm->runner.name += "+repack";
     } else if (lm->repack_ctx) {
@@ -541,7 +541,13 @@ MgCharLM * mg_charlm_create(const MgCharLMConfig * cfg, const MgTensorView * ten
     for (auto & kv : uploads) {
         upload_tensor_f32(kv.first, kv.second.data());
     }
-    return lm;
+    return owned.release();
+} catch (const std::exception & error) {
+    set_err(err_buf, err_cap, error.what());
+    return nullptr;
+} catch (...) {
+    set_err(err_buf, err_cap, "unknown exception");
+    return nullptr;
 }
 
 void mg_charlm_destroy(MgCharLM * lm) { delete lm; }
@@ -566,7 +572,7 @@ void mg_charlm_clear_cache(MgCharLM * lm) {
     lm->dag_norm.clear();
 }
 
-int32_t mg_charlm_prefill_prefix(MgCharLM * lm, const int32_t * prefix_ids, size_t prefix_len) {
+int32_t mg_charlm_prefill_prefix(MgCharLM * lm, const int32_t * prefix_ids, size_t prefix_len) try {
     if (!lm || !prefix_ids || prefix_len == 0) return -1;
     if (lm->direct_sme2) {
         return lm->direct_sme2->prefill_prefix(prefix_ids, prefix_len);
@@ -633,6 +639,9 @@ int32_t mg_charlm_prefill_prefix(MgCharLM * lm, const int32_t * prefix_ids, size
     lm->cached_dag_len = 0;
     ggml_free(ctx);
     return 0;
+} catch (...) {
+    mg_charlm_clear_cache(lm);
+    return -1;
 }
 
 int32_t mg_charlm_eval_dag_forward(
@@ -643,7 +652,7 @@ int32_t mg_charlm_eval_dag_forward(
     const float * mask_f32, size_t mask_rows, size_t mask_cols,
     const int32_t * q_rows, const int32_t * q_toks, size_t n_queries,
     float * out_logprobs
-) {
+) try {
     if (!lm || dag_len == 0) return -1;
     if (lm->direct_sme2) {
         return lm->direct_sme2->eval_dag_forward(
@@ -938,6 +947,9 @@ int32_t mg_charlm_eval_dag_forward(
     lm->cached_dag_len = M;
     ggml_free(ctx);
     return 0;
+} catch (...) {
+    mg_charlm_clear_cache(lm);
+    return -1;
 }
 
 int32_t mg_charlm_eval_dag_reverse(
@@ -946,7 +958,7 @@ int32_t mg_charlm_eval_dag_reverse(
     const float * mask_f32,
     const int32_t * q_rows, const int32_t * q_toks, size_t n_queries,
     float * out_logprobs
-) {
+) try {
     if (!lm || seq_len == 0) return -1;
     if (n_queries == 0) return 0;
     if (lm->direct_sme2) {
@@ -988,6 +1000,9 @@ int32_t mg_charlm_eval_dag_reverse(
     gather_logprobs_from_tensor(lm, logits, U, local_rows, q_toks, n_queries, out_logprobs);
     ggml_free(ctx);
     return 0;
+} catch (...) {
+    mg_charlm_clear_cache(lm);
+    return -1;
 }
 
 int32_t mg_charlm_exact_forward(
@@ -996,7 +1011,7 @@ int32_t mg_charlm_exact_forward(
     const int32_t * cand_targets, const float * cand_keep,
     size_t n_cands, size_t max_c,
     float * out_sums
-) {
+) try {
     if (!lm || n_cands == 0 || max_c == 0) return -1;
     if (lm->direct_sme2) {
         return lm->direct_sme2->exact_forward(
@@ -1129,6 +1144,9 @@ int32_t mg_charlm_exact_forward(
         out_sums[q_cand[i]] += lp[i];
     }
     return 0;
+} catch (...) {
+    mg_charlm_clear_cache(lm);
+    return -1;
 }
 
 int32_t mg_charlm_exact_reverse(
@@ -1137,7 +1155,7 @@ int32_t mg_charlm_exact_reverse(
     const float * out_mask, const float * ctx_mask,
     size_t n_cands, size_t seq_len,
     float * out_rev, float * out_ctx
-) {
+) try {
     if (!lm || n_cands == 0 || seq_len == 0) return -1;
     if (lm->direct_sme2) {
         return lm->direct_sme2->exact_reverse(
@@ -1248,6 +1266,9 @@ int32_t mg_charlm_exact_reverse(
         else out_rev[q_cand[i]] += lp[i];
     }
     return 0;
+} catch (...) {
+    mg_charlm_clear_cache(lm);
+    return -1;
 }
 
 } // extern "C"

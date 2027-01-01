@@ -1,5 +1,7 @@
 #pragma once
 
+#include <exception>
+#include <utility>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -221,6 +223,7 @@ struct FastThreadPool {
     void * fn_ctx = nullptr;
     int32_t total_n = 0;
     int32_t active_chunks = 0;
+    std::exception_ptr failure;
 
     // Completions from other workers must not invalidate the job descriptor or
     // the epoch cache line that idle workers are polling.
@@ -260,6 +263,11 @@ struct FastThreadPool {
 #endif
     }
 
+    void record_failure() noexcept {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!failure) failure = std::current_exception();
+    }
+
     void worker_loop(int tid) {
         tls_in_dispatch() = true;
         uint64_t seen = 0;
@@ -293,7 +301,11 @@ struct FastThreadPool {
                 const int32_t i0 = tid * per;
                 const int32_t i1 = std::min(n, i0 + per);
                 if (i0 < i1) {
-                    fn_ptr(fn_ctx, i0, i1);
+                    try {
+                        fn_ptr(fn_ctx, i0, i1);
+                    } catch (...) {
+                        record_failure();
+                    }
                 }
             }
             remaining.fetch_sub(1, std::memory_order_release);
@@ -326,12 +338,17 @@ struct FastThreadPool {
         // Main thread executes chunk 0
         const int32_t per = (n + chunks - 1) / chunks;
         const int32_t i1 = std::min(n, per);
-        if (i1 > 0) fn(ctx, 0, i1);
+        try {
+            if (i1 > 0) fn(ctx, 0, i1);
+        } catch (...) {
+            record_failure();
+        }
 
         while (remaining.load(std::memory_order_acquire) > 0) {
             cpu_relax();
         }
         tls_in_dispatch() = false;
+        if (failure) std::rethrow_exception(std::exchange(failure, nullptr));
     }
 };
 

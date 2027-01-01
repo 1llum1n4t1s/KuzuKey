@@ -1119,3 +1119,33 @@ impl GgmlRuntime {
         Ok(full_cands)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exception_while_creating_a_model_is_an_error() {
+        let mut err = [0u8; 256];
+        let view: *const MgTensorView = std::ptr::NonNull::dangling().as_ptr();
+        let (pruner, lm) = unsafe {
+            (
+                mg_pruner_create(
+                    &std::mem::zeroed(),
+                    view,
+                    usize::MAX / 4,
+                    err.as_mut_ptr().cast(),
+                    err.len(),
+                ),
+                mg_charlm_create(
+                    &std::mem::zeroed(),
+                    view,
+                    usize::MAX / 4,
+                    err.as_mut_ptr().cast(),
+                    err.len(),
+                ),
+            )
+        };
+        assert!(pruner.is_null() && lm.is_null() && err[0] != 0);
+    }
+}

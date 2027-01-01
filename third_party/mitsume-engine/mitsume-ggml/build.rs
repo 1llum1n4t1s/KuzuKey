@@ -15,6 +15,7 @@ fn main() {
         .define("NDEBUG", None)
         .define("_CRT_SECURE_NO_WARNINGS", None)
         .flag_if_supported("/utf-8")
+        .flag_if_supported("/EHs")
         .warnings(false)
         .include(root.join("cpp"))
         .include(ggml)
