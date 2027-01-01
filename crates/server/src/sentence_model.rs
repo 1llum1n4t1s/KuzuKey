@@ -23,6 +23,8 @@ use crate::neural_model;
 const ESCALATION_MARGIN: f32 = 2.0;
 /// 打鍵ごとの変換での `ESCALATION_MARGIN`
 const KEYSTROKE_ESCALATION_MARGIN: f32 = 1.0;
+const GUIDED_READING: usize = 16;
+const OVERTURNING_MARGIN: f32 = 0.5;
 
 /// 学習した語のうち、文の変換に使う読みの長さ。これより短い語は、同じ読みの別の語（「杯」と「はい」など）を巻き込む
 const LEARNED_READING: usize = 3;
@@ -314,21 +316,36 @@ impl Mitsume {
     }
 }
 
+fn guided_by_context(request: &SentenceRequest<'_>) -> bool {
+    !request.left_context.is_empty() && request.reading.chars().count() <= GUIDED_READING
+}
+
 impl SentenceModel for Mitsume {
     fn convert(&self, request: &SentenceRequest<'_>) -> Vec<Sentence> {
         let accurate = self.accurate.get();
+        let guided = guided_by_context(request);
+        if guided && request.thorough {
+            if let Some((best, _)) = accurate.as_ref().and_then(|model| run(model, request)) {
+                if !best.is_empty() {
+                    return best;
+                }
+            }
+        }
         let Some((sentences, margin)) = run(&self.fast, request) else {
             return Vec::new();
         };
-        let limit = if request.thorough {
+        let limit = if guided || request.thorough {
             ESCALATION_MARGIN
         } else {
             KEYSTROKE_ESCALATION_MARGIN
         };
         if margin < limit {
             if let Some(accurate) = accurate {
-                if let Some((better, _)) = run(&accurate, request) {
-                    if !better.is_empty() {
+                if let Some((better, certainty)) = run(&accurate, request) {
+                    let decided = request.thorough
+                        || margin < KEYSTROKE_ESCALATION_MARGIN
+                        || certainty >= OVERTURNING_MARGIN;
+                    if decided && !better.is_empty() {
                         return better;
                     }
                 }
