@@ -1,5 +1,3 @@
-//! 入力と案の検査。否定の反転のような意味の違いは、ここでは見つけられない（自動では置き換えないことで補う）。
-
 use std::collections::BTreeMap;
 
 use shared::rewrite_text::{has_japanese, has_kana, is_japanese, is_rewritable};
@@ -10,12 +8,10 @@ fn excluded(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{FFFC}' | '\u{FFFD}')
 }
 
-/// 言い換えられる入力なら、(前の空白, 本文, 後ろの空白)。
 pub fn input(text: &str) -> Option<(&str, &str, &str)> {
     is_rewritable(text).then(|| trimmed(text))
 }
 
-/// (前の空白, 本文, 後ろの空白)。
 pub(crate) fn trimmed(text: &str) -> (&str, &str, &str) {
     let body = text.trim();
     let start = text.len() - text.trim_start().len();
@@ -23,7 +19,6 @@ pub(crate) fn trimmed(text: &str) -> (&str, &str, &str) {
     (&text[..start], body, &text[end..])
 }
 
-/// 全体が 1 組の「」で囲まれていれば、その中身。
 fn quoted(text: &str) -> Option<&str> {
     let inner = text.strip_prefix('「')?.strip_suffix('」')?;
     let mut depth = 0i32;
@@ -48,7 +43,6 @@ fn digit(c: char) -> Option<char> {
     }
 }
 
-/// 数字の並びと、その個数（全角は半角にそろえる）。
 fn numbers(text: &str) -> BTreeMap<String, usize> {
     let ascii: String = text.chars().map(|c| digit(c).unwrap_or(' ')).collect();
     let mut found = BTreeMap::new();
@@ -58,9 +52,6 @@ fn numbers(text: &str) -> BTreeMap<String, usize> {
     found
 }
 
-/// 英字の無い語のうち、IP アドレス・電話番号・版番号のような長い並び（数字だけの組が「.」か「-」で 3 つ以上）。
-/// 時刻（10:30）・日付（12/26、2026/12/26、2026-12-26）・範囲（5-6）は「10時30分」のように言い換えられるので
-/// 含めない（数字そのものは `numbers` が守る）。
 fn numeric_address(token: &str) -> bool {
     let groups: Vec<&str> = token.trim_start_matches('+').split(['.', '-']).collect();
     let digits = |group: &&str| !group.is_empty() && group.bytes().all(|b| b.is_ascii_digit());
@@ -69,7 +60,6 @@ fn numeric_address(token: &str) -> bool {
     groups.len() >= 3 && groups.iter().all(digits) && !date
 }
 
-/// URL・メール・パスのような英数字列。言い換えで欠けてはいけない。
 fn addresses(text: &str) -> impl Iterator<Item = &str> {
     const MARKS: &str = "./@:_-\\";
     text.split(|c: char| !(c.is_ascii_alphanumeric() || MARKS.contains(c) || "?=&%#~+".contains(c)))
@@ -80,7 +70,6 @@ fn addresses(text: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-/// 訳しても、そのまま残るはずの語。「a.m.」「e-mail」「and/or」「3:30pm」のような普通の語は含めない。
 pub(crate) fn untranslatable(text: &str) -> impl Iterator<Item = &str> {
     addresses(text)
         .flat_map(|token| {
@@ -116,14 +105,12 @@ pub(crate) fn untranslatable(text: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-/// 「12-26-2026」「26.12.2026」のような、年が最後の日付か。
 fn ends_with_year(token: &str) -> bool {
     let groups: Vec<&str> = token.split(['.', '-']).collect();
     matches!(groups[..], [first, second, year]
         if first.len() <= 2 && second.len() <= 2 && year.len() == 4)
 }
 
-/// 改行で分かれた行を 1 行につなぐ（入力は 1 行ずつ渡すので、長い文章に足された改行は要らない）。
 fn joined(text: &str) -> String {
     let spaced = |c: char| c.is_ascii_graphic() || (c.is_alphabetic() && !is_japanese(c));
     let mut line = String::new();
@@ -136,7 +123,6 @@ fn joined(text: &str) -> String {
     line
 }
 
-/// 桁の字（万・천 など）が、数の一部として使われているか（「하지만」「만나요」「万一」は違う）。
 fn has_scale(text: &str, units: &[char]) -> bool {
     const NUMERALS: &str = "一二三四五六七八九十百千两兩数几何일이삼사오육칠팔구십백천수몇";
     text.char_indices().any(|(index, unit)| {
@@ -150,8 +136,6 @@ fn has_scale(text: &str, units: &[char]) -> bool {
     })
 }
 
-/// 訳しても残るはずの長い数字（3 桁以上）が欠けているか。「3000万円」「1,500」「$500K」のように、言語で
-/// 書き方の変わる数は確かめない。
 fn lost_numbers(original: &str, translated: &str) -> bool {
     let digits = |text: &str| -> String {
         let text: String = text.chars().map(|c| digit(c).unwrap_or(c)).collect();
@@ -199,7 +183,6 @@ const HOURS: [&str; 12] = [
     "twelve",
 ];
 
-/// `hour` 時（0〜24）を、中国語か韓国語の言葉で書いているか。
 fn spelled_hour(translated: &str, hour: usize) -> bool {
     const CHINESE: [&str; 13] = [
         "零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二",
@@ -235,8 +218,6 @@ fn spelled_hour(translated: &str, hour: usize) -> bool {
         || named.iter().any(|word| text.contains(word))
 }
 
-/// 「10時」のような時刻が、英訳から欠けているか。24 時間の表記は 12 時間でもよい。英語以外の訳に数字が
-/// 1 つも無ければ、言葉で書いたとみなす。
 fn lost_hours(style: Style, original: &str, english: &str) -> bool {
     let found = numbers(english);
     if style != Style::English && found.is_empty() {
@@ -278,7 +259,6 @@ fn lost_hours(style: Style, original: &str, english: &str) -> bool {
     false
 }
 
-/// 中国語の訳に残りやすい、日本語だけの字体と、その簡体字。
 const SIMPLIFIED: [(char, char); 18] = [
     ('広', '广'),
     ('気', '气'),
@@ -300,8 +280,6 @@ const SIMPLIFIED: [(char, char); 18] = [
     ('続', '续'),
 ];
 
-/// 円の金額が「1500元」「1500원」に訳されたら、「1500日元」「1500엔」に直す（「日元」「엔」で渡しても、
-/// 落ちることがある）。
 fn named_yen(style: Style, original: &str, translated: &str) -> String {
     let others = ["元", "$", "＄", "ドル", "ウォン", "원"];
     let (wrong, yen) = match style {
@@ -324,7 +302,6 @@ fn named_yen(style: Style, original: &str, translated: &str) -> String {
     text
 }
 
-/// 訳の「元」「원」が、金額の単位か（「하지만 원래」「1500 원하시면」は違う）。
 fn is_price(style: Style, before: &str, after: &str) -> bool {
     let before = before.trim_end();
     if style == Style::Chinese {
@@ -339,7 +316,6 @@ fn is_price(style: Style, before: &str, after: &str) -> bool {
             .is_none_or(|c| !hangul(c) || "이을은의에으입과도만부까".contains(c))
 }
 
-/// 「10時」が「下午10点」「오후 10시」になった訳を、午前に直す。
 fn in_the_morning(original: &str, translated: &str) -> String {
     if !invented_afternoon(original, translated) {
         return translated.to_string();
@@ -363,19 +339,16 @@ pub(crate) fn simplified(text: &str) -> String {
     text.chars().map(change).collect()
 }
 
-/// 金額の数に使う字か。
 pub(crate) fn is_amount(c: char) -> bool {
     digit(c).is_some() || "百千万億亿백천만억".contains(c)
 }
 
-/// `before` と `after` の間の「円」が、金額の単位か（「図3 円グラフ」は違う）。
 pub(crate) fn is_yen(before: &str, after: &str) -> bool {
     before.ends_with(is_amount)
         || (before.trim_end().ends_with(is_amount)
             && !after.starts_with(|c| "グ形周筒卓滑柱盤陣熟満".contains(c)))
 }
 
-/// 0 円でない円の金額があるか（「0円」は「無料」と訳されてもよい）。
 fn priced_in_yen(text: &str) -> bool {
     let amount = |c: &char| is_amount(*c) || matches!(c, ',' | '，' | '.');
     let priced = |c: char| is_amount(c) && digit(c) != Some('0');
@@ -394,7 +367,6 @@ fn priced_in_yen(text: &str) -> bool {
     })
 }
 
-/// 「1500円」が、訳で「1500元」のような別の通貨になったか。
 fn changed_currency(style: Style, original: &str, translated: &str) -> bool {
     let translated = translated.to_lowercase();
     let contains = |words: &[&str]| words.iter().any(|word| translated.contains(word));
@@ -411,7 +383,6 @@ fn changed_currency(style: Style, original: &str, translated: &str) -> bool {
     priced_in_yen(original) && !named
 }
 
-/// 「10時」「11時」が、訳で午後になったか（1〜9 時は、午後のこともある）。
 fn invented_afternoon(original: &str, translated: &str) -> bool {
     let original: String = original.chars().map(|c| digit(c).unwrap_or(c)).collect();
     let late = [
@@ -459,7 +430,6 @@ fn invented_afternoon(original: &str, translated: &str) -> bool {
     named || marked
 }
 
-/// 案の数字と言語が `style` に合わないか。
 fn mismatched(style: Style, original: &str, text: &str) -> bool {
     match style {
         Style::English => {
@@ -495,7 +465,6 @@ fn has(text: &str, words: &[&str]) -> bool {
     words.iter().any(|word| text.contains(word))
 }
 
-/// 文末の記号と「か」「ね」「よ」を除いて、`words` のどれかで終わる文があるか。
 fn sentence_ends(text: &str, words: &[&str]) -> bool {
     text.split(['。', '！', '？', '!', '?', '…'])
         .any(|sentence| {
@@ -506,8 +475,6 @@ fn sentence_ends(text: &str, words: &[&str]) -> bool {
         })
 }
 
-/// 頼みごとが自分の行動になる（「まとめてください」が「まとめます」）、校正で口調が改まる、立場が入れ替わる
-/// （「注文した」が「ご注文いただいた」）、くだけた挨拶が消える、のどれかか。確かでないものは通す。
 fn changed_intent(style: Style, original: &str, text: &str) -> bool {
     let last = |text: &str, words: &[&str]| {
         let text = text.trim_end_matches(|c: char| !c.is_alphanumeric());
@@ -622,8 +589,6 @@ fn changed_intent(style: Style, original: &str, text: &str) -> bool {
     }
 }
 
-/// 「3時までに」が「3時に」になったか（「以内」「締め切り」への言い換えは認める）。「10時から11時まで」は、
-/// 「10時〜11時」でも同じなので除く。
 fn lost_deadline(original: &str, text: &str) -> bool {
     let units = |c: char| "年月日時分秒週曜火水木金土末（）()".contains(c);
     let after_number = |text: &str| {
@@ -650,7 +615,6 @@ fn lost_deadline(original: &str, text: &str) -> bool {
     deadline && !has(text, &["まで", "迄", "以内", "締", "〆", "期限"])
 }
 
-/// 「株式会社ABC」が「ABC株式会社」になったか（「ABC」への省略は認める）。
 fn renamed_company(original: &str, text: &str) -> bool {
     let packed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let follows_name = |kind: &str| {
@@ -677,7 +641,6 @@ fn renamed_company(original: &str, text: &str) -> bool {
     })
 }
 
-/// 「첨부했습니다ので, 확인」のように、日本語の接続助詞だけが残った訳を、2 つの文に分ける。
 fn without_particle(text: &str) -> String {
     let mut parts = text.split("니다ので");
     let mut result = parts.next().unwrap_or_default().to_string();
@@ -693,12 +656,10 @@ fn without_particle(text: &str) -> String {
     result
 }
 
-/// モデルが思考や道具の呼び出しに使う印。
 const MARKS: [&str; 6] = [
     "<think", "</think", "<answer", "</answer", "<tool_", "</tool_",
 ];
 
-/// `original`（1 行）の案として出してよければ、整えた案。言い換えでは、原文と同じこともある。
 pub fn output(style: Style, original: &str, output: &str) -> Option<String> {
     let mut output = joined(output);
     if style == Style::Chinese {

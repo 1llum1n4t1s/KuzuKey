@@ -1,5 +1,3 @@
-//! 覚えた 1 語が、同じ読みを含むだけの別の文を変えないこと（engine/rust の ADR-053）。同梱する辞書を使う。
-
 use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 
@@ -10,7 +8,6 @@ use common::Home;
 const SETTINGS: &str =
     r#"{"learning":{"enable":true,"threshold":1},"candidates":{"prediction":false}}"#;
 
-/// (覚える読み, 覚える表記, その読みで始まるか含む別の文)
 const CASES: [(&str, &str, &[&str]); 6] = [
     ("み", "身", &["せつびのみ"]),
     ("ないよう", "内容", &["でないようにしてください"]),
@@ -28,7 +25,6 @@ const CASES: [(&str, &str, &[&str]); 6] = [
     ),
 ];
 
-/// 読み全体を使う候補の (位置, 文字列)。`typed` なら 1 字ずつ打つ。
 fn candidates(engine: &mut Engine, reading: &str, typed: bool) -> Vec<(i32, String)> {
     engine.clear_text();
     engine.forget_left();
@@ -94,7 +90,6 @@ fn a_learned_word_does_not_change_other_sentences() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// 何度も確定して保存した表記があっても、選び直した直後はその表記が先頭に出る。
 #[test]
 fn a_word_just_chosen_beats_a_saved_one() {
     let home = Home::new(
@@ -120,7 +115,6 @@ fn a_word_just_chosen_beats_a_saved_one() {
     }
 }
 
-/// 文の `at` 番目の文節を `word` に選び直して確定する。
 fn choose_clause(engine: &mut Engine, sentence: &str, at: usize, word: &str) -> String {
     candidates(engine, sentence, false);
     let mut response = engine.edit_clauses(Action::Start, 0);
@@ -138,7 +132,6 @@ fn choose_clause(engine: &mut Engine, sentence: &str, at: usize, word: &str) -> 
     text
 }
 
-/// 文の中で 1 つの文節だけ選び直した表記は、同じ文で次から先頭に出る。文脈に合う同音語は変えない。
 #[test]
 fn a_clause_chosen_in_a_sentence_comes_back() {
     let home = Home::new("learning-respell", SETTINGS);
@@ -162,7 +155,6 @@ fn a_clause_chosen_in_a_sentence_comes_back() {
     );
 }
 
-/// 辞書で読めない語は上限で点が閾値を下回っても、覚えた表記が先頭に戻る。打ち間違い補正が有効でも直さない。
 #[test]
 fn a_learned_word_the_dictionary_cannot_read_comes_back() {
     let home = Home::new(
@@ -203,7 +195,6 @@ fn a_learned_word_the_dictionary_cannot_read_comes_back() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// 覚えた語の前半を確定して後半を打つと、辞書で読めない後半も先頭に出る。
 #[test]
 fn the_rest_of_a_learned_word_follows_its_committed_head() {
     let home = Home::new("learning-rest", SETTINGS);
@@ -268,7 +259,6 @@ fn the_rest_of_a_learned_word_follows_its_committed_head() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// 覚えた語を打つ途中で採った打ち間違いの補正は、語を打ち終えたら当てない。
 #[test]
 fn a_typo_correction_does_not_replace_a_learned_word() {
     let home = Home::new("learning-typo", SETTINGS);
@@ -294,7 +284,6 @@ fn a_typo_correction_does_not_replace_a_learned_word() {
     );
 }
 
-/// `reading` の候補から `word` を選んで確定する。
 fn choose(engine: &mut Engine, reading: &str, word: &str) {
     let (index, _) = candidates(engine, reading, false)
         .into_iter()
@@ -303,7 +292,6 @@ fn choose(engine: &mut Engine, reading: &str, word: &str) {
     engine.commit_text(word, index);
 }
 
-/// 保存した学習に、`word` を語として覚えているか。
 fn stored(engine: &mut Engine, home: &Home, word: &str) -> bool {
     engine.save_learning();
     std::fs::read_dir(home.path().join("learning"))
@@ -318,7 +306,6 @@ fn stored(engine: &mut Engine, home: &Home, word: &str) -> bool {
         })
 }
 
-/// 誤変換のまま何度確定した句も、一度直せば先頭に戻らない。
 #[test]
 fn a_corrected_phrase_does_not_come_back() {
     let home = Home::new("learning-rejected", SETTINGS);
@@ -367,7 +354,6 @@ fn a_corrected_phrase_does_not_come_back() {
     }
 }
 
-/// 別の候補を選んでも、名前や 1 語の同音語、そのまま確定した句は忘れない。覚えない入力では何も忘れない。
 #[test]
 fn only_a_rejected_phrase_is_forgotten() {
     let home = Home::new("learning-kept", SETTINGS);
@@ -416,7 +402,6 @@ fn only_a_rejected_phrase_is_forgotten() {
     assert!(learned(&mut engine, reading, phrase));
 }
 
-/// 続きまで読む予測を選んでも、先頭の変換を退けたとはみなさない。
 #[test]
 fn choosing_a_longer_prediction_forgets_nothing() {
     let home = Home::new(
@@ -441,7 +426,6 @@ fn choosing_a_longer_prediction_forgets_nothing() {
     assert!(stored(&mut engine, &home, phrase));
 }
 
-/// ユーザー辞書に登録した語の学習は、別の候補を選んでも忘れない。
 #[test]
 fn a_registered_word_keeps_its_learning() {
     let home = Home::new("learning-registered", SETTINGS);
@@ -459,7 +443,6 @@ fn a_registered_word_keeps_its_learning() {
     assert!(stored(&mut engine, &home, word));
 }
 
-/// 助詞の「に」が「2」のまま確定されても、どの確定のしかたでも覚えず、ほかの文の「に」を変えない。
 #[test]
 fn a_particle_committed_as_a_number_is_not_learned() {
     let home = Home::new("learning-stray-number", SETTINGS);
@@ -516,7 +499,6 @@ fn a_particle_committed_as_a_number_is_not_learned() {
     }
 }
 
-/// 数で始まる句を覚えていても、ほかの語の後の「に」には使わず、かなに直して確定すると忘れる。
 #[test]
 fn a_learned_phrase_starting_with_a_number_does_not_replace_a_particle() {
     let home = Home::new("learning-leading-number", SETTINGS);
@@ -543,7 +525,6 @@ fn a_learned_phrase_starting_with_a_number_does_not_replace_a_particle() {
     assert!(!stored(&mut engine, &home, "2設定"));
 }
 
-/// 数を覚えるかは、入力のすぐ左の文章で決める。行の始めと「第」「約」の後の数は覚え、語の後の「に」は覚えない。
 #[test]
 fn a_number_is_learned_by_the_text_just_before_it() {
     let home = Home::new("learning-number-context", SETTINGS);
@@ -581,7 +562,6 @@ fn a_number_is_learned_by_the_text_just_before_it() {
     }
 }
 
-/// 数える語の付く数、それだけで選んだ数、辞書に 1 語である語は、保存した後も使う。
 #[test]
 fn a_number_with_a_counter_is_still_learned() {
     let home = Home::new("learning-counted-number", SETTINGS);

@@ -1,6 +1,3 @@
-//! 「入力モード」で選ぶアプリの一覧（開いているアプリと、スタートメニューのアプリ）。
-//! 設定は exe の名前で照合するので（crates/server の settings）、同じ名前の exe は 1 つにまとめる。
-
 use base64::Engine;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,15 +35,12 @@ const ICON_SIZE: i32 = 32;
 
 #[derive(serde::Serialize)]
 pub struct AppEntry {
-    /// exe の名前（設定に書く値）。
     app: String,
     name: String,
-    /// アイコンの PNG（data URL）。取り出せなければ `None`。
     icon: Option<String>,
     running: bool,
 }
 
-/// このスレッドで COM を使う間だけ持つ。
 struct Com(bool);
 
 impl Com {
@@ -63,7 +57,6 @@ impl Drop for Com {
     }
 }
 
-/// 選べるアプリ。開いているものを先に、それぞれ名前の順に並べる。時間がかかるので、画面のスレッドで呼ばない。
 pub fn list() -> Vec<AppEntry> {
     let _com = Com::start();
     let mut found: HashMap<String, (PathBuf, String, bool)> = HashMap::new();
@@ -97,7 +90,6 @@ pub fn list() -> Vec<AppEntry> {
     apps
 }
 
-/// ファイルとして選んだ exe。
 pub fn from_file(path: &Path) -> Option<AppEntry> {
     let _com = Com::start();
     entry(path, display_name(path), false)
@@ -119,7 +111,6 @@ fn exe_name(path: &Path) -> Option<String> {
         .then(|| name.to_string())
 }
 
-/// exe の説明（「Google Chrome」など）。無ければファイル名。
 fn display_name(path: &Path) -> String {
     file_description(path).unwrap_or_else(|| {
         path.file_stem()
@@ -165,7 +156,6 @@ fn from_wide(text: &[u16]) -> String {
     String::from_utf16_lossy(&text[..end])
 }
 
-/// 窓を開いているアプリの exe。
 fn running_apps() -> Vec<PathBuf> {
     unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> BOOL {
         let found = unsafe { &mut *(found.0 as *mut Vec<PathBuf>) };
@@ -179,7 +169,6 @@ fn running_apps() -> Vec<PathBuf> {
     found
 }
 
-/// タスクバーに並ぶような窓か。
 fn is_app_window(window: HWND) -> bool {
     unsafe {
         let mut cloaked = 0u32;
@@ -204,7 +193,6 @@ fn class_name(window: HWND) -> String {
     from_wide(&buffer[..length.max(0) as usize])
 }
 
-/// 窓で文字を受け取るプロセスの exe。
 fn window_exe(window: HWND) -> Option<PathBuf> {
     match class_name(window).as_str() {
         "ConsoleWindowClass" => {
@@ -247,7 +235,6 @@ fn process_exe(window: HWND) -> Option<PathBuf> {
     Some(PathBuf::from(from_wide(&buffer[..length as usize])))
 }
 
-/// スタートメニューのショートカットが指すアプリの exe と、ショートカットの名前。
 fn start_menu_apps() -> Vec<(PathBuf, String)> {
     let mut links = Vec::new();
     for root in ["ProgramData", "APPDATA"] {
@@ -299,8 +286,6 @@ fn read_link(path: &Path) -> Option<(String, String)> {
     }
 }
 
-/// Windows Installer のショートカットが指す本体。そのようなショートカットは、対象にアイコン用のファイルを返す。
-/// 普通のショートカットと、本体が入っていないときは `None`（導入は始めない）。
 fn installed_target(link: &Path) -> Option<String> {
     let mut product = [0u16; 39];
     let mut feature = [0u16; 39];
@@ -327,8 +312,6 @@ fn installed_target(link: &Path) -> Option<String> {
     (state == INSTALLSTATE_LOCAL).then(|| from_wide(&path))
 }
 
-/// ショートカットで動くアプリの exe。引数つき（文書やウェブアプリを開くものなど）は、別のアプリの名前で
-/// 並んでしまうので使わない。Squirrel で入れたアプリ（Discord など）は、起動役の引数にある本体を使う。
 fn link_exe(target: &str, arguments: &str) -> Option<PathBuf> {
     if target.starts_with(r"\\") {
         return None;
@@ -345,7 +328,6 @@ fn link_exe(target: &str, arguments: &str) -> Option<PathBuf> {
     newest_squirrel_app(target.parent()?, process_start_app(arguments)?)
 }
 
-/// `--processStart` の後の exe の名前。空白を含む名前は `"` で囲まれている。
 fn process_start_app(arguments: &str) -> Option<&str> {
     let rest = arguments.strip_prefix("--processStart")?;
     if !rest.starts_with(char::is_whitespace) {
@@ -358,7 +340,6 @@ fn process_start_app(arguments: &str) -> Option<&str> {
     }
 }
 
-/// `app-1.2.3` の形のフォルダーのうち、最後に入れたものの中の `app`。
 fn newest_squirrel_app(folder: &Path, app: &str) -> Option<PathBuf> {
     std::fs::read_dir(folder)
         .ok()?
@@ -379,7 +360,6 @@ fn is_uninstaller(exe: &Path, name: &str) -> bool {
     file.contains("unins") || name.contains("uninstall") || name.contains("アンインストール")
 }
 
-/// 窓を持つ種類の exe か（コンソールのプログラムは、名前を選んでも IME の動くプロセスと合わない）。
 fn has_window(exe: &Path) -> bool {
     let kind = unsafe {
         SHGetFileInfoW(
@@ -459,7 +439,6 @@ fn icon(path: &Path) -> Option<String> {
     Some(format!("data:image/png;base64,{encoded}"))
 }
 
-/// GDI の画素（BGRA。色は透明度を掛けた値）を、PNG の画素（RGBA）にする。
 fn to_rgba(pixels: &mut [u8]) {
     let opaque = pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0);
     for pixel in pixels.as_chunks_mut::<4>().0 {

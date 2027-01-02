@@ -1,8 +1,3 @@
-//! wave 4: `help`・補完・`--experimental-dump-help`・`dict`・`ngram` の確認。
-//!
-//! 期待値は元の `CliTool.exe`（Windows ビルド）の実出力。辞書の中身を読む `dict read` の並び順と、`dict build` の
-//! 出力ファイルのバイトは、`rust-anything app replay` の記録（`w4-*`）と、元との差分比較で確かめている。
-
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -36,7 +31,6 @@ fn run(args: &[&str]) -> Ran {
     }
 }
 
-/// テストごとの一時フォルダー（終わりに消す）
 struct TempDir(PathBuf);
 
 impl TempDir {

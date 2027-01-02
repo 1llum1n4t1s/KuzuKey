@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/RomanTypographys.swift`
-
 use swift_utils::StringUtils;
 
 use super::super::util::{element, to_isize};
@@ -8,19 +6,12 @@ use crate::dictionary_management::entry::{CIDData, MIDData};
 use crate::input_management::ComposingCount;
 use crate::input_management::ComposingText;
 
-/// 1 つの装飾文字の変換表（`UnicodeScalar` ごとに写す）
 struct Style {
-    /// 大文字（`A`...`Z`）に足す値
     upper: u32,
-    /// 小文字（`a`...`z`）に足す値
     lower: u32,
-    /// 数字（`0`...`9`）に足す値。`None` は数字をそのまま残す
     number: Option<u32>,
-    /// 大文字の例外
     upper_exceptions: &'static [(char, &'static str)],
-    /// 小文字の例外
     lower_exceptions: &'static [(char, &'static str)],
-    /// 英字だけの入力のときだけ作る
     only_alphabet: bool,
 }
 
@@ -150,7 +141,6 @@ const STYLES: [Style; 13] = [
 
 fn convert_scalar(style: &Style, scalar: char) -> String {
     let shifted = |offset: u32| {
-        // INFALLIBLE: 元の `UnicodeScalar(_)!`。ここの範囲はすべて有効なスカラー。
         char::from_u32(u32::from(scalar) + offset).map_or_else(String::new, |c| c.to_string())
     };
     if scalar.is_ascii_uppercase() {
@@ -174,7 +164,6 @@ fn convert_scalar(style: &Style, scalar: char) -> String {
 }
 
 impl KanaKanjiConverter {
-    /// `typographicalCandidates(_:)`: 装飾文字に変換した結果を返す関数。
     #[must_use]
     pub fn typographical_candidates(&self, input_data: &ComposingText) -> Vec<Candidate> {
         let string = input_data.convert_target().to_katakana();
@@ -199,7 +188,6 @@ impl KanaKanjiConverter {
             .collect()
     }
 
-    /// `typographicalLetters(from:)`: 装飾文字を実際に作る部分。
     fn typographical_letters(text: &str) -> Vec<String> {
         if !text.only_roman_alphabet_or_number() {
             return Vec::new();

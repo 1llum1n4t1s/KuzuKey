@@ -1,5 +1,3 @@
-//! 更新の状態（`state.json`）。利用者が書けない Program Files の下に置く。
-
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, Write};
@@ -12,9 +10,7 @@ const MAX_FAILED: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
-    /// 取得と検証が済み、入れ替えを待っている（サインインの直後ならその場で、そうでなければ次の起動で入れ替える）。
     Ready,
-    /// インストーラーを起動した。次の起動で結果を確かめる。
     Applying,
 }
 
@@ -43,7 +39,6 @@ pub struct Pending {
     pub sha256: String,
     pub stage: Stage,
     pub at: u64,
-    /// この版のインストーラーを適用した回数。
     #[serde(default)]
     pub attempts: u32,
 }
@@ -69,7 +64,6 @@ pub struct State {
     pub schema: u32,
     pub last_checked_at: u64,
     pub pending: Option<Pending>,
-    /// 新しい順。ここにある版は、取得も適用もしない。
     pub failed: Vec<Failure>,
     pub last_result: Option<LastResult>,
 }
@@ -87,7 +81,6 @@ impl Default for State {
 }
 
 impl State {
-    /// 読めない・壊れている・形の版が違うときは、既定値。
     pub fn parse(bytes: &[u8]) -> State {
         serde_json::from_slice::<State>(bytes)
             .ok()
@@ -95,7 +88,6 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// ファイルが無ければ既定値。読めないときはエラー（既定値を書き戻すと、失敗の記録と取得の記録が消える）。
     pub fn load(path: &Path) -> io::Result<State> {
         match std::fs::read(path) {
             Ok(bytes) => Ok(State::parse(&bytes)),
@@ -104,7 +96,6 @@ impl State {
         }
     }
 
-    /// 書き途中の状態を残さないように、一時ファイルに書いて同期してから置き換える。
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let temporary = path.with_extension("json.tmp");
         let bytes = serde_json::to_vec_pretty(self)?;
@@ -120,7 +111,6 @@ impl State {
         self.failed.iter().any(|failure| failure.version == version)
     }
 
-    /// 失敗した版を覚えて、結果を残す。検証で弾いたものは `rejected`、導入の失敗は `failed`。
     pub fn record_failure(&mut self, version: &str, reason: Reason, detail: &str, at: u64) {
         self.failed.insert(
             0,

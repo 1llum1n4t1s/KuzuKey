@@ -16,7 +16,6 @@ use windows::Win32::{
 
 use crate::UserEvent;
 
-/// 枠も影も無く、フォーカスを奪わない最前面の窓（非表示で作る）。`size` を渡すと、スタイルの設定の前にその大きさにする。
 pub fn popup_window(
     event_loop: &EventLoop<UserEvent>,
     title: &str,
@@ -49,7 +48,6 @@ pub fn popup_window(
     Ok(window)
 }
 
-/// `rect` に一番近いモニターの作業領域（物理 px）。
 pub fn work_area(rect: &RECT) -> RECT {
     let monitor = unsafe { MonitorFromRect(rect as *const _, MONITOR_DEFAULTTONEAREST) };
 
@@ -65,10 +63,6 @@ pub fn work_area(rect: &RECT) -> RECT {
     monitor_info.rcWork
 }
 
-/// 入力位置 `caret` に出す、大きさ `size` の候補ウィンドウの左上（物理 px）。
-/// 大きさは、これから適用する値を渡す（窓の今の大きさは、反映前のことがある）。
-/// `reserved` は、語釈の面が出たときの大きさ。面が出入りしても一覧を動かさないよう、左端と上下の側はこれで決める。
-/// `above` は、上に出すと決めた側（`opens_above`）。`None` なら下に出し、入りきらないときだけ上にする。
 pub fn get_candidate_window_position(
     caret: &RECT,
     size: PhysicalSize<i32>,
@@ -78,16 +72,12 @@ pub fn get_candidate_window_position(
     position_in(&work_area(caret), caret, size, reserved, above)
 }
 
-/// 上に出したい一覧を、`caret` の上に出すか。`height` は、増える分も見込んだ高さ（物理 px）。
-/// 上に入れば上、入らなければ下、どちらにも入らなければ広いほう。
 pub fn opens_above(work: &RECT, caret: &RECT, height: i32) -> bool {
     let above = caret.top - work.top;
     let below = work.bottom - caret.bottom;
     height <= above || (height > below && above >= below)
 }
 
-/// 入力位置の中央の下に出す、一辺 `size` の入力モード表示の左上（物理 px）。
-/// 作業領域からはみ出すときは、入力位置の上や内側へ寄せる。
 pub fn indicator_position(caret: &RECT, size: i32) -> (f64, f64) {
     indicator_position_in(&work_area(caret), caret, size)
 }

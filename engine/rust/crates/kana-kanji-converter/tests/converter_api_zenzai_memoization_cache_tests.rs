@@ -1,6 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConversionAlgorithms/ZenzPromptBuilderTests.swift` のうち、`KanaKanjiConverter` が持つ
-//! Zenzai のメモ化キャッシュの所有に関する 2 件（元の `===` は `Arc::ptr_eq`）。
-
 use std::sync::Arc;
 
 use kana_kanji_converter::converter_api::KanaKanjiConverter;

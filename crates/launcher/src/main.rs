@@ -1,12 +1,3 @@
-//! launcher.exe は 2 つのログオンタスクが起動する。引数なし（KuzuKey Startup。昇格しない）は server と ui を
-//! 起動する。`--update`（KuzuKey Update。昇格する）は自動アップデートの適用と取得だけを行う。
-//! `--update-now` は設定アプリの「今すぐ更新」が管理者の許可を得て起動し、結果を終了コードで返す。
-//!
-//! タスクが直接起動するので、配信版は窓を持たない exe にする（コンソールの窓を出さない）。コンソールを持つ
-//! kuzukey-server.exe は、窓を作らせずに起動する。開発ビルドはコンソールのまま（記録が見え、ui・設定アプリも同じ
-//! コンソールを使うので、それぞれに窓ができない）。タスクのプロセスは常駐の launcher そのものなので、タスクは
-//! 電源・アイドルで止めず、利用者ごとに並べて起動する（installer の XML）。
-
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod update;
@@ -51,7 +42,6 @@ fn main() {
     }
 }
 
-/// 昇格して動く。利用者が書ける場所へは書かない（設定ファイルは自動アップデートの有効・無効を読むだけ）。
 fn run_updater() {
     let Ok(Some(_instance)) = single_instance("Local\\KuzuKeyUpdater") else {
         return;
@@ -84,8 +74,6 @@ fn run_resident() {
     let _ = server.join();
 }
 
-/// ui が終わったら起動し直す（ui が無いと、client がつながれず IME 全体が使えない）。
-/// server が終わっていれば、起動し直さずに戻る。サインアウトの間は待つ（取り消されたら起動し直す）。
 fn keep_ui_running(
     mut ui: Option<OwnedHandle>,
     mut start: impl FnMut() -> Option<OwnedHandle>,
@@ -125,10 +113,8 @@ fn shutting_down() -> bool {
 
 const UI_RESTART_DELAY: Duration = Duration::from_secs(3);
 const MAX_UI_RESTART_DELAY: Duration = Duration::from_secs(30 * 60);
-/// これより長く動いていれば、落ち続けているとはみなさない
 const UI_STABLE: Duration = Duration::from_secs(60);
 
-/// 次に起動し直すまでの間隔。すぐに落ち続ける間は、`previous` の倍にする。
 fn restart_delay(previous: Duration, lived: Duration) -> Duration {
     if lived >= UI_STABLE {
         UI_RESTART_DELAY
@@ -137,9 +123,6 @@ fn restart_delay(previous: Duration, lived: Duration) -> Duration {
     }
 }
 
-/// 設定ファイルが無ければ既定の内容で作る（読み込みは使う各プロセスが行う）。あるファイルは書き換えない
-/// （この版が知らない項目を落とし、設定アプリの保存とも競合するため）。読めなくても起動は続ける
-/// （直すか消すかは利用者が決める。設定アプリが理由を出す）。
 fn ensure_settings() {
     let missing =
         shared::settings_path().is_some_and(|path| matches!(path.try_exists(), Ok(false)));
@@ -153,8 +136,6 @@ fn ensure_settings() {
     }
 }
 
-/// インストーラーがこのセッションで開いていた設定アプリを終了したときは、開き直す。印の `reopen-settings` は
-/// 終了したセッションの番号を持ち、導入の直後だけ使う（導入先は昇格しない launcher からは書けないので、消さずに時刻で見分ける）。
 fn reopen_settings() {
     let marker = sibling("reopen-settings");
     let recent = std::fs::metadata(&marker)
@@ -185,14 +166,12 @@ fn reopen_settings() {
 
 const REOPEN_WITHIN: Duration = Duration::from_secs(120);
 
-/// インストーラーがファイルを入れ替えている間は待つ（installer/Installer.iss が持つ mutex）。
 fn wait_for_setup() {
     while setup_running() {
         thread::sleep(Duration::from_secs(2));
     }
 }
 
-/// インストーラーがファイルを入れ替えている最中か。
 fn setup_running() -> bool {
     // SAFETY: 名前は NUL 終端で、開けたハンドルは閉じる。
     unsafe {
@@ -206,7 +185,6 @@ fn setup_running() -> bool {
     }
 }
 
-/// 自分の隣の exe。名前の解決に頼らない。
 fn sibling(exe: &str) -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -246,8 +224,6 @@ fn start_server() -> Child {
     child
 }
 
-/// ui.exe は ShellExecute で起動する。配信版の ui.exe は uiAccess のマニフェストを持ち、
-/// CreateProcess では起動できない（ERROR_ELEVATION_REQUIRED）。
 fn start_ui() -> Option<OwnedHandle> {
     let path = sibling("ui.exe");
     let file = wide(path.as_os_str());

@@ -1,7 +1,3 @@
-//! 辞書ごとの点数の付け方（本家に無い。ADR-035）
-//!
-//! 辞書のフォルダーに `scoring.json` があるときだけ、本家と違う点数の付け方にする。
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -9,19 +5,13 @@ use serde_json::Value;
 use super::affinity::{Affinity, Weights};
 use crate::PValue;
 
-/// `scoring.json` の形式の版
 const FORMAT: u64 = 3;
 
-/// 点数の付け方。既定は本家と同じ
 #[derive(Debug)]
 pub struct Scoring {
-    /// この値以下のスコアを持つエントリは積極的に無視する
     pub threshold: PValue,
-    /// 文末につながる点数を足すか
     pub eos: bool,
-    /// 単語どうしの相性
     pub affinity: Affinity,
-    /// 学習した語に足す点数。文節を 1 語につないで覚えた語には、中の語どうしの相性の点数が付かないので、その分を補う
     pub learned: PValue,
 }
 
@@ -37,13 +27,11 @@ impl Default for Scoring {
 }
 
 impl Scoring {
-    /// 辞書のフォルダーから読む。ファイルが無いか壊れているときは本家の点数にする
     #[must_use]
     pub fn load(dictionary: &Path) -> Self {
         Self::load_with(dictionary, true)
     }
 
-    /// [`Self::load`] の、読み取りの失敗を待って読み直すか（`wait`）を選ぶ版
     pub(super) fn load_with(dictionary: &Path, wait: bool) -> Self {
         let path = dictionary.join("scoring.json");
         let failures = crate::file_system::read_failures();

@@ -1,6 +1,3 @@
-//! wave 0（Entry・InputTables）の単体テスト。
-//! Swift 側に Entry・InputTables だけで完結するテストは無い（MAP.md の「テスト対応表」参照）ので、
-//! 元のソースから読み取った挙動を確かめる。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。固定の入力・同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -166,8 +163,6 @@ fn azik_and_us_tables_have_separator_rule_last() {
     );
 }
 
-/// 元の Swift ソース（`engine/Sources/.../InputTables/*.swift`）を、データを書き出した手順とは別に読み直し、
-/// 4 つの表を全件・同じ順序で突き合わせる。
 #[test]
 fn tables_match_swift_source_entry_by_entry() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

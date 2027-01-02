@@ -42,7 +42,6 @@ export type AppConfig = {
     rewrite: { enable: boolean; selection_button: boolean; translate_to: string };
 };
 
-/** 項目をまとめた節（`version` 以外）。 */
 type ConfigSection = Exclude<keyof AppConfig, "version">;
 
 export const describeError = (error: unknown) =>
@@ -58,13 +57,8 @@ export function enqueue<T>(task: () => Promise<T>): Promise<T> {
 
 let failedSaves = 0;
 
-/** これまでに保存できなかった回数。窓を閉じる間の失敗を知るのに使う。 */
 export const failedSaveCount = () => failedSaves;
 
-/**
- * 設定を読み、項目ごとに保存する。`config` は読み込めるまで null。
- * 保存できなかった項目は、保存済みの値に戻る。
- */
 export function useConfig() {
     const [config, setConfig] = useState<AppConfig | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -111,7 +105,6 @@ export function useConfig() {
         }
     }, []);
 
-    /** 1 つの節の項目を保存する。 */
     const change = useCallback(
         <K extends ConfigSection>(section: K, value: Partial<AppConfig[K]>) =>
             save((data) => {

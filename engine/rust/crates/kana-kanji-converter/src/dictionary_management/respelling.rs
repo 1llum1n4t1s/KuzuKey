@@ -1,10 +1,3 @@
-//! 決まった変換の区切りを保ったまま、覚えた表記を選び直す（本家に無い。ADR-053）
-//!
-//! 覚えた語の点数には上限がある（[`DicdataStore::learned_value`]）ので、区切りの違う文には割り込まないが、
-//! 同じ区切りの中で選び直した表記も負けることがある。そこで、最良の並びの連続する単語と読みがちょうど同じ
-//! 覚えた語だけを候補に加え、覆う単語 1 つごとに `learned` を足して、その並びの上だけで選び直す。
-//! 足す点は区切りの違う候補との比較に使わないので、上限の働きは変わらない。
-
 use std::collections::HashMap;
 
 use super::affinity::{carry, role};
@@ -16,7 +9,6 @@ use crate::conversion_algorithms::lattice::Lattice;
 use crate::conversion_algorithms::zenzai::PrefixConstraint;
 use crate::conversion_algorithms::{LatticeRange, RegisteredNode};
 
-/// 並びの `start` 番目から `end` 番目の手前までの単語に当てる語
 struct Spelling {
     start: usize,
     end: usize,
@@ -25,22 +17,18 @@ struct Spelling {
     value: PValue,
 }
 
-/// 選んだ語の番号と、そこまでの点数
 #[derive(Clone)]
 struct Way {
     path: Path,
     chosen: Vec<(usize, PValue)>,
-    /// 並びの表記
     text: Vec<u8>,
 }
 
-/// 文の途中までの `text` が、制約の途中か、制約を満たした続きか
 fn follows(constraint: &PrefixConstraint, text: &[u8]) -> bool {
     constraint.constraint.starts_with(text)
         || (!constraint.has_eos && text.starts_with(&constraint.constraint))
 }
 
-/// 文の途中までの `text` が、利用者の確定した先頭を変えないか
 fn keeps_fixed_prefix(constraint: &PrefixConstraint, text: &[u8]) -> bool {
     constraint
         .fixed_prefix
@@ -48,7 +36,6 @@ fn keeps_fixed_prefix(constraint: &PrefixConstraint, text: &[u8]) -> bool {
         .is_none_or(|fixed| fixed.starts_with(text) || text.starts_with(fixed))
 }
 
-/// 覚えた語か、ユーザー辞書の語か
 fn is_user_word(data: &DicdataElement) -> bool {
     data.metadata.contains(DicdataElementMetadata::IS_LEARNED)
         || data
@@ -56,7 +43,6 @@ fn is_user_word(data: &DicdataElement) -> bool {
             .contains(DicdataElementMetadata::IS_FROM_USER_DICTIONARY)
 }
 
-/// つながり方の近い品詞の組
 fn class(cid: i64) -> i64 {
     match CIDData::base(cid) {
         11..=146 => 11,
@@ -69,7 +55,6 @@ fn class(cid: i64) -> i64 {
     }
 }
 
-/// `first` から `last` までの単語を、両端のつながり方を変えずに `learned` に替えられるか
 fn fits(
     learned: &DicdataElement,
     first: &DicdataElement,
@@ -83,7 +68,6 @@ fn fits(
     }
 }
 
-/// 自立語・付属語・接頭語の別
 fn kind(cid: i64) -> Option<u8> {
     let index = usize::try_from(CIDData::base(cid)).ok()?;
     DicdataStore::word_types().get(index).copied()
@@ -113,7 +97,6 @@ fn spelling(
     }
 }
 
-/// 続けて並ぶ 2 つの範囲をつないだ範囲。数え方が違うときは `None`
 fn joined(left: LatticeRange, right: LatticeRange) -> Option<LatticeRange> {
     match (left, right) {
         (LatticeRange::Surface { from, to: middle }, LatticeRange::Surface { from: next, to })
@@ -131,8 +114,6 @@ fn joined(left: LatticeRange, right: LatticeRange) -> Option<LatticeRange> {
 }
 
 impl DicdataStore {
-    /// `best` の並びの中で覚えた表記を選び直した並び。変わらなければ `None`。
-    /// 点数は、選び直しで良くなった分だけ `best` より高い
     pub(crate) fn respell(
         &mut self,
         best: &RegisteredNode,
@@ -217,7 +198,6 @@ impl DicdataStore {
         Some(node)
     }
 
-    /// ラティスにある覚えた語。1 度だけのカタカナは、選び直しに使わない（ADR-040）
     fn learned_words(&self, lattice: &Lattice) -> HashMap<LatticeRange, Vec<DicdataElement>> {
         let mut words: HashMap<LatticeRange, Vec<DicdataElement>> = HashMap::new();
         for nodes in lattice.iter() {
@@ -239,9 +219,6 @@ impl DicdataStore {
         words
     }
 
-    /// `spellings` を並べて `count` 個の単語を覆う、いちばん良い並び。最後の点数には文末を含む。
-    /// 制約つきの変換と同じく、辞書の語は制約に合う並びにだけ続け、覚えた語とユーザー辞書の語は
-    /// 確定した先頭を変えなければ制約の外でも使う
     fn best_way(
         &mut self,
         starts: &[Path],
@@ -319,7 +296,6 @@ mod tests {
     use crate::dictionary_management::learning_type::LearningType;
     use crate::input_management::{ComposingText, InputStyle};
 
-    /// 1 度だけのカタカナは、点数を書き換えた後でも、文の中の選び直しの候補にならない
     #[test]
     fn a_one_off_katakana_is_not_a_spelling_inside_a_sentence() {
         let dictionary = Path::new(env!("CARGO_MANIFEST_DIR"))

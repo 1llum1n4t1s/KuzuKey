@@ -1,12 +1,8 @@
-//! Word 文書（docx）の本文を文章にする。
-
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
 use crate::ooxml::{numeric_reference, Package};
 
-/// 本文の段落を、1 行ずつにして返す。ルビは「葛餅（くずもち）」の形にする。
-/// ヘッダー・脚注・コメントと、変更履歴で消した文字は入らない。
 pub fn text(bytes: &[u8]) -> Result<String, String> {
     let mut package = Package::open(bytes, "Word 文書")?;
     let name = package.main_part("word/document.xml");

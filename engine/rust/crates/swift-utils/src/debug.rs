@@ -1,9 +1,3 @@
-//! `Debug.swift`: `debug(...)`。
-//!
-//! Swift は `#if DEBUG` のときだけ標準出力へ書く。ここでは cargo の feature `debug` が
-//! 有効なときだけ書く。無効なときは引数を評価もしない（Swift の `@autoclosure` と同じ）。
-
-/// 引数を空白で区切って標準出力へ 1 行書く（feature `debug` のときだけ）。
 #[macro_export]
 macro_rules! debug {
     ($($item:expr),+ $(,)?) => {{
@@ -15,7 +9,6 @@ macro_rules! debug {
     }};
 }
 
-/// feature `debug`（swift-utils の feature）が有効か。
 #[must_use]
 pub const fn is_enabled() -> bool {
     cfg!(feature = "debug")

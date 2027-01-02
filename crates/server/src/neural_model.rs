@@ -1,7 +1,3 @@
-//! ニューラル変換のモデルの取得（docs/agents/mitsume-model.md）。有効にした利用者の PC が、配布元から取得する。
-//! 全部のファイルがそろうまでは `<名前>.part` のフォルダーに置き、検証してから名前を変える。変換エンジンは、
-//! フォルダーがあれば使える物とみなす。
-
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,7 +10,6 @@ use shared::proto::GetRewriteStatusResponse;
 use crate::model_fetch::ModelFetch;
 use crate::settings::neural_enabled;
 
-/// モデルを置くフォルダーの名前。取得する物を変えたら、名前も変える
 const FOLDER: &str = "mitsume-v1";
 
 macro_rules! file {
@@ -32,8 +27,6 @@ macro_rules! file {
     };
 }
 
-/// 置くフォルダーと、取得するファイル（Apache License 2.0。リビジョンを固定する）。
-/// `scripts/Build-Model.ps1` と合わせる。空き容量は 1 つずつ確かめるので、いちばん大きいものを先に取る。
 const FILES: [(&str, Spec); 7] = [
     file!(
         "mitsume-v1-medium/resolve/45bda2ec1a10bc71b407940744a03b692f7b5fe8",
@@ -86,17 +79,14 @@ const FILES: [(&str, Spec); 7] = [
     ),
 ];
 
-/// モデルの置き場所（`%LOCALAPPDATA%\KuzuKey\models\mitsume-v1`）。
 pub fn directory() -> Option<PathBuf> {
     model::directory().map(|models| models.join(FOLDER))
 }
 
-/// この実行ファイルと CPU で変換できる。
 fn supported() -> bool {
     cfg!(feature = "zenzai") && shared::cpu_supports_zenzai()
 }
 
-/// 次に確かめるとき、ハッシュを取り直させる。
 #[cfg(feature = "zenzai")]
 pub(crate) fn distrust(directory: &Path) {
     for (folder, spec) in &FILES {
@@ -104,7 +94,6 @@ pub(crate) fn distrust(directory: &Path) {
     }
 }
 
-/// `directory` のファイルの大きさと更新日時。取り直したかを見分ける。
 #[cfg(feature = "zenzai")]
 pub(crate) fn stamp(directory: &Path) -> Vec<Option<(u64, std::time::SystemTime)>> {
     FILES
@@ -116,7 +105,6 @@ pub(crate) fn stamp(directory: &Path) -> Vec<Option<(u64, std::time::SystemTime)
         .collect()
 }
 
-/// `directory` に全部のファイルがあり、どれも正しいか。違うファイルは消す。
 fn complete(
     files: &[(&str, Spec)],
     directory: &Path,
@@ -133,7 +121,6 @@ fn complete(
     Ok(complete)
 }
 
-/// `files` を全部そろえて検証し、`directory` に置く。
 fn fetch(
     files: &[(&str, Spec)],
     directory: &Path,
@@ -145,17 +132,16 @@ fn fetch(
     }
     let storage = |_: io::Error| FetchError::Storage;
     let staging = directory.with_extension("part");
-    if directory.exists() {
-        if staging.exists() {
-            std::fs::remove_dir_all(&staging).map_err(storage)?;
-        }
-        rename(directory, &staging, cancelled)?;
+    let repairing = directory.is_dir();
+    if repairing && staging.exists() {
+        std::fs::remove_dir_all(&staging).map_err(storage)?;
     }
+    let place = if repairing { directory } else { &staging };
     let mut done = 0;
     for (folder, spec) in files {
         download::fetch(
             spec,
-            &staging.join(folder),
+            &place.join(folder),
             cancelled,
             &|current| match current {
                 Progress::Resuming(received) => progress(Progress::Resuming(done + received)),
@@ -165,11 +151,12 @@ fn fetch(
         )?;
         done += spec.size;
     }
+    if repairing {
+        return Ok(());
+    }
     rename(&staging, directory, cancelled)
 }
 
-/// フォルダーの名前を変える。取得した直後のファイルをウイルス対策ソフトなどが開いていると失敗するので、少し待って
-/// やり直す。
 fn rename(from: &Path, to: &Path, cancelled: &dyn Fn() -> bool) -> Result<(), FetchError> {
     for _ in 0..20 {
         if std::fs::rename(from, to).is_ok() {
@@ -183,17 +170,13 @@ fn rename(from: &Path, to: &Path, cancelled: &dyn Fn() -> bool) -> Result<(), Fe
     std::fs::rename(from, to).map_err(|_| FetchError::Storage)
 }
 
-/// モデルの取得を受け持つ。
 pub struct NeuralModel {
     settings_file: Option<PathBuf>,
-    /// モデルのフォルダー。無ければ取得できない
     directory: Option<PathBuf>,
     model: Arc<ModelFetch>,
 }
 
 impl NeuralModel {
-    /// 取得のスレッドを始める。有効ならすぐ、モデルを確かめて、無ければ取得する。`arrived` は、モデルがそろう
-    /// たびに、そのスレッドで呼ぶ。読み込めなければ `false` を返す。
     pub fn start(
         settings_file: Option<PathBuf>,
         arrived: impl Fn() -> bool + Send + 'static,
@@ -231,14 +214,12 @@ impl NeuralModel {
         }
     }
 
-    /// 設定が変わったかもしれない。無効なら取得をやめる。
     pub fn config_changed(&self) {
         self.model
             .apply_setting(|| neural_enabled(self.settings_file.as_deref()));
         self.model.wake();
     }
 
-    /// `retry` は、失敗した取得をもう一度始める。
     pub fn status(&self, retry: bool) -> GetRewriteStatusResponse {
         #[cfg(feature = "zenzai")]
         if self
@@ -266,7 +247,6 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         Spec {
-            // つながらない宛先。手元にそろったファイルは取りに行かないことも確かめる
             url: "http://127.0.0.1:1/model",
             file_name: name,
             size: content.len() as u64,
@@ -334,15 +314,17 @@ mod tests {
         let place = Place::new("broken");
         place.write("model-v1", "large/model.bin", b"0123456789");
         place.write("model-v1", "words.bin", b"abd");
-        assert_eq!(run(&place), Err(FetchError::Network));
-        assert!(!place.model().exists());
-        let staging = place.0.join("model-v1.part");
-        assert!(staging.join("large/model.bin").is_file());
-        assert!(!staging.join("words.bin").exists());
-
         place.write("model-v1.part", "words.bin", b"abc");
+        let in_use = std::fs::File::open(place.model().join("large/model.bin")).unwrap();
+        assert_eq!(run(&place), Err(FetchError::Network));
+        assert!(!place.0.join("model-v1.part").exists());
+        assert!(place.model().join("large/model.bin").is_file());
+        assert!(!place.model().join("words.bin").exists());
+
+        place.write("model-v1", "words.bin.part", b"abc");
         assert_eq!(run(&place), Ok(()));
         assert!(place.model().join("words.bin").is_file());
+        drop(in_use);
     }
 
     #[test]

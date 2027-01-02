@@ -1,13 +1,9 @@
-//! docx・pptx・xlsx（zip に入った XML）の中身を読む。
-
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 
 use quick_xml::events::{BytesRef, Event};
 use quick_xml::{Reader, XmlVersion};
 
-/// `&#x845B;` のような数値の文字参照が指す文字。指す値が不正か制御文字なら、空白。
-/// `&amp;` などの名前の参照は `None`
 pub(crate) fn numeric_reference(reference: &BytesRef) -> Option<char> {
     match reference.resolve_char_ref() {
         Ok(found) => found.map(|c| if c.is_control() { ' ' } else { c }),
@@ -15,29 +11,19 @@ pub(crate) fn numeric_reference(reference: &BytesRef) -> Option<char> {
     }
 }
 
-/// 展開した中身の上限（1 つのファイルで合わせて）。小さなファイルから大きな中身を作る細工に備える
 const MAX_XML_BYTES: u64 = 64 * 1024 * 1024;
-/// これより長い指し先は使わない（解決する手間が長さに比例する）
 const MAX_TARGET_BYTES: usize = 4096;
 
-/// ある部品の関係の一覧
 pub(crate) struct Relationships<'a> {
-    /// 指し先の基準のフォルダー
     folder: &'a str,
-    /// 種類と指し先
     entries: Vec<(String, String)>,
 }
 
 pub(crate) struct Package<'a> {
     archive: zip::ZipArchive<Cursor<&'a [u8]>>,
-    /// 実際の部品名と、その番号。zip の名前での検索は、非 ASCII の名前が見つからないと全部の
-    /// 項目を調べるので使わない
     exact: HashMap<String, usize>,
-    /// `loose` でそろえた名前と、実際の部品名
     loosened: HashMap<String, String>,
-    /// まだ展開してよい量
     left: u64,
-    /// エラーの文に出す、文書の種類
     kind: &'static str,
 }
 
@@ -89,8 +75,6 @@ impl<'a> Package<'a> {
         Ok(xml)
     }
 
-    /// 部品の実際の名前。OOXML の部品名は ASCII の大文字小文字を区別せず、項目名だけが
-    /// パーセントエンコードされていることもある（同じ名前があれば優先する）
     pub(crate) fn find(&self, name: &str) -> Option<String> {
         if self.exact.contains_key(name) {
             return Some(name.to_string());
@@ -98,7 +82,6 @@ impl<'a> Package<'a> {
         self.loosened.get(&loose(name)).cloned()
     }
 
-    /// `folder` の `main` の関係。読めなければ空
     pub(crate) fn relationships<'f>(&mut self, folder: &'f str, main: &str) -> Relationships<'f> {
         let entries = self
             .read(&format!("{folder}_rels/{main}.rels"))
@@ -108,7 +91,6 @@ impl<'a> Package<'a> {
         Relationships { folder, entries }
     }
 
-    /// 関係のうち、種類が `kind` で終わるものが指す部品で、実在するもの
     pub(crate) fn related(&self, relationships: &Relationships, kind: &str) -> Vec<String> {
         let mut seen = HashSet::new();
         relationships
@@ -120,8 +102,6 @@ impl<'a> Package<'a> {
             .collect()
     }
 
-    /// 文書の本体の部品。`_rels/.rels` が指すもののうち、`default` と同じ一番上のフォルダーの下に
-    /// 実在するもの。無ければ `default`
     pub(crate) fn main_part(&mut self, default: &str) -> String {
         let folder = default.split_inclusive('/').next().unwrap_or_default();
         let relationships = self.relationships("", "");
@@ -134,7 +114,6 @@ impl<'a> Package<'a> {
             .unwrap_or_else(|| default.to_string())
     }
 
-    /// 関係が指す部品を 1 つ。解決できなければ `default`
     pub(crate) fn part(&self, relationships: &Relationships, kind: &str, default: &str) -> String {
         self.related(relationships, kind)
             .into_iter()
@@ -142,8 +121,6 @@ impl<'a> Package<'a> {
             .unwrap_or_else(|| default.to_string())
     }
 
-    /// `prefixes` のどれかに番号が付いた名前の部品と、関係が指す部品を合わせて、名前の末尾の番号の順に返す。
-    /// 関係は足すだけなので、一部が解決できなくても番号の部品は落ちない
     pub(crate) fn parts(
         &self,
         relationships: &Relationships,
@@ -167,7 +144,6 @@ impl<'a> Package<'a> {
         names
     }
 
-    /// ファイルが無いときだけ `None`。あるのに読めないときはエラー
     pub(crate) fn read_optional(&mut self, name: &str) -> Result<Option<String>, String> {
         if self.find(name).is_none() {
             return Ok(None);
@@ -175,7 +151,6 @@ impl<'a> Package<'a> {
         self.read(name).map(Some)
     }
 
-    /// `prefix` の後に番号が付いた XML（`slide3.xml` など）を、番号の順に返す
     fn numbered(&self, prefix: &str) -> Vec<String> {
         let mut names: Vec<(u32, String, bool, String)> = self
             .exact
@@ -197,7 +172,6 @@ impl<'a> Package<'a> {
     }
 }
 
-/// `slide3.xml` の 3。番号の無い名前は後ろに並べる
 fn trailing_number(name: &str) -> u32 {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let digits = stem.len() - stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
@@ -227,14 +201,12 @@ fn relationships(xml: &str) -> Option<Vec<(String, String)>> {
     }
 }
 
-/// 部品名の書き方の違いをそろえる
 fn loose(name: &str) -> String {
     percent_decode(name)
         .unwrap_or_else(|| name.to_string())
         .to_ascii_lowercase()
 }
 
-/// `folder` を基準にした指し先の部品名。パッケージの外を指すものは `None`
 fn resolve(folder: &str, target: &str) -> Option<String> {
     if target.len() > MAX_TARGET_BYTES {
         return None;
@@ -256,7 +228,6 @@ fn resolve(folder: &str, target: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// `%73` のようなパーセントエンコードを戻す。UTF-8 にならなければ `None`
 fn percent_decode(name: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(name.len());
     let mut rest = name.as_bytes();

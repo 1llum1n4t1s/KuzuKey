@@ -1,10 +1,3 @@
-//! 自動アップデートと、設定アプリの「今すぐ更新」。
-//!
-//! 昇格した更新タスク（`launcher.exe --update`）が動かす。起動（サインイン）の直後と、動いている間は
-//! 1 日 1 回、配信元の版を確かめて、新しければインストーラーを取得・検証する。サインインから間もなければ続けて、
-//! そうでなければ次の起動（サインイン）で静かに実行する。
-//! どの失敗でも panic せず、IME の起動を妨げない。
-
 mod state;
 mod system;
 mod trust;
@@ -25,29 +18,21 @@ use update_feed::version::Version;
 const _: () = assert!(!update_feed::TEST_BUILD);
 
 const CURRENT: &str = env!("KUZUKEY_VERSION");
-/// 前回の確認から、次に確認するまで。
 const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
-/// 期限が来たかを見る間隔。
+const DOWNLOAD_RETRY_SECS: u64 = 4 * 60 * 60;
 const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
-/// 起動の直後に確かめられなかったとき（まだネットワークにつながっていないなど）に、最初にやり直すまで。
-/// やり直すたびに倍にして、`POLL_INTERVAL` まで延ばす。
 const STARTUP_RETRY: Duration = Duration::from_secs(60);
-/// サインインからこの時間までに取得できた版は、次のサインインを待たずに適用する（使っている最中には入れ替えない）。
 const APPLY_AFTER_SIGN_IN: Duration = Duration::from_secs(5 * 60);
 const STATE_FILE: &str = "state.json";
-/// インストーラーを起動してから、結果が出ていなくても実行中とみなす時間。
 const APPLY_GRACE_SECS: u64 = 10 * 60;
-/// 同じ版のインストーラーを適用する回数の上限。超えたら版の失敗にする。
 const MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Startup {
     Continue,
-    /// インストーラーを起動したので、launcher は終了する。
     Exit,
 }
 
-/// 取得済みの版があれば適用し、前回の適用の結果を確かめる。起動して最初に呼ぶ。
 pub fn startup() -> Startup {
     let Some(current) = Version::parse(CURRENT) else {
         return Startup::Continue;
@@ -84,7 +69,6 @@ pub fn startup() -> Startup {
     Startup::Continue
 }
 
-/// 適用していた版の結果を記録して、取得の記録を外す。
 fn conclude(state: &mut State, installed: bool) {
     if let Some(pending) = state.pending.take() {
         if installed {
@@ -100,13 +84,11 @@ fn conclude(state: &mut State, installed: bool) {
     }
 }
 
-/// 適用していた版が入ったか。動いている版と、インストーラーが記録した版の両方で確かめる。
 fn is_installed(pending: &str, current: Version, display_version: Option<&str>) -> bool {
     let version = Version::parse(pending);
     version == Some(current) && display_version.and_then(Version::numeric_prefix) == version
 }
 
-/// インストーラーを起動した直後で、まだ結果が出ていないとみなすか。
 fn is_running(pending: &Pending, now: u64) -> bool {
     pending.at <= now && now - pending.at < APPLY_GRACE_SECS
 }
@@ -170,8 +152,6 @@ fn apply(dir: &Path, state: &mut State, current: Version, version: Version) -> S
     }
 }
 
-/// 確認と取得を繰り返す。起動の直後は、前の確認からの間隔を見ずに確かめる。置き場が無い（昇格していない・導入先でない）ときと、
-/// インストーラーを起動したときは戻る。
 pub fn run() {
     let Some(current) = Version::parse(CURRENT) else {
         return;
@@ -197,8 +177,6 @@ pub fn run() {
     }
 }
 
-/// 利用者が設定アプリの「今すぐ更新」を押した。本人の操作なので、自動アップデートの設定・確認の間隔・
-/// 過去の失敗に関わらず、最新版を取得して確かめ、適用する。検証は自動アップデートと同じ。
 pub fn update_now() -> Outcome {
     let Some(current) = Version::parse(CURRENT) else {
         return Outcome::Failed;
@@ -252,6 +230,7 @@ pub fn update_now() -> Outcome {
             return Outcome::Rejected;
         }
         Err(None) => {
+            state.last_checked_at = checked_at_for_download_retry(now());
             let _ = state.save(&state_path);
             return Outcome::Network;
         }
@@ -271,15 +250,11 @@ pub fn update_now() -> Outcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Checked {
-    /// 確かめた。または、自動アップデートが無効か、まだ確かめなくてよい。
     Done,
-    /// 配信元の版を確かめられなかったか、設定か状態を読めなかった。
     Retry,
-    /// インストーラーを起動したので、launcher は終了する。
     Exit,
 }
 
-/// `first`（起動の直後）のときは、前の確認からの間隔を見ない。
 fn check(dir: &Path, current: Version, first: bool) -> Checked {
     match auto_update() {
         Some(true) => {}
@@ -324,6 +299,9 @@ fn check(dir: &Path, current: Version, first: bool) -> Checked {
             remove_downloads(dir);
             let result = download(dir, &base, &feed, current);
             let downloaded = result.is_ok();
+            if matches!(result, Err(None)) {
+                state.last_checked_at = checked_at_for_download_retry(now());
+            }
             record_download(&mut state, feed.version, result);
             let display = installed::display_version();
             if downloaded
@@ -342,14 +320,10 @@ fn check(dir: &Path, current: Version, first: bool) -> Checked {
     Checked::Done
 }
 
-/// 取得した版を、次のサインインを待たずに適用してよいか。サインインからの時間が分からなければ待つ。
-/// インストーラーもこの更新タスクを起動するので、launcher が起動してからの時間では決めない。
 fn applies_now(since_sign_in: Option<Duration>, setup_running: bool) -> bool {
     !setup_running && since_sign_in.is_some_and(|since| since < APPLY_AFTER_SIGN_IN)
 }
 
-/// 取得の結果を記録する。取り直せなかったときは、同じ版の取得の記録を残す。
-/// 同じ版を取り直せたときも適用の回数に数える（取得物が毎回消される場合に、繰り返し続けない）。
 fn record_download(state: &mut State, version: Version, result: Result<String, Option<Reason>>) {
     let version = version.to_string();
     let previous = state
@@ -378,7 +352,6 @@ fn record_download(state: &mut State, version: Version, result: Result<String, O
     }
 }
 
-/// 取得して検証する。成功すれば SHA-256。版を弾くときは理由、やり直せる失敗は `None`。
 fn download(
     dir: &Path,
     base: &http::Base,
@@ -461,7 +434,6 @@ fn part_path(setup: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// 取得したインストーラーと書きかけを消す。使用中で消せないものは、次の機会に消す。
 fn remove_downloads(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -481,7 +453,6 @@ fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// 自動アップデートが有効か。設定ファイルがあるのに読めないときは `None`（切っているかもしれない）。
 fn auto_update() -> Option<bool> {
     let Some(path) = shared::settings_path() else {
         return Some(true);
@@ -497,7 +468,6 @@ fn read_auto_update(path: &Path) -> Option<bool> {
     }
 }
 
-/// 設定ファイルの `/update/auto_update`。無い・壊れているときは有効。メモ帳で保存した BOM は読み飛ばす。
 fn auto_update_enabled(settings: Option<&[u8]>) -> bool {
     settings
         .and_then(shared::parse_settings_json)
@@ -505,16 +475,17 @@ fn auto_update_enabled(settings: Option<&[u8]>) -> bool {
         .unwrap_or(true)
 }
 
-/// 未来の時刻（時計を戻した場合）は、期限切れとして扱う。
 fn is_due(last_checked_at: u64, now: u64) -> bool {
     last_checked_at > now || now - last_checked_at >= CHECK_INTERVAL_SECS
 }
 
+fn checked_at_for_download_retry(now: u64) -> u64 {
+    now.saturating_sub(CHECK_INTERVAL_SECS - DOWNLOAD_RETRY_SECS)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum FeedAction {
-    /// 何もしない（失敗した版、取得済み、適用の結果待ち）。
     Keep,
-    /// 配信が適用できる版でないので、取得済みのものを捨てる。
     DropPending,
     Download,
 }
@@ -543,12 +514,8 @@ fn after_feed(
 #[derive(Debug, PartialEq, Eq)]
 enum StartupAction {
     Nothing,
-    /// 適用していた版の結果。
-    Conclude {
-        installed: bool,
-    },
+    Conclude { installed: bool },
     Discard,
-    /// 自動アップデートの有効・無効が分からないので、取得したものを適用も破棄もしない。
     Keep,
     Apply(Version),
 }
@@ -615,6 +582,14 @@ mod tests {
         assert!(!is_due(1000, 1000 + day - 1));
         assert!(is_due(1000, 1000 + day));
         assert!(is_due(1001, 1000));
+    }
+
+    #[test]
+    fn a_failed_download_is_retried_in_a_few_hours() {
+        let now = 10 * CHECK_INTERVAL_SECS;
+        let checked_at = checked_at_for_download_retry(now);
+        assert!(!is_due(checked_at, now + DOWNLOAD_RETRY_SECS - 1));
+        assert!(is_due(checked_at, now + DOWNLOAD_RETRY_SECS));
     }
 
     #[test]
@@ -758,7 +733,6 @@ mod tests {
         );
     }
 
-    /// 取得物が無いまま、起動時の適用を繰り返す。
     fn apply_without_the_installer(name: &str, state: &mut State, times: u32) {
         let dir = std::env::temp_dir().join(format!("kuzukey-apply-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

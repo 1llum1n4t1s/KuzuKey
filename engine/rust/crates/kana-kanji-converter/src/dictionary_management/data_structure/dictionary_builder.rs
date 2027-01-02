@@ -1,5 +1,3 @@
-//! `DataStructure/DictionaryBuilder.swift`: 辞書（`.louds`・`.loudschars2`・`.loudstxt3`）の書き出し。
-
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
@@ -13,30 +11,13 @@ use super::louds::Louds;
 use super::trap::{to_u16, to_u32};
 use crate::dictionary_management::entry::DicdataElement;
 
-/// `enum DictionaryBuilder`
 pub struct DictionaryBuilder;
 
 impl DictionaryBuilder {
-    /// Bit width for local index in node index representation.
     pub const SHARD_SHIFT: u32 = 11;
-    /// Number of entries per loudstxt3 shard file (must be power of two).
     pub const ENTRIES_PER_SHARD: usize = 1 << Self::SHARD_SHIFT;
-    /// Bit mask for local index (only valid if entriesPerShard is power of two).
     pub const LOCAL_MASK: usize = Self::ENTRIES_PER_SHARD - 1;
 
-    /// DicdataElement のエントリを LOUDS と loudstxt3 のファイルに書き出す。
-    ///
-    /// ruby が空、または ruby・word にタブを含むエントリは省く。
-    ///
-    /// - `entries`: ruby は一貫した形（通常はカタカナ）。
-    /// - `directory`: 出力先のフォルダー。
-    /// - `base_name`: シャードしないときのファイル名（例: `user`）。
-    /// - `shard_by_first_character`: true なら、既定の辞書と同じく先頭の文字ごとにファイルを書く。
-    /// - `char2u8`: `charID.chid` に当たる文字と ID の対応。
-    /// - `custom_shard_shift`: シャードのビット幅を変える。
-    ///
-    /// # Errors
-    /// ファイルの書き込みに失敗したとき。
     pub fn export_dictionary(
         entries: &[DicdataElement],
         directory: &Path,
@@ -111,14 +92,6 @@ impl DictionaryBuilder {
         Ok(())
     }
 
-    /// `charID.chid` 形式のファイルから対応表を作って書き出す。
-    ///
-    /// # Errors
-    /// ファイルの読み込み・書き込みに失敗したとき（`charID.chid` が UTF-8 でないときも）。
-    ///
-    /// # Panics
-    /// 文字が 257 個以上、または同じ文字が 2 回出るとき（Swift の `UInt8($0.offset)` と
-    /// `Dictionary(uniqueKeysWithValues:)` が停止する）。
     pub fn export_dictionary_with_char_id_file(
         entries: &[DicdataElement],
         directory: &Path,
@@ -141,7 +114,6 @@ impl DictionaryBuilder {
         )
     }
 
-    /// `Dictionary(uniqueKeysWithValues: string.enumerated().map { ($0.element, UInt8($0.offset)) })`
     #[expect(
         clippy::expect_used,
         clippy::panic,
@@ -151,19 +123,14 @@ impl DictionaryBuilder {
     pub fn char_id_map(string: &str) -> HashMap<Character, u8> {
         let mut map = HashMap::new();
         for (offset, character) in characters(string).into_iter().enumerate() {
-            // INFALLIBLE: charID.chid は 256 文字以下で重複しない（Swift も停止する）。
             let id = u8::try_from(offset).expect("charID offset does not fit in UInt8");
             if map.insert(character, id).is_some() {
-                // INFALLIBLE: 同上。
                 panic!("Duplicate values for key in charID");
             }
         }
         map
     }
 
-    /// LOUDS のビット列（Bool）を UInt64 の列（ビット順は上位から）にしたバイト列にまとめる。
-    ///
-    /// 各ワードはリトルエンディアンで書く（元はネイティブのバイト順）。
     #[must_use]
     pub fn make_louds_data(bits: &[bool]) -> Vec<u8> {
         Self::make_louds_words(bits)
@@ -172,7 +139,6 @@ impl DictionaryBuilder {
             .collect()
     }
 
-    /// LOUDS の 64 ビットワードをビット列から作る。
     #[must_use]
     pub fn make_louds_words(bits: &[bool]) -> Vec<u64> {
         let unit = 64;
@@ -200,16 +166,11 @@ impl DictionaryBuilder {
         words
     }
 
-    /// loudschars2 のバイナリ（ノードから文字 ID への表そのもの）。
     #[must_use]
     pub fn make_louds_chars2_data(nodes2_characters: &[u8]) -> Vec<u8> {
         nodes2_characters.to_vec()
     }
 
-    /// シャードの識別子を、ファイル名に使える固定幅の 16 進に直す。
-    ///
-    /// UTF-16 のコード単位を 4 桁の大文字 16 進にして `_` でつなぎ、`[` `]` で囲む。
-    /// `user`・`memory`・`user_shortcuts` はそのまま返す。
     #[must_use]
     pub fn escaped_identifier(input_identifier: &str) -> String {
         if matches!(input_identifier, "user" | "memory" | "user_shortcuts") {
@@ -229,10 +190,6 @@ impl DictionaryBuilder {
         format!("[{}]", chunks.join("_"))
     }
 
-    /// LOUDS と loudschars2 のファイルを書く。
-    ///
-    /// # Errors
-    /// ファイルの書き込みに失敗したとき。
     pub fn write_louds(
         bits: &[bool],
         nodes2_characters: &[u8],
@@ -313,7 +270,6 @@ impl DictionaryBuilder {
         Ok(())
     }
 
-    /// LOUDS のビット列とノードから文字 ID への表を作る。
     #[must_use]
     pub fn build_louds(
         entries: &[&DicdataElement],
@@ -362,17 +318,14 @@ impl DictionaryBuilder {
     }
 }
 
-/// `entriesPerShard`（Swift の `Int`）を `usize` にする（負のとき `Array(repeating:count:)` が停止する）。
 #[expect(
     clippy::expect_used,
     reason = "Swift の Array(repeating:count:) は負の count で停止する"
 )]
 fn to_entries_per_shard(value: i64) -> usize {
-    // INFALLIBLE: shardShift が 0...62 のとき非負。
     usize::try_from(value).expect("negative entriesPerShard")
 }
 
-/// `Loudstxt3Builder.Row`
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub word: String,
@@ -395,18 +348,12 @@ impl Row {
     }
 }
 
-/// `enum Loudstxt3Builder`（元は internal）。
 pub struct Loudstxt3Builder;
 
-/// `makeBinary` の 1 エントリ（ruby と行の並び）。
 pub type Loudstxt3Group = (String, Vec<Row>);
-/// `writeAligned` の 1 項目（シャード内の位置・ruby・行の並び）。
 pub type Loudstxt3Item = (usize, String, Vec<Row>);
 
 impl Loudstxt3Builder {
-    /// ruby が空でなく、ruby・word にタブを含まない。
-    ///
-    /// 元の `String.contains("\t")` に当たる。
     #[must_use]
     pub fn is_valid_text(ruby: &str, word: &str) -> bool {
         !ruby.is_empty() && !contains_tab(ruby) && !contains_tab(word)
@@ -439,7 +386,6 @@ impl Loudstxt3Builder {
         data
     }
 
-    /// loudstxt3 のバイナリを作る。表せない行は省くが、エントリの位置は動かさない。
     #[must_use]
     pub fn make_binary(entries: &[Loudstxt3Group]) -> Vec<u8> {
         let lc = entries.len();
@@ -459,10 +405,6 @@ impl Loudstxt3Builder {
         result
     }
 
-    /// loudstxt3 のファイルを書く。LOUDS の local index にそろえた `entries_per_shard` 個の枠を持つ。
-    ///
-    /// # Errors
-    /// ファイルの書き込みに失敗したとき。
     pub fn write_aligned(
         items: &[Loudstxt3Item],
         url: &Path,
@@ -486,10 +428,6 @@ impl Loudstxt3Builder {
         write_atomically(url, &result)
     }
 
-    /// 固定の件数ごとに分けて loudstxt3 を連番で書く。書いたファイルの数を返す。
-    ///
-    /// # Errors
-    /// ファイルの書き込みに失敗したとき。
     pub fn write_sequential_shards(
         entries: &[Loudstxt3Group],
         split: usize,
@@ -508,16 +446,10 @@ impl Loudstxt3Builder {
     }
 }
 
-/// `String.contains("\t")`（Foundation の `range(of:)`）。
-///
-/// Swift 6.4.3 で実測したところ、タブの直後に結合文字が続くと（`"\t\u{301}"`）見つからない。
-/// 書記素ごとの比較ではなく、`replacingOccurrences` と同じ Foundation の一致規則なので、
-/// `swift_utils` の `replacing_occurrences` が置換するかどうかで判定する。
 fn contains_tab(s: &str) -> bool {
     s.contains('\t') && replacing_occurrences(s, "\t", "X") != s
 }
 
-/// `Data.write(to:options: .atomic)`: 同じフォルダーの一時ファイルに書いてから置き換える。
 fn write_atomically(url: &Path, data: &[u8]) -> io::Result<()> {
     crate::file_system::write_atomically(url, data)
 }

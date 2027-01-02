@@ -1,20 +1,13 @@
-//! Swift の Foundation（Windows）が anco の出力に出す文字列の再現。
-//!
-//! `URL` の `description`・`NSError` の `description`・`UUID().uuidString`・`print` の改行（CRT のテキストモードで
-//! `\n` が `\r\n` になる）。値は実際の `CliTool.exe` の出力で確かめた。
-
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// `print` が書き出す形（`\n` を `\r\n` にする）
 #[must_use]
 pub fn crlf(text: &str) -> String {
     text.replace('\n', "\r\n")
 }
 
-/// `"\(bold: text)"`（`DefaultStringInterpolation+CommandLineUtils`）
 #[must_use]
 pub fn bold(text: &str) -> String {
     format!("\u{1B}[1m{text}\u{1B}[m")
@@ -44,7 +37,6 @@ fn is_unreserved_or_allowed(byte: u8) -> bool {
         )
 }
 
-/// URL のパスとして必要な `%` エンコード
 #[must_use]
 pub fn percent_encode_path(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -62,7 +54,6 @@ fn forward_slashes(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-/// 作業フォルダー（`/` 区切り）
 fn current_directory() -> String {
     std::env::current_dir()
         .map(|dir| forward_slashes(&dir.to_string_lossy()))
@@ -78,7 +69,6 @@ fn is_absolute_path(path: &str) -> bool {
             && bytes.get(1) == Some(&b':'))
 }
 
-/// `URL(fileURLWithPath: path).path`（絶対パス・`/` 区切り）
 #[must_use]
 pub fn absolute_path(path: &str) -> String {
     let path = forward_slashes(path);
@@ -94,9 +84,6 @@ pub fn absolute_path(path: &str) -> String {
     }
 }
 
-/// `URL(fileURLWithPath: path)` の `description`
-///
-/// 相対パスは `<相対> -- file:///<作業フォルダー>/` の形になる。存在するフォルダーには末尾の `/` が付く。
 #[must_use]
 pub fn file_url_description(path: &str) -> String {
     let path = forward_slashes(path);
@@ -128,7 +115,6 @@ pub fn file_url_description(path: &str) -> String {
     )
 }
 
-/// `UUID().uuidString`（大文字）
 #[must_use]
 pub fn uuid_string() -> String {
     let mut bytes = [0u8; 16];
@@ -162,7 +148,6 @@ pub fn uuid_string() -> String {
     )
 }
 
-/// `FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)`
 #[must_use]
 pub fn temporary_uuid_directory() -> PathBuf {
     let temp = forward_slashes(&std::env::temp_dir().to_string_lossy());
@@ -170,7 +155,6 @@ pub fn temporary_uuid_directory() -> PathBuf {
     PathBuf::from(format!("{temp}/{}", uuid_string()))
 }
 
-/// ファイル操作の種類（Cocoa のエラーコードが変わる）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileOperation {
     Read,
@@ -181,7 +165,6 @@ fn win32_code(error: &io::Error) -> Option<i32> {
     error.raw_os_error()
 }
 
-/// `(NSCocoaErrorDomain の Code, NSLocalizedDescription)`
 fn cocoa_code_and_message(error: &io::Error, operation: FileOperation) -> (i32, &'static str) {
     match (operation, win32_code(error)) {
         (FileOperation::Read, Some(2 | 3)) => (260, "The file doesn’t exist."),
@@ -193,7 +176,6 @@ fn cocoa_code_and_message(error: &io::Error, operation: FileOperation) -> (i32, 
     }
 }
 
-/// `String(describing: error)`（`NSError`）。`path` はユーザーが渡した文字列。
 #[must_use]
 pub fn cocoa_error_description(
     error: &io::Error,
@@ -229,7 +211,6 @@ pub fn cocoa_error_description(
     )
 }
 
-/// `error.localizedDescription`（ファイル操作の `NSError`）
 #[must_use]
 pub fn localized_description(error: &io::Error, operation: FileOperation) -> String {
     let (_, message) = cocoa_code_and_message(error, operation);

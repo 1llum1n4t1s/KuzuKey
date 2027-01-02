@@ -19,7 +19,6 @@ type Check =
     | { state: "idle" }
     | { state: "checking" }
     | { state: "latest" }
-    /** `reason` は、直前の更新が始まらなかった理由 */
     | { state: "newer"; version: string; reason?: string }
     | { state: "updating"; version: string }
     | { state: "started" }
@@ -35,7 +34,8 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
     );
 }
 
-/** 今の版と、手動の更新。 */
+let updating: { version: string; done: Promise<unknown> } | null = null;
+
 function Version() {
     const [version, setVersion] = useState("—");
     const [check, setCheck] = useState<Check>({ state: "idle" });
@@ -66,14 +66,27 @@ function Version() {
 
     const updateNow = async (newer: string) => {
         if (busy) return;
-        setCheck({ state: "updating", version: newer });
+        updating ??= { version: newer, done: invoke("update_now") };
+        const { version, done } = updating;
+        setCheck({ state: "updating", version });
         try {
-            await invoke("update_now");
+            await done.finally(() => {
+                if (mounted.current) updating = null;
+            });
             setCheck({ state: "started" });
         } catch (error) {
-            setCheck({ state: "newer", version: newer, reason: String(error) });
+            setCheck({ state: "newer", version, reason: String(error) });
         }
     };
+
+    const mounted = useRef(false);
+    useEffect(() => {
+        mounted.current = true;
+        if (updating) void updateNow(updating.version);
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
 
     return (
         <div className="p-4">
@@ -125,7 +138,6 @@ function Version() {
     );
 }
 
-/** 版と更新。設定を読み込めないときも、版と手動の更新は使える。 */
 function Updates() {
     const { config, error, reload, change } = useConfig();
     return (

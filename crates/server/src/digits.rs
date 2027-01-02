@@ -1,8 +1,3 @@
-//! 全角で打った数字の扱い。
-//!
-//! 全角の数字はエンジンが数として扱わない（「１こ」が「１個」にならない）ので、入力中の打鍵には半角で持ち、
-//! 返すときに全角に戻す。全角で打ったことは、打鍵の種類（`InputPiece::Key`。かなへの変換は `Character` と同じ）で覚える。
-
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
@@ -13,13 +8,9 @@ use kana_kanji_converter::input_management::input_piece::InputPiece;
 use kana_kanji_converter::input_management::{InputElement, InputStyle};
 use swift_utils::characters;
 
-/// 接頭詞の品詞 ID（「第」「約」など）
 const PREFIXES: RangeInclusive<i64> = 557..=560;
-/// 直後に助詞が来ない、文の始まりと記号（括弧開・句点・空白・読点）の品詞 ID
 const BREAKS: [i64; 5] = [0, 6, 8, 9, 10];
-/// 数と、数をつなぐ語（「対」など）の品詞 ID
 const NUMBERS: RangeInclusive<i64> = 1295..=1296;
-/// 数と、接尾の名詞（「回」「目」「さん」など）の品詞 ID
 const NUMBERS_AND_SUFFIXES: RangeInclusive<i64> = 1295..=1305;
 
 const OFFSET: u32 = '０' as u32 - '0' as u32;
@@ -37,7 +28,6 @@ fn to_wide(c: char) -> Option<char> {
     char::from_u32(u32::from(half) + OFFSET)
 }
 
-/// `text` が全角の数字 1 字なら、入力中に持つ打鍵にする。
 pub(crate) fn wide_element(text: &str) -> Option<InputElement> {
     let mut chars = text.chars();
     let wide = chars.next().filter(|c| ('０'..='９').contains(c))?;
@@ -55,22 +45,18 @@ pub(crate) fn wide_element(text: &str) -> Option<InputElement> {
     ))
 }
 
-/// `text` の数字を半角にしたもの（幅の違いを除いて比べる）。
 pub(crate) fn half(text: &str) -> String {
     text.chars().map(|c| to_half(c).unwrap_or(c)).collect()
 }
 
-/// `text` の数字を全角にしたもの。
 pub(crate) fn wide(text: &str) -> String {
     text.chars().map(|c| to_wide(c).unwrap_or(c)).collect()
 }
 
-/// `text` にある数字の数。
 pub(crate) fn count(text: &str) -> usize {
     text.chars().filter(|&c| to_half(c).is_some()).count()
 }
 
-/// 数字だけの `text` を、もう一方の幅にしたもの。数字以外があれば None。
 pub(crate) fn other_width(text: &str) -> Option<String> {
     let half: String = text.chars().map(to_half).collect::<Option<_>>()?;
     if half.is_empty() {
@@ -82,10 +68,6 @@ pub(crate) fn other_width(text: &str) -> Option<String> {
     }
 }
 
-/// `data` の各語が、助詞などと同じ読みの 1 桁の数（「に」→「2」）で、助詞などの誤変換と見分けられないか。
-/// 覚えると、ほかの文の「に」まで「2」になる。`before` は前の語の右の品詞（`base` の後）、
-/// `after` は次の語。
-/// 「2回」「第2」「12」のように前後の語で数と分かるものと、前に語が無いもの（助詞にならない）は含めない。
 pub(crate) fn strays(
     before: Option<i64>,
     data: &[DicdataElement],
@@ -111,16 +93,13 @@ pub(crate) fn strays(
         .collect()
 }
 
-/// `data` に、覚えない 1 桁の数があるか。
 pub(crate) fn has_stray(before: Option<i64>, data: &[DicdataElement]) -> bool {
     strays(before, data, None).contains(&true)
 }
 
-/// 打った数字の幅。打った順で、全角なら true。
 #[derive(Default)]
 pub(crate) struct Widths {
     typed: Vec<bool>,
-    /// true なら、変換候補の数字は打った幅にかかわらず半角にする（`candidates.number_width`）。
     half_candidates: bool,
 }
 
@@ -156,7 +135,6 @@ impl Widths {
         self.typed.get(index) == Some(&true)
     }
 
-    /// 読み `reading` を打ち直した入力にする（文節の操作で、入力中の文字を作り直すとき）。全角の数字は全角のまま覚える。
     pub fn rebuild(&self, reading: &str) -> ComposingText {
         let mut index = 0;
         let elements = characters(reading)
@@ -182,15 +160,12 @@ impl Widths {
         composing_text
     }
 
-    /// 消した読みにあった数字の幅を捨てる。`start` 個目の数字から `count` 個。
     pub fn remove(&mut self, start: usize, count: usize) {
         let start = start.min(self.typed.len());
         let end = start.saturating_add(count).min(self.typed.len());
         self.typed.drain(start..end);
     }
 
-    /// 候補の文字列の数字を、打ったときの幅にする。辞書はかなの読みからも数字を作る（「じゅうに」→「12」）ので、
-    /// 読みの数字をそのまま表記にした語だけを対象にする。
     pub fn apply_candidate(&self, text: &str, data: &[DicdataElement], skip: usize) -> String {
         if self.half_candidates || !self.any_wide() {
             return text.to_string();
@@ -215,8 +190,6 @@ impl Widths {
         result
     }
 
-    /// `text` の数字を、打ったときの幅にする。`skip` は、`text` より前にある数字の数。
-    /// 全角で打った数字が無ければ、そのまま返す。
     pub fn apply(&self, text: &str, skip: usize) -> String {
         if !self.any_wide() {
             return text.to_string();

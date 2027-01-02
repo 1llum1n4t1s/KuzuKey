@@ -1,25 +1,17 @@
-//! 訂正の記録。最初に出した変換と違うものを確定した入力を、`corrections.jsonl`（1 行 1 件の JSON。
-//! 新しいものほど後ろ）に残す。誤変換を後から調べるためのもので、変換には使わない。
-
 use std::path::PathBuf;
 
 use serde_json::json;
 
 use crate::digits;
 
-/// 覚えておく件数。超えたら古いものから捨てる
 const CAPACITY: usize = 2000;
 
 pub(crate) const FILENAME: &str = "corrections.jsonl";
 
-/// どの操作で確定したか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// 入力全体の候補の一覧
     List,
-    /// 文節の変換
     Clauses,
-    /// 確定済みの文字列の再変換
     Reconversion,
 }
 
@@ -33,24 +25,18 @@ impl Kind {
     }
 }
 
-/// 確定した入力と、その最初の変換。
 pub(crate) struct Record<'a> {
     pub kind: Kind,
     pub reading: &'a str,
-    /// 最初に出した変換
     pub first: &'a str,
     pub committed: &'a str,
-    /// 通常の候補の中での位置（1 から）。分からなければ None
     pub position: Option<usize>,
-    /// `committed` が、入力の先頭の一部だけか
     pub partial: bool,
-    /// 変換に使った、入力のすぐ左と右の文章（`Engine::set_context`）
     pub before: &'a str,
     pub after: &'a str,
 }
 
 impl Record<'_> {
-    /// 最初の変換と違うものを確定したか。数字の幅だけの違いは数えない。
     fn corrected(&self) -> bool {
         let (first, committed) = (digits::half(self.first), digits::half(self.committed));
         if committed.is_empty() || first.is_empty() {
@@ -67,9 +53,7 @@ impl Record<'_> {
 #[derive(Default)]
 pub(crate) struct Corrections {
     path: Option<PathBuf>,
-    /// まだファイルに書いていない行
     pending: Vec<String>,
-    /// 読めない状態が続いている（ログは続きにつき 1 回）
     unreadable: bool,
 }
 
@@ -143,10 +127,6 @@ impl Corrections {
         }
     }
 
-    /// 全部消す。書きかけの一時ファイル（`write_atomically`）も消す。
-    ///
-    /// # Errors
-    /// 消せないファイルがあるとき（残りも消す）。
     pub fn clear(&mut self) -> std::io::Result<()> {
         self.pending.clear();
         self.unreadable = false;

@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConverterAPI/CandidateTests.swift` の移植（1 件）。期待値は元のまま。
-
 use std::collections::HashSet;
 
 use kana_kanji_converter::converter_api::Candidate;

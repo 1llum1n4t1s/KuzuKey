@@ -1,10 +1,3 @@
-//! 語釈ファイルを作る。
-//!
-//! - `gloss-build <Wiktionary のダンプ> <日本語 WordNet の XML> <wikipedia.tsv.bz2> <supplement.tsv> <出力フォルダー> <日付>`:
-//!   出力フォルダーに `gloss.bin` と `LICENSE.txt` を書く。
-//! - `gloss-build wikipedia <Wikipedia のダンプ> <Mozc の dictionary_oss> <出力する wikipedia.tsv.bz2>`:
-//!   変換辞書にある語の記事の導入の段落を集める。ダンプが約 5 GB あるので、結果を `crates/gloss/data` に置いておく。
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -75,7 +68,6 @@ fn open(path: &Path) -> std::io::Result<impl BufRead> {
     )))
 }
 
-/// まだ無い語だけを足し、足した数を返す。
 fn fill(
     entries: &mut BTreeMap<String, String>,
     more: impl IntoIterator<Item = (String, String)>,
@@ -87,8 +79,6 @@ fn fill(
     entries.len() - before
 }
 
-/// AI が書いた語釈（`表記<TAB>読み<TAB>品詞<TAB>語釈`）を足し、足した・足し加えた語の数を返す。
-/// 上の出典を優先する。同じ表記がすでにあるときは、どの語義も当たらない読みの行だけを足す。
 fn add_supplement(entries: &mut BTreeMap<String, String>, written: &str) -> usize {
     let mut words = BTreeMap::<&str, Vec<&str>>::new();
     for (word, line) in written.lines().filter_map(|line| line.split_once('\t')) {
@@ -120,7 +110,6 @@ fn add_supplement(entries: &mut BTreeMap<String, String>, written: &str) -> usiz
     added
 }
 
-/// Wiktionary の項目から語釈を集める。
 fn read_wiktionary(reader: impl BufRead) -> std::io::Result<BTreeMap<String, String>> {
     let mut entries = BTreeMap::new();
     let mut homonyms = Vec::new();
@@ -159,7 +148,6 @@ fn read_wiktionary(reader: impl BufRead) -> std::io::Result<BTreeMap<String, Str
     Ok(entries)
 }
 
-/// 変換辞書にある語の、Wikipedia の記事の書き出しを集める。転送の語には、転送先の題を添える。
 fn collect_wikipedia(dump: &Path, words: &Path, out: &Path) -> std::io::Result<()> {
     let mut wanted = HashSet::new();
     for file in std::fs::read_dir(words)? {
@@ -232,12 +220,10 @@ fn collect_wikipedia(dump: &Path, words: &Path, out: &Path) -> std::io::Result<(
 
 struct Page {
     title: String,
-    /// 転送先。
     redirect: Option<String>,
     text: String,
 }
 
-/// ダンプを 1 行ずつ読み、標準名前空間の項目を渡す。
 fn read_pages(mut reader: impl BufRead, mut visit: impl FnMut(Page)) -> std::io::Result<()> {
     let mut title = String::new();
     let mut namespace = String::new();
@@ -292,7 +278,6 @@ fn read_pages(mut reader: impl BufRead, mut visit: impl FnMut(Page)) -> std::io:
     }
 }
 
-/// `<tag>値</tag>` の 1 行から値を取る。
 fn tag_value<'a>(line: &'a str, tag: &str) -> Option<&'a str> {
     let line = line.trim();
     line.strip_prefix(&format!("<{tag}>"))?
@@ -340,7 +325,6 @@ fn license(date: &str) -> String {
     )
 }
 
-/// `data/wikipedia.tsv.bz2` を作ったダンプの日付。
 const WIKIPEDIA_DATE: &str = "20261201";
 
 #[cfg(test)]

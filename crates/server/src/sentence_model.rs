@@ -1,9 +1,3 @@
-//! 文を丸ごと変換するモデル Mitsume v1 を動かす（docs/agents/mitsume-model.md）。
-//!
-//! 小さいモデル（nano）で変換し、1 位と 2 位の点差が小さいときだけ、大きいモデル（medium）で変換し直す。打鍵ごとの
-//! 変換では、点差の条件を厳しくし、medium の逆向きの計算を省いて速くする。medium は裏で読み込み、読み終わるまでは
-//! nano だけで変換する。しばらく変換しなければ medium を手放し、次に変換するときに読み直す。
-
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -19,26 +13,20 @@ use mitsume_ggml::{DeviceMode, GgmlRuntime, QuantMode, RuntimeOptions};
 use crate::idle_release::IdleRelease;
 use crate::neural_model;
 
-/// nano の 1 位と 2 位の点差がこれより小さければ、medium で変換し直す
 const ESCALATION_MARGIN: f32 = 2.0;
-/// 打鍵ごとの変換での `ESCALATION_MARGIN`
 const KEYSTROKE_ESCALATION_MARGIN: f32 = 1.0;
 const GUIDED_READING: usize = 16;
 const GUIDED_ESCALATION_MARGIN: f32 = 2.5;
 const OVERTURNING_MARGIN: f32 = 0.5;
 
-/// 学習した語のうち、文の変換に使う読みの長さ。これより短い語は、同じ読みの別の語（「杯」と「はい」など）を巻き込む
 const LEARNED_READING: usize = 3;
 
-/// 利用者の語の点数は、この値に「回数 + 1」の対数を掛けたものになる。`bonus` の点数を回数に直して渡す
 const BONUS_PER_LOG_COUNT: f32 = 0.25;
 
-/// 変換しない時間がこれだけ続いたら、medium のメモリ（約 470 MB）を返す
 const RELEASE_AFTER: Duration = Duration::from_secs(300);
 
 struct Runtime {
     runtime: GgmlRuntime,
-    /// 前向きの計算の点差がこれより小さいときに、逆向きの計算もする。利用者が求めた変換と、打鍵ごとの変換の値
     reverse_gates: [Option<f32>; 2],
     user_words: Vec<UserWord>,
 }
@@ -74,10 +62,6 @@ impl Runtime {
         Ok(runtime)
     }
 
-    /// よい順の文と、1 位と 2 位の点差。
-    ///
-    /// 学習した語は、それなしで変換した文の、語の切れ目にちょうど合うものだけを足して変換し直す。初めから足すと、
-    /// 覚えた短い語が、その読みを含むだけの別の文の区切りまで変える。
     fn convert(&mut self, request: &SentenceRequest<'_>) -> Result<(Vec<Sentence>, f32), String> {
         let (learned, mut words): (Vec<UserWord>, Vec<UserWord>) = request
             .user_words
@@ -112,7 +96,6 @@ impl Runtime {
         user_words: &[UserWord],
     ) -> Result<(Vec<Sentence>, f32), String> {
         if self.user_words != user_words {
-            // LM のキャッシュは語の表記で照合するので、消さなくてよい
             self.runtime.engine.set_user_lexicon(lexicon(user_words));
             self.user_words = user_words.to_vec();
         }
@@ -153,7 +136,6 @@ impl Runtime {
     }
 }
 
-/// 文の中で続く語をつないだ、読みと表記の組のすべて
 fn spans(sentence: &Sentence) -> Vec<(String, String)> {
     let mut spans = Vec::new();
     for start in 0..sentence.len() {
@@ -167,15 +149,12 @@ fn spans(sentence: &Sentence) -> Vec<(String, String)> {
     spans
 }
 
-/// 「始（はじめ）」のような名前の漢字 1 字に「ます」が続く文は、送り仮名を補って「始めます」にする。
-/// モデルの辞書には読みと漢字だけがあり、名前と動詞を見分けないため。
 fn add_okurigana(sentence: &mut Sentence, user_words: &[UserWord]) {
     for index in 1..sentence.len() {
         let following: String = sentence[index..]
             .iter()
             .map(|word| word.word.as_str())
             .collect();
-        // 「ますます」と、「まし」（「ましな」「ましだ」）は動詞に続く「ます」ではない
         let follows = !following.starts_with("ますます")
             && ["ます", "ました", "まして", "ましょ", "ませ"]
                 .iter()
@@ -188,11 +167,9 @@ fn add_okurigana(sentence: &mut Sentence, user_words: &[UserWord]) {
             stem.word.chars().collect::<Vec<_>>().as_slice(),
             ['一'..='龯']
         );
-        // 「見ます」「出ます」のように、読みが 1 字なら送り仮名は無い
         if !follows || registered || !kanji || stem.reading.chars().count() < 2 {
             continue;
         }
-        // 「ます」の前の動詞は、い段かえ段で終わる
         if let Some(okurigana) = stem.reading.chars().last() {
             if "いきぎしじちぢにひびみりえけげせぜてでねへべめれ".contains(okurigana)
             {
@@ -202,7 +179,6 @@ fn add_okurigana(sentence: &mut Sentence, user_words: &[UserWord]) {
     }
 }
 
-/// 数字・記号・英字だけの読みは打ったままにし、英数字は半角にする（幅は `engine` が打ち方と設定で決める）。
 fn spelled(reading: &str, word: &str, user_words: &[UserWord]) -> String {
     if user_words
         .iter()
@@ -226,7 +202,6 @@ fn spelled(reading: &str, word: &str, user_words: &[UserWord]) -> String {
 fn lexicon(words: &[UserWord]) -> UserLexicon {
     let mut lexicon = UserLexicon::new();
     for word in words {
-        // 長すぎる読みなど、渡せない語は変換辞書の候補にだけ出る
         let _ = lexicon.add(Entry {
             reading: word.reading.clone(),
             surface: word.word.clone(),
@@ -238,7 +213,6 @@ fn lexicon(words: &[UserWord]) -> UserLexicon {
     lexicon
 }
 
-/// 利用者の語に上乗せする点数
 fn bonus(word: &UserWord) -> f32 {
     if word.registered && word.reading.chars().count() <= 2 {
         2.0
@@ -250,7 +224,6 @@ fn bonus(word: &UserWord) -> f32 {
 pub struct Mitsume {
     fast: Mutex<Runtime>,
     accurate: IdleRelease<Mutex<Runtime>>,
-    /// 読み込んだときのファイル
     stamp: Vec<Option<(u64, SystemTime)>>,
 }
 
@@ -264,7 +237,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// 失敗と panic は記録して、変換辞書だけの変換に任せる。
 fn run(runtime: &Mutex<Runtime>, request: &SentenceRequest<'_>) -> Option<(Vec<Sentence>, f32)> {
     let result = catch_unwind(AssertUnwindSafe(|| {
         let mut runtime = lock(runtime);
@@ -311,7 +283,6 @@ impl Mitsume {
         })
     }
 
-    /// medium の読み込みを待つ。測定とテストで使う。
     pub fn wait(&self) {
         self.accurate.wait();
     }
@@ -371,13 +342,10 @@ impl SentenceModel for Mitsume {
     }
 }
 
-/// 読み込んだモデル。読めなかったものは `None`
 type Opened = HashMap<PathBuf, Option<Arc<Mitsume>>>;
 
 static OPENED: Mutex<Option<Opened>> = Mutex::new(None);
 
-/// `directory` のモデル。プロセスの中で 1 つだけ読み込む。読めなければ `None`（`refresh` を呼ぶまで
-/// 読み直さない）。
 pub fn open(directory: &Path) -> Option<Arc<Mitsume>> {
     if !directory.is_dir() {
         return None;
@@ -400,7 +368,6 @@ fn load(directory: &Path) -> Option<Arc<Mitsume>> {
     }
 }
 
-/// `directory` のモデルか、その medium を読めなかった。
 pub(crate) fn failed(directory: &Path) -> bool {
     lock(&OPENED)
         .as_ref()
@@ -408,7 +375,6 @@ pub(crate) fn failed(directory: &Path) -> bool {
         .is_some_and(|model| model.as_ref().is_none_or(|model| model.accurate.failed()))
 }
 
-/// 読めなかったか、ファイルが変わっていれば読み直す。変換を待たせないよう、読み込みの間はロックを持たない。
 pub(crate) fn refresh(directory: &Path) {
     let current = lock(&OPENED)
         .as_ref()
@@ -425,7 +391,6 @@ pub(crate) fn refresh(directory: &Path) {
     drop(old);
 }
 
-/// medium まで読み込むのを待ち、全部読めたかを返す。
 pub(crate) fn wait(directory: &Path) -> bool {
     let model = lock(&OPENED)
         .as_ref()
@@ -436,7 +401,6 @@ pub(crate) fn wait(directory: &Path) -> bool {
     })
 }
 
-/// 変換エンジンに渡す形にする。
 pub fn reference(model: &Arc<Mitsume>) -> SentenceModelRef {
     SentenceModelRef(Arc::clone(model) as Arc<dyn SentenceModel>)
 }

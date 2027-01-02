@@ -1,6 +1,3 @@
-//! Swift 6.4.3（Windows）で実測した値との照合。
-//! `tests/golden/swift_utils.json` は、元の SwiftUtils のソースをそのまま使う実測用パッケージが
-//! 書き出したもの（入力の文字列と、元の関数の戻り値）。
 #![expect(
     clippy::unwrap_used,
     reason = "テストの補助関数。固定の入力・同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -12,11 +9,8 @@ use swift_utils::{Character, CharacterUtils, StringUtils};
 
 #[derive(Deserialize)]
 struct Golden {
-    /// `[入力, 真偽 7 個, toKatakana, toHiragana, escaped, unescaped]`
     strings: Vec<Vec<String>>,
-    /// `[入力, 真偽 5 個, kogaki, ogaki, dakuten, mudakuten, handakuten, muhandakuten, requestChange, toKatakana, toHiragana, uppercased, lowercased]`
     chars: Vec<Vec<String>>,
-    /// `[ビット列, description]`
     f32: Vec<Vec<String>>,
     f64: Vec<Vec<String>>,
 }
@@ -143,9 +137,6 @@ fn float_description_matches_swift() {
     );
 }
 
-/// `replacing_occurrences` を Swift の `replacingOccurrences(of:with:)` の実測と照合する。
-/// 各行は `[テキスト, 検索語, 置換語, 結果]`。正規等価な一致（`か\u{3099}` と `が` など）と、
-/// 直後が Extend のとき置換しない規則の組合せを網羅する。
 #[test]
 fn replacing_occurrences_matches_swift() {
     let rows: Vec<Vec<String>> = serde_json::from_str(include_str!("golden/replace.json")).unwrap();

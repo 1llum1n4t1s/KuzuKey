@@ -1,5 +1,3 @@
-//! テスト用の偽の Google。通信の口（`Transport`）を差し替えて使う。
-
 use std::collections::HashSet;
 use std::io;
 use std::sync::{Mutex, MutexGuard};
@@ -17,7 +15,6 @@ fn respond(status: u32, body: impl Into<Vec<u8>>) -> Response {
     }
 }
 
-/// いつも同じ応答を返して、届いた本文を覚える。
 pub struct Scripted {
     response: Response,
     bodies: Mutex<Vec<String>>,
@@ -57,7 +54,6 @@ struct File {
 
 #[derive(Default)]
 struct State {
-    /// 新しく書いたものほど後ろ
     files: Vec<File>,
     next: u32,
     sessions: Vec<String>,
@@ -72,7 +68,6 @@ struct State {
     offline: bool,
 }
 
-/// 端末どうしで共有する偽のドライブ。
 #[derive(Default)]
 pub struct FakeDrive(Mutex<State>);
 
@@ -131,7 +126,6 @@ impl FakeDrive {
         self.state().files.retain(|file| file.id != id);
     }
 
-    /// 今あるファイルの（番号、名前、中身）。
     pub fn files(&self) -> Vec<(String, String, Vec<u8>)> {
         self.state()
             .files
@@ -150,7 +144,6 @@ impl FakeDrive {
             .count()
     }
 
-    /// いちばん上のフォルダーの（番号、名前）。
     pub fn root(&self) -> (String, String) {
         let state = self.state();
         let mut roots = state.files.iter().filter(|file| file.mark == "root-folder");
@@ -204,7 +197,6 @@ impl FakeDrive {
             .any(|request| request.starts_with(method))
     }
 
-    /// 覚えた要求（メソッドと URL）を取り出す。トークンの要求は含まない。
     pub fn take_requests(&self) -> Vec<String> {
         std::mem::take(&mut self.state().requests)
     }

@@ -1,6 +1,5 @@
 [config]
 default_to_workspace = false
-# 使わない情報の収集で、CI では起動のたびに全依存を取得して約 40 秒かかる
 skip_crate_env_info = true
 skip_git_env_info = true
 skip_rust_env_info = true
@@ -12,7 +11,6 @@ args = ["fmt"]
 [tasks.build_server]
 command = "cargo"
 args = ["build", "-p", "kuzukey-server", "--features", "zenzai-cpu", "${@}"]
-# fat LTO と変換の速さ・結果が変わらず、ビルドが約半分の時間で終わる
 env = { CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
 
 [tasks.build_client]
@@ -31,10 +29,8 @@ script_extension = "ps1"
 script = """
 $ErrorActionPreference = "Stop"
 Set-Location frontend
-# LTO だけで CI の時間の大半を占めるので、速さの要らない設定アプリでは外す（約 3MB 大きくなる）
 $env:CARGO_PROFILE_RELEASE_LTO = "off"
 $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16"
-# No bundle: the Inno setup installs the exe itself (see post_build).
 npm run tauri build -- --no-bundle
 exit $LASTEXITCODE
 """
@@ -65,7 +61,6 @@ if ([string]::IsNullOrEmpty($iscc)) {
     exit 1
 }
 if ($env:KUZUKEY_SIGN -eq "1") {
-    # Inno signs the setup and the uninstaller with Sigilune (see Sign in Installer.iss).
     & $iscc /DSign '/Ssigilune=sigilune sign --skip-signed $f' ./installer/Installer.iss
 } else {
     & $iscc ./installer/Installer.iss
@@ -102,7 +97,6 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $dir = "target/fonts"
 $base = "https://cdn.jsdelivr.net/npm/@ibm/plex-sans-jp@3.0.0"
-# name in target/fonts, path in the package, SHA-256
 $files = @(
     @("IBMPlexSansJP-Regular.woff2", "fonts/complete/woff2/hinted/IBMPlexSansJP-Regular.woff2", "EC27E9B75CD90A6F7ABE96EDE49D00B151EB5B1C2C886BFE9B4FC845F40BE1FF"),
     @("IBMPlexSansJP-Bold.woff2", "fonts/complete/woff2/hinted/IBMPlexSansJP-Bold.woff2", "38336FBB169AE1B7B6CA2539332E1D59C9BE222227659D23F8EB70ECDA60337D"),
@@ -139,7 +133,6 @@ $downloads = @(
     @("$dump", "https://dumps.wikimedia.org/jawiktionary/$date/jawiktionary-$date-pages-articles.xml.bz2", "DE60673011AA3E08BE55AF2A90F550B817BA7069F5DBB19DE718E82D5B180E9F"),
     @("$wnja", "https://github.com/bond-lab/wnja/releases/download/v2.1/wnja-2.1.xml", "0E08760CD3FD82AC583B846D210A7DB25282378AF28E8D6C1612AAAC51139919")
 )
-# 変換の結果は、取得するものと、変換のソースとデータで決まる。どれも同じなら作り直さない
 $sources = Get-ChildItem crates/gloss/src, crates/gloss/data -Recurse -File | Sort-Object FullName | ForEach-Object { (Get-FileHash $_.FullName).Hash }
 $bytes = [System.Text.Encoding]::UTF8.GetBytes(($sources -join ""))
 $stamp = "$($downloads[0][2]) $($downloads[1][2]) " + [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes))
@@ -183,7 +176,6 @@ if ([string]::IsNullOrEmpty($str)) {
 
 $ErrorActionPreference = "Stop"
 
-# build/ is a generated directory; clear it so stale files never get into the installer
 if (Test-Path build) { Remove-Item -Recurse -Force build }
 mkdir build/x86 -Force
 
@@ -197,10 +189,8 @@ cp target/i686-pc-windows-msvc/$str/kuzukey_windows.dll build/x86
 cp installer/ime-tip.ps1 build
 cp installer/remove-old-install.ps1 build
 
-# The settings app. "tauri build" is always a release build.
 cp target/release/frontend.exe build/kuzukey-settings.exe
 
-# Notices of the tables and the engine that kuzukey-server.exe contains.
 mkdir build/licenses -Force
 cp third_party/mitsume-engine/LICENSE build/licenses/mitsume-engine.txt
 cp third_party/mitsume-engine/mitsume-core/data/single_kanji.LICENSE build/licenses/mitsume-single-kanji.txt
@@ -208,13 +198,11 @@ cp third_party/mitsume-engine/mitsume-core/data/signs.LICENSE build/licenses/mit
 mkdir build/fonts -Force
 cp target/fonts/* build/fonts
 
-# 語釈（stamp.txt は作り直しの判定用なので入れない）
 mkdir build/Gloss -Force
 cp target/gloss/gloss.bin build/Gloss
 cp target/gloss/LICENSE.txt build/Gloss
 
 $dictRoot = "engine/Sources/KanaKanjiConverterModuleWithDefaultDictionary"
-# server が読む 1 つだけを入れる（名前は crates/server/src/engine.rs とそろえる）
 New-Item -ItemType Directory -Force build/EmojiDictionary | Out-Null
 cp -Force $dictRoot/azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E15.1.txt build/EmojiDictionary
 cp -Recurse -Force target/dictionary/Dictionary build

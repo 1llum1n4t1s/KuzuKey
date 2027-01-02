@@ -41,6 +41,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <exception>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -697,11 +698,16 @@ inline void upload_tensor_f32(ggml_tensor * t, const float * src) {
                 int64_t r0 = tid * chunk;
                 int64_t r1 = std::min(nrows, r0 + chunk);
                 if (r0 >= r1) break;
-                workers.emplace_back([=, &qbuf]() {
+                const auto quantize = [=, &qbuf]() {
                     ggml_quantize_chunk(t->type, src + (size_t)r0 * ncols,
                                         qbuf.data() + (size_t)r0 * row_bytes,
                                         0, r1 - r0, ncols, nullptr);
-                });
+                };
+                try {
+                    workers.emplace_back(quantize);
+                } catch (const std::exception &) {
+                    quantize();
+                }
             }
             for (auto & th : workers) th.join();
         }

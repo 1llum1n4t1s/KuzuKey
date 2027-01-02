@@ -1,11 +1,3 @@
-//! `DictionaryManagement/DicdataStoreState.swift`
-//!
-//! 元は参照型（`final class`）で、`DicdataStore` のメソッドが引数に取って書き換える。
-//! Rust では `&mut DicdataStoreState` で受ける。
-//!
-//! 移していない: 非推奨の `updateIfRequired(options:)`（`ConvertRequestOptions` が ConverterAPI にあり、
-//! 引数で個別の更新関数を呼ぶだけなので、同じ更新は `update_*` を直接呼べば足りる）。
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,11 +11,9 @@ use super::learning_type::LearningType;
 use crate::conversion_algorithms::{PostCompositionPredictionCandidate, PredictionType};
 use crate::converter_api::{Candidate, KeyboardLanguage};
 
-/// `final class DicdataStoreState`
 pub struct DicdataStoreState {
     pub keyboard_language: KeyboardLanguage,
     dynamic_user_dictionary: Vec<DicdataElement>,
-    /// `dynamic_user_dictionary` の各要素の `ruby` を NFC にしたもの（同じ並び）。照合のたびに正規化しないため。
     dynamic_user_dictionary_nfc_rubies: Vec<String>,
     dynamic_user_shortcuts: Vec<DicdataElement>,
     pub learning_memory_manager: LearningManager,
@@ -32,7 +22,6 @@ pub struct DicdataStoreState {
 
     user_dictionary_has_loaded: bool,
     user_dictionary_louds: Option<Arc<Louds>>,
-    /// ユーザー辞書のシャードのバイト列。`user_dictionary_louds` と同じ寿命で捨てる。
     user_dictionary_shards: Mutex<HashMap<String, Arc<[u8]>>>,
 
     user_shortcuts_has_loaded: bool,
@@ -40,21 +29,17 @@ pub struct DicdataStoreState {
 
     memory_has_loaded: bool,
     memory_louds: Option<Arc<Louds>>,
-    /// 学習記憶のシャード（`memory{N}.loudstxt3`）のバイト列。`memory_louds` と同じ寿命で捨てる。
     memory_shards: Mutex<HashMap<String, Arc<[u8]>>>,
     static_conversion_cache_eligibility: Option<bool>,
-    /// [`ConvertRequestOptions::weak_one_off_katakana`](crate::converter_api::ConvertRequestOptions)
     pub(crate) weak_one_off_katakana: bool,
 }
 
 impl DicdataStoreState {
-    /// `init(dictionaryURL:)`（時計は実際の時刻）
     #[must_use]
     pub fn new(dictionary_url: &Path) -> Self {
         Self::with_learning_memory_manager(LearningManager::new(dictionary_url))
     }
 
-    /// `init(dictionaryURL:)`（学習の時計を指定する）
     #[must_use]
     pub fn with_clock(dictionary_url: &Path, clock: Clock) -> Self {
         Self::with_learning_memory_manager(LearningManager::with_clock(dictionary_url, clock))
@@ -86,7 +71,6 @@ impl DicdataStoreState {
         &self.dynamic_user_dictionary
     }
 
-    /// 動的ユーザ辞書のうち、`ruby` と正規等価（NFC で一致）な読みを持つ要素（辞書の順）。
     pub fn dynamic_user_dictionary_matching(
         &self,
         ruby: &str,
@@ -104,7 +88,6 @@ impl DicdataStoreState {
         &self.dynamic_user_shortcuts
     }
 
-    /// `memoryURL`
     #[must_use]
     pub fn memory_url(&self) -> Option<PathBuf> {
         self.learning_memory_manager.config().memory_url.clone()
@@ -140,9 +123,6 @@ impl DicdataStoreState {
         self.memory_louds.clone()
     }
 
-    /// 学習記憶のシャード（`{file_id}.loudstxt3`）のバイト列。初回だけディスクから読み、
-    /// `memory_louds` を捨てるとき（保存・リセット・忘却）に一緒に捨てる。
-    /// 読めなかったときは何も覚えず `None` を返す（呼び出し側が従来どおりファイルを読み直す）。
     #[must_use]
     pub fn memory_shard(&self, file_id: &str) -> Option<Arc<[u8]>> {
         let memory_url = self.memory_url()?;
@@ -160,9 +140,6 @@ impl DicdataStoreState {
         Some(shard)
     }
 
-    /// ユーザー辞書のシャード（`user{N}.loudstxt3`・`user_shortcuts{N}.loudstxt3`）のバイト列。
-    /// 初回だけディスクから読み、`update_user_dictionary_url` で LOUDS を捨てるときに一緒に捨てる。
-    /// 読めなかったときは何も覚えず `None` を返す（呼び出し側が従来どおりファイルを読み直す）。
     #[must_use]
     pub fn user_dictionary_shard(&self, file_id: &str) -> Option<Arc<[u8]>> {
         let user_dictionary_url = self.user_dictionary_url.as_deref()?;
@@ -180,7 +157,6 @@ impl DicdataStoreState {
         Some(shard)
     }
 
-    /// `updateUserDictionaryURL(_:forceReload:)`
     pub fn update_user_dictionary_url(&mut self, new_url: &Path, force_reload: bool) {
         if self.user_dictionary_url.as_deref() != Some(new_url) || force_reload {
             self.user_dictionary_url = Some(new_url.to_path_buf());
@@ -197,7 +173,6 @@ impl DicdataStoreState {
         }
     }
 
-    /// `updateKeyboardLanguage(_:)`
     pub fn update_keyboard_language(&mut self, new_language: KeyboardLanguage) {
         if self.keyboard_language != new_language {
             self.clear_reading_values();
@@ -212,12 +187,10 @@ impl DicdataStoreState {
         self.weak_one_off_katakana = weak;
     }
 
-    /// 学習の外の、[`LearningManager`] が覚えた経路の点（ADR-053）に効くものが変わったときに捨てる
     fn clear_reading_values(&mut self) {
         self.learning_memory_manager.reading_values.clear();
     }
 
-    /// `updateLearningConfig(_:)`
     pub fn update_learning_config(&mut self, new_config: LearningConfig) {
         if *self.learning_memory_manager.config() != new_config {
             self.static_conversion_cache_eligibility = None;
@@ -228,7 +201,6 @@ impl DicdataStoreState {
         }
     }
 
-    /// `updateMemoryLOUDS(_:)`
     pub fn update_memory_louds(&mut self, new_louds: Option<Arc<Louds>>) {
         self.memory_louds = new_louds;
         self.memory_has_loaded = true;
@@ -238,19 +210,16 @@ impl DicdataStoreState {
             .clear();
     }
 
-    /// `updateUserDictionaryLOUDS(_:)`
     pub fn update_user_dictionary_louds(&mut self, new_louds: Option<Arc<Louds>>) {
         self.user_dictionary_louds = new_louds;
         self.user_dictionary_has_loaded = true;
     }
 
-    /// `updateUserShortcutsLOUDS(_:)`
     pub fn update_user_shortcuts_louds(&mut self, new_louds: Option<Arc<Louds>>) {
         self.user_shortcuts_louds = new_louds;
         self.user_shortcuts_has_loaded = true;
     }
 
-    /// `importDynamicUserDictionary(_:shortcuts:)`
     pub fn import_dynamic_user_dictionary(
         &mut self,
         dicdata: Vec<DicdataElement>,
@@ -273,10 +242,6 @@ impl DicdataStoreState {
         }
     }
 
-    /// 辞書状態を跨いで変換結果を共有しても安全かを返す。
-    ///
-    /// 学習・動的辞書・永続ユーザ辞書のいずれかが有効な場合は、同じ入力でも
-    /// 候補列が変わり得るため共有しない。
     pub fn can_share_static_conversion_results(&mut self) -> bool {
         if let Some(eligibility) = self.static_conversion_cache_eligibility {
             return eligibility;
@@ -318,10 +283,6 @@ impl DicdataStoreState {
             .clear();
     }
 
-    /// `saveMemory()`
-    ///
-    /// # Errors
-    /// 保存できないとき。
     pub fn save_memory(&mut self) -> Result<(), LearningMemoryError> {
         let saved = self.learning_memory_manager.save();
         if !matches!(saved, Ok(false)) {
@@ -330,10 +291,6 @@ impl DicdataStoreState {
         saved.map(|_| ())
     }
 
-    /// 使わなくなった学習のファイルを消し、読み込み済みのシャードを捨てる（本家に無い。ADR-052）。
-    ///
-    /// # Errors
-    /// 消せないとき。
     pub fn remove_stale_learning_files(&mut self) -> std::io::Result<()> {
         let removed = self.learning_memory_manager.remove_stale_files();
         if !matches!(removed, Ok(false)) {
@@ -342,30 +299,18 @@ impl DicdataStoreState {
         removed.map(|_| ())
     }
 
-    /// `resetMemory()`
-    ///
-    /// # Errors
-    /// 消せないとき。
     pub fn reset_memory(&mut self) -> std::io::Result<()> {
         let reset = self.learning_memory_manager.reset_memory();
         self.reset_memory_louds_cache();
         reset
     }
 
-    /// `forgetMemory(_:)`
-    ///
-    /// # Errors
-    /// 長期記憶を書き直せないとき。
     pub fn forget_memory(&mut self, candidate: &Candidate) -> Result<(), LearningMemoryError> {
         let forgotten = self.learning_memory_manager.forget_memory(&candidate.data);
         self.reset_memory_louds_cache();
         forgotten
     }
 
-    /// 読みも同じものだけを忘れる（本家に無い）
-    ///
-    /// # Errors
-    /// 長期記憶を書き直せないとき。
     pub fn forget_memory_of_reading(
         &mut self,
         candidate: &Candidate,
@@ -377,7 +322,6 @@ impl DicdataStoreState {
         forgotten
     }
 
-    /// 学習を反映する（`updateLearningData(_:with: DicdataElement?)`）
     pub fn update_learning_data(
         &mut self,
         candidate: &Candidate,
@@ -401,7 +345,6 @@ impl DicdataStoreState {
         }
     }
 
-    /// 予測変換に基づいて学習を反映する（`updateLearningData(_:with: PostCompositionPredictionCandidate)`）
     pub fn update_learning_data_with_prediction(
         &mut self,
         candidate: &Candidate,
@@ -432,7 +375,6 @@ impl DicdataStoreState {
 mod tests {
     use super::*;
 
-    /// 覚えた経路の点（ADR-053）は、学習とユーザー辞書を変えると残らない
     #[test]
     fn reading_values_are_dropped_when_what_they_are_made_of_changes() {
         let dropped = |change: &dyn Fn(&mut DicdataStoreState)| {

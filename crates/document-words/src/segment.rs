@@ -1,5 +1,3 @@
-//! 辞書の単語と接続で、文章を単語に区切る。
-
 use std::collections::HashMap;
 use std::error::Error;
 use std::ops::Range;
@@ -10,11 +8,8 @@ use kana_kanji_converter::dictionary_management::entry::CIDData;
 
 use crate::to_katakana;
 
-/// 1 つの表記で使う単語の数。点数の高い順
 const WORDS_PER_SURFACE: usize = 12;
-/// 辞書に無い文字か、辞書に無い片仮名・英字の並びの点数
 const UNKNOWN_VALUE: f32 = -20.0;
-/// 同じ表記の違う読みとの点数の差が、これより小さければ読みは不確か
 const SURE_MARGIN: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +17,6 @@ pub enum Kind {
     Noun,
     Prefix,
     Suffix,
-    /// 辞書に無い片仮名・漢字・英字の並び
     Unknown,
     Other,
 }
@@ -42,14 +36,11 @@ impl Kind {
     }
 }
 
-/// 区切った単語
 #[derive(Debug, Clone)]
 pub struct Token<'a> {
     pub text: &'a str,
-    /// 片仮名。分からなければ `None`
     pub reading: Option<String>,
     pub kind: Kind,
-    /// 同じ表記に、同じくらい使われる違う読みが無い
     pub sure: bool,
 }
 
@@ -59,14 +50,11 @@ struct Node {
     previous: usize,
     rcid: usize,
     value: f32,
-    /// 単語の番号。辞書に無い並びは `None`
     row: Option<usize>,
 }
 
 pub struct Segmenter {
-    /// 表記の順。同じ表記の中は点数の高い順
     rows: Vec<Row>,
-    /// 先頭の字ごとの、`rows` の範囲
     starts: HashMap<char, Range<usize>>,
     connections: Vec<Vec<f32>>,
 }
@@ -83,7 +71,6 @@ fn is_kanji(c: char) -> bool {
     matches!(c, '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}' | '々')
 }
 
-/// 途中で区切らない英数字の並び
 fn is_latin(c: char) -> bool {
     c.is_ascii_alphanumeric()
 }
@@ -120,7 +107,6 @@ impl Segmenter {
         })
     }
 
-    /// `text` と同じ表記の単語の範囲
     fn words(&self, text: &str, within: &Range<usize>) -> Range<usize> {
         let rows = &self.rows[within.clone()];
         let start = rows.partition_point(|row| row.word.as_str() < text);
@@ -128,13 +114,11 @@ impl Segmenter {
         within.start + start..within.start + end
     }
 
-    /// その表記と読みの単語が辞書にあるか
     pub fn knows(&self, word: &str, reading: &str) -> bool {
         self.words(word, &(0..self.rows.len()))
             .any(|index| self.rows[index].ruby == reading)
     }
 
-    /// いちばん点数が高い区切り方
     pub fn segment<'a>(&self, text: &'a str) -> Vec<Token<'a>> {
         let chars: Vec<(usize, char)> = text.char_indices().collect();
         let count = chars.len();
@@ -245,7 +229,6 @@ impl Segmenter {
         tokens
     }
 
-    /// 名詞と格助詞（「を」「に」など）に分けられるか
     fn ends_with_particle(&self, row: &Row) -> bool {
         let all = 0..self.rows.len();
         row.word

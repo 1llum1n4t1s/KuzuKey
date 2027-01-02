@@ -1,11 +1,3 @@
-//! 変換する読みのすぐ左に確定した単語の続きとして変換する（本家に無い。ADR-038）
-//!
-//! 確定した文の終わりと読みをつなげて 1 度に変換し、左の表記だけを確定したとおりに固定したときと
-//! 同じ点数になるようにする。左の終わりを作れる単語の並びを先に数えておき、
-//! - 読みの先頭から始まる単語には、左の最後の単語につながる点数を始点に入れる。
-//! - 左の途中から読みへまたがる単語（「気に」の後の「いって」に対する「気に入っ」）は、
-//!   左に入る分を除いて、読みの先頭から始まる単語として足す。
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -20,14 +12,10 @@ use crate::PValue;
 use crate::conversion_algorithms::{LatticeIndex, LatticeNode, LatticeRange, RegisteredNode};
 use crate::input_management::{ComposingText, InputStyle};
 
-/// 作り直す左の終わりの、読みの長さの上限。辞書の語がまたがるのは近くの数語なので、長くは見ない
 const RUBY_LIMIT: usize = 10;
-/// 1 つの位置で残す、単語の並びの数の上限
 pub(super) const PATH_LIMIT: usize = 8;
-/// [`DicdataStore::reading_value`] で覚える読みの数の上限。超えたら全部捨てる
 const READING_VALUE_LIMIT: usize = 4096;
 
-/// ある位置までの単語の並びのうち、次の単語の点数に効くものだけ
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Path {
     pub(super) rcid: i64,
@@ -37,7 +25,6 @@ pub(super) struct Path {
 }
 
 impl Path {
-    /// 文頭
     pub(super) const START: Self = Self {
         rcid: CIDData::Bos.cid(),
         role: Role::Break,
@@ -45,23 +32,17 @@ impl Path {
         value: 0.0,
     };
 
-    /// 次の単語から見て同じ並びか
     pub(super) fn continues_as(&self, other: &Self) -> bool {
         self.rcid == other.rcid && self.role == other.role && self.left == other.left
     }
 }
 
-/// 左の終わりを作れる単語の並び
 #[derive(Debug)]
 pub struct LeftContext {
     words: Vec<DicdataElement>,
-    /// 最後の文節の意味の番号
     mid: i64,
-    /// 左の終わりの読み
     ruby: Vec<Character>,
-    /// 左の終わりまでの並び。いちばん良いものの点数を 0 にする
     pub(super) ends: Vec<Path>,
-    /// 左の途中の位置（読みの文字数）と、そこから左の終わりまでの表記と、そこまでの並び
     middles: Vec<(usize, String, Vec<Path>)>,
 }
 
@@ -77,12 +58,10 @@ fn join(characters: &[Character]) -> String {
     characters.iter().map(Character::as_str).collect()
 }
 
-/// 点数の高い順に並べて入れる。次の単語から見て同じ並びは、良いほうだけを残す
 fn push_path(paths: &mut Vec<Path>, path: Path) {
     push_path_of(paths, path, |path| path);
 }
 
-/// [`push_path`] と同じ。並びに、ほかの情報を添えたもの
 fn push_path_of<T>(paths: &mut Vec<T>, new: T, path_of: impl Fn(&T) -> &Path) {
     let path = *path_of(&new);
     if let Some(index) = paths
@@ -106,7 +85,6 @@ fn push_path_of<T>(paths: &mut Vec<T>, new: T, path_of: impl Fn(&T) -> &Path) {
 }
 
 impl DicdataStore {
-    /// 変換する読みの左に確定した単語を決める。本家の辞書では使わない
     pub(crate) fn set_left(&mut self, words: &[DicdataElement], state: &mut DicdataStoreState) {
         self.left = None;
         if words.is_empty() || !self.uses_scoring() {
@@ -121,6 +99,10 @@ impl DicdataStore {
         self.left = left;
     }
 
+    pub(crate) fn forget_left(&mut self) {
+        self.last_left = None;
+    }
+
     pub(crate) fn clear_left(&mut self) {
         self.left = None;
     }
@@ -129,14 +111,12 @@ impl DicdataStore {
         self.left.clone()
     }
 
-    /// 読みの最初の文節との、意味のつながりを見る相手。左の文が無ければ文末（点数は 0）
     pub(crate) fn left_mid(&self) -> i64 {
         self.left
             .as_ref()
             .map_or(MIDData::Eos.mid(), |left| left.mid)
     }
 
-    /// 並びの後ろに単語が続くときに足す点数（単語そのものの点数は含まない）
     pub(super) fn link(&mut self, path: &Path, data: &DicdataElement) -> PValue {
         let next = role(&data.word, data.lcid);
         path.value
@@ -146,7 +126,6 @@ impl DicdataStore {
             + self.get_far_value(&path.left, homophone(data))
     }
 
-    /// 並びのうち、単語が続くといちばん良いものの、点数と左の内容語
     fn best_link(&mut self, paths: &[Path], data: &DicdataElement) -> Option<(PValue, LeftWords)> {
         paths
             .iter()
@@ -154,7 +133,6 @@ impl DicdataStore {
             .reduce(|a, b| if b.0 > a.0 { b } else { a })
     }
 
-    /// 読みの先頭から始まる単語の始点
     pub(super) fn start_node(&mut self, node: &LatticeNode) -> RegisteredNode {
         let Some(left) = self.left.clone() else {
             return RegisteredNode::bos_node();
@@ -164,7 +142,6 @@ impl DicdataStore {
         RegisteredNode::after_left(value - bos, words)
     }
 
-    /// 読みの先頭から始まる単語に、左の文のために足す点数。左の文が無ければ 0
     pub(crate) fn get_left_value(&mut self, data: &DicdataElement) -> PValue {
         let Some(left) = self.left.clone() else {
             return 0.0;
@@ -173,7 +150,6 @@ impl DicdataStore {
         link.map_or(0.0, |(value, _)| value) - self.get_cc_value(CIDData::Bos.cid(), data.lcid)
     }
 
-    /// 読み `text` の `start` 文字目から始まり、`ends` の範囲の文字で終わる単語と、その読みの終わり
     fn words_from(
         &mut self,
         text: &str,
@@ -197,9 +173,6 @@ impl DicdataStore {
             .collect()
     }
 
-    /// `ruby` だけを文頭から文末まで変換したときの、最良の経路の点と表記（ADR-053）。辞書・ユーザー辞書と、
-    /// `ruby` より短い読みの学習語で作る。読みが同じ学習語は数えない。作れないときは `None`。
-    /// 結果は、学習やユーザー辞書が変わるまで覚える
     pub(super) fn reading_value(
         &mut self,
         ruby: &str,
@@ -267,8 +240,6 @@ impl DicdataStore {
         value
     }
 
-    /// 学習は確定した文をまとめて 1 語で覚え、大きな点を足す。そのままでは左の終わりの品詞が分からず、
-    /// 読みへまたがる語が負けるので、覚えた語は、辞書の語だけで左を作れないときに点を足さずに使う。
     fn build_left(
         &mut self,
         words: &[DicdataElement],
@@ -395,7 +366,6 @@ impl DicdataStore {
         })
     }
 
-    /// 左の途中から読みへまたがる単語を、読みの先頭から始まる単語にしたもの
     pub(super) fn nodes_across_left(
         &mut self,
         composing_text: &ComposingText,
@@ -413,6 +383,9 @@ impl DicdataStore {
             .unwrap_or_else(|| 0..character_count(target));
         let ends = count + ends.start..count + ends.end;
         let text = join(&left.ruby) + target;
+        if character_count(&text) != count + character_count(target) {
+            return Vec::new();
+        }
         let mut nodes = Vec::new();
         let mut found: Option<(usize, Vec<(DicdataElement, usize)>)> = None;
         for (index, rest, paths) in &left.middles {

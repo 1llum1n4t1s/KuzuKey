@@ -1,11 +1,3 @@
-//! `InputManagement/ComposingText.swift`
-//!
-//! ユーザ入力、変換対象文字列、ディスプレイされる文字列、の3つを同時にハンドルするための構造体。
-//!
-//! Swift の `Int` の位置・個数は `isize`、添字は `usize` で持つ。Swift が停止（trap）する所
-//! （負の添字・範囲外）は panic にする。`convertTarget` は元と同じく `String` で持ち、
-//! 数えるたびに書記素へ分け直す（連結で結合文字がくっつく挙動を揃えるため）。
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,22 +9,14 @@ use super::input_style_manager::InputStyleManager;
 use super::input_table::InputTable;
 use super::input_table_id::InputTableID;
 
-/// `ComposingCount`
-///
-/// 元は `ConverterAPI/Candidate.swift` にある。`prefixComplete` が使う最小限（ケースと `composite(_:_:)`）を
-/// 仮置きした。ConverterAPI を移すときにそちらへ移し、`Equatable`（`flatten` による比較）もそこで足す。
 #[derive(Clone, Debug)]
 pub enum ComposingCount {
-    /// composingText.input において対応する文字数。
     InputCount(isize),
-    /// composingText.convertTarget において対応する文字数。
     SurfaceCount(isize),
-    /// 複数のカウントの連結
     Composite(Box<ComposingCount>, Box<ComposingCount>),
 }
 
 impl ComposingCount {
-    /// `static func composite(_:_:)`: 同じ種類が並ぶときは足し合わせる。
     #[must_use]
     pub fn composite(lhs: Self, rhs: Self) -> Self {
         match (&lhs, &rhs) {
@@ -43,12 +27,9 @@ impl ComposingCount {
     }
 }
 
-/// `ComposingText.InputElement`: ユーザ入力の単位
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InputElement {
-    /// 入力された要素
     pub piece: InputPiece,
-    /// そのときの入力方式(ローマ字入力 / ダイレクト入力)
     pub input_style: InputStyle,
 }
 
@@ -58,7 +39,6 @@ impl InputElement {
         Self { piece, input_style }
     }
 
-    /// `init(character:inputStyle:)`
     #[must_use]
     pub fn from_character(character: Character, input_style: InputStyle) -> Self {
         Self::new(InputPiece::Character(character), input_style)
@@ -69,12 +49,10 @@ impl InputElement {
     }
 }
 
-/// `ComposingText.ConvertTargetElement`: inputStyle が同一であるような文字列を集積したもの。
 #[derive(Clone, Debug)]
 pub struct ConvertTargetElement {
     pub string: Vec<Character>,
     pub input_style: InputStyle,
-    /// 非 direct の入力方式の表を引き直さないためのキャッシュ
     pub cached_table: Option<Arc<InputTable>>,
 }
 
@@ -84,7 +62,6 @@ impl PartialEq for ConvertTargetElement {
     }
 }
 
-/// `differenceSuffix(to:)` の戻り値
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DifferenceSuffix {
     pub deleted_input: usize,
@@ -93,14 +70,10 @@ pub struct DifferenceSuffix {
     pub added_surface: usize,
 }
 
-/// `ComposingText`
 #[derive(Clone, Debug, Default)]
 pub struct ComposingText {
-    /// カーソルの位置。0は左端（左から右に書く言語の場合）に対応する。
     convert_target_cursor_position: isize,
-    /// ユーザの入力シーケンス。
     input: Vec<InputElement>,
-    /// 変換対象文字列。
     convert_target: String,
 }
 
@@ -114,7 +87,6 @@ impl PartialEq for ComposingText {
 
 impl Eq for ComposingText {}
 
-/// inputとsurfaceのインデックス対応関係
 #[derive(Clone, Copy)]
 struct IndexPair {
     input_index: usize,
@@ -130,7 +102,6 @@ fn to_index(n: isize) -> usize {
 }
 
 fn count_of(s: &str) -> isize {
-    // INFALLIBLE: 文字数が isize::MAX を超えることはない。
     isize::try_from(character_count(s)).unwrap_or(isize::MAX)
 }
 
@@ -138,7 +109,6 @@ fn join(chars: &[Character]) -> String {
     chars.iter().map(Character::as_str).collect()
 }
 
-/// `string.prefix(n)`（`n` が文字数より大きければ全体。負は停止）
 fn prefix_chars(chars: &[Character], n: isize) -> &[Character] {
     let n = to_index(n).min(chars.len());
     chars.get(..n).unwrap_or_default()
@@ -165,7 +135,6 @@ fn table_for(style: &InputStyle) -> Option<Arc<InputTable>> {
 }
 
 impl ComposingText {
-    /// `init(convertTargetCursorPosition:input:convertTarget:)`
     #[must_use]
     pub fn new(
         convert_target_cursor_position: isize,
@@ -194,25 +163,21 @@ impl ComposingText {
         &self.convert_target
     }
 
-    /// 変換対象文字列が存在するか否か
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.convert_target.is_empty()
     }
 
-    /// カーソルが右端に存在するか
     #[must_use]
     pub fn is_at_end_index(&self) -> bool {
         count_of(&self.convert_target) == self.convert_target_cursor_position
     }
 
-    /// カーソルが左端に存在するか
     #[must_use]
     pub fn is_at_start_index(&self) -> bool {
         self.convert_target_cursor_position == 0
     }
 
-    /// カーソルより前の変換対象
     #[must_use]
     pub fn convert_target_before_cursor(&self) -> String {
         join(prefix_chars(
@@ -221,8 +186,6 @@ impl ComposingText {
         ))
     }
 
-    /// 独立セグメントの境界にあたるインデックスのリストを作成し、返す。
-    /// 独立セグメントとは、編集しても他の部分に影響を与えない部分。
     fn get_independent_segment_boundaries(&self) -> Vec<IndexPair> {
         let mut boundaries = vec![IndexPair {
             input_index: 0,
@@ -258,9 +221,6 @@ impl ComposingText {
         boundaries
     }
 
-    /// `targetSurfaceIndex` に対応する input の位置を無理やり作り出す関数。
-    /// 例えば `input` が `[k, y, o, u]` で `targetSurfaceIndex` が `2` の場合、
-    /// `input` を `[き, ょ, u]` と置き換えた上で、`き|` と考えて `1` を返す。
     fn force_get_input_cursor_position(&mut self, target_surface_index: isize) -> usize {
         let surface_len = count_of(&self.convert_target);
         if target_surface_index <= 0 {
@@ -311,7 +271,6 @@ impl ComposingText {
         )
     }
 
-    /// `diff(from:to:)`: 共通の先頭を除いた、消す文字数と足す文字列。
     fn diff(old: &[Character], new: &str) -> (isize, String) {
         let new_chars = characters(new);
         let common = old
@@ -323,7 +282,6 @@ impl ComposingText {
         (delete, join(new_chars.get(common..).unwrap_or_default()))
     }
 
-    /// 現在のカーソル位置に文字を追加する関数
     pub fn insert_str_at_cursor_position(&mut self, string: &str, input_style: &InputStyle) {
         self.insert_at_cursor_position(
             characters(string)
@@ -333,7 +291,6 @@ impl ComposingText {
         );
     }
 
-    /// 現在のカーソル位置に文字を追加する関数
     pub fn insert_at_cursor_position(&mut self, mut elements: Vec<InputElement>) {
         if elements.is_empty() {
             return;
@@ -369,7 +326,6 @@ impl ComposingText {
         self.convert_target_cursor_position += count_of(&input);
     }
 
-    /// 現在のカーソル位置から（左から右に書く言語では）右側の文字を削除する関数
     pub fn delete_forward_from_cursor_position(&mut self, count: isize) {
         let count =
             (count_of(&self.convert_target) - self.convert_target_cursor_position).min(count);
@@ -380,9 +336,6 @@ impl ComposingText {
         self.delete_backward_from_cursor_position(count);
     }
 
-    /// 現在のカーソル位置から（左から右に書く言語では）左側の文字を削除する関数。
-    /// エッジケースとして、`sha: しゃ|` の状態で1文字消すような場合がある。この場合、
-    /// `[s, h, a]` を `[し, ゃ]` に変換した上で「ゃ」を削除する。
     pub fn delete_backward_from_cursor_position(&mut self, count: isize) {
         let count = self.convert_target_cursor_position.min(count);
 
@@ -417,7 +370,6 @@ impl ComposingText {
         self.convert_target = Self::get_convert_target(self.input.iter());
     }
 
-    /// 現在のカーソル位置からカーソルを動かす関数。実際に動かした文字数を返す。
     pub fn move_cursor_from_cursor_position(&mut self, count: isize) -> isize {
         let count = (count_of(&self.convert_target) - self.convert_target_cursor_position)
             .min(count)
@@ -426,7 +378,6 @@ impl ComposingText {
         count
     }
 
-    /// 文頭の方を確定させる関数
     pub fn prefix_complete(&mut self, composing_count: &ComposingCount) {
         match composing_count {
             ComposingCount::InputCount(corresponding_count) => {
@@ -460,7 +411,6 @@ impl ComposingText {
         }
     }
 
-    /// 現在のカーソル位置までの文字で `ComposingText` を作成し、返す
     #[must_use]
     pub fn prefix_to_cursor_position(&self) -> Self {
         let mut text = self.clone();
@@ -473,7 +423,6 @@ impl ComposingText {
         text
     }
 
-    /// input の位置から convertTarget の位置への対応。
     #[must_use]
     pub fn input_index_to_surface_index_map(&self) -> HashMap<usize, usize> {
         if self.has_identity_input_surface_index_mapping() {
@@ -512,7 +461,6 @@ impl ComposingText {
             .collect()
     }
 
-    /// 戻り値は deletedCount。
     pub fn update_convert_target_elements(
         current_elements: &mut Vec<ConvertTargetElement>,
         new_element: &InputElement,
@@ -570,7 +518,6 @@ impl ComposingText {
         }
     }
 
-    /// 戻り値は deletedCount。
     pub fn update_convert_target(
         convert_target: &mut Vec<Character>,
         cached_table: Option<&InputTable>,
@@ -603,8 +550,6 @@ impl ComposingText {
 }
 
 impl ComposingText {
-    /// 2つの `ComposingText` のデータを比較し、差分を計算する。
-    /// `convertTarget` との整合性をとるため、`convertTarget` に合わせた上で比較する。
     #[must_use]
     pub fn difference_suffix(&self, previous_data: &Self) -> DifferenceSuffix {
         let common = self

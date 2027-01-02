@@ -1,7 +1,3 @@
-//! ユーザー辞書を LOUDS にする前後の計測（手で流す。結果は ADR-033 に書く）。
-//!
-//! `cargo test -p kuzukey-server --release --test user_dictionary_bench -- --ignored --nocapture`
-
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -20,7 +16,6 @@ use kuzukey_server::user_dictionary_cache;
 mod common;
 use common::dictionary_directory;
 
-/// 決まった乱数（線形合同法）。
 struct Random(u64);
 
 impl Random {
@@ -33,7 +28,6 @@ impl Random {
     }
 }
 
-/// 読み 2〜8 文字のひらがなをカタカナにした、(語, 短縮よみ) の合成辞書。5% が短縮よみ。
 fn synthetic(count: usize) -> (Vec<DicdataElement>, Vec<DicdataElement>) {
     let kana: Vec<char> = ('ぁ'..='ん').collect();
     let mut random = Random(42);
@@ -93,7 +87,6 @@ fn converter() -> KanaKanjiConverter {
     KanaKanjiConverter::with_dictionary_url(&dictionary_directory(), true)
 }
 
-/// 1 打鍵（1 文字入力）ごとに候補を求め、その平均 (ms) を返す。
 fn per_keystroke_ms(
     converter: &mut KanaKanjiConverter,
     url: &Path,

@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/Core/PredictionProcessing.swift`: 確定後の予測変換に関係する実装
-
 use swift_utils::array_utils::has_prefix;
 use swift_utils::characters;
 
@@ -16,7 +14,6 @@ use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::input_management::ComposingCount;
 
 impl Kana2Kanji {
-    /// `mergeCandidates(_:_:)`
     #[must_use]
     pub fn merge_candidates(&mut self, left: &Candidate, right: &Candidate) -> Candidate {
         let (Some(left_last), Some(right_first)) = (left.data.last(), right.data.first()) else {
@@ -51,8 +48,6 @@ impl Kana2Kanji {
         )
     }
 
-    /// `getPredictionCandidates(prepart:N_best:dicdataStoreState:)`（確定後の予測変換）。
-    /// ComposingText を取る `getPredictionCandidates` と区別するため、名前に `post_composition` を付けた。
     pub fn get_post_composition_prediction_candidates(
         &mut self,
         prepart: &Candidate,
@@ -168,9 +163,6 @@ impl Kana2Kanji {
         result
     }
 
-    /// `getZeroHintPredictionCandidates(preparts:N_best:)`: 入力がない状態から、妥当な候補を探す。
-    ///
-    /// 「食べちゃ-てる」「食べちゃ-いる」などの間抜けな候補を返すことが多いため、学習によるもの以外を無効化している。
     pub fn get_zero_hint_prediction_candidates(
         &mut self,
         preparts: &[Candidate],

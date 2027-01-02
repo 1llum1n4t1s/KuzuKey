@@ -1,5 +1,3 @@
-//! Rust が使う Unicode ライブラリ（unicode-segmentation・unicode-normalization）を、
-//! Swift 6.4.3 の実測（`tests/golden/unicode.json`・`segmentation.json`）と全スカラーで比べる。
 #![expect(
     clippy::unwrap_used,
     reason = "テストの補助関数。固定の入力・同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -53,7 +51,6 @@ fn all_chars() -> impl Iterator<Item = char> {
     (0..=0x10_FFFFu32).filter_map(char::from_u32)
 }
 
-/// 比べた結果の差を、版の差として MAP.md に書く。
 fn report(name: &str, diffs: &[String]) {
     assert!(
         diffs.is_empty(),

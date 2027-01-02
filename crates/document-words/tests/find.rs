@@ -1,11 +1,8 @@
-//! 配布するものと同じ辞書（`scripts/Build-Dictionary.ps1`）で、文章から言葉を拾う。
-
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use document_words::{Finder, FoundWord};
 
-/// 辞書を読むのは遅いので、全部のテストで 1 つを使う
 static FINDER: LazyLock<Mutex<Finder>> = LazyLock::new(|| {
     let dictionary =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/dictionary/Dictionary");

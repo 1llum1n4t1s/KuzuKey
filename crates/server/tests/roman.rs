@@ -1,5 +1,3 @@
-//! ローマ字立ち直り（`input.roman_recovery`）の打鍵ごとの読み。
-
 mod common;
 
 fn readings(recovery: bool, inputs: &[&str]) -> Vec<String> {

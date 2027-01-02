@@ -1,5 +1,3 @@
-//! `Zenz/ZenzContext.swift`
-
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -20,12 +18,10 @@ use crate::converter_api::{Candidate, KeyboardLanguage};
 use crate::dictionary_management::entry::DicdataElement;
 use crate::input_management::composing_text::InputElement;
 
-/// `Mutex` を、毒化していても使い続けて借りる（元の `NSLock` に毒化は無い）。
 pub(crate) fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `enum ZenzError`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ZenzError {
     CouldNotLoadModel { path: String },
@@ -45,7 +41,6 @@ impl std::fmt::Display for ZenzError {
 
 impl std::error::Error for ZenzError {}
 
-/// `ZenzResolvedConversionCacheKey`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ZenzResolvedConversionCacheKey {
     pub input: Vec<InputElement>,
@@ -57,7 +52,6 @@ pub struct ZenzResolvedConversionCacheKey {
     pub inference_limit: isize,
 }
 
-/// `ZenzDraftConversionCacheKey`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ZenzDraftConversionCacheKey {
     pub input: Vec<InputElement>,
@@ -68,14 +62,12 @@ pub struct ZenzDraftConversionCacheKey {
     pub prefix_constraint: PrefixConstraint,
 }
 
-/// `ZenzDraftConversion`
 #[derive(Clone, Debug)]
 pub struct ZenzDraftConversion {
     pub result_prevs: Vec<RegisteredNode>,
     pub result_lattice_head: Arc<ZenzResolvedLatticeHead>,
 }
 
-/// `ZenzResolvedConversion`
 #[derive(Clone, Debug)]
 pub struct ZenzResolvedConversion {
     pub result_prevs: Vec<RegisteredNode>,
@@ -84,16 +76,13 @@ pub struct ZenzResolvedConversion {
     pub satisfying_candidate: Candidate,
 }
 
-/// `ZenzResolvedLatticeNode`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ZenzResolvedLatticeNode {
     pub data: DicdataElement,
     pub range: LatticeRange,
-    /// [`LatticeNode`](crate::conversion_algorithms::LatticeNode) の同じ名前の印
     pub one_off_katakana: bool,
 }
 
-/// `ZenzResolvedLatticeHead`（不変。キャッシュ間で共有する）
 #[derive(Debug)]
 pub struct ZenzResolvedLatticeHead {
     pub nodes: Vec<ZenzResolvedLatticeNode>,
@@ -101,7 +90,6 @@ pub struct ZenzResolvedLatticeHead {
 }
 
 impl ZenzResolvedLatticeHead {
-    /// `init(nodes:)`（`fingerprint` は `nodes.hashValue`）
     #[must_use]
     pub fn new(nodes: Vec<ZenzResolvedLatticeNode>) -> Self {
         let mut hasher = DefaultHasher::new();
@@ -113,13 +101,11 @@ impl ZenzResolvedLatticeHead {
     }
 }
 
-/// LRU の 1 項目
 struct Entry<V> {
     value: V,
     access_index: u64,
 }
 
-/// `entries.min(by: accessIndex)` のキー（`accessIndex` は一意なので一意に決まる）
 fn oldest_key<K: Clone, V>(entries: &HashMap<K, Entry<V>>) -> Option<K> {
     entries
         .iter()
@@ -127,8 +113,6 @@ fn oldest_key<K: Clone, V>(entries: &HashMap<K, Entry<V>>) -> Option<K> {
         .map(|(key, _)| key.clone())
 }
 
-/// `ZenzResolvedConversionCache` と `ZenzDraftConversionCache` の共通部分
-/// （どちらも「入れてから、上限を超えたら最も古いものを 1 つ捨てる」LRU）。
 struct SharedHeadLruCache<K, V> {
     capacity: isize,
     state: Mutex<SharedHeadLruState<K, V>>,
@@ -213,13 +197,11 @@ impl<K: Clone + Eq + Hash, V: Clone + HasLatticeHead> SharedHeadLruCache<K, V> {
     }
 }
 
-/// `ZenzDraftConversionCache`（元は internal。同じ入力・制約から得た不変の draft 経路を共有する LRU）
 pub struct ZenzDraftConversionCache {
     inner: SharedHeadLruCache<ZenzDraftConversionCacheKey, ZenzDraftConversion>,
 }
 
 impl ZenzDraftConversionCache {
-    /// `init(capacity:)`
     #[must_use]
     pub fn new(capacity: isize) -> Self {
         Self {
@@ -227,31 +209,22 @@ impl ZenzDraftConversionCache {
         }
     }
 
-    /// `value(for:)`
     #[must_use]
     pub fn value(&self, key: &ZenzDraftConversionCacheKey) -> Option<ZenzDraftConversion> {
         self.inner.value(key)
     }
 
-    /// `insert(_:for:)`
     pub fn insert(&self, value: ZenzDraftConversion, key: ZenzDraftConversionCacheKey) {
         self.inner.insert(value, key);
     }
 }
 
-/// プロンプトのトークン列のキャッシュ（元は `NSCache<NSString, ZenzTokenArrayBox>` で `countLimit` = 128）。
-///
-/// `NSCache` は上限を超えたときに何を捨てるかが未規定なので、ここでは最も長く使われていないものを捨てる。
 struct PromptTokenCache {
     capacity: isize,
     entries: HashMap<String, Entry<Vec<NeuralToken>>>,
     access_index: u64,
 }
 
-/// 1 つの `KanaKanjiConverter` 内で再利用する Zenzai のメモ化キャッシュ。
-///
-/// モデルや native context とは所有者を分け、別 Converter 間では共有しない。一方、
-/// `stopComposition()` は入力中の状態だけを終了する API なので、このキャッシュは composition を跨いで保持する。
 pub struct ZenzaiMemoizationCache {
     evaluation_cache: ZenzEvaluationCache,
     resolved_conversion_cache:
@@ -267,8 +240,6 @@ impl Default for ZenzaiMemoizationCache {
 }
 
 impl ZenzaiMemoizationCache {
-    /// `init(evaluationCapacity:resolvedConversionCapacity:draftConversionCapacity:promptTokenCapacity:)`
-    /// （既定値 256, 64, 128, 128 は [`Default`]）
     #[must_use]
     pub fn new(
         evaluation_capacity: isize,
@@ -288,7 +259,6 @@ impl ZenzaiMemoizationCache {
         }
     }
 
-    /// `cachedEvaluation(for:)`
     #[must_use]
     pub fn cached_evaluation(
         &self,
@@ -297,12 +267,10 @@ impl ZenzaiMemoizationCache {
         self.evaluation_cache.value(key)
     }
 
-    /// `cacheEvaluation(_:for:)`
     pub fn cache_evaluation(&self, result: CandidateEvaluationResult, key: ZenzEvaluationCacheKey) {
         self.evaluation_cache.insert(result, key);
     }
 
-    /// `cachedResolvedConversion(for:)`
     #[must_use]
     pub fn cached_resolved_conversion(
         &self,
@@ -311,7 +279,6 @@ impl ZenzaiMemoizationCache {
         self.resolved_conversion_cache.value(key)
     }
 
-    /// `cacheResolvedConversion(_:for:)`
     pub fn cache_resolved_conversion(
         &self,
         value: ZenzResolvedConversion,
@@ -320,7 +287,6 @@ impl ZenzaiMemoizationCache {
         self.resolved_conversion_cache.insert(value, key);
     }
 
-    /// `cachedDraftConversion(for:)`
     #[must_use]
     pub fn cached_draft_conversion(
         &self,
@@ -329,7 +295,6 @@ impl ZenzaiMemoizationCache {
         self.draft_conversion_cache.value(key)
     }
 
-    /// `cacheDraftConversion(_:for:)`
     pub fn cache_draft_conversion(
         &self,
         value: ZenzDraftConversion,
@@ -338,7 +303,6 @@ impl ZenzaiMemoizationCache {
         self.draft_conversion_cache.insert(value, key);
     }
 
-    /// `cachedEvaluationPromptTokens(for:)`
     #[must_use]
     pub fn cached_evaluation_prompt_tokens(&self, prompt: &str) -> Option<Vec<NeuralToken>> {
         let mut cache = lock_ignoring_poison(&self.evaluation_prompt_token_cache);
@@ -349,7 +313,6 @@ impl ZenzaiMemoizationCache {
         Some(entry.value.clone())
     }
 
-    /// `cacheEvaluationPromptTokens(_:for:)`
     pub fn cache_evaluation_prompt_tokens(&self, tokens: Vec<NeuralToken>, prompt: &str) {
         let mut cache = lock_ignoring_poison(&self.evaluation_prompt_token_cache);
         cache.access_index = cache.access_index.wrapping_add(1);
@@ -372,9 +335,6 @@ impl ZenzaiMemoizationCache {
     }
 }
 
-/// 同時に強参照するモデルを 1 個に制限する、プロセス共通のモデルキャッシュ（元は `NSCache`、`countLimit` = 1）。
-///
-/// 呼び出し側の `ZenzContext` もモデルを強参照するため、使用中のモデルが解放されることはない。
 static SHARED_MODEL_CACHE: Mutex<Option<(String, Arc<NeuralRuntimeModel>)>> = Mutex::new(None);
 
 fn shared_model(path: &str) -> Result<Arc<NeuralRuntimeModel>, ZenzError> {
@@ -389,7 +349,6 @@ fn shared_model(path: &str) -> Result<Arc<NeuralRuntimeModel>, ZenzError> {
     Ok(model)
 }
 
-/// `ZenzContext`
 pub struct ZenzContext {
     shared_model: Arc<NeuralRuntimeModel>,
     context: NeuralRuntimeContext,
@@ -399,14 +358,8 @@ pub struct ZenzContext {
 impl ZenzContext {
     const EVAL_SEQ_ID: i32 = 0;
     const INPUT_PREDICTION_SEQ_ID: i32 = 1;
-    /// 打鍵ごとの推論に使うスレッド数の上限。
     const INTERACTIVE_THREAD_LIMIT: isize = 4;
 
-    /// 対話的な推論に使う CPU スレッド数を実行環境のトポロジーから決定する。
-    ///
-    /// Windows には「最高性能クラスタの物理コア数」の取得が無い（元は Darwin だけ）ので、論理 CPU 数だけで決める。
-    /// 本家の上限（8）より小さい 4 までにする。ほかのアプリが CPU を使っているとき、スレッドを増やすほど
-    /// 待ち合わせが長くなって打鍵ごとの変換が極端に遅くなる（ADR-050）。
     fn inference_thread_count() -> i32 {
         let active_processor_count = std::thread::available_parallelism().map_or(1, usize::from);
         let active_processor_count = isize::try_from(active_processor_count).unwrap_or(isize::MAX);
@@ -415,7 +368,6 @@ impl ZenzContext {
         i32::try_from(count).unwrap_or(i32::MAX)
     }
 
-    /// `selectInferenceThreadCount(activeProcessorCount:performanceCoreCount:)`
     #[must_use]
     pub fn select_inference_thread_count(
         active_processor_count: isize,
@@ -438,10 +390,6 @@ impl ZenzContext {
         (active_processor_count - reserved_processor_count).clamp(1, 8)
     }
 
-    /// `createContext(path:)`
-    ///
-    /// # Errors
-    /// モデルまたは context を作れないとき。
     pub fn create_context(path: &str) -> Result<Self, ZenzError> {
         let shared_model = shared_model(path)?;
         let context = shared_model.make_context(Self::inference_thread_count())?;
@@ -452,10 +400,6 @@ impl ZenzContext {
         })
     }
 
-    /// `resetContext()`
-    ///
-    /// # Errors
-    /// context を作れないとき。
     pub fn reset_context(&mut self) -> Result<(), ZenzError> {
         self.context = self
             .shared_model
@@ -464,7 +408,6 @@ impl ZenzContext {
         Ok(())
     }
 
-    /// `getLogits(tokens:logits_start_index:seqId:)`。成功なら `logits_start_index` 番目以降の各トークンの出力行。
     fn get_logits(
         &mut self,
         tokens: &[NeuralToken],
@@ -545,13 +488,11 @@ impl ZenzContext {
         Some(logits)
     }
 
-    /// `normalizeForModel(_:)`
     #[must_use]
     pub fn normalize_for_model(&self, text: &str) -> String {
         Self::preprocess_text(text)
     }
 
-    /// `encodeEvaluationPrompt(_:memoizationCache:)`
     pub fn encode_evaluation_prompt(
         &self,
         prompt: &str,
@@ -565,19 +506,16 @@ impl ZenzContext {
         tokens
     }
 
-    /// `encode(_:addBOS:addEOS:)`
     #[must_use]
     pub fn encode(&self, text: &str, add_bos: bool, add_eos: bool) -> Vec<NeuralToken> {
         self.tokenize(&Self::preprocess_text(text), add_bos, add_eos)
     }
 
-    /// `encodeRaw(_:addBOS:addEOS:)`
     #[must_use]
     pub fn encode_raw(&self, text: &str, add_bos: bool, add_eos: bool) -> Vec<NeuralToken> {
         self.tokenize(text, add_bos, add_eos)
     }
 
-    /// `evaluationLogits(tokens:startOffset:)`
     pub fn evaluation_logits(
         &mut self,
         tokens: &[NeuralToken],
@@ -586,7 +524,6 @@ impl ZenzContext {
         self.get_logits(tokens, start_offset, Self::EVAL_SEQ_ID)
     }
 
-    /// `inputPredictionLogits(tokens:startOffset:)`
     pub fn input_prediction_logits(
         &mut self,
         tokens: &[NeuralToken],
@@ -595,19 +532,16 @@ impl ZenzContext {
         self.get_logits(tokens, start_offset, Self::INPUT_PREDICTION_SEQ_ID)
     }
 
-    /// `vocabSize`
     #[must_use]
     pub fn vocab_size(&self) -> usize {
         self.shared_model.vocabulary_size()
     }
 
-    /// `eosToken`
     #[must_use]
     pub fn eos_token(&self) -> NeuralToken {
         self.shared_model.eos()
     }
 
-    /// `decodeTokens(_:)`（UTF-8 として読めなければ空文字列）
     #[must_use]
     pub fn decode_tokens(&self, tokens: &[NeuralToken]) -> String {
         let bytes: Vec<u8> = tokens
@@ -617,8 +551,6 @@ impl ZenzContext {
         String::from_utf8(bytes).unwrap_or_default()
     }
 
-    /// replace space into ideographic space (　) for zenz tokenizer
-    /// replace newline into null for zenz tokenizer
     fn preprocess_text(text: &str) -> String {
         replacing_occurrences(&replacing_occurrences(text, " ", "\u{3000}"), "\n", "")
     }
@@ -634,7 +566,6 @@ impl ZenzContext {
         swift_tokens
     }
 
-    /// `tokenToPiece(token:)`。終端の NUL を含まない。
     #[must_use]
     pub fn token_to_piece(&self, token: NeuralToken) -> Vec<u8> {
         self.shared_model.token_piece(token)
@@ -645,7 +576,6 @@ impl ZenzContext {
 mod tests {
     use super::*;
 
-    /// `cargo test -p kana-kanji-converter --features zenzai-cpu --lib after_a_failed -- --ignored`
     #[test]
     #[ignore = "Zenzai のモデルが要る"]
     fn decodes_again_after_a_failed_decode() {

@@ -1,8 +1,3 @@
-//! `Sources/CliTool/Anco.swift` と、`CommandParser` の下り解析（`descendingParse`）。
-//!
-//! コマンドは木（ルート → `run`・`session`・`evaluate`・`zenz_evaluate`・`dict`（`read`・`build`）・`ngram`
-//! （`train`・`inference`）・`help`）で、ルートの `run` が既定のサブコマンド。
-
 use crate::argument_parser::{
     ArgumentDefinition, BuiltInFlag, Name, ParsedValues, ParserError, SplitArguments, ValueType,
     check_for_built_in_flags, check_leftover, error_message, help_message, lenient_parse,
@@ -18,10 +13,8 @@ use crate::{
     help_text, ngram_command, run_command, session_command, zenz_evaluate_command,
 };
 
-/// 停止（`fatalError`・範囲外の添字など）した Windows のプロセスの終了コード（`0xC000001D`）
 const CRASH_EXIT_CODE: i32 = -1_073_741_795;
 
-/// コマンドの木の節
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Node {
     Root,
@@ -39,7 +32,6 @@ enum Node {
 }
 
 impl Node {
-    /// ルートの子（宣言の順。`help` は暗黙に足される）
     const ROOT_CHILDREN: [Node; 7] = [
         Node::Run,
         Node::Dict,
@@ -133,7 +125,6 @@ impl Node {
         }
     }
 
-    /// `Usage:` の本体（`anco ...`）
     fn usage_line(self) -> &'static str {
         match self {
             Self::Root => "anco <subcommand>",
@@ -161,7 +152,6 @@ impl Node {
         }
     }
 
-    /// `See 'anco x --help'` の `anco x`
     fn command_names(self) -> &'static str {
         match self {
             Self::Root => "anco",
@@ -179,7 +169,6 @@ impl Node {
         }
     }
 
-    /// `help` コマンド自身は `helpNames: []` なので、`See '...' for more information.` が付かない。
     fn usage(self) -> String {
         if self == Self::Help {
             format!("Usage: {}", self.usage_line())
@@ -189,7 +178,6 @@ impl Node {
     }
 }
 
-/// 解析の誤りを出す（終了コード 160）。
 fn parse_error(io: &mut Io<'_>, node: Node, error: &ParserError) -> Outcome {
     let set = node.definitions();
     let text = validation_text(
@@ -201,13 +189,11 @@ fn parse_error(io: &mut Io<'_>, node: Node, error: &ParserError) -> Outcome {
     Outcome::Exit(160)
 }
 
-/// 本文を出して正常終了（`print` が 1 つ改行を足す）
 fn show_text(io: &mut Io<'_>, text: &str) -> Outcome {
     io.print(text.strip_suffix('\n').unwrap_or(text));
     Outcome::Exit(0)
 }
 
-/// `help` コマンドが指す節（`commandStack(for:)`: 見つからない名前で止まる）
 fn help_target(subcommands: &[String]) -> Node {
     let mut node = Node::Root;
     for name in subcommands {
@@ -219,7 +205,6 @@ fn help_target(subcommands: &[String]) -> Node {
     node
 }
 
-/// `--generate-completion-script` の要求（`checkForCompletionScriptRequest`）
 fn completion_request(io: &mut Io<'_>, split: &SplitArguments) -> Outcome {
     const SHELLS: &str =
         "Please use --generate-completion-script=<shell> with one of:\n    zsh bash fish";
@@ -315,7 +300,6 @@ pub fn main(args: &[String], env: &Environment, io: &mut Io<'_>) -> Outcome {
     finish(io, result)
 }
 
-/// 葉のコマンドを動かす（`run()`）。`help` と、サブコマンドを持つ節（`dict`・`ngram`）はヘルプを出す。
 fn run_node(
     node: Node,
     values: &ParsedValues,
@@ -342,7 +326,6 @@ fn run_node(
     }
 }
 
-/// `exit(withError:)`
 fn finish(io: &mut Io<'_>, result: Result<(), CliError>) -> Outcome {
     match result {
         Ok(()) => Outcome::Exit(0),

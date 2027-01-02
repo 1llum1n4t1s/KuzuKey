@@ -17,16 +17,11 @@ use tower::service_fn;
 
 use super::{rewrite, settings, state::IMEState};
 
-/// server と ui の両方につなぐのを待つ時間
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
-/// つながらなかったときに、次に試すまでの時間
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
-/// server の応答を待つ時間。呼び出したアプリの画面を止め続けないために区切る
 const SERVER_TIMEOUT: Duration = Duration::from_secs(3);
-/// ui の応答を待つ時間。ui は受け取ってすぐ返すので、server より短くする
 const UI_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// 応答を待つ時間が切れたことの印。
 #[derive(Debug)]
 pub struct TimedOut;
 
@@ -42,26 +37,18 @@ pub fn is_timeout(error: &anyhow::Error) -> bool {
     error.downcast_ref::<TimedOut>().is_some()
 }
 
-/// 送り直しで、応答を待つ長さ。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Wait {
-    /// 打鍵の途中や、打っていない間。アプリを長く止めない
     Short,
-    /// 確定や変換のキー
     Long,
 }
 
-/// 待つ時間と、切れたときに相手を固まったとみなすか。
 #[derive(Clone, Copy)]
 enum Limit {
-    /// 切れたら印を付ける。この接続の同じ相手への呼び出しは、以後は待たない
     Marking(Duration),
-    /// もともと短く区切る呼び出し。遅いだけのことがあるので、印を付けない
     Passing(Duration),
 }
 
-/// RPC を `limit` まで待つ。相手に印（`stuck`）があれば、待たずに期限切れにする。
-/// 1 打鍵の呼び出しが重なっても、アプリの画面を止める時間が足し合わさらないように。
 fn within<T>(
     runtime: &tokio::runtime::Runtime,
     stuck: &AtomicBool,
@@ -83,7 +70,6 @@ fn within<T>(
     }
 }
 
-/// CPU が混んでいても、応答を受け取るスレッドが待たされないようにする。受け取るだけで、計算はしない。
 fn raise_thread() {
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
@@ -108,22 +94,15 @@ pub struct Candidates {
     pub sub_texts: Vec<String>,
     pub hiragana: String,
     pub corresponding_count: Vec<i32>,
-    /// 学習で覚えた語を含むか（texts と同じ順）
     pub learned: Vec<bool>,
-    /// 各候補が表す読み（texts と同じ順。ひらがな。分からなければ空）
     pub readings: Vec<String>,
-    /// 校正支援が足した候補の説明（texts と同じ順。無ければ空）
     pub notes: Vec<String>,
-    /// カーソルより後の読み。空ならカーソルは末尾
     pub after_cursor: String,
-    /// 打った文字
     pub input: String,
-    /// 先頭の何件が予測か
     pub prediction_count: usize,
 }
 
 impl Candidates {
-    /// 入力中に表示する候補（予測のすぐ後）の位置。予測しか無ければ 0。
     pub fn live_index(&self) -> usize {
         if self.prediction_count < self.texts.len() {
             self.prediction_count
@@ -132,7 +111,6 @@ impl Candidates {
         }
     }
 
-    /// `index` 番目を外す。
     pub fn remove(&mut self, index: usize) {
         fn drop_at<T>(items: &mut Vec<T>, index: usize) {
             if index < items.len() {
@@ -150,14 +128,12 @@ impl Candidates {
         }
     }
 
-    /// 一覧の内容を表す番号。ui が知らせる×が、今の一覧のものかを確かめる。
     pub fn list_id(&self) -> u32 {
         let mut hasher = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&self.texts, &mut hasher);
         std::hash::Hasher::finish(&hasher) as u32
     }
 
-    /// 文節変換の応答の候補へ詰め替える（先頭の候補以外に続きは無い）。
     pub fn set_clause_candidates(
         &mut self,
         texts: Vec<String>,
@@ -196,11 +172,6 @@ pub fn candidates_from(
     })
 }
 
-/// RPC の失敗が、server・ui とのつながりが切れたことによるものか。
-///
-/// つながりの失敗は、`Status` の `source` に tonic の通信のエラー（`transport::Error`）を持つ。
-/// つながっている間に切れたときは `Unknown`、つなぎ直しに失敗したときは `Unavailable` で返る。
-/// server が返したエラー（`source` が無い `Status`）や、こちらの待ち時間切れは、アプリケーションの失敗なので含めない。
 pub fn is_disconnected(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause.is::<tonic::transport::Error>()
@@ -210,7 +181,6 @@ pub fn is_disconnected(error: &anyhow::Error) -> bool {
     })
 }
 
-/// つながらなかった理由が、遅いだけか、動いていないかを残す。
 fn note_failed_connection(error: &anyhow::Error) {
     if let Ok(mut state) = IMEState::get() {
         if is_timeout(error) {
@@ -259,7 +229,6 @@ impl IPCService {
         })
     }
 
-    /// つないであれば複製を返す。まだなら、前の試行から時間が経ったときだけつなぎ直す。
     pub fn connected() -> Option<Self> {
         let stored = {
             let mut state = IMEState::get().ok()?;
@@ -289,7 +258,6 @@ impl IPCService {
         }
     }
 
-    /// 間隔に関係なくつなぎ直す（Activate 用）。失敗したら、今の接続を残す。
     pub fn reconnect() {
         if let Ok(mut state) = IMEState::get() {
             state.retry.reset();
@@ -306,7 +274,6 @@ impl IPCService {
         }
     }
 
-    /// 期限切れの印が無い接続にする。印があるか、接続が無ければ、つなぎ直す。
     pub fn ensure_responsive() -> bool {
         let usable = || {
             IMEState::get().is_ok_and(|state| {
@@ -323,7 +290,6 @@ impl IPCService {
         usable()
     }
 
-    /// 保存した接続を捨てる。次のキーからは、`connected()` の間隔でつなぎ直す（その間のキーはアプリに通す）。
     pub fn discard() {
         let previous = {
             let Ok(mut state) = IMEState::get() else {
@@ -340,7 +306,6 @@ impl IPCService {
         self.server_stuck.load(Ordering::Relaxed) || self.ui_stuck.load(Ordering::Relaxed)
     }
 
-    /// 期限切れの印が付いた接続を捨てる。入力していないときにだけ呼ぶ。
     pub fn discard_if_stuck() {
         let stuck = IMEState::get()
             .is_ok_and(|state| state.ipc_service.as_ref().is_some_and(Self::is_stuck));
@@ -352,8 +317,6 @@ impl IPCService {
         }
     }
 
-    /// つないだ直後の処理をして保存し、使う接続を返す。
-    /// `replace` でなければ、別のスレッドが先につないだものを残す。
     fn keep(mut self, replace: bool) -> Option<Self> {
         let config = settings::get(&mut self);
         let previous = {
@@ -370,7 +333,6 @@ impl IPCService {
 }
 
 impl IPCService {
-    /// 前の入力を捨てさせる。遅れている要求を全部終えてから応答するので、追い付いたかの確かめを兼ねる。
     pub fn catch_up(&mut self, wait: Wait) -> anyhow::Result<()> {
         let limit = match wait {
             Wait::Short => Limit::Passing(CONNECT_TIMEOUT),
@@ -402,8 +364,6 @@ impl IPCService {
         candidates_from(response.composing_text)
     }
 
-    /// 言い換えを頼む。受信は runtime の上で行い、`inbox` に積んで `notify` を呼ぶ。
-    /// タスクに `IPCService` は持たせない（中の runtime を、その runtime の中で捨てると panic する）。
     pub fn rewrite(
         &self,
         text: String,
@@ -435,7 +395,6 @@ impl IPCService {
             .abort_handle()
     }
 
-    /// server から、client が使う設定（ライブ変換を使うか、`keys` の JSON）を受け取る。
     pub fn get_client_config(&mut self) -> anyhow::Result<shared::proto::GetClientConfigResponse> {
         let request = tonic::Request::new(shared::proto::GetClientConfigRequest {
             app: super::settings::app_name(),
@@ -448,7 +407,6 @@ impl IPCService {
         )
     }
 
-    /// server に設定アプリを開かせる。古い server は知らないので失敗する。
     pub fn open_settings(
         &mut self,
         page: shared::proto::open_settings_request::Page,
@@ -508,8 +466,6 @@ impl IPCService {
         Ok(response)
     }
 
-    /// 確定済みの文字列を文節変換し直す。古い server は知らないので失敗する。
-    /// `text` は文書の本文なので、記録（`instrument`）しない
     pub fn reconvert(
         &mut self,
         text: String,
@@ -523,7 +479,6 @@ impl IPCService {
         )
     }
 
-    /// 候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。
     #[tracing::instrument]
     pub fn forget_candidate(
         &mut self,
@@ -544,7 +499,6 @@ impl IPCService {
     }
 
     #[tracing::instrument]
-    /// `unknown_text` は、候補に無い文字列を確定したとき（`committed_text` は空）だけ真にする。
     pub fn clear_text(
         &mut self,
         committed_text: String,
@@ -665,7 +619,6 @@ impl IPCService {
         Ok(())
     }
 
-    /// `forget` は、×を押したことを知らせてもらう先。
     pub fn set_candidates(
         &mut self,
         candidates: &Candidates,
@@ -674,7 +627,6 @@ impl IPCService {
         self.send_candidates(candidates, None, None, forget)
     }
 
-    /// `choice` があれば、候補をクリックで選べる一覧にする（言い換え）。`detail` は一覧の横の箱。
     #[tracing::instrument(skip_all)]
     pub fn set_choosable_candidates(
         &mut self,
@@ -719,7 +671,6 @@ impl IPCService {
         self.set_selection_view(index, false)
     }
 
-    /// `expanded` なら、候補一覧を横に広げて出す。
     #[tracing::instrument]
     pub fn set_selection_view(&mut self, index: i32, expanded: bool) -> anyhow::Result<()> {
         let request = tonic::Request::new(shared::proto::SetSelectionRequest { index, expanded });
@@ -749,8 +700,6 @@ impl IPCService {
     }
 }
 
-/// 接続が無いまま入力を捨てた後に、ui に残る候補ウィンドウを閉じる。ui のパイプにだけつなぐ。
-/// 接続と呼び出しを合わせて `CONNECT_TIMEOUT` まで待つ。
 pub fn close_candidate_window() -> Result<()> {
     close_window_on(shared::pipe::UI.to_string())
 }
@@ -779,13 +728,11 @@ fn close_window_on(pipe: String) -> Result<()> {
         .map_err(|_| TimedOut)?
 }
 
-/// 接続が切れたときの RPC の失敗を、実際の tonic の channel で作る（テスト用）。
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
     use hyper_util::rt::TokioIo;
 
-    /// server も ui も応答しない接続。戻り値の 2 つ目は相手側で、閉じないように持ち続ける。
     pub fn silent_service() -> (IPCService, [tokio::io::DuplexStream; 2]) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -817,8 +764,6 @@ pub(crate) mod test_support {
         (service, [server, ui])
     }
 
-    /// `connector_fails` なら、つなぎ直しに失敗する（パイプが無い）。
-    /// そうでなければ、つながった相手がすぐに閉じる（server が終了した）。
     pub fn lost_connection(connector_fails: bool) -> anyhow::Error {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

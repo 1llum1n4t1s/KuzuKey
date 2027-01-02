@@ -1,27 +1,17 @@
-//! 改行を含む文章を 1 行ずつ言い換えて、元の改行でつなぎ直す。
-//!
-//! 小さいモデルは、複数の行をまとめて渡すと行を落としたり混ぜたりする。1 行ずつなら検査も行ごとにでき、
-//! 空行・字下げ・箇条書きの印は、モデルに渡さずに残せる。
-
 use shared::rewrite_text::{has_japanese, has_kana, is_break, is_japanese, is_prose};
 
 use crate::check::{is_amount, is_yen, output, simplified, trimmed, untranslatable};
 use crate::prompt::Style;
 
-/// 1 行と、その後ろの改行。
 struct Line<'a> {
     text: &'a str,
     ending: &'a str,
 }
 
-/// モデルに渡す 1 つの文章。折り返しただけの行は、1 つにまとめる。
 struct Passage<'a> {
-    /// 字下げと箇条書きの印
     head: &'a str,
     body: String,
-    /// 後ろの空白と改行
     tail: String,
-    /// 言い換えないときに残す、元の文字列
     original: String,
 }
 
@@ -42,13 +32,9 @@ fn lines(mut text: &str) -> Vec<Line<'_>> {
     lines
 }
 
-/// 番号の直後にあれば、番号が文の一部だと分かる字。
 const PARTICLES: &str = "のとをはがにでもやか、";
-/// 「○月○日」「●名」のような伏せ字の直後の字。
 const MASKED_UNITS: &str = "年月日時分秒名人円個回件本枚社階号";
 
-/// 箇条書きの印（後ろの空白を含む）の長さ。文の先頭の数や伏せ字（「1．5倍」「3、4日」「○○株式会社」
-/// 「①の案」）は、印とみなすと検査に渡らず、意味の違う案が通るので含めない。
 fn marker(body: &str) -> usize {
     let rest = body.trim_start_matches(|c: char| c.is_numeric());
     let digits = &body[..body.len() - rest.len()];
@@ -79,7 +65,6 @@ fn marker(body: &str) -> usize {
     after.map_or(0, |after| body.len() - after.trim_start().len())
 }
 
-/// `next` が、`body` の文の途中で折り返した続きか。途中で切れた文を別々に渡すと、意味が変わる。
 fn is_wrapped(body: &str, next: &str) -> bool {
     if marker(next) != 0 || is_label(body) {
         return false;
@@ -132,7 +117,6 @@ fn passages(text: &str) -> Vec<Passage<'_>> {
     passages
 }
 
-/// 宛名か、見出しや名前のような、文でない短い行か。言い換えさせると、無い文を書き足す。
 fn is_label(body: &str) -> bool {
     let name = body.trim_end_matches(['、', '，', ',', 'へ']);
     let addressed = [
@@ -162,12 +146,10 @@ fn is_label(body: &str) -> bool {
     has_japanese(body) && !sentence && length <= 16 && !ends(body)
 }
 
-/// 文の終わりか区切りの記号で終わるか。
 fn ends(body: &str) -> bool {
     body.ends_with(|c: char| "。．.!！?？:：;、，,…」』）)".contains(c))
 }
 
-/// 「1500円」「¥1500」を、`yen` を付けた「1500日元」のような形にする。
 fn with_yen(body: &str, yen: &str) -> String {
     let mut text = String::new();
     let mut rest = body;
@@ -196,8 +178,6 @@ fn with_yen(body: &str, yen: &str) -> String {
     text
 }
 
-/// 漢字だけの宛名（「田中さん」「田中様、」）の、中国語か韓国語の訳。モデルは、訳さずに返したり、別の人に
-/// したりするので、名前を残して敬称だけを訳す。
 fn addressee(style: Style, body: &str) -> Option<String> {
     let title = match style {
         Style::Chinese => "",
@@ -229,7 +209,6 @@ fn addressee(style: Style, body: &str) -> Option<String> {
     Some(format!("{name}{title}{comma}"))
 }
 
-/// 1 行の訳。終わりの記号が無い短い言葉を渡すと、訳さずに説明を始めたり終わらなかったりするので、付けて渡して外す。
 fn translate<E>(
     style: Style,
     body: &str,
@@ -272,7 +251,6 @@ fn translate<E>(
     }))
 }
 
-/// 「Thank you.」のような短い英文か。社名（「Acme Inc.」）や「OK!」は含めない（訳しても同じことがある）。
 fn is_short_sentence(body: &str) -> bool {
     body.ends_with(['.', '!', '?'])
         && body
@@ -280,7 +258,6 @@ fn is_short_sentence(body: &str) -> bool {
             .any(|word| word.starts_with(|c: char| c.is_ascii_lowercase()))
 }
 
-/// そのまま使える決まり文句の行か。渡すと、「ご指導ご鞭撻を賜り」のような別の挨拶に変わる。
 fn is_greeting(style: Style, body: &str) -> bool {
     let words = body.trim_end_matches(['。', '！', '!']);
     style != Style::Casual
@@ -294,7 +271,6 @@ fn is_greeting(style: Style, body: &str) -> bool {
         .contains(&words)
 }
 
-/// 言い換える意味の無い行か。記号や数字だけの行と、訳した後の言葉で書かれている行、URL や名前だけの行。
 fn is_kept(style: Style, body: &str) -> bool {
     if !body.contains(|c: char| c.is_alphabetic() && c != 'ー') {
         return true;
@@ -310,13 +286,6 @@ fn is_kept(style: Style, body: &str) -> bool {
     }
 }
 
-/// `text` の案。`generate` は 1 行の案を、検査する前のまま返す。
-///
-/// 言い換えの案が検査を通らない行は、原文のまま残す。訳せない文がある翻訳と、どの行も変わらない言い換えは
-/// `None`。校正で直すところが無いときと、訳しても同じときは、原文をそのまま返す（案を捨てた行があれば `None`）。
-///
-/// # Errors
-/// `generate` が失敗したとき。
 pub fn rewrite<E>(
     style: Style,
     text: &str,
@@ -383,7 +352,6 @@ mod tests {
         }
     }
 
-    /// 渡された行と、`answer` の案でつないだ結果。
     fn run(
         style: Style,
         text: &str,

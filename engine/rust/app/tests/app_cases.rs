@@ -1,17 +1,3 @@
-//! `../app-cases` に記録したケースを、trycmd で `anco` に再生する。
-//!
-//! CI は `engine/rust/app` を動かさないので、手元で `engine/rust/app` の `cargo test --locked` を流す。
-//! 辞書は本家の資源バンドル（`Dictionary` と `EmojiDictionary` を持つフォルダー）が要る。既定の場所は
-//! `engine/.build/out/Products/Release-windows-x86_64` の下（本家の Swift の release ビルドが作る。
-//! `main.rs` を参照）で、別の場所は環境変数 `RUST_ANYTHING_DICTIONARY_BUNDLE` で指す。
-//!
-//! ケースは複写してから、`rust-anything app replay` と同じ読み方をする
-//! （設定は `app-cases/rust-anything.json`）:
-//! - `stderr = "status-only"`: `.stderr` は比べない。
-//! - 記録時の作業フォルダー（`.../Temp/[..]/cwd`）は trycmd の `[CWD]` にする。
-//! - `unordered` と `across_lines` のケースは replay の照合規則が要るので、
-//!   `rust-anything app replay` に任せる。
-
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;

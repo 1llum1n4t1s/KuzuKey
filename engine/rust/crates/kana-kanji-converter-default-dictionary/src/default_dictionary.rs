@@ -1,10 +1,3 @@
-//! `KanaKanjiConverterModuleWithDefaultDictionary.swift`・`AncoSession+DefaultDictionary.swift`
-//!
-//! Swift の `with_default_dictionary` 系は資源バンドルから場所を解決する（見つからないと `fatalError`）。
-//! Rust の `*_with_default_*` は同じ解決をして [`DefaultDictionaryError`] を返す。
-//! 配布物での置き場所が決まるまで、フォルダー・ファイルを引数で受け取る `*_with_dictionary_directory`・
-//! `*_with_emoji_dictionary_file` も公開する。
-
 use std::path::Path;
 
 use kana_kanji_converter::converter_api::replacer::TextReplacer;
@@ -15,10 +8,6 @@ use kana_kanji_converter::input_management::InputStyle;
 
 use crate::resource_bundle::{DefaultDictionaryError, ResourceBundle};
 
-/// `DicdataStore.withDefaultDictionary(preloadDictionary:)`
-///
-/// # Errors
-/// 資源バンドルが見つからないとき（元は `fatalError`）。
 pub fn dicdata_store_with_default_dictionary(
     preload_dictionary: bool,
 ) -> Result<DicdataStore, DefaultDictionaryError> {
@@ -29,7 +18,6 @@ pub fn dicdata_store_with_default_dictionary(
     ))
 }
 
-/// `DicdataStore.withDefaultDictionary` の辞書のフォルダーを引数にした形（`.init(dictionaryURL:preloadDictionary:)`）。
 #[must_use]
 pub fn dicdata_store_with_dictionary_directory(
     dictionary_directory: &Path,
@@ -38,10 +26,6 @@ pub fn dicdata_store_with_dictionary_directory(
     DicdataStore::new(dictionary_directory, preload_dictionary)
 }
 
-/// `KanaKanjiConverter.withDefaultDictionary(preloadDictionary:)`
-///
-/// # Errors
-/// 資源バンドルが見つからないとき（元は `fatalError`）。
 pub fn converter_with_default_dictionary(
     preload_dictionary: bool,
 ) -> Result<KanaKanjiConverter, DefaultDictionaryError> {
@@ -50,7 +34,6 @@ pub fn converter_with_default_dictionary(
     ))
 }
 
-/// `KanaKanjiConverter.withDefaultDictionary` の辞書のフォルダーを引数にした形。
 #[must_use]
 pub fn converter_with_dictionary_directory(
     dictionary_directory: &Path,
@@ -62,11 +45,6 @@ pub fn converter_with_dictionary_directory(
     ))
 }
 
-/// `TextReplacer.withDefaultEmojiDictionary()`（Windows の分岐。`emoji_all_E16.0.txt`）
-///
-/// # Errors
-/// 資源バンドルが見つからないとき（元は `fatalError`）。バンドルの中に絵文字辞書が無いときは
-/// 元と同じく空の `TextReplacer` になり、エラーにはしない。
 pub fn text_replacer_with_default_emoji_dictionary() -> Result<TextReplacer, DefaultDictionaryError>
 {
     let bundle = ResourceBundle::locate()?;
@@ -75,7 +53,6 @@ pub fn text_replacer_with_default_emoji_dictionary() -> Result<TextReplacer, Def
     ))
 }
 
-/// `TextReplacer.withDefaultEmojiDictionary` の絵文字辞書のファイルを引数にした形（`TextReplacer(emojiDataProvider:)`）。
 #[must_use]
 pub fn text_replacer_with_emoji_dictionary_file(
     emoji_dictionary_file: impl Into<std::path::PathBuf>,
@@ -84,18 +61,12 @@ pub fn text_replacer_with_emoji_dictionary_file(
     TextReplacer::new(move || emoji_dictionary_file)
 }
 
-/// `AncoSession.init(defaultDictionaryRequestOptions:...)` の `requestOptions` 以外の引数と、その既定値。
 #[derive(Clone, Debug)]
 pub struct AncoSessionOptions {
-    /// `preloadDictionary`（既定 `false`）
     pub preload_dictionary: bool,
-    /// `inputStyle`（既定 `.direct`）
     pub input_style: InputStyle,
-    /// `displayTopN`（既定 1）
     pub display_top_n: isize,
-    /// `debugPossibleNexts`（既定 `false`）
     pub debug_possible_nexts: bool,
-    /// `userDictionaryItems`（既定は空）
     pub user_dictionary_items: Vec<InputUserDictionaryItem>,
 }
 
@@ -111,12 +82,6 @@ impl Default for AncoSessionOptions {
     }
 }
 
-/// `AncoSession.init(defaultDictionaryRequestOptions:preloadDictionary:inputStyle:displayTopN:debugPossibleNexts:userDictionaryItems:)`
-///
-/// `view` は元と同じく既定の `"main"`。
-///
-/// # Errors
-/// 資源バンドルが見つからないとき（元は `fatalError`）。
 pub fn anco_session_with_default_dictionary(
     request_options: ConvertRequestOptions,
     options: &AncoSessionOptions,
@@ -129,8 +94,6 @@ pub fn anco_session_with_default_dictionary(
     ))
 }
 
-/// `AncoSession.init(defaultDictionaryRequestOptions:...)` の辞書のフォルダーを引数にした形。
-/// `options.preload_dictionary` は辞書の読み込みに使う。
 #[must_use]
 pub fn anco_session_with_dictionary_directory(
     dictionary_directory: &Path,

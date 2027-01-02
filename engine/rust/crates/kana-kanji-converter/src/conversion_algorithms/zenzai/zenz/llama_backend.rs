@@ -1,23 +1,3 @@
-//! feature `zenzai`: `llama-cpp-2`（llama.cpp）で動かす `NeuralRuntime` の実装。
-//!
-//! 元の `Sources/CZenzBackend/backend.c`（`azk_neural_api_v1`）の写し。設定は元と同じ:
-//! - モデル: `use_mmap = true`。`cpu_only` なら CPU のデバイスだけ・`n_gpu_layers = 0`・`split_mode = NONE`。
-//! - context: `n_ctx = 512`・`n_batch = 512`・`n_ubatch = 64`・`n_threads = n_threads_batch = threads`・`no_perf = true`・
-//!   `offload_kqv = !cpu_only`・`flash_attn = true`。
-//! - batch: 512 トークン分。`decode` はトークン数が 0 以下か 512 超なら失敗。各トークンに位置・sequence を付け、
-//!   `i >= logits_start` のトークンだけロジットを出力する。
-//! - `tokenize` は `llama_tokenize(..., parse_special = false)`、`token_piece` は `lstrip = 0`・`special = false`。
-//!
-//! 元との意図した違い（報告対象）:
-//! - モデル: 上流の llama.cpp は fork 専用の pre-tokenizer（`gpt2-small-japanese-char`）を読めないので、
-//!   読み込みに失敗したときだけ、語彙の扱いを fork と同じにするメタデータの上書きを付けて読み直す（`FORK_VOCAB_OVERRIDES`）。
-//! - `n_seq_max`: 元は既定の 1 のまま sequence 1 も使う（評価用 0 と入力予測用 1）。ここでは 2 にする。
-//!   KV は統一する（`kv_unified = true`）。分けると 1 系列の上限が `n_ctx / n_seq_max` = 256 になり、
-//!   長い入力の推論が失敗する（元の 1 系列は 512。ADR-055）。
-//! - batch の `n_seq_max` は 1（各トークンが属する sequence は 1 つ）。
-//! - `llama_memory_seq_rm` の結果（部分除去の失敗）は元と同じく捨てる。
-//! - flash attention は `llama_flash_attn_type` の `ENABLED`（元の `flash_attn = true` 相当）。
-
 use std::ffi::CString;
 use std::num::NonZeroU32;
 use std::os::raw::c_char;
@@ -37,30 +17,19 @@ use llama_cpp_2::{LlamaBackendDeviceType, list_llama_ggml_backend_devices};
 
 use super::NeuralRuntimeModel;
 
-/// 1 回の `decode` に載せられるトークン数（元の `llama_batch_init(512, 0, 1)`）
 const BATCH_CAPACITY: usize = 512;
 
-/// llama.cpp の backend はプロセスで 1 回だけ初期化できる。
 fn llama_backend() -> Option<&'static LlamaBackend> {
     static BACKEND: OnceLock<Option<LlamaBackend>> = OnceLock::new();
     BACKEND.get_or_init(|| LlamaBackend::init().ok()).as_ref()
 }
 
-/// モデルの実体
 pub struct Model {
     model: LlamaModel,
 }
 
-/// azooKey の fork の llama.cpp だけが知る pre-tokenizer 名（`tokenizer.ggml.pre`）。
 const FORK_PRE_TOKENIZER: &str = "gpt2-small-japanese-char";
 
-/// 上流の llama.cpp に fork の語彙の扱いを読み替えさせる、メタデータの上書き（キー、値）。
-/// Zenz の GGUF は `tokenizer.ggml.pre = "gpt2-small-japanese-char"` で、fork の llama.cpp だけが読める。
-///
-/// fork（`ebfced6c5`）の差分は、`gpt2-small-japanese-char` を GPT-2 と同じ分割にすること、特殊トークンを
-/// `unk = 0`・`pad = 1`・`bos = 2`・`eos = 3` に固定すること（GGUF の値は読まない）、空白と改行を `[UNK]` にすることの 3 つ。
-/// 最後の 1 つは、エンジンが先に空白を U+3000 に、改行を空に置き換える（`preprocess_text`）ので表に出ない。
-/// 上の読み替えで、fork の `llama-tokenize` と同じトークン列になる（zenz-v3-small の 270 行で確認済み。zenz-v3.5 の GGUF も同じ読み替えで読む）。
 const FORK_VOCAB_OVERRIDES: [(&str, VocabOverride); 5] = [
     ("tokenizer.ggml.pre", VocabOverride::Str("gpt-2")),
     ("tokenizer.ggml.unknown_token_id", VocabOverride::Int(0)),
@@ -163,7 +132,6 @@ impl Model {
 }
 
 self_cell::self_cell!(
-    /// モデル（所有者）を借りる context。モデルより先に解放される。
     struct ContextCell {
         owner: Arc<NeuralRuntimeModel>,
         #[not_covariant]
@@ -171,7 +139,6 @@ self_cell::self_cell!(
     }
 );
 
-/// native context の実体
 pub struct Context {
     cell: ContextCell,
     batch: LlamaBatch<'static>,
@@ -201,7 +168,6 @@ impl Context {
         })
     }
 
-    /// `decode` の後、`logits_start` 以降の各トークンの出力行を連結して返す。失敗は `None`。
     pub fn decode(
         &mut self,
         tokens: &[i32],
@@ -269,8 +235,6 @@ impl Context {
 mod tests {
     use super::*;
 
-    /// 1 系列で `n_ctx` の半分を超える長さを推論できること。動かし方は下のテストと同じで、
-    /// フィルターを `one_sequence` にする。
     #[test]
     #[ignore = "Zenzai のモデルが要る"]
     fn one_sequence_can_use_more_than_half_of_the_context() {
@@ -287,9 +251,6 @@ mod tests {
         }
     }
 
-    /// 実モデルで確かめる。環境変数 `KUZUKEY_ZENZ_GGUF` に、以前の同梱モデル（zenz-v3.2-small）の GGUF を指定して、
-    /// `engine/rust` で `cargo test -p kana-kanji-converter --features zenzai-cpu --lib fork_only -- --ignored`。
-    /// 期待値は、fork（azooKey/llama.cpp `10131b2`）の `llama-tokenize --ids --no-bos` の出力。
     #[test]
     #[ignore = "Zenzai のモデルが要る"]
     fn loads_fork_only_pre_tokenizer_with_the_forks_vocab() {

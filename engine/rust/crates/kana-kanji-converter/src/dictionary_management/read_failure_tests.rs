@@ -1,5 +1,3 @@
-//! 読み取りの失敗（ほかのプロセスが掴んでいるなど）の間に作った値を覚えないことと、
-//! 起動時に読めなかったファイルをあとで読み直すことを固定する。掴むのは Windows の共有モードで再現する。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。一時フォルダーの操作で、失敗したらテストが失敗してよい"
@@ -75,7 +73,6 @@ fn noun(word: &str, ruby: &str) -> DicdataElement {
     )
 }
 
-/// `ガ`・`ク` だけの文字表と、標準の辞書（`学`）を持つ辞書のフォルダー
 fn small_dictionary() -> TmpDir {
     let dir = TmpDir::new();
     let louds_dir = dir.0.join("louds");
@@ -94,7 +91,6 @@ fn small_dictionary() -> TmpDir {
     dir
 }
 
-/// 名詞の連接と文末の点を持つ `cb` を足す
 fn add_cc_line(dir: &Path) -> PathBuf {
     let path = dir.join(format!("cb/{}.binary", CIDData::一般名詞.cid()));
     fs::create_dir_all(dir.join("cb")).expect("cb");
@@ -184,7 +180,6 @@ fn predictions_ranked_during_a_failed_read_are_not_kept() {
     assert!(!store.word_predictions.is_empty());
 }
 
-/// server がユーザー辞書を分ける前に呼ぶ。間を空けずに読み直す
 #[test]
 fn unread_character_table_can_be_read_again_on_request() {
     let dir = small_dictionary();
@@ -257,7 +252,6 @@ fn character_table_and_meaning_table_are_read_again_later() {
     );
 }
 
-/// 1 回の変換の間は、読めなかったファイルを開き直さない。失敗はその度に数える
 #[test]
 fn a_failed_file_is_not_opened_again_during_one_conversion() {
     let dir = small_dictionary();
@@ -280,7 +274,6 @@ fn scoring_is_read_again_later() {
     scoring_is_read_again_after(lock_file);
 }
 
-/// 開けても中身を読めない（範囲ロック）ときも同じ
 #[test]
 fn scoring_with_a_range_locked_table_is_read_again_later() {
     scoring_is_read_again_after(|path| {

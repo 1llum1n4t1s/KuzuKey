@@ -79,22 +79,15 @@ pub struct TextService {
     pub composition: RefCell<Composition>,
     pub update_pos_state: UpdatePosState,
     pub display_attribute_atom: HashMap<GUID, u32>,
-    /// 自分への参照。循環するので `Activate` から `Deactivate` までの間だけ持つ
     pub this: Option<ITfTextInputProcessor>,
     pub thread_mgr_sink_cookie: Option<u32>,
-    /// text layout sink を登録した context と cookie
     pub layout_sink: Option<(ITfContext, u32)>,
-    /// text edit sink を登録した context と cookie
     pub edit_sink: Option<(ITfContext, u32)>,
-    ///`BeginUIElement` から `EndUIElement` までの間だけ `Some`
     pub candidate_ui: Option<ActiveCandidateUi>,
-    /// 実行中の言い換え。言い換え中でなくなったら捨てる
     pub rewrite_job: Option<Job>,
     pub rewrite_inbox: Inbox,
     pub rewrite_generation: AtomicU64,
-    /// 最初の言い換えで作り、`release` で捨てる
     pub rewrite_window: Option<RewriteWindow>,
-    /// 言い換えを終わらせたキー。離すまでの繰り返しをアプリに渡さない
     pub rewrite_end_key: Cell<Option<usize>>,
 }
 

@@ -1,12 +1,3 @@
-//! `affinity-build <表を足す前の Dictionary> <出力先のフォルダー> <1 行 1 文の文章>...`
-//!
-//! 辞書の単語と接続で文章を区切り、回数から次の表を作る（`engine/rust/DECISIONS.md` の ADR-036・ADR-037・ADR-039）。
-//! 元の文章は `data/README.md` にある。
-//!
-//! - `affinity.bin`: 内容語の組の得点と、隣り合う内容語と助詞・助動詞などの組の得点と、
-//!   離れた内容語から見て、同じ読みの名詞のうちで合う・合わない名詞の得点。辞書に入れて配る
-//! - `words.bin`: 単語の点数に足す値。`dictionary-build` が使う
-
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::fs;
@@ -22,66 +13,38 @@ use kana_kanji_converter::dictionary_management::entry::{
 };
 use rayon::prelude::*;
 
-/// 内容語の組: これより少ない組は使わない
 const CONTENT_MINIMUM_COUNT: u32 = 10;
-/// 内容語の組: 得点がこれより低い組は使わない
 const CONTENT_MINIMUM_SCORE: f64 = 1.0;
-/// 内容語の組: 回数から引く値
 const CONTENT_DISCOUNT: f64 = 0.75;
-/// 内容語の組: 回数の少ない組の得点を下げる強さ
 const CONTENT_SHRINKAGE: f64 = 10.0;
-/// 隣り合う組: 回数と見込みの両方に足す値。大きいほど、回数の少ない組の得点が 0 に近づく
 const NEIGHBOR_SMOOTHING: f64 = 10.0;
-/// 隣り合う組: 得点の大きさがこれより小さい組は使わない
 const NEIGHBOR_MINIMUM_SCORE: f64 = 0.5;
-/// 隣り合う組: 1 度も出ない組の減点は、両方の語がこの回数以上のときだけ調べる
 const NEIGHBOR_UNSEEN_COUNT: f64 = 1000.0;
-/// 離れた組: 数える内容語の数。直近の内容語は含めない。すぐ前の文の語も、話題が同じことが多いので数える
 const FAR_WORDS: usize = 12;
-/// 離れた組: これより少ない組は、数を合わせた後に使わない
 const FAR_MINIMUM_COUNT: u32 = 2;
-/// 離れた組: 同じ読みの名詞のどれかが、この回数以上出たときだけ比べる
 const FAR_SEEN_COUNT: f64 = 15.0;
-/// 離れた組: どちらの語も、これより少なければ使わない
 const FAR_WORD_COUNT: f64 = 50.0;
-/// 離れた組: 回数と見込みの両方に足す値
 const FAR_SMOOTHING: f64 = 3.0;
-/// 離れた組: いちばん合う語との得点の差がこれより小さければ使わない
 const FAR_MINIMUM_SCORE: f64 = 1.0;
-/// 離れた組: 割合の違いが偶然でない度合い（対数尤度比）がこれより小さければ使わない
 const FAR_MINIMUM_LIKELIHOOD: f64 = 20.0;
-/// 離れた組: 同じ読みでいちばん点数の高い名詞より、これより低い名詞は比べない
 const FAR_VALUE_RANGE: f32 = 6.0;
-/// 離れた組: 点数がこれより低い名詞は比べない
 const FAR_MINIMUM_VALUE: f32 = -17.0;
-/// 単語の点数を、文章での割合に近づける強さ
 const WORD_RATE: f64 = 0.5;
-/// 単語: 回数の少ない語の値を下げる強さ
 const WORD_SHRINKAGE: f64 = 100.0;
-/// 単語の点数に足す値の上限
 const WORD_LIMIT: f64 = 3.0;
-/// 単語の点数に足す値がこれより小さければ足さない
 const WORD_MINIMUM: f64 = 0.06;
-/// 1 度に区切る文の数。組を数える間のメモリーを抑える
 const SENTENCES_PER_PART: usize = 3_000_000;
-/// 1 つの表記で使う品詞の数。点数の高い順
 const WORDS_PER_SURFACE: usize = 8;
-/// 辞書に無い文字の点数
 const UNKNOWN_VALUE: f32 = -20.0;
-/// 辞書に無い文字の品詞（記号,一般）
 const UNKNOWN_CID: usize = 5;
-/// 辞書に無い文字と文頭の単語の番号
 const UNKNOWN_WORD: u32 = 0;
 
-/// 2 つの番号か鍵の組と、その回数。組の順に並べる
 type Counts = Vec<((u32, u32), u32)>;
 
-/// 番号を付けた単語
 struct Entry {
     surface: String,
     lcid: i64,
     rcid: i64,
-    /// 読みの違う語を合わせた、品詞の中での割合（対数をとる前。辞書の点数から求める）
     weight: f64,
 }
 
@@ -104,10 +67,8 @@ struct Node {
     id: u32,
 }
 
-/// 同じ読みの、漢字のある名詞の組。中の値は、語の鍵と、離れた内容語との相性を見るための鍵
 struct Homophones {
     groups: Vec<Vec<(u32, u32)>>,
-    /// 語の鍵ごとの、入っている組の番号
     groups_of: HashMap<u32, Vec<usize>>,
 }
 
@@ -157,7 +118,6 @@ impl Homophones {
     }
 }
 
-/// 1 つの文にあるもの
 struct Found {
     content: Vec<(u32, u32)>,
     neighbors: Vec<(u32, u32)>,
@@ -239,7 +199,6 @@ impl Segmenter {
         })
     }
 
-    /// いちばん点数が高い区切り方の単語を、後ろから順に返す
     fn words(&self, sentence: &str) -> Vec<(u32, Role)> {
         let chars: Vec<char> = sentence.chars().collect();
         let mut ends: Vec<Vec<Node>> = vec![Vec::new(); chars.len() + 1];
@@ -316,8 +275,6 @@ impl Segmenter {
         words
     }
 
-    /// 文を区切り、内容語の組（鍵）と、隣り合う内容語と助詞・助動詞などの組（番号）と、
-    /// 内容語の並び（鍵）を返す
     fn pairs(&self, sentence: &str, seen: &[AtomicU32]) -> Found {
         let mut words = self.words(sentence);
         words.reverse();
@@ -356,7 +313,6 @@ impl Segmenter {
     }
 }
 
-/// 文にある、離れた内容語と名詞の組（鍵）。`before` はすぐ前の文の内容語
 fn far_pairs(before: &[u32], words: &[u32], homophones: &Homophones) -> Vec<(u32, u32)> {
     let all = [before, words].concat();
     let mut pairs = Vec::new();
@@ -388,7 +344,6 @@ fn add(counts: &mut Counts, mut pairs: Vec<(u32, u32)>) {
         .collect();
 }
 
-/// 内容語の組の得点。回数を、2 語が無関係なときの見込みと比べる（PMI）
 fn content_scores(counts: &Counts) -> Vec<(u32, u32, f32)> {
     let mut left = HashMap::<u32, f64>::new();
     let mut right = HashMap::<u32, f64>::new();
@@ -412,17 +367,13 @@ fn content_scores(counts: &Counts) -> Vec<(u32, u32, f32)> {
         .collect()
 }
 
-/// 鍵が同じ語をまとめた、隣り合う組の片側
 #[derive(Default)]
 struct Side {
     is_content: bool,
     total: f64,
-    /// 品詞ごとの回数
     classes: BTreeMap<i64, f64>,
 }
 
-/// 隣り合う組の得点。回数を、品詞のつながりだけから決まる見込みと比べる。見込みがあるのに
-/// 出てこない組は減点になる
 fn neighbor_scores(counts: &Counts, entries: &[Entry]) -> Vec<(u32, u32, f32)> {
     let key = |entry: &Entry| match role(&entry.surface, entry.lcid) {
         Role::Content(key) => Some((key, true)),
@@ -494,8 +445,6 @@ fn neighbor_scores(counts: &Counts, entries: &[Entry]) -> Vec<(u32, u32, f32)> {
     scores
 }
 
-/// 離れた組の得点。左の語があるときの割合が、ふだんの割合よりどれだけ多いかを同じ読みの名詞どうしで比べ、
-/// いちばん合う語との差を減点にする。いちばん合う語には、次に合う語との差を足す
 fn far_scores(counts: &Counts, homophones: &Homophones) -> Vec<(u32, u32, f32)> {
     let mut left_totals = HashMap::<u32, f64>::new();
     let mut right_totals = HashMap::<u32, f64>::new();
@@ -538,7 +487,6 @@ fn far_scores(counts: &Counts, homophones: &Homophones) -> Vec<(u32, u32, f32)> 
         .collect()
 }
 
-/// 1 つの左の語と、同じ読みの名詞の組 1 つの得点を足す
 fn far_group_scores(
     left: u32,
     group: &[(u32, u32)],
@@ -591,7 +539,6 @@ fn far_group_scores(
     }
 }
 
-/// 単語の点数に足す値。品詞の中での割合を、辞書の点数と文章の回数とで比べる
 fn word_scores(entries: &[Entry], seen: &[AtomicU32]) -> Vec<(u32, u32, f32)> {
     let mut weights = HashMap::<i64, f64>::new();
     let mut counts = HashMap::<i64, f64>::new();

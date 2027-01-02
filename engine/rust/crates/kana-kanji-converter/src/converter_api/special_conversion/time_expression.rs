@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/TimeExpression.swift`
-
 use swift_utils::characters;
 
 use super::super::util::{
@@ -12,7 +10,6 @@ use crate::input_management::ComposingCount;
 use crate::input_management::ComposingText;
 
 impl KanaKanjiConverter {
-    /// `convertToTimeExpression(_:)`
     #[must_use]
     pub fn convert_to_time_expression(&self, input_data: &ComposingText) -> Vec<Candidate> {
         let mut candidates: Vec<Candidate> = Vec::new();
@@ -38,14 +35,12 @@ impl KanaKanjiConverter {
             )
         };
         if chars.len() == 3 {
-            // INFALLIBLE: 全部が ASCII の数字なので `Int` に読める。
             let first_digit = unwrap_or_trap(parse_int(&prefix_string(number_string, 1)));
             let last_two_digits = unwrap_or_trap(parse_int(&suffix_string(number_string, 2)));
             if (0..=9).contains(&first_digit) && (0..=59).contains(&last_two_digits) {
                 candidates.push(make(format!("{first_digit}:{last_two_digits:02}")));
             }
         } else if chars.len() == 4 {
-            // INFALLIBLE: 全部が ASCII の数字なので `Int` に読める。
             let first_two_digits = unwrap_or_trap(parse_int(&prefix_string(number_string, 2)));
             let last_two_digits = unwrap_or_trap(parse_int(&suffix_string(number_string, 2)));
             if (0..=24).contains(&first_two_digits) && (0..=59).contains(&last_two_digits) {

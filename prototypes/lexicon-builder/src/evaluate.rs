@@ -1,9 +1,3 @@
-//! 追加辞書の効果の測定。エンジンは読み取り専用で使う（Zenzai なし、学習なし）。
-//!
-//! 変換の条件は `anco evaluate`（完全一致・予測なし）に合わせる。追加辞書は動的ユーザー辞書で
-//! 代用するので近似。動的ユーザー辞書は読みが完全に一致する語しか引かれないため、
-//! 問い合わせの読みの部分文字列を読みに持つ語だけを読み込んでも、全件を読み込むのと同じになる。
-
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
@@ -29,9 +23,7 @@ use kana_kanji_converter_default_dictionary::{
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 
-/// 依頼で指定された追加辞書の値
 const VALUE: f32 = -12.0;
-/// 参考: KuzuKey の server がユーザー辞書に付けている値
 const USER_VALUE: f32 = -5.0;
 
 struct Entry {
@@ -113,7 +105,6 @@ fn top(
         .unwrap_or_default()
 }
 
-/// 追加辞書の語のうち、読みが `reading` の部分文字列のもの
 fn related(index: &HashMap<&str, Vec<&Entry>>, reading: &str, value: f32) -> Vec<DicdataElement> {
     let mut bounds: Vec<usize> = reading.char_indices().map(|(i, _)| i).collect();
     bounds.push(reading.len());
@@ -194,14 +185,10 @@ fn convert_all(dictionary: &Path, emoji: &Path, entries: &[Entry]) -> Vec<Outcom
 #[derive(Default, Serialize)]
 struct Score {
     entries: usize,
-    /// (a) 追加辞書なしで 1 位がすでにその表記
     already_top: usize,
     remaining: usize,
-    /// (b) 残りのうち、値 -12 の追加辞書で 1 位になる数（近似）
     top_with_dictionary: usize,
-    /// 参考: 値 -5
     top_with_user_value: usize,
-    /// (a) の語のうち、追加辞書（-12）を入れると 1 位でなくなる数
     lost_by_dictionary: usize,
 }
 
@@ -215,7 +202,6 @@ fn directory_size(directory: &Path) -> io::Result<(u64, usize)> {
     Ok((size, files))
 }
 
-/// 固定シード（xorshift64）の無作為抽出
 fn sample<T>(mut items: Vec<T>, count: usize) -> Vec<T> {
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let count = count.min(items.len());

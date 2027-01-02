@@ -1,6 +1,3 @@
-//! 実モデル（Mitsume）でニューラル変換を通す。環境変数 `KUZUKEY_MODEL` にモデルを指定して
-//! `cargo test -p kuzukey-server --features zenzai-cpu --test zenzai -- --ignored` のように流す。
-
 #![cfg(feature = "zenzai")]
 
 use std::time::Instant;
@@ -12,7 +9,7 @@ use shared::proto::edit_clauses_request::Action;
 mod common;
 
 fn engine(model: &str, enable: bool) -> common::TempEngine {
-    let json = format!(r#"{{"zenzai":{{"enable":{enable},"profile":"","backend":"cpu"}}}}"#);
+    let json = format!(r#"{{"zenzai":{{"enable":{enable},"profile":""}}}}"#);
     let mut engine = common::Home::new(&format!("zenzai-test-{enable}"), &json).into_engine(model);
     engine.load_config();
     engine
@@ -123,12 +120,12 @@ fn typing_picks_the_homophone_that_fits_the_left_text() {
     }
 }
 
-/// 文節だけを打って選び直した表記は、同じ読みを打つとモデルの選ぶ表記より先に出る（ADR-053）。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn a_clause_just_chosen_comes_first() {
     let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
-    let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"},"learning":{"enable":true,"threshold":1}}"#;
+    let json =
+        r#"{"zenzai":{"enable":true,"profile":""},"learning":{"enable":true,"threshold":1}}"#;
     let mut engine = common::Home::new("zenzai-test-chosen", json).into_engine(&model);
     engine.load_config();
     for (reading, chosen) in [("しりょうを", "史料を"), ("ひょうじ", "標示")] {
@@ -147,13 +144,12 @@ fn a_clause_just_chosen_comes_first() {
     }
 }
 
-/// 辞書が片仮名を上に置く読みは、モデルが英字を選んでも片仮名を先頭にする。英字は次に残り、選べば次から
-/// 先頭に出る。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn katakana_comes_before_the_same_word_in_english() {
     let model = std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL");
-    let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"},"learning":{"enable":true,"threshold":1}}"#;
+    let json =
+        r#"{"zenzai":{"enable":true,"profile":""},"learning":{"enable":true,"threshold":1}}"#;
     let mut engine = common::Home::new("zenzai-test-katakana", json).into_engine(&model);
     engine.load_config();
     let typed = |engine: &mut common::TempEngine, keys: &str| {
@@ -188,9 +184,6 @@ fn katakana_comes_before_the_same_word_in_english() {
     assert_eq!(typed(&mut engine, "bokkusu")[0], "BOX");
 }
 
-/// ローマ字の打ちかけが残る打鍵は、打ちかけを除いた読みが前に推論した打鍵の読みと同じなら、推論せず
-/// （モデルを呼ばず）、前の打鍵の先頭の候補に打ちかけを足して見せる。読みが違う打鍵（「ん」「っ」が
-/// 確定する打鍵など）は推論する（ADR-051）。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn skips_inference_while_romaji_is_pending() {
@@ -235,7 +228,6 @@ fn skips_inference_while_romaji_is_pending() {
                     );
                 }
             } else {
-                // かなが 1 字も無い読みは、モデルに渡さない
                 let has_kana = !base.is_empty();
                 assert_eq!(inferences >= 1, has_kana, "{keys} {key}: {hiragana}");
                 inferred = Some(hiragana.clone());
@@ -259,7 +251,6 @@ fn skips_inference_while_romaji_is_pending() {
     }
 }
 
-/// モデルが選んだ先頭の候補と合わない区切りの文も、候補に残る。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn keeps_sentences_the_model_did_not_choose() {
@@ -276,7 +267,6 @@ fn keeps_sentences_the_model_did_not_choose() {
     }
 }
 
-/// モデルが短い語をつないだカタカナの語も、辞書に 1 語としてあれば 1 つの文節にして、その表記を選べる。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn joins_katakana_clauses_that_make_one_word() {
@@ -304,7 +294,6 @@ fn joins_katakana_clauses_that_make_one_word() {
     }
 }
 
-/// 推論を使い切った下書きが、辞書の 1 語を途中からカタカナや英字にしない。改行の後も同じ。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn keeps_a_dictionary_word_the_model_only_split() {
@@ -321,7 +310,6 @@ fn keeps_a_dictionary_word_the_model_only_split() {
     }
 }
 
-/// 人名などや助詞まで含む 1 語で区切った、辞書の点数で大きく劣る表記を先頭にしない。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn an_unlikely_split_is_not_first() {
@@ -338,7 +326,6 @@ fn an_unlikely_split_is_not_first() {
     }
 }
 
-/// 番号の後の文でも、打っている途中で助詞の「に」を「2」にしない。数える語が付く数は残す。
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn a_particle_after_a_number_in_the_context_stays_kana() {

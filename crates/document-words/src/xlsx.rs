@@ -1,12 +1,8 @@
-//! Excel のブック（xlsx・xlsm）のセルを文章にする。
-
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
 use crate::ooxml::{numeric_reference, Package};
 
-/// 全部のシートの文字のセルを、行を改行、列をタブで区切って返す。数値のセルは入らない。
-/// `max_chars` 字を超えたら、そこでやめる（超えた分を含むので、呼ぶ側で長さを確かめられる）。
 pub fn text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
     let mut package = Package::open(bytes, "Excel のブック")?;
     let main = package.main_part("xl/workbook.xml");
@@ -44,7 +40,6 @@ pub fn text(bytes: &[u8], max_chars: usize) -> Result<String, String> {
     Ok(sheets.text)
 }
 
-/// 共有の文字列の表。ふりがな（`rPh`）は入れない
 fn shared_strings(xml: &str) -> Option<Vec<String>> {
     let mut reader = Reader::from_str(xml);
     let mut strings = Vec::new();
@@ -79,7 +74,6 @@ fn shared_strings(xml: &str) -> Option<Vec<String>> {
 struct Sheets {
     shared: Vec<String>,
     text: String,
-    /// `text` の字数
     length: usize,
     max_chars: usize,
 }
@@ -124,7 +118,6 @@ impl Sheets {
         Some(())
     }
 
-    /// 共有の文字列の番号が、数値でないか表の外なら `None`
     fn cell(&mut self, kind: &str, value: &str) -> Option<()> {
         let word = match kind {
             "s" => match value.trim() {

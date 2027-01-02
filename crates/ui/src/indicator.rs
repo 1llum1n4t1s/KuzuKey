@@ -6,7 +6,6 @@ use shared::AppearanceConfig;
 
 use crate::{appearance, utils::popup_window, UserEvent};
 
-/// 入力モード表示の窓の一辺（論理 px）。
 pub const INDICATOR_SIZE: f64 = 90.0;
 
 pub fn create_indicator_window(event_loop: &EventLoop<UserEvent>) -> Result<Window> {

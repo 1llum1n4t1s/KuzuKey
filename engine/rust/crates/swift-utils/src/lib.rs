@@ -1,8 +1,3 @@
-//! Rust port of `Sources/SwiftUtils` (AzooKeyKanaKanjiConverter 6da8174).
-//!
-//! Swift の `Character`（書記素クラスタ）は [`Character`] として表し、`==` と `Hash` は
-//! Swift と同じく正規等価（NFC）で比べる。
-
 pub mod array_utils;
 pub mod character;
 pub mod character_utils;

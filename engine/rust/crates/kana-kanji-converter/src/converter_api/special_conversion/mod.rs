@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/`
-
 mod calendar_candidate;
 mod comma_separated_number;
 mod email_address;

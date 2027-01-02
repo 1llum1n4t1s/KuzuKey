@@ -1,5 +1,3 @@
-//! 確定した文の続きの変換（ADR-038）。
-
 use kuzukey_server::engine::Engine;
 use shared::proto::Suggestion;
 
@@ -20,7 +18,6 @@ fn texts(suggestions: &[Suggestion]) -> Vec<&str> {
     suggestions.iter().map(|s| s.text.as_str()).collect()
 }
 
-/// 候補から選んで確定する。
 fn commit(engine: &mut Engine, keys: &str, text: &str) {
     let suggestions = type_keys(engine, keys);
     let index = suggestions.iter().position(|s| s.text == text);
@@ -28,7 +25,6 @@ fn commit(engine: &mut Engine, keys: &str, text: &str) {
     engine.commit_text(text, index as i32);
 }
 
-/// 左の文章が `context` のアプリで入力を始めて、変換した候補を返す。
 fn continue_with(engine: &mut Engine, context: &str, keys: &str) -> Vec<Suggestion> {
     engine.set_context(context, "");
     let suggestions = type_keys(engine, keys);
@@ -48,7 +44,6 @@ const CASES: [(&str, &str, &str, &str); 4] = [
     ("mousi", "申し", "wakenaiga", "訳ないが"),
 ];
 
-/// 左の単語とつながる語が先頭になる。アプリの文章と合わなければ、文頭から打ったときと同じ。
 #[test]
 fn continues_the_committed_text() {
     let mut fresh = engine();
@@ -75,7 +70,6 @@ fn continues_the_committed_text() {
     }
 }
 
-/// client は入力を始めるたびに、左の文章を送ってから空の確定を送る。左の単語は残る。
 #[test]
 fn keeps_the_left_across_an_empty_commit() {
     let mut engine = engine();
@@ -90,7 +84,6 @@ fn keeps_the_left_across_an_empty_commit() {
     }
 }
 
-/// 確定した文をまとめて 1 語で覚えていても、辞書の単語の並びとして続ける。
 #[test]
 fn continues_the_learned_text() {
     let home = common::Home::new("left", r#"{"learning":{"enable":true,"threshold":1}}"#);
@@ -113,7 +106,6 @@ fn continues_the_learned_text() {
     }
 }
 
-/// 打ち間違いの補正は、左の文があっても消えない。
 #[test]
 fn still_corrects_typos() {
     let mut engine = engine();
@@ -122,7 +114,6 @@ fn still_corrects_typos() {
     assert!(found[0].text.ends_with("天気ですね"), "{:?}", texts(&found));
 }
 
-/// 打ち直しても、別の左の文の計算を使い回さない。
 #[test]
 fn does_not_reuse_work_for_another_left() {
     let (left_keys, left, keys, _) = CASES[0];
@@ -143,7 +134,6 @@ fn does_not_reuse_work_for_another_left() {
     assert_eq!(texts(&moved), texts(&alone));
 }
 
-/// 先頭だけを確定した後の残りも、確定した部分の続きとして変換する。
 #[test]
 fn continues_after_a_partial_commit() {
     let (left_keys, left, keys, expected) = CASES[0];
@@ -156,7 +146,6 @@ fn continues_after_a_partial_commit() {
     assert_eq!(rest[0].text, expected, "{:?}", texts(&rest));
 }
 
-/// 変換中に続きを打つと、client は文章を送ってから確定し、そのまま次の入力を始める。
 #[test]
 fn continues_when_typing_commits_the_text() {
     let (left_keys, left, keys, expected) = CASES[0];
@@ -167,7 +156,6 @@ fn continues_when_typing_commits_the_text() {
     assert_eq!(found[0].text, expected, "{:?}", texts(&found));
 }
 
-/// 同音の名詞は、離れた前の語に合うほうを選ぶ。前の語を先に確定していても同じ。
 #[test]
 fn chooses_homophones_by_distant_words() {
     let before = [
@@ -197,7 +185,6 @@ fn chooses_homophones_by_distant_words() {
     assert_eq!(found[0].text, "この債権化", "{:?}", texts(&found));
 }
 
-/// 同じ語を繰り返す文では、2 回目も同じ表記になる。
 #[test]
 fn keeps_the_spelling_of_repeated_words() {
     let mut engine = engine();

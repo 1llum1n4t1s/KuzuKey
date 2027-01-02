@@ -1,8 +1,3 @@
-//! STA に縛られた状態を、COM オブジェクトの中に置くための入れ物。
-//!
-//! COM の実装は `Send + Sync` を求められるが、TSF の interface はどちらでもない。
-//! 中身には作ったスレッドからだけ触れさせ、ほかのスレッドにはエラーを返す。
-
 use std::{
     fmt,
     mem::ManuallyDrop,
@@ -17,7 +12,6 @@ thread_local! {
     static KEY: u64 = NEXT_KEY.fetch_add(1, Relaxed);
 }
 
-/// TLS の破棄中は `None`（どのスレッドの持ち物でもないと扱う）。
 fn current_key() -> Option<u64> {
     KEY.try_with(|key| *key).ok()
 }

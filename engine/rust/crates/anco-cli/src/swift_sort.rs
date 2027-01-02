@@ -1,7 +1,3 @@
-//! Swift 標準ライブラリの `sort(by:)`（`Sort.swift` の `_stableSortImpl`。run を探して挿入ソートで伸ばし、併合する）。
-//!
-//! `dict read` の `--sort ruby` の比較関数は狭義弱順序ではない（`$0.ruby < $1.ruby || $0.ruby.count < $1.ruby.count`）ので、
-//! 結果はアルゴリズムの手順に依る。`slice::sort_by` では同じ順にならないので、手順をそのまま写す。
 #![expect(
     clippy::indexing_slicing,
     reason = "Swift のソートと同じ添字演算。範囲は run と併合の不変条件で保たれる"
@@ -9,7 +5,6 @@
 
 use std::ops::Range;
 
-/// `_minimumMergeRunLength`
 fn minimum_merge_run_length(count: usize) -> usize {
     const BITS_TO_USE: u32 = 6;
     if count < (1 << BITS_TO_USE) {
@@ -20,7 +15,6 @@ fn minimum_merge_run_length(count: usize) -> usize {
     (count >> offset) + usize::from(count & mask != 0)
 }
 
-/// `_insertionSort(within:sortedEnd:by:)`
 fn insertion_sort<T>(
     v: &mut [T],
     range: Range<usize>,
@@ -45,7 +39,6 @@ fn insertion_sort<T>(
     }
 }
 
-/// `_findNextRun`: (終わり, 降順か)
 fn find_next_run<T>(v: &[T], start: usize, less: &mut impl FnMut(&T, &T) -> bool) -> (usize, bool) {
     let mut previous = start;
     let mut current = start + 1;
@@ -63,7 +56,6 @@ fn find_next_run<T>(v: &[T], start: usize, less: &mut impl FnMut(&T, &T) -> bool
     (current, is_descending)
 }
 
-/// `_merge`
 fn merge<T: Clone>(
     v: &mut [T],
     low: usize,
@@ -114,7 +106,6 @@ fn merge<T: Clone>(
     }
 }
 
-/// `_mergeRuns(_:at:...)`
 fn merge_runs<T: Clone>(
     v: &mut [T],
     runs: &mut Vec<Range<usize>>,
@@ -129,7 +120,6 @@ fn merge_runs<T: Clone>(
     runs.remove(i);
 }
 
-/// `_mergeTopRuns`
 fn merge_top_runs<T: Clone>(
     v: &mut [T],
     runs: &mut Vec<Range<usize>>,
@@ -158,7 +148,6 @@ fn merge_top_runs<T: Clone>(
     }
 }
 
-/// `sorted(by:)` / `sort(by:)`。`less` は `areInIncreasingOrder`。
 pub fn sort_by<T: Clone>(v: &mut [T], mut less: impl FnMut(&T, &T) -> bool) {
     let count = v.len();
     let minimum_run_length = minimum_merge_run_length(count);

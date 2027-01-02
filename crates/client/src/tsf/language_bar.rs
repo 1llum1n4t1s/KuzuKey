@@ -19,6 +19,7 @@ use windows::{
 
 use crate::{
     engine::{
+        client_action::ClientAction,
         composition::{switch_mode, CompositionState},
         input_mode::InputMode,
         state::IMEState,
@@ -54,10 +55,17 @@ impl TextServiceFactory_Impl {
             let composing = text_service.borrow_composition()?.state != CompositionState::None;
             composing
         };
+        if IMEState::get()?.ipc_service.is_none() && self.connected().is_none() {
+            if composing {
+                self.handle_action(&[ClientAction::EndComposition], CompositionState::None)?;
+            }
+            if self.switch_mode_while_slow(&mode)? {
+                return Ok(());
+            }
+        }
         self.handle_action(&switch_mode(mode, composing), CompositionState::None)
     }
 
-    /// 設定アプリは server に起動してもらう。
     fn open_settings(&self, page: Page) -> Result<()> {
         let mut ipc_service = self.connected().context("ipc_service is None")?;
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };

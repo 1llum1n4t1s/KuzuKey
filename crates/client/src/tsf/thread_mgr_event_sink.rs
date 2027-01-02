@@ -13,8 +13,6 @@ use crate::engine::{
 
 use super::factory::TextServiceFactory_Impl;
 
-/// 候補の窓は全アプリで 1 つなので、ほかのアプリの変換中に移ってきたら閉じる。
-/// つないでいなければ何もしない（ここでは接続を待たない）。
 fn close_shared_candidate_window() {
     let ipc_service = IMEState::get()
         .ok()

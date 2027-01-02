@@ -1,9 +1,6 @@
-//! LOUDS の形の検査（ADR-061・063）を通ったビット列は、どの操作でも panic しないことを固定する。
-
 use super::{Louds, is_tree};
 use crate::dictionary_management::data_structure::MovingTowardPrefixSearchHelper;
 
-/// `bit(i)` が 1 の所を 1 にした `length` ビット。上位ビットから並べ、余りは 1 で埋める
 fn words(length: usize, bit: impl Fn(usize) -> bool) -> Vec<u64> {
     let mut words = vec![u64::MAX; length.div_ceil(64)];
     for index in (0..length).filter(|&index| !bit(index)) {
@@ -14,7 +11,6 @@ fn words(length: usize, bit: impl Fn(usize) -> bool) -> Vec<u64> {
     words
 }
 
-/// 検査を通ったら、全部の節について全部の操作をする。通ったかを返す
 fn use_if_accepted(bits: Vec<u64>, nodes: usize) -> bool {
     if !is_tree(&bits, nodes) {
         return false;
@@ -49,7 +45,6 @@ fn every_accepted_small_pattern_can_be_searched() {
     }
 }
 
-/// 複数のワードにまたがる木を作り、ビットを入れ替えて壊したものも試す
 #[test]
 fn accepted_long_patterns_can_be_searched() {
     let mut seed = 1_u64;

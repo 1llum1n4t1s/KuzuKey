@@ -1,5 +1,3 @@
-//! `Sources/CliTool/Subcommands/SharedConversionOptions.swift` と、各サブコマンドの引数の定義。
-
 use std::path::PathBuf;
 
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenzai_typo_candidate_generator::{
@@ -35,7 +33,6 @@ fn flag(name: &'static str, help: &'static str) -> ArgumentDefinition {
     ArgumentDefinition::flag(name, vec![long(name)], help)
 }
 
-/// `SharedConversionOptions` の引数（宣言の順）
 #[must_use]
 pub fn shared_definitions() -> Vec<ArgumentDefinition> {
     use ValueType::{Double, Float, Int, String};
@@ -140,7 +137,6 @@ pub fn shared_definitions() -> Vec<ArgumentDefinition> {
     ]
 }
 
-/// `Run` の引数
 #[must_use]
 pub fn run_definitions() -> Vec<ArgumentDefinition> {
     let mut set = vec![ArgumentDefinition::positional(
@@ -152,7 +148,6 @@ pub fn run_definitions() -> Vec<ArgumentDefinition> {
     set
 }
 
-/// `Session` の引数
 #[must_use]
 pub fn session_definitions() -> Vec<ArgumentDefinition> {
     let mut set = run_definitions();
@@ -164,7 +159,6 @@ pub fn session_definitions() -> Vec<ArgumentDefinition> {
     set
 }
 
-/// `Evaluate` の引数
 #[must_use]
 pub fn evaluate_definitions() -> Vec<ArgumentDefinition> {
     let mut set = vec![
@@ -191,7 +185,6 @@ pub fn evaluate_definitions() -> Vec<ArgumentDefinition> {
     set
 }
 
-/// `ZenzEvaluate` の引数
 #[must_use]
 pub fn zenz_evaluate_definitions() -> Vec<ArgumentDefinition> {
     vec![
@@ -213,10 +206,8 @@ pub fn zenz_evaluate_definitions() -> Vec<ArgumentDefinition> {
     ]
 }
 
-/// `Dict.Read.SortOrder` の `rawValue`
 pub const SORT_ORDERS: &[&str] = &["value", "ruby", "word"];
 
-/// `HelpCommand` の引数
 #[must_use]
 pub fn help_definitions() -> Vec<ArgumentDefinition> {
     vec![
@@ -233,7 +224,6 @@ pub fn help_definitions() -> Vec<ArgumentDefinition> {
     ]
 }
 
-/// `Dict.Read` の引数
 #[must_use]
 pub fn dict_read_definitions() -> Vec<ArgumentDefinition> {
     vec![
@@ -250,7 +240,6 @@ pub fn dict_read_definitions() -> Vec<ArgumentDefinition> {
     ]
 }
 
-/// `Dict.Build` の引数
 #[must_use]
 pub fn dict_build_definitions() -> Vec<ArgumentDefinition> {
     vec![
@@ -277,7 +266,6 @@ pub fn dict_build_definitions() -> Vec<ArgumentDefinition> {
     ]
 }
 
-/// `NGram.Train` の引数
 #[must_use]
 pub fn ngram_train_definitions() -> Vec<ArgumentDefinition> {
     vec![
@@ -298,7 +286,6 @@ pub fn ngram_train_definitions() -> Vec<ArgumentDefinition> {
     ]
 }
 
-/// `NGram.Inference` の引数
 #[must_use]
 pub fn ngram_inference_definitions() -> Vec<ArgumentDefinition> {
     vec![
@@ -325,7 +312,6 @@ pub fn ngram_inference_definitions() -> Vec<ArgumentDefinition> {
     ]
 }
 
-/// `SharedConversionOptions`
 #[derive(Clone, Debug)]
 pub struct SharedConversionOptions {
     pub config_n_best: i64,
@@ -358,7 +344,6 @@ pub struct SharedConversionOptions {
     pub config_zenzai_personalization_alpha: f32,
 }
 
-/// `makeRequestOptions()` の結果と、`Memory path is ...` に出す URL の文字列
 pub struct RequestOptionsBuild {
     pub options: ConvertRequestOptions,
     pub memory_url_description: String,
@@ -377,7 +362,6 @@ fn crash(message: &str) -> CliError {
 }
 
 impl SharedConversionOptions {
-    /// 解析した値から（無いものは既定値）
     #[must_use]
     pub fn from_values(values: &ParsedValues) -> Self {
         Self {
@@ -419,7 +403,6 @@ impl SharedConversionOptions {
         }
     }
 
-    /// `inputStyle`
     #[must_use]
     pub fn input_style(&self) -> InputStyle {
         if self.roman2kana {
@@ -429,22 +412,16 @@ impl SharedConversionOptions {
         }
     }
 
-    /// `displayTopN`（`Int`）
-    ///
-    /// # Errors
-    /// `isize` に収まらないとき。
     pub fn display_top_n(&self) -> Result<isize, CliError> {
         isize::try_from(self.display_top_n).map_err(|_| crash("--top_n is out of range"))
     }
 
-    /// `N_best`（`Int` だが、負の値は元が異常終了する）
     fn n_best(&self, value: i64) -> Result<usize, CliError> {
         usize::try_from(value).map_err(|_| {
             crash("Fatal error: --config_n_best must not be negative (the original crashes here)")
         })
     }
 
-    /// `makePersonalizationMode()`
     fn personalization_mode(&self) -> Result<Option<PersonalizationMode>, CliError> {
         if let (Some(base), Some(personal)) =
             (&self.config_zenzai_base_lm, &self.config_zenzai_personal_lm)
@@ -465,7 +442,6 @@ impl SharedConversionOptions {
         Ok(None)
     }
 
-    /// `makeDefaultVersionDependentMode()`
     fn default_version_dependent_mode(&self) -> ZenzaiVersionDependentMode {
         if self.zenz_v2 {
             return ZenzaiVersionDependentMode::V2(ZenzaiV2DependentMode {
@@ -482,7 +458,6 @@ impl SharedConversionOptions {
         })
     }
 
-    /// `makeZenzaiMode(versionDependentMode:)`
     fn zenzai_mode(
         &self,
         version_dependent_mode: ZenzaiVersionDependentMode,
@@ -499,7 +474,6 @@ impl SharedConversionOptions {
         ))
     }
 
-    /// `makeTypoMode()`
     fn typo_mode(&self) -> Result<TypoCorrectionMode, CliError> {
         match self.config_typo_mode.as_str() {
             "auto" => Ok(TypoCorrectionMode::Automatic),
@@ -511,7 +485,6 @@ impl SharedConversionOptions {
         }
     }
 
-    /// `makePredictionMode()`
     fn prediction_mode(&self) -> Result<PredictionMode, CliError> {
         if self.only_whole_conversion {
             return Ok(PredictionMode::Disabled);
@@ -527,10 +500,6 @@ impl SharedConversionOptions {
         }
     }
 
-    /// `makeRequestOptions()`
-    ///
-    /// # Errors
-    /// 引数の組み合わせが正しくないとき、学習用フォルダーを作れないとき。
     pub fn make_request_options(&self, env: &Environment) -> Result<RequestOptionsBuild, CliError> {
         if (self.zenz_v2 || self.zenz_v3) && self.zenz_weight_path.is_empty() {
             return Err(validation(
@@ -623,10 +592,6 @@ impl SharedConversionOptions {
         })
     }
 
-    /// `makeEvaluateRequestOptions(...)`
-    ///
-    /// # Errors
-    /// 引数の組み合わせが正しくないとき。
     pub fn make_evaluate_request_options(
         &self,
         env: &Environment,
@@ -677,10 +642,6 @@ impl SharedConversionOptions {
         Ok(options)
     }
 
-    /// `makeExperimentalTypoCorrectionConfig(from:)`
-    ///
-    /// # Errors
-    /// `--config_typo_ngram_n` が 1 未満のとき（元は `precondition` で異常終了する）。
     pub fn make_experimental_typo_correction_config(
         &self,
         command: &TypoCorrection,

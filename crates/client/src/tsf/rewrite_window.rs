@@ -1,8 +1,3 @@
-//! 言い換えの通知と、ボタンや対象の見張りのタイマーを受ける、TSF のスレッドのメッセージ専用の窓。
-//!
-//! 受信するタスクは `notifier` で `PostMessage` するだけで、取り込むのはこの窓のスレッド。
-//! ui.exe は、クリックで選ばれた候補を、この窓へ `PostMessage` する。
-
 use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result};
@@ -27,28 +22,17 @@ use crate::globals::DllModule;
 use super::factory::TextServiceFactory;
 
 const CLASS_NAME: PCWSTR = w!("KuzuKeyRewriteNotify");
-/// 案が届いた
 const WM_UPDATES: u32 = WM_APP + 1;
-/// ボタンを出す位置が読めた（WPARAM = 世代）
 pub const WM_BAR_READY: u32 = WM_APP + 2;
-/// ボタンが押された（WPARAM = 世代）
 pub const WM_BAR_CLICK: u32 = WM_APP + 3;
-/// 言い換えの対象が変わった（WPARAM = 一覧の世代）
 pub const WM_REWRITE_LEAVE: u32 = WM_APP + 4;
-/// 取り込めないときのやり直し
 const TIMER_RETRY: usize = 1;
-/// ボタンを出すまでの待ち
 pub const TIMER_DELAY: usize = 2;
-/// 出しているボタンの見張り
 pub const TIMER_WATCH: usize = 3;
-/// 言い換えの対象の見張り
 pub const TIMER_REWRITE: usize = 4;
-/// server に送れていない文字の送り直し
 pub const TIMER_PENDING: usize = 5;
-/// 取り込めないときに、やり直すまでの時間
 const RETRY_MILLIS: u32 = 50;
 
-/// ui.exe が、クリックで選ばれた候補を知らせるメッセージ。登録できなければ、クリックは使わない。
 pub fn choose_message() -> Option<u32> {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
     let message =
@@ -56,7 +40,6 @@ pub fn choose_message() -> Option<u32> {
     (message != 0).then_some(message)
 }
 
-/// 窓は `ITfTextInputProcessor` への参照を持つので、`release()` で捨てて循環を切る。
 #[derive(Debug)]
 pub struct RewriteWindow {
     hwnd: HWND,
@@ -109,7 +92,6 @@ impl RewriteWindow {
         self.hwnd
     }
 
-    /// どのスレッドからでも呼べる通知。窓を捨てた後は何も起きない。
     pub fn notifier(&self) -> impl Fn() + Send + Sync + 'static {
         let hwnd = self.hwnd.0 as isize;
         move || {
@@ -119,7 +101,6 @@ impl RewriteWindow {
     }
 }
 
-/// 通知の窓へ送る。
 pub fn post(hwnd: HWND, message: u32, wparam: usize) {
     if let Err(error) = unsafe { PostMessageW(Some(hwnd), message, WPARAM(wparam), LPARAM(0)) } {
         tracing::debug!("Failed to notify the rewrite window: {error:?}");
@@ -149,7 +130,6 @@ impl Drop for RewriteWindow {
     }
 }
 
-/// 届いた分を取り込む。取り込めなければ、後でやり直す。
 fn take_updates(hwnd: HWND, factory: &TextServiceFactory) {
     kill_timer(hwnd, TIMER_RETRY);
     if factory.apply_rewrite_updates() {
@@ -157,7 +137,6 @@ fn take_updates(hwnd: HWND, factory: &TextServiceFactory) {
     }
 }
 
-/// この窓のメッセージなら処理して `true`。
 fn dispatch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     let choose = choose_message() == Some(message);
     let known = matches!(

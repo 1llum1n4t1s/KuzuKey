@@ -6,7 +6,6 @@ import { Switch } from "@/components/ui/switch";
 import { MENU } from "@/lib/menu";
 import { cn, focusMain } from "@/lib/utils";
 
-/** 1 ページの枠。見出しとアイコンは、左の一覧（MENU）の項目から取る。 */
 export function Page({ note, children }: { note?: string; children: React.ReactNode }) {
     const { pathname } = useLocation();
     const item = MENU.find((entry) => entry.url === pathname);
@@ -24,7 +23,6 @@ export function Page({ note, children }: { note?: string; children: React.ReactN
     );
 }
 
-/** 見出しのあるまとまり。`note` は見出しの下の補足、`actions` は、見出しの右に並べる操作。 */
 export function Section({
     title,
     note,
@@ -50,25 +48,21 @@ export function Section({
     );
 }
 
-/** 設定のまとまりを囲む面。余白と中の並べ方は className で足す。 */
 export function Card({ asChild = false, className, ...props }: React.ComponentProps<"div"> & { asChild?: boolean }) {
     const Comp = asChild ? Slot : "div";
     return <Comp className={cn("rounded-xl border bg-card", className)} {...props} />;
 }
 
-/** SettingRow と SubRow を並べる面。行の間に区切り線を引く。 */
 export function SettingCard({ className, ...props }: React.ComponentProps<"div">) {
     return <Card className={cn("divide-y", className)} {...props} />;
 }
 
-/** SettingCard の中で SettingRow の下に続く行。左端を見出しの文字にそろえる（p-4 + アイコン 24px + gap-4）。 */
 export function SubRow({ className, ...props }: React.ComponentProps<"div">) {
     return <div className={cn("py-3 pl-14 pr-4", className)} {...props} />;
 }
 
 export type LabelProps = { "aria-labelledby": string; "aria-describedby": string | undefined };
 
-/** 見出し・説明・操作の 1 行。操作には、見出しと説明を名前として渡す。 */
 export function SettingRow({
     icon,
     title,
@@ -106,7 +100,6 @@ export function SettingRow({
     );
 }
 
-/** 操作がスイッチの SettingRow。 */
 export function SwitchRow({
     checked,
     onCheckedChange,
@@ -127,7 +120,6 @@ export function SwitchRow({
     );
 }
 
-/** 読み込み中と、読み込みの失敗。読み込めるまで、操作は出さない。 */
 export function LoadState({ what, error, reload }: { what: string; error: string | null; reload: () => void }) {
     if (error === null) {
         return (

@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/Core/PrefixCompletionProcessing.swift`
-
 use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{Lattice, LatticeDualIndexMap};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
@@ -9,14 +7,6 @@ use crate::converter_api::Candidate;
 use crate::input_management::ComposingText;
 
 impl Kana2Kanji {
-    /// カナを漢字に変換する関数, 部分的に確定した後の場合。
-    ///
-    /// ### 実装方法
-    /// (1)まず、計算済みnodeの確定分以降を取り出し、registeredにcompletedDataの値を反映したBOSにする。
-    ///
-    /// (2)次に、再度計算して良い候補を得る。
-    ///
-    /// `previous_result` は `(inputData, lattice)`。
     pub fn kana2lattice_after_complete(
         &mut self,
         input_data: &ComposingText,

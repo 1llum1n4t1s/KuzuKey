@@ -1,10 +1,3 @@
-//! `dictionary-build <Mozc の src/data> <azooKey の Dictionary> <出力先> [表のフォルダー]`
-//!
-//! Mozc の辞書（単語・接続・文頭と文末の点数）に azooKey の辞書を混ぜて、配布する辞書を作る。
-//! Mozc の品詞と点数の対応は `engine/rust/DECISIONS.md` の ADR-035 にある。
-//! 表のフォルダー（`data`）は、単語の点数に `words.bin` を足し、`affinity.bin` を入れる（ADR-037）。省いた
-//! ときの辞書は、`affinity-build` がその 2 つを作るのに使う。
-
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs;
@@ -17,38 +10,24 @@ use kana_kanji_converter::dictionary_management::entry::{
     CIDData, DicdataElement, DicdataElementMetadata,
 };
 
-/// Mozc のコスト 500 が、点数の 1 に当たる
 const COST_UNIT: f32 = 500.0;
-/// 両方の辞書にある点数を混ぜるときの、Mozc の割合
 const MOZC_WEIGHT: f32 = 0.8;
-/// azooKey の辞書にだけある語に足す点数
 const AZOOKEY_ONLY: f32 = -2.0;
-/// Mozc の辞書にだけある語に足す点数
 const MOZC_ONLY: f32 = -1.0;
-/// 意味連接の点数（`mm.binary`）に掛ける値
 const MEANING_WEIGHT: f32 = 0.3;
-/// 意味の分類が分からない語の ID（一般）
 const DEFAULT_MID: i64 = 501;
-/// 1319 は本家の表の予備の行
 const UNUSED_CID: usize = CIDData::TOTAL_COUNT as usize;
 
 const SCORING: &str = r#"{"format":3,"threshold":-19.0,"eos":true,"affinity":{"content":1.2,"content_cap":6.0,"neighbor":0.7,"far":0.8,"far_cap":4.0},"learned":4.0}
 "#;
 
-/// `data/extra-words.tsv` の語の品詞（Mozc の「名詞,固有名詞,一般」）と、Mozc の単位での点数。
 const EXTRA_MOZC_ID: usize = 1920;
 const EXTRA_COST: f32 = 4000.0;
-/// Mozc の「名詞,固有名詞,人名,名」と「姓」
 const GIVEN_NAME_MOZC_ID: usize = 1922;
 const FAMILY_NAME_MOZC_ID: usize = 1923;
-/// `data/english.tsv` の英単語の、Mozc の単位での点数。同じ読みの片仮名より後に並ぶ大きさにする
 const ENGLISH_COST: f32 = 9200.0;
-/// 英単語を足す読みに一緒に足す、片仮名の語の点数。英単語と同じ品詞で、英単語より前に並ぶ大きさにする
 const ENGLISH_KATAKANA_COST: f32 = 8900.0;
-/// `data/names-extra.tsv`・`data/names.tsv` の人名の、Mozc の単位での点数。Mozc の人名の多くより後ろで、
-/// 1 字の名前も足切り（`SCORING` の threshold）にかからない大きさにする
 const NAME_COST: f32 = 8300.0;
-/// 同じ読みの人名を表の順に並べるために、1 つ後ろになるごとに足すコスト
 const NAME_STEP_COST: f32 = 5.0;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -130,7 +109,6 @@ fn read_mozc_rows(mozc: &Path) -> Result<Vec<Row>, Box<dyn Error>> {
     Ok(rows)
 }
 
-/// `data/extra-words.tsv` の語のうち、Mozc と azooKey のどちらの辞書にも無いもの。
 fn extra_rows(mozc: &[Row], azookey: &[Row]) -> Result<Vec<Row>, Box<dyn Error>> {
     let cid = *CIDData::from_mozc()
         .get(EXTRA_MOZC_ID)
@@ -160,8 +138,6 @@ fn extra_rows(mozc: &[Row], azookey: &[Row]) -> Result<Vec<Row>, Box<dyn Error>>
     Ok(extra)
 }
 
-/// `data/english-extra.tsv`・`data/english.tsv`・`data/game-titles.tsv` の英単語とゲームタイトルのうち、同じ読みに無いもの（大文字と小文字の違いは同じ語とする）を足す。
-/// 英単語を足す読みには片仮名の語も足し、片仮名が英単語より後に並ばないようにする。
 fn add_english(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
     let cid = *CIDData::from_mozc()
         .get(EXTRA_MOZC_ID)
@@ -203,8 +179,6 @@ fn add_english(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// `data/names-extra.tsv`・`data/names.tsv` の苗字と下の名前を足す（ADR-045）。同じ読みと表記の語が
-/// これより高い点数であるときは足さない。
 fn add_names(rows: &mut Vec<Row>) -> Result<(), Box<dyn Error>> {
     let cids = CIDData::from_mozc();
     let cid = |id: usize| cids.get(id).copied().ok_or("unknown Mozc id");
@@ -342,7 +316,6 @@ fn write_words(
     Ok(())
 }
 
-/// `boundary.def` の品詞の書き方（`*` は何でもよい、`(a|b)` は選択肢、欄は前から比べる）に合うか
 fn matches(pattern: &str, feature: &str) -> bool {
     if let Some((head, rest)) = pattern.split_once('(') {
         if let Some((choices, tail)) = rest.split_once(')') {
@@ -359,7 +332,6 @@ fn matches(pattern: &str, feature: &str) -> bool {
     })
 }
 
-/// 文頭（`PREFIX`）か文末（`SUFFIX`）に来たときの点数を、Mozc の品詞ごとに返す
 fn boundary_values(rules: &str, kind: &str, features: &[&str]) -> Result<Vec<f32>, Box<dyn Error>> {
     let mut patterns = Vec::new();
     for line in rules.lines().filter(|line| !line.starts_with('#')) {

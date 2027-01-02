@@ -4,7 +4,6 @@ use std::fmt::Write;
 
 use document_words::pdf;
 
-/// `words` を (x, y) に置いた 1 ページの PDF。日本の古い PDF にある、定義済みの CMap で書く。
 fn pdf_with(words: &[(u32, u32, &str)]) -> Vec<u8> {
     let mut content = String::new();
     for (x, y, word) in words {

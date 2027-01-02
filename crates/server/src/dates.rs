@@ -1,11 +1,6 @@
-//! 「きょう」「らいねん」などの読みに出す日付の候補。
-
-/// 令和の年は、西暦からこの数を引いたもの
 const REIWA_OFFSET: i64 = 2018;
-/// 1 年を通して令和の、最初の年
 const FIRST_WHOLE_REIWA_YEAR: i64 = 2020;
 
-/// 読み `reading` が指す日か年の、日付の表記。ほかの読みでは空。
 pub fn candidates(reading: &str) -> Vec<String> {
     let reading = &finished(reading);
     if days(reading).is_none() && years(reading).is_none() {
@@ -14,8 +9,6 @@ pub fn candidates(reading: &str) -> Vec<String> {
     candidates_on(reading, shared::log::local_date())
 }
 
-/// `text` が、読み `reading` の日付の候補か。一覧を出してから 0 時を過ぎても分かるように、
-/// 今日の日付とは比べず、日付の形だけを見る（ユーザー辞書の「KYO2」のような語とは区別する）。
 pub fn is_date(reading: &str, text: &str) -> bool {
     let reading = &finished(reading);
     let shapes: &[&str] = if days(reading).is_some() {
@@ -29,14 +22,12 @@ pub fn is_date(reading: &str, text: &str) -> bool {
     shape.len() < text.len() && shapes.contains(&shape.as_str())
 }
 
-/// 打ちかけの「n」を「ん」にした読み。
 pub fn finished(reading: &str) -> String {
     reading
         .strip_suffix('n')
         .map_or_else(|| reading.to_string(), |head| format!("{head}ん"))
 }
 
-/// 今日から数えた日数。
 fn days(reading: &str) -> Option<i64> {
     Some(match reading {
         "おととい" | "いっさくじつ" => -2,
@@ -48,7 +39,6 @@ fn days(reading: &str) -> Option<i64> {
     })
 }
 
-/// 今年から数えた年数。
 fn years(reading: &str) -> Option<i64> {
     Some(match reading {
         "おととし" => -2,
@@ -79,12 +69,10 @@ fn candidates_on(reading: &str, (year, month, day): (i64, i64, i64)) -> Vec<Stri
     dates
 }
 
-/// 令和で書いた年。途中で元号が変わった年より前には出さない。
 fn reiwa(year: i64) -> Option<String> {
     (year >= FIRST_WHOLE_REIWA_YEAR).then(|| format!("令和{}年", year - REIWA_OFFSET))
 }
 
-/// `offset` 日後（負なら前）の日付。
 fn moved((mut year, mut month, day): (i64, i64, i64), offset: i64) -> (i64, i64, i64) {
     let mut day = day + offset;
     while day < 1 {

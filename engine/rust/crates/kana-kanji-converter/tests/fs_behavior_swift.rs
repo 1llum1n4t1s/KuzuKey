@@ -1,7 +1,3 @@
-//! `file_system` の挙動テスト。期待値は Swift 6.4.3（Windows）で単独の Foundation プログラムを動かして実測した結果。
-//! 実測したのは `FileManager.removeItem`・`copyItem`、`Data.write(to:)`（通常と `.atomic`）、
-//! `String.write(to:atomically:)`、`String(contentsOf:encoding: .utf8)`、`String(data:encoding:)`。
-//! 読み取り専用はファイルを `attrib +R` にして試した。
 #![cfg(windows)]
 
 use kana_kanji_converter::file_system::{

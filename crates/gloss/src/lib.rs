@@ -40,18 +40,15 @@ use std::io::Read;
 use std::os::windows::fs::FileExt;
 use std::path::Path;
 
-/// 補足の行の品詞の欄。
 pub const EXAMPLE: &str = "~例";
 pub const SUBSENSE: &str = "~下";
 pub const SYNONYMS: &str = "~類";
 pub const ETYMOLOGY: &str = "~源";
 
-/// 品詞の欄が、語義の本文ではない補足の行の印か。
 pub fn is_extra(pos: &str) -> bool {
     pos.starts_with('~')
 }
 
-/// 漢字（拡張漢字と `々`・`〆` を含む）か。
 pub(crate) fn is_kanji(c: char) -> bool {
     matches!(c, '々' | '〆' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
@@ -60,35 +57,26 @@ const MAGIC: &[u8; 8] = b"KZGLOSS2";
 const HEADER_LEN: usize = 16;
 const RECORD_LEN: usize = 16;
 
-/// 読み込んだ語釈の辞書。
 pub struct Gloss {
-    /// キーだけを索引の順に並べたもの。
     keys: Vec<u8>,
     records: Vec<Record>,
     values: Values,
-    /// ファイルの中の、値の並びの先頭の位置。
     blob: usize,
 }
 
 struct Record {
-    /// `keys` の中の位置。
     key_off: u32,
     key_len: u32,
-    /// 値の並びの中の位置。
     val_off: u32,
     val_len: u32,
 }
 
-/// 値の置き場所。
 enum Values {
-    /// 渡されたファイル全体。
     Memory(Vec<u8>),
-    /// 開いたままのファイル。
     File(File),
 }
 
 impl Gloss {
-    /// ファイルを開く。無い・壊れているときは `None`。
     pub fn open(path: &Path) -> Option<Self> {
         let mut file = File::open(path).ok()?;
         let file_len = usize::try_from(file.metadata().ok()?.len()).ok()?;
@@ -109,7 +97,6 @@ impl Gloss {
         Some(gloss)
     }
 
-    /// `bytes` は、ファイルの先頭から（少なくとも）キーの並びの終わりまで。`file_len` はファイル全体の長さ。
     fn parse(bytes: &[u8], file_len: usize, values: Values) -> Option<Self> {
         if bytes.get(..8)? != MAGIC {
             return None;
@@ -154,7 +141,6 @@ impl Gloss {
         })
     }
 
-    /// 項目の数。
     pub fn len(&self) -> usize {
         self.records.len()
     }
@@ -163,7 +149,6 @@ impl Gloss {
         self.records.is_empty()
     }
 
-    /// `key`（候補の表記）の語釈。1 行が 1 つの語義（`読み<TAB>品詞<TAB>語釈`）。
     pub fn lookup(&self, key: &str) -> Option<Cow<'_, str>> {
         let (mut low, mut high) = (0, self.records.len());
         while low < high {
@@ -204,18 +189,13 @@ impl Gloss {
     }
 }
 
-/// 候補の表記の語釈。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found {
-    /// 活用した形・助詞つきの形を、見出しの形（`言った` → `言う`）に戻して引いたときの、その見出しの形。
     pub lemma: Option<String>,
-    /// `品詞<TAB>語釈` の行を並べた文章。
     pub senses: String,
 }
 
 impl Gloss {
-    /// 候補の表記 `surface` と読み `reading`（ひらがな。空なら不明）の語釈。
-    /// 表記そのもので引いて、無ければ見出しの形に戻して引く（`言った` → `言う`、`問題が` → `問題`）。
     pub fn find(&self, surface: &str, reading: &str) -> Option<Found> {
         if let Some(value) = self.lookup(surface) {
             let senses = senses_for(&value, reading);
@@ -256,7 +236,6 @@ impl Gloss {
     }
 }
 
-/// 語義の読みの欄（`わたし,わたくし`・`かく@書く`）が、`reading` を含むか。
 fn reading_matches(field: &str, reading: &str) -> bool {
     let readings = field
         .split_once('@')
@@ -264,10 +243,6 @@ fn reading_matches(field: &str, reading: &str) -> bool {
     readings.split(',').any(|candidate| candidate == reading)
 }
 
-/// 値のうち、候補の読み `reading`（ひらがな。空なら不明）に合う語義を、`品詞<TAB>語釈` の行で返す。
-///
-/// 読みが分かる候補には、同じ読みの語義を出す（同じ表記の別の語の語釈を出さない）。
-/// 同じ読みの語義が無ければ、辞書にも読みが無い語義だけを出す。
 pub fn senses_for(value: &str, reading: &str) -> String {
     let rows: Vec<(&str, &str)> = value
         .lines()
@@ -296,7 +271,6 @@ pub fn senses_for(value: &str, reading: &str) -> String {
     join_senses(&chosen)
 }
 
-/// 値のうち、読みが `reading` に合う語義だけ（読みの分からない語義には戻らない）。
 fn senses_with_reading(value: &str, reading: &str) -> String {
     let chosen: Vec<&str> = value
         .lines()
@@ -307,13 +281,11 @@ fn senses_with_reading(value: &str, reading: &str) -> String {
     join_senses(&chosen)
 }
 
-/// `品詞<TAB>語釈` の行に、語義の本文の行（補足の行ではないもの）があるか。
 fn has_sense(rows: &[&str]) -> bool {
     rows.iter()
         .any(|row| !row.split('\t').next().is_some_and(is_extra))
 }
 
-/// 行をつなぐ。語義の本文が 1 つも無いときは、補足の行だけを出さず空にする。
 fn join_senses(rows: &[&str]) -> String {
     if has_sense(rows) {
         rows.join("\n")
@@ -322,7 +294,6 @@ fn join_senses(rows: &[&str]) -> String {
     }
 }
 
-/// XML の文字の参照を戻す。
 pub fn unescape(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -336,7 +307,6 @@ fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(raw.try_into().ok()?))
 }
 
-/// 項目からファイルの中身を作る。キーの重複は `BTreeMap` が無くしている。
 pub fn encode(entries: &BTreeMap<String, String>) -> Vec<u8> {
     let mut index = Vec::with_capacity(entries.len() * RECORD_LEN);
     let mut keys = Vec::new();

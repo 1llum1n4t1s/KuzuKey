@@ -1,9 +1,3 @@
-//! 選択した文章の言い換えの、TSF 側の操作（開始・案の取り込み・対象の見張り・後片付け）と、
-//! 選択の上の「言い換え」ボタン。
-//!
-//! ボタンの状態（`rewrite_bar`）は `text_service` と別に借りる。窓の操作と TSF の呼び出しは、
-//! 再び呼び戻されることがあるので、借りを返してから行う。
-
 use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
 
 use shared::proto::{CandidateChoice, RewriteStyle};
@@ -53,19 +47,14 @@ use super::{
     },
 };
 
-/// 言い換えの対象を見張る間隔
 const REWRITE_WATCH_MILLIS: u32 = 250;
 
-/// 見張りと確定に使う、言い換えの対象。
 struct Watching {
     range: ITfRange,
     focus: HWND,
-    /// 文書の本文なので、ログに出さない
     original: Vec<u16>,
 }
 
-/// 選択が対象の範囲のままで、文章も変わっていないか。
-///
 /// # Safety
 /// `cookie` は、`context` への読み取りロックを持つ edit session か、`OnEndEdit` のものであること。
 unsafe fn target_intact(context: &ITfContext, cookie: u32, watching: &Watching) -> bool {
@@ -78,7 +67,6 @@ unsafe fn target_intact(context: &ITfContext, cookie: u32, watching: &Watching) 
     })
 }
 
-/// 取り込みを待たせる区間。
 pub struct Busy<'a>(Option<&'a Cell<u32>>);
 
 impl Drop for Busy<'_> {
@@ -90,7 +78,6 @@ impl Drop for Busy<'_> {
 }
 
 impl TextServiceFactory {
-    /// 返した値を持つ間は、案を取り込まない。状態の写しを書き戻す処理が、足した案を消さないように。
     pub fn busy(&self) -> Busy<'_> {
         let count = self.rewrite_busy.get().ok();
         if let Some(count) = count {
@@ -103,7 +90,6 @@ impl TextServiceFactory {
         self.rewrite_busy.get().is_ok_and(|count| count.get() > 0)
     }
 
-    /// 通知の窓。無ければ作る。
     pub(crate) fn ensure_rewrite_window(&self) -> anyhow::Result<HWND> {
         let existing = self
             .borrow()?
@@ -125,7 +111,6 @@ impl TextServiceFactory {
         Ok(generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
     }
 
-    /// 選択している `original` の言い換えを始める。文書には触れず、composition も作らない。
     pub fn begin_rewriting(
         &self,
         original: &str,
@@ -188,7 +173,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 言い換えを選んでいる最中か。借りられなければ、違うとする。
     pub fn is_rewriting(&self) -> bool {
         self.borrow()
             .and_then(|text_service| {
@@ -198,7 +182,6 @@ impl TextServiceFactory {
             .unwrap_or(false)
     }
 
-    /// 言い換え中なら、その対象。
     fn watching(&self) -> Option<Watching> {
         let text_service = self.borrow().ok()?;
         let composition = text_service.borrow_composition().ok()?;
@@ -216,13 +199,11 @@ impl TextServiceFactory {
         })
     }
 
-    /// `context` が、言い換えの対象のものと違うか。
     pub fn is_outside_rewrite(&self, context: &ITfContext) -> bool {
         self.watching()
             .is_some_and(|watching| !in_context(&watching.range, context))
     }
 
-    /// 言い換えをやめる。文書には何も書いていないので、server は待たない。
     pub fn leave_rewrite(&self) {
         if !self.is_rewriting() {
             return;
@@ -247,7 +228,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 言い換えをやめるよう、通知の窓へ送る。アプリがロックを持つ間は、IPC や UIElement を呼ばない。
     pub fn post_rewrite_leave(&self) {
         let target = self.borrow().ok().and_then(|text_service| {
             let composition = text_service.borrow_composition().ok()?;
@@ -260,7 +240,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// `OnEndEdit` で、選択か対象の文章が変わっていれば、言い換えをやめる。
     pub fn check_rewrite_target(&self, context: &ITfContext, cookie: u32) {
         let Some(watching) = self.watching() else {
             return;
@@ -272,7 +251,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 対象が変わったと知らされた。
     pub fn on_rewrite_leave(&self, generation: u32) {
         let accepted = !self.is_busy()
             && self
@@ -287,7 +265,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// やめた後、新しい選択にボタンを出せるようにする。
     fn leave_and_watch_selection(&self) {
         let context = self
             .watching()
@@ -303,7 +280,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 読み取りの session を求めて、その中で `read` を行う。後で実行されることもある。
     fn request_read(
         &self,
         context: ITfContext,
@@ -329,7 +305,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 言い換え中の見張り。通知の来ないアプリでの変化と、スクロールに追従する。
     pub fn on_rewrite_watch(&self, notify: HWND) {
         if self.is_busy() {
             return;
@@ -363,7 +338,6 @@ impl TextServiceFactory {
         );
     }
 
-    /// 読み取りの session の中で、対象を確かめ、位置が変わっていれば一覧を移す。
     fn follow_rewrite_target(&self, context: &ITfContext, cookie: u32) {
         let Some(watching) = self.watching() else {
             return;
@@ -401,7 +375,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// `original` を `index` の言い換え方で頼む。前の分は中断する。できているか、待っていれば頼まない。
     pub fn start_rewrite(
         &self,
         ipc_service: &IPCService,
@@ -440,7 +413,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 言い換え方の一覧と、選んでいる言い換え方の案の箱を送る。同じ内容なら、ui は描き直さない。
     pub fn show_rewrite(
         &self,
         ipc_service: &mut IPCService,
@@ -460,7 +432,6 @@ impl TextServiceFactory {
         self.candidate_ui_update(&candidates.texts, selection);
     }
 
-    /// 今の言い換えの一覧を、クリックで選ぶための宛先。
     fn rewrite_choice(&self) -> Option<CandidateChoice> {
         choose_message()?;
         let text_service = self.borrow().ok()?;
@@ -472,7 +443,6 @@ impl TextServiceFactory {
         })
     }
 
-    /// 候補ウィンドウの操作を、通知の窓で受けるための宛先。
     pub(crate) fn click_target(&self, generation: u32) -> Option<CandidateChoice> {
         choose_message()?;
         let window = self
@@ -485,7 +455,6 @@ impl TextServiceFactory {
         })
     }
 
-    /// ui からの知らせ。言い換えの一覧ではクリック、変換の一覧では×。
     pub fn on_candidate_click(&self, generation: u32, index: isize) {
         if self.is_rewriting() {
             self.click_rewrite(generation, index);
@@ -497,7 +466,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// ×を受け付けるなら、その行と今の状態。
     fn checked_forget(&self, generation: u32, index: isize) -> Option<(i32, CompositionState)> {
         let busy = self.is_busy();
         let text_service = self.borrow().ok()?;
@@ -509,7 +477,6 @@ impl TextServiceFactory {
         Some((row, composition.state.clone()))
     }
 
-    /// 選んでいる候補が消えると入力中の表示も変わるので、`request_accept` と同じく、session の中で行う。
     fn request_forget(&self, generation: u32, index: isize) -> anyhow::Result<()> {
         let (tid, this, composition) = {
             let text_service = self.borrow()?;
@@ -537,7 +504,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 一覧の行のクリックで言い換えを頼み、箱の「置き換える」で確定する。古い一覧のものは捨てる。
     pub fn click_rewrite(&self, generation: u32, index: isize) {
         match self.checked_click(generation, index) {
             Some(Click::Style(index)) => self.run_click(
@@ -581,7 +547,6 @@ impl TextServiceFactory {
         );
     }
 
-    /// 「置き換える」はキーの処理の外なので、`request_start` と同じく、session の中で確定する。
     fn request_accept(&self, generation: u32, index: isize) -> anyhow::Result<()> {
         let watching = self
             .watching()
@@ -613,7 +578,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 言い換えを終えていれば、受信を中断する。
     pub fn drop_finished_rewrite(&self) {
         let rewriting = self.borrow().and_then(|text_service| {
             let state = text_service.borrow_composition()?.state.clone();
@@ -632,7 +596,6 @@ impl TextServiceFactory {
         drop(job);
     }
 
-    /// 通知の窓と受信を捨てる（`release`）。
     pub fn close_rewrite(&self) {
         let taken = self.borrow_mut().map(|mut text_service| {
             (
@@ -646,7 +609,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 届いた案を箱に出す。文書は書き換えない。今は取り込めなければ `true`。
     pub fn apply_rewrite_updates(&self) -> bool {
         if self.is_busy() {
             return true;
@@ -682,15 +644,12 @@ impl TextServiceFactory {
     }
 }
 
-/// 選択の上の「言い換え」ボタン。
 impl TextServiceFactory {
-    /// ボタンの状態を借りて `f` を行う。借りている最中なら `None`。
     fn with_bar<T>(&self, f: impl FnOnce(&mut Bar) -> T) -> Option<T> {
         let mut bar = self.rewrite_bar.get().ok()?.try_borrow_mut().ok()?;
         Some(f(&mut bar))
     }
 
-    /// 消す。同じ選択には出し直さない。打鍵のたびに呼ぶので、何も無ければ何もしない。
     pub fn hide_rewrite_bar(&self) {
         let hidden =
             self.with_bar(|bar| bar.machine.hide().then(|| (bar.notify, bar.window.take())));
@@ -700,7 +659,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// ボタンを消して、範囲と文章の参照を手放す（入力の開始と `release`）。
     pub fn close_rewrite_bar(&self) {
         self.hide_rewrite_bar();
         let taken = self.with_bar(|bar| {
@@ -716,7 +674,6 @@ impl TextServiceFactory {
         drop(taken);
     }
 
-    /// `OnEndEdit` で、選択が変わったときに呼ぶ。`cookie` は読み取り専用のもの。
     pub fn watch_selection(&self, context: &ITfContext, cookie: u32) {
         if self.is_busy() || !self.is_idle_input() {
             return;
@@ -758,7 +715,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// ボタンのために窓とタイマーを使うか。オフと分かっている間は、尋ね直さない。
     fn may_offer_button(&self) -> bool {
         if settings::button_ruled_out() {
             return false;
@@ -778,7 +734,6 @@ impl TextServiceFactory {
         })
     }
 
-    /// 選択の待ち直しを始める。
     fn start_delay(&self) {
         match self.ensure_rewrite_window() {
             Ok(notify) => {
@@ -792,7 +747,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 入力中でない。借りられなければ、入力中とする。
     fn is_idle_input(&self) -> bool {
         self.borrow()
             .and_then(|text_service| {
@@ -804,7 +758,6 @@ impl TextServiceFactory {
             .unwrap_or(false)
     }
 
-    /// 待ち時間が終わった。
     pub fn on_bar_delay(&self) {
         let pressed = [VK_LBUTTON, VK_RBUTTON, VK_SHIFT]
             .iter()
@@ -826,7 +779,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// ボタンを出してよければ、選択と位置を読む session を求める。
     fn request_anchor(&self, generation: u32) -> anyhow::Result<()> {
         let context = self
             .with_bar(|bar| bar.context.clone())
@@ -883,7 +835,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 読み取りの session の中で、選択と位置を読む。
     fn read_anchor(&self, context: &ITfContext, cookie: u32, generation: u32) {
         let current = self.with_bar(|bar| (bar.machine.generation(), bar.notify));
         let Some((_, notify)) = current.filter(|(current, _)| *current == generation) else {
@@ -941,7 +892,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 位置が読めたので、窓を出す。
     pub fn on_bar_ready(&self, generation: u32) {
         let ready = self.with_bar(|bar| {
             let anchor = bar.anchor?;
@@ -974,8 +924,6 @@ impl TextServiceFactory {
         drop(placed);
     }
 
-    /// 出している間の見張り。フォーカスが移るか窓が消えれば消し、位置を読み直す。
-    /// `notify` はタイマーを受けた窓（`close_rewrite_bar` の後は、状態に残っていない）。
     pub fn on_bar_watch(&self, notify: HWND) {
         let watching = self.with_bar(|bar| {
             if !bar.machine.is_watching() {
@@ -1064,7 +1012,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// ボタンが押された。出したときと同じ選択なら、言い換えを始める。
     pub fn on_bar_click(&self, generation: u32) {
         if self.is_busy() || !self.is_idle_input() {
             return;
@@ -1094,8 +1041,6 @@ impl TextServiceFactory {
         warn_on_error("start the rewrite", self.request_start(context, selected));
     }
 
-    /// 読み取りの session を求めて、その中で始める。キーの処理の外では同期のロックが取れないアプリが
-    /// あるので、非同期に回ってもよい形で求め、中の同期の session は入れ子で実行させる。
     fn request_start(&self, context: ITfContext, selected: SelectedText) -> anyhow::Result<()> {
         let (tid, this) = {
             let text_service = self.borrow()?;
@@ -1122,8 +1067,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 選択が `expected` のままなら言い換えを始める。変わっていれば文書に触れず、待ち直す。
-    /// エラーは、文書を読めないとき。`request_start` の session の中で呼ぶ。
     fn start_from_bar(&self, context: &ITfContext, expected: &SelectedText) -> anyhow::Result<()> {
         self.borrow_mut()?.context = Some(context.clone());
         if self.read_selection_to_rewrite(context)?.as_ref() != Some(expected) {
@@ -1145,13 +1088,11 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 今フォーカスのある文書の一番上の context。
     pub(crate) fn focused_context(&self) -> anyhow::Result<ITfContext> {
         let thread_mgr = self.borrow()?.thread_mgr()?;
         Ok(unsafe { thread_mgr.GetFocus()?.GetTop()? })
     }
 
-    /// `context` が、今フォーカスのある文書の一番上のものか。
     fn is_focused_context(&self, context: &ITfContext) -> bool {
         let focused = (|| -> anyhow::Result<bool> {
             let top = self.focused_context()?;
@@ -1161,7 +1102,6 @@ impl TextServiceFactory {
     }
 }
 
-/// `range` が `context` のものか。
 fn in_context(range: &ITfRange, context: &ITfContext) -> bool {
     let identity = |context: &ITfContext| context.cast::<IUnknown>().ok();
     unsafe { range.GetContext() }
@@ -1178,7 +1118,6 @@ fn stop_timers(notify: HWND) {
     kill_timer(notify, TIMER_WATCH);
 }
 
-/// IME を使えなくしている欄か。読めなければ、使えるとみなす。
 fn keyboard_disabled(thread_mgr: &ITfThreadMgr, context: &ITfContext) -> bool {
     disables_keyboard(thread_mgr) || disables_keyboard(context)
 }

@@ -1,15 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/ConverterTests/ZenzaiTests.swift` のうち、モデルが要らないもの
-//!
-//! 元のファイルは全体が `#if Zenzai || ZenzaiCPU` の中にある。次のテストは zenz のモデル（`zenz.gguf` など）、
-//! 外部の n-gram ファイル、環境変数が要るので移していない（モデルは取得しない方針）:
-//! - `testFullConversion`, `testGradualConversion_Roman2KanaDoesNotPromoteUnevaluatedDraft`,
-//!   `testGradualConversionDoesNotReusePrefixEvaluatedForPrediction`, `testGradualConversion`,
-//!   `testGradualConversion_Roman2Kana`, `testGradualConversion_AZIK`, `testDesktopPredictiveInput_Roman2Kana`,
-//!   `testPrefixCandidateConstrainsFollowingConversion`, `testPrefixCandidateFiltersCandidatesMixedAfterZenzaiConversion`,
-//!   `testPrefixCandidateUsesUnparsedTemplateTextForPredictions`, `testIOSDirectIncrementalInput`,
-//!   `testRepeatedCompositionMemoization`, `testTypoCorrection_OneShot_Roman2Kana`, `testGradualTypoCorrection_NGram`
-//! - `ZenzaiTypoFingerprintTests.testGradualNGramCandidateFingerprint`（n-gram のファイルと環境変数が要る）
-
 use std::path::{Path, PathBuf};
 
 use kana_kanji_converter::conversion_algorithms::Kana2Kanji;
@@ -27,7 +15,6 @@ fn dictionary_url() -> PathBuf {
     )
 }
 
-/// 入力が最初に「変換対象の先頭が書き換わる」ところの（書き換え前, 書き換え後）
 fn first_tail_rewrite(
     sequence: &str,
     input_style: &InputStyle,
@@ -118,7 +105,6 @@ fn test_incremental_lattice_matches_full_rebuild_for_roman_and_azik_tail_rewrite
     }
 }
 
-/// 20 打鍵を超えても、かなで 20 字以内の語は、1 打鍵ずつ打っても一括と同じく引ける（ADR-066）
 #[test]
 fn test_long_roman_words_survive_typing_one_key_at_a_time() {
     let dictionary: &Path = &dictionary_url();

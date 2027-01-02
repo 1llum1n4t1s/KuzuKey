@@ -23,7 +23,7 @@
 - ユーザー辞書の編集は、一覧を丸ごと保存せず、`edit_user_dictionary`（消す語と足す語）と `add_user_dictionary_words` で 1 語ずつ渡す。選んだ行は位置でなく語（読み・語句・品詞）で覚え、窓に戻ったとき `user_dictionary_modified` が変わっていれば一覧を読み直す。
 - 「ほかの PC との同期」（`components/dictionary-sync.tsx`。入口はボタンだけ）は、`src-tauri/src/dictionary_sync.rs` のコマンド（Google へのログインと取り消し・フォルダーの選択・再開・停止・今すぐ同期・状態）を呼ぶ。同期先を読み書きするのは server で、設定アプリはログインと選んだフォルダーを確かめて設定に保存し、server に知らせるだけ。ログインは最大 5 分待つので、設定の保存の順番待ち（`enqueue`）の外で呼ぶ。同期先は `destinations` の 1 つが 1 行になるので、足すときはそこに足し、同期の状態と操作（今すぐ同期・止める・再開）は上の面にまとめたままにする。詳しくは [dictionary-sync.md](dictionary-sync.md)。
 - 「入力モード」のアプリの一覧は `src-tauri/src/apps.rs`。server は exe の名前で照合するので、コンソール（IME が動くのは `conhost.exe`）、ストアのアプリの枠、Squirrel の起動役（`Update.exe`）は、文字を受け取るプロセスの exe に置き換えて並べる。
-- 「文書から追加」は `src-tauri/src/document_import.rs` が受け、拾い出しは `crates/document-words` が行う。配布する辞書（`Dictionary`）で文章を区切り、変換エンジンで今の変換に出ない語だけを残す。
+- 「文書から追加」は `src-tauri/src/document_import.rs` が受け、拾い出しは `crates/document-words` が行う。配布する辞書（`Dictionary`）で文章を区切り、変換エンジンで今の変換に出ない語だけを残す。PDF の解析だけは、設定アプリ自身を `--read-pdf` で起動した子プロセス（メモリの上限つき。`pdf_process.rs`）で行う。細工した PDF が解析のスタックやメモリを使い切ると、プロセスごと終わるため。
 
 ## お問い合わせ
 

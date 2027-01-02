@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/LOUDSTests.swift` の移植（1 件）。
-//! 期待値は元のまま。辞書は `Tests/KanaKanjiConverterModuleTests/DictionaryMock` を直接読む。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -18,7 +16,6 @@ fn resource_url() -> PathBuf {
         .join("../../../Tests/KanaKanjiConverterModuleTests/DictionaryMock")
 }
 
-/// `loadCharIDs()`
 fn load_char_ids() -> HashMap<Character, u8> {
     match std::fs::read(resource_url().join("louds/charID.chid")) {
         Ok(bytes) => {
@@ -65,7 +62,6 @@ mod louds_tests {
     }
 }
 
-/// 学習・ユーザー辞書の LOUDS は、`loudschars2` と数が合わなければ読まない（ADR-061）。
 #[test]
 fn test_malformed_user_louds_is_rejected() {
     let dir = std::env::temp_dir().join(format!("LoudsInvalid-{}", std::process::id()));
@@ -98,7 +94,6 @@ fn test_malformed_user_louds_is_rejected() {
     std::fs::remove_dir_all(&dir).expect("remove");
 }
 
-/// 同梱の辞書の LOUDS は、どれもこの条件を満たす（学習の書き出しと同じ形）。
 #[test]
 fn test_bundled_louds_files_pass_the_check() {
     for dictionary in [

@@ -1,13 +1,7 @@
-//! `Sources/CliTool/Subcommands/ZenzEvaluateCommand.swift`
-//!
-//! 元の Windows ビルドは Zenzai のトレイトが無効なので、`getModel` は常に `nil` で、入力を読んだ後に
-//! `Failed to initialize zenz model` を出して終わる。移植もその挙動だけを持つ。
-
 use crate::argument_parser::ParsedValues;
 use crate::evaluate_command::parse_input_file;
 use crate::{CliError, Environment, Io};
 
-/// `URL(string:)` が `nil` になる文字列（実測: 空文字列と、閉じていない `[` で始まるもの）
 fn url_is_nil(text: &str) -> bool {
     text.is_empty() || (text.starts_with('[') && text.len() > 1 && !text.contains(']'))
 }

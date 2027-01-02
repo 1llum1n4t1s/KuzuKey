@@ -1,10 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/DicdataStoreTests/DicdataStoreTests.swift` のうち、
-//! DicdataStore だけで動くものの移植（11 件）。期待値は元のまま。
-//!
-//! 元は `DicdataStore.withDefaultDictionary()`（Converter 側の拡張）で標準辞書を引く。ここでは同じ辞書
-//! （`azooKey_dictionary_storage/Dictionary`）の場所を直接渡す。
-//! 元のファイルのテストは 11 件で全部で、Converter 全体が要るものは無かったので、全部移した。
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -42,7 +35,6 @@ fn composing(text: &str, input_style: &InputStyle) -> ComposingText {
     c
 }
 
-/// `inputRange: (0, c.input.endIndex - 1 ..< c.input.endIndex)`, `surfaceRange: (0, c.convertTarget.count - 1 ..< c.convertTarget.count)`
 fn last_ranges(c: &ComposingText) -> (IndexRange, IndexRange) {
     let input_count = c.input().len();
     let surface_count = characters(c.convert_target()).len();
@@ -68,8 +60,6 @@ fn lookup_last(
     )
 }
 
-/// 絶対に変換できるべき候補をここに記述する
-///  - 主に「変換できない」と報告のあった候補を追加する
 #[test]
 fn test_must_words() {
     let mut dicdata_store = with_default_dictionary();
@@ -170,8 +160,6 @@ fn test_must_words() {
     }
 }
 
-/// 入っていてはおかしい候補をここに記述する
-///  - 主に以前混入していたが取り除いた語を記述する
 #[test]
 fn test_must_not_words() {
     let mut dicdata_store = with_default_dictionary();
@@ -205,7 +193,6 @@ fn test_must_not_words() {
     }
 }
 
-/// 入力誤りを確実に修正できてほしい語群
 #[test]
 fn test_must_correct_typo() {
     let mut dicdata_store = with_default_dictionary();
@@ -233,7 +220,6 @@ fn test_must_correct_typo() {
     }
 }
 
-/// 入力誤りを確実に修正できてほしい語群
 #[test]
 fn test_must_correct_typo_roman2kana() {
     let mut dicdata_store = with_default_dictionary();

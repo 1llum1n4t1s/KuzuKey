@@ -41,9 +41,7 @@ use super::{rewrite_bar::Bar, text_service::TextService, thread_bound::ThreadBou
 #[derive(Debug)]
 pub struct TextServiceFactory {
     text_service: ThreadBound<RefCell<TextService>>,
-    /// 言い換えの案の取り込みを待たせる区間の深さ。`text_service` を借りずに読めるように分ける
     pub rewrite_busy: ThreadBound<std::cell::Cell<u32>>,
-    /// 選択の上のボタン。`text_service` を借りている最中の `OnEndEdit` でも触れるように分ける
     pub rewrite_bar: ThreadBound<RefCell<Bar>>,
 }
 
@@ -96,7 +94,6 @@ mod tests {
 
     use super::*;
 
-    /// 戻り値と、書き込まれたポインタが null でないか。
     fn create_instance(outer: Option<&IUnknown>, iid: GUID) -> (HRESULT, bool) {
         let factory: IClassFactory = ComObject::new(TextServiceFactory::default()).to_interface();
         let mut out = std::ptr::dangling_mut::<c_void>();

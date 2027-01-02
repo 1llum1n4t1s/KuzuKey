@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConverterAPI/WarekiConversionTests.swift` の移植（2 件）。期待値は元のまま。
-
 use kana_kanji_converter::converter_api::KanaKanjiConverter;
 use kana_kanji_converter::input_management::{ComposingText, InputElement, InputStyle};
 use swift_utils::characters;

@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/DicdataStoreTests.swift` の移植（1 件）。期待値は元のまま。
-
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};

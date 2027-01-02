@@ -1,9 +1,3 @@
-//! この PC のユーザー辞書（`user_dictionary.json`）と同期の記録（`user_dictionary_sync.json`）の読み書き。
-//!
-//! 設定アプリも server も、この 2 つは必ず書き込みのロック（`user_dictionary.lock`）の中で読み書きし、
-//! 書く順は「`user_dictionary.json` → 同期の記録」。同期の記録がまだ無い（同期を一度も有効にしていない）
-//! ときの編集は、これまでと同じに `user_dictionary.json` だけを書き、記録を作らない。
-
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,18 +9,14 @@ use shared::user_dictionary::{UserDictionary, UserWord, MAX_ENTRIES};
 use crate::format::{is_device_id, ParseError, SyncRecord};
 use crate::model::{owned, AddSummary, EditError, Key};
 
-/// 書き込みのロックを待つ時間。
 pub const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 const LOCK_POLL: Duration = Duration::from_millis(50);
 const RENAME_ATTEMPTS: u32 = 3;
 const RENAME_INTERVAL: Duration = Duration::from_millis(200);
 
-/// この PC のファイルの置き場。テストでは一時フォルダーを渡す。
 #[derive(Debug, Clone)]
 pub struct Paths {
-    /// `%APPDATA%\KuzuKey`
     pub data_dir: PathBuf,
-    /// `%LOCALAPPDATA%\KuzuKey`
     pub local_dir: PathBuf,
 }
 
@@ -47,7 +37,6 @@ impl Paths {
         self.data_dir.join("user_dictionary_sync.json")
     }
 
-    /// 壊れた同期の記録の退避先（1 世代だけ）。
     pub fn broken_record(&self) -> PathBuf {
         self.data_dir.join("user_dictionary_sync.json.broken")
     }
@@ -69,15 +58,12 @@ impl Paths {
     }
 }
 
-/// 読み書きできなかった理由。画面にそのまま出せる文で、語やパスは入らない。
 #[derive(Debug)]
 pub enum StoreError {
     LockTimeout,
     Io(io::Error),
     DictionaryUnreadable,
-    /// 同期の記録が、この版より新しい形式。
     RecordNewer,
-    /// 同期の記録が壊れている（同期が直すまで、編集しない）。
     RecordBroken,
     Edit(EditError),
     Invalid(&'static str),
@@ -123,7 +109,6 @@ impl From<EditError> for StoreError {
     }
 }
 
-/// 開いている間だけ持つファイルのロック（閉じると外れる）。
 #[derive(Debug)]
 pub struct FileLock {
     _file: File,
@@ -141,7 +126,6 @@ fn open_lock_file(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// ロックを取る。取れなければ 50 ミリ秒おきに試し、`timeout` で諦める。
 pub fn acquire(path: &Path, timeout: Duration) -> Result<FileLock, StoreError> {
     let file = open_lock_file(path)?;
     let start = Instant::now();
@@ -159,7 +143,6 @@ pub fn acquire(path: &Path, timeout: Duration) -> Result<FileLock, StoreError> {
     }
 }
 
-/// 同期 1 回分のロックを 1 度だけ試す。ほかが同期していれば `None`。
 pub fn try_acquire(path: &Path) -> Result<Option<FileLock>, StoreError> {
     let file = open_lock_file(path)?;
     match file.try_lock() {
@@ -169,14 +152,10 @@ pub fn try_acquire(path: &Path) -> Result<Option<FileLock>, StoreError> {
     }
 }
 
-/// 同じフォルダーの一時ファイルに書いて確定させてから置き換える。置き換えは、読んでいる側などで失敗することが
-/// あるので、200 ミリ秒おきに 3 回まで試す。失敗したときは一時ファイルを消す。
 pub fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, bytes, true)
 }
 
-/// `write_replacing` と同じだが、ディスクへの確定に失敗しても置き換える。同期フォルダーへの公開と、
-/// 失っても作り直せる状態の表示に使う。
 pub fn write_replacing_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, bytes, false)
 }
@@ -199,13 +178,11 @@ fn replace(path: &Path, bytes: &[u8], sync_required: bool) -> io::Result<()> {
     })
 }
 
-/// ファイルの更新時刻（UNIX 時刻のナノ秒）。
 pub fn modified_nanos(metadata: &std::fs::Metadata) -> Option<u64> {
     let elapsed = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     u64::try_from(elapsed.as_nanos()).ok()
 }
 
-/// 今の時刻（UNIX 時刻のミリ秒）。
 pub fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -220,7 +197,6 @@ fn random_device_id() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// 同期の記録の読み取り結果。
 #[derive(Debug)]
 pub enum RecordState {
     Missing,
@@ -228,14 +204,12 @@ pub enum RecordState {
     Found(Box<SyncRecord>),
 }
 
-/// 書き込みのロックを持っている間だけ使える、2 つのファイルと端末 ID の読み書き。
 #[derive(Debug)]
 pub struct WriteLock<'a> {
     paths: &'a Paths,
     _lock: FileLock,
 }
 
-/// 書き込みのロックを取る（最大 10 秒待つ）。
 pub fn lock(paths: &Paths) -> Result<WriteLock<'_>, StoreError> {
     lock_within(paths, LOCK_TIMEOUT)
 }
@@ -248,7 +222,6 @@ pub fn lock_within(paths: &Paths, timeout: Duration) -> Result<WriteLock<'_>, St
 }
 
 impl WriteLock<'_> {
-    /// `user_dictionary.json`。ファイルが無ければ `None`。壊れていれば `Err`。
     pub fn read_dictionary(&self) -> Result<Option<UserDictionary>, StoreError> {
         match std::fs::read(self.paths.dictionary()) {
             Ok(bytes) => UserDictionary::parse(&bytes)
@@ -259,7 +232,6 @@ impl WriteLock<'_> {
         }
     }
 
-    /// 同期の記録。「無い」「壊れている」「ある」を区別する。新しい版の形式なら `Err`（古い版で上書きしない）。
     pub fn read_record_state(&self) -> Result<RecordState, StoreError> {
         let bytes = match std::fs::read(self.paths.sync_record()) {
             Ok(bytes) => bytes,
@@ -284,8 +256,6 @@ impl WriteLock<'_> {
         }
     }
 
-    /// 同期の記録。無ければ `None`。壊れていれば `Err`（記録なしとして扱うと、墓石が失われて、
-    /// 消した語が戻るため。壊れた記録は、同期が直す）。
     pub fn read_record(&self) -> Result<Option<SyncRecord>, StoreError> {
         match self.read_record_state()? {
             RecordState::Missing => Ok(None),
@@ -294,8 +264,6 @@ impl WriteLock<'_> {
         }
     }
 
-    /// 壊れた同期の記録を `.broken` に写して残す（前に残したものは置き換える。残すのは 1 世代だけ）。
-    /// 元のファイルは、作り直した記録を書くまで動かさない（途中で止まっても、次の回でやり直せる）。
     pub fn quarantine_record(&self) -> Result<(), StoreError> {
         std::fs::copy(self.paths.sync_record(), self.paths.broken_record())?;
         Ok(())
@@ -315,8 +283,6 @@ impl WriteLock<'_> {
         Ok(())
     }
 
-    /// 辞書、続いて記録を書く。記録を書けなければ、辞書を元に戻す（失敗と知らせた編集を残さない。
-    /// 他の PC から取り込んだ語を、次の同期がこの PC の追加とみなして、消した語を戻すのも防ぐ）。
     pub fn write_both(
         &self,
         dictionary: &UserDictionary,
@@ -342,7 +308,6 @@ impl WriteLock<'_> {
         written
     }
 
-    /// この PC の端末 ID。まだ無ければ、ここで 1 度だけ作る。
     pub fn device_id(&self) -> Result<String, StoreError> {
         match std::fs::read_to_string(self.paths.device_id()) {
             Ok(text) if is_device_id(text.trim()) => return Ok(text.trim().to_string()),
@@ -357,7 +322,6 @@ impl WriteLock<'_> {
         self.replace_device_id()
     }
 
-    /// 端末 ID を作り直す（ID の衝突を見つけたとき）。
     pub fn replace_device_id(&self) -> Result<String, StoreError> {
         let id = random_device_id()?;
         std::fs::create_dir_all(&self.paths.local_dir)?;
@@ -366,12 +330,10 @@ impl WriteLock<'_> {
     }
 }
 
-/// 設定アプリが一覧に出す辞書。ファイルが無ければ空。
 pub fn read_dictionary(paths: &Paths) -> Result<UserDictionary, StoreError> {
     Ok(lock(paths)?.read_dictionary()?.unwrap_or_default())
 }
 
-/// 更新時刻（UNIX 時刻のナノ秒）と大きさ。時刻の刻みが粗く、続けて書くと時刻が同じになることがあるので、大きさも比べる。
 pub type Stamp = (u64, u64);
 
 pub fn stamp(path: &Path) -> Option<Stamp> {
@@ -379,8 +341,6 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     Some((modified_nanos(&metadata)?, metadata.len()))
 }
 
-/// 同期フォルダーを変えるとき、見た記録と公開した記録を空にする（新しいフォルダーで、全部を読み直して公開し直す）。
-/// 同期の記録が無ければ何もしない。
 pub fn forget_folder(paths: &Paths) -> Result<(), StoreError> {
     let lock = lock(paths)?;
     if let RecordState::Found(mut record) = lock.read_record_state()? {
@@ -398,7 +358,6 @@ fn bump(record: &mut SyncRecord, local: bool) {
     }
 }
 
-/// 同期の記録に入れていない語（`user_dictionary.json` にだけある語）を、この PC の追加として記録に入れる。
 fn reconcile(record: &mut SyncRecord, device: &str, now: u64, words: &[UserWord]) {
     if record
         .state
@@ -409,11 +368,6 @@ fn reconcile(record: &mut SyncRecord, device: &str, now: u64, words: &[UserWord]
     }
 }
 
-/// 語を 1 つの操作として消し、足す（更新は両方）。結果の辞書を返す。同期の記録があれば記録を通し、
-/// 無ければ `user_dictionary.json` の一覧だけを書き換える。
-///
-/// # Errors
-/// 語が使えない・消す語が無い・すでに登録されている・上限・読み書きできないとき。何も書かない。
 pub fn edit(
     paths: &Paths,
     now: u64,
@@ -457,7 +411,6 @@ pub fn edit(
     Ok(rebuilt)
 }
 
-/// 同期の記録が無いときの編集。今の語の位置は変えず、更新はその場で置き換え、新しい語は後ろに足す。
 fn edit_list(
     mut dictionary: UserDictionary,
     remove: Option<&UserWord>,
@@ -494,8 +447,6 @@ fn edit_list(
     Ok(dictionary)
 }
 
-/// 語を足す（インポート・文書から追加）。すでにある語と、上限を超える語は足さない。
-/// 足した語があるときだけ書く。
 pub fn add_words(
     paths: &Paths,
     now: u64,

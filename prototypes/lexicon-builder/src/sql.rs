@@ -1,12 +1,9 @@
-//! MediaWiki の SQL ダンプ（`INSERT INTO ... VALUES (...),(...);`）を行ごとに読む。
-
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 use flate2::read::MultiGzDecoder;
 
-/// `table` の全行を、欄（引用符とエスケープを外したバイト列）の並びで渡す。
 pub fn for_each_row(path: &Path, table: &str, mut visit: impl FnMut(&[Vec<u8>])) -> io::Result<()> {
     let file = File::open(path)?;
     let mut reader = BufReader::with_capacity(1 << 20, MultiGzDecoder::new(BufReader::new(file)));

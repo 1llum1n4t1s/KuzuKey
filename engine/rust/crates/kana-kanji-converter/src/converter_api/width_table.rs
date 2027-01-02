@@ -1,10 +1,3 @@
-//! `String.applyingTransform(.fullwidthToHalfwidth, reverse:)` の対応表。
-//!
-//! Swift 6.4.3（Windows）で U+0000 から U+2FFFF までの 1 文字ずつと、半角カナ・全角かなと濁点・半濁点の 2 文字の組を
-//! `tools/swift-golden/converter` の `ApiGolden width` で実測して作った（`tests/golden/api_width.json`）。
-//! 2 文字の組で 1 文字ずつの結果と変わるものは無かった（濁点は結合しない）。表に無い文字は変換されない。
-//! 生成物なので手で直さない。
-
 static FORWARD: &[(char, &str)] = &[
     ('\u{1100}', "\u{ffa1}"),
     ('\u{1101}', "\u{ffa2}"),
@@ -487,7 +480,6 @@ static REVERSE: &[(char, &str)] = &[
     ('\u{ffee}', "\u{25cb}"),
 ];
 
-/// `reverse: false`（全角から半角）の表
 pub(super) fn forward(c: char) -> Option<&'static str> {
     FORWARD
         .binary_search_by_key(&c, |&(k, _)| k)
@@ -496,7 +488,6 @@ pub(super) fn forward(c: char) -> Option<&'static str> {
         .map(|&(_, v)| v)
 }
 
-/// `reverse: true`（半角から全角）の表
 pub(super) fn reverse(c: char) -> Option<&'static str> {
     REVERSE
         .binary_search_by_key(&c, |&(k, _)| k)

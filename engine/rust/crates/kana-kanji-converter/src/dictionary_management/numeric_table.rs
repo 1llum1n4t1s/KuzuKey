@@ -1,9 +1,3 @@
-//! `Character.isNumber`（先頭のスカラーの `Unicode.Scalar.Properties.numericType != nil`）が true になるスカラー値の範囲。
-//!
-//! Swift 6.4.3 の標準ライブラリから `swift-golden` の `dicdata` モードで書き出した結果（`tests/golden/dicdata.json` の `numericRanges`）。
-//! テスト `dictionary_management_japanese_number.rs` が golden と照合する。
-
-/// 範囲（両端を含む）
 pub(super) static NUMERIC_RANGES: [(u32, u32); 235] = [
     (0x30, 0x39),
     (0xB2, 0xB3),

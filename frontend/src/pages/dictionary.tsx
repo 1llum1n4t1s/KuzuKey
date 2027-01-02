@@ -43,8 +43,8 @@ const same = (a: Word, b: Word) => a.reading === b.reading && a.word === b.word 
 
 const rowKey = (word: Word) => `${word.reading}\u0000${word.word}\u0000${word.pos}`;
 
-function tabStopKey(rows: { entry: Word }[], focused: string | null, selected: Word | null) {
-    const keys = rows.map(({ entry }) => rowKey(entry));
+function tabStopKey(rows: Word[], focused: string | null, selected: Word | null) {
+    const keys = rows.map(rowKey);
     const wanted = [focused, selected && rowKey(selected)];
     return wanted.find((key) => key !== null && keys.includes(key)) ?? keys[0];
 }
@@ -127,15 +127,13 @@ export const UserDictionary = () => {
     const switched = useRef(false);
     const lastModified = useRef<string | null>(null);
 
-    const show = (next: Word[]) => setEntries(next);
-
     const reload = useCallback(() => {
         setLoadError(null);
         enqueue(async () => {
             const modified = await invoke<string>("user_dictionary_modified").catch(() => null);
             const dictionary = await invoke<Dictionary>("get_user_dictionary");
             lastModified.current = modified;
-            show(dictionary.entries);
+            setEntries(dictionary.entries);
         }).catch((error) => setLoadError(describeError(error)));
     }, []);
 
@@ -148,7 +146,7 @@ export const UserDictionary = () => {
                 if (modified === lastModified.current) return;
                 const dictionary = await invoke<Dictionary>("get_user_dictionary");
                 lastModified.current = modified;
-                show(dictionary.entries);
+                setEntries(dictionary.entries);
             }).catch(() => {}),
         [],
     );
@@ -175,7 +173,7 @@ export const UserDictionary = () => {
     useEffect(() => () => undoToasts.current.forEach((id) => toast.dismiss(id)), []);
 
     useEffect(() => {
-        const onRestored = (event: Event) => show((event as Restored).detail.entries);
+        const onRestored = (event: Event) => setEntries((event as Restored).detail.entries);
         window.addEventListener(RESTORED, onRestored);
         return () => window.removeEventListener(RESTORED, onRestored);
     }, []);
@@ -186,10 +184,9 @@ export const UserDictionary = () => {
 
     const sorted = useMemo(
         () =>
-            (entries ?? [])
-                .map((entry) => ({ entry }))
-                .sort((a, b) => (a.entry.reading < b.entry.reading ? -1 : a.entry.reading > b.entry.reading ? 1 : 0))
-                .sort((a, b) => READING_ORDER.compare(a.entry.reading, b.entry.reading)),
+            [...(entries ?? [])]
+                .sort((a, b) => (a.reading < b.reading ? -1 : a.reading > b.reading ? 1 : 0))
+                .sort((a, b) => READING_ORDER.compare(a.reading, b.reading)),
         [entries],
     );
     const term = shownFilter.trim();
@@ -198,7 +195,7 @@ export const UserDictionary = () => {
             term === ""
                 ? sorted
                 : sorted.filter(
-                      ({ entry }) =>
+                      (entry) =>
                           entry.reading.includes(term) || entry.word.includes(term) || entry.comment.includes(term),
                   ),
         [sorted, term],
@@ -221,7 +218,7 @@ export const UserDictionary = () => {
                 add: add ?? undefined,
             });
             onSaved();
-            show(saved.entries);
+            setEntries(saved.entries);
             return true;
         } catch (error) {
             const reason = describeError(error);
@@ -370,8 +367,8 @@ export const UserDictionary = () => {
                 title={`単語の一覧（総数: ${entries.length} 個）`}
                 actions={
                     <div className="flex flex-wrap gap-2">
-                        <DocumentWords onAdded={show} />
-                        <DictionaryTransfer count={entries.length} onImported={show} />
+                        <DocumentWords onAdded={setEntries} />
+                        <DictionaryTransfer count={entries.length} onImported={setEntries} />
                     </div>
                 }
             >
@@ -400,7 +397,7 @@ export const UserDictionary = () => {
                             </tr>
                         </thead>
                         <tbody ref={tbody}>
-                            {visibleRows.map(({ entry }, row) => (
+                            {visibleRows.map((entry, row) => (
                                 <tr
                                     key={rowKey(entry)}
                                     tabIndex={rowKey(entry) === tabStop ? 0 : -1}

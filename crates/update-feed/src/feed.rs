@@ -1,5 +1,3 @@
-//! 配信元の `latest.json` と `.sha256` の解析（形は scripts/Publish-R2.ps1 と release.yml）。
-
 use crate::version::Version;
 use serde::Deserialize;
 
@@ -11,7 +9,6 @@ pub const MAX_SETUP_BYTES: u64 = 512 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Feed {
     pub version: Version,
-    /// インストーラーの、配信元の先頭からのパス。
     pub setup: String,
     pub sha256: String,
 }
@@ -20,7 +17,6 @@ pub fn setup_file_name(version: Version) -> String {
     format!("kuzukey-setup-{version}.exe")
 }
 
-/// 取得先を配信元が自由に指定できないように、`setup` と `sha256` は版から決まる形だけを受け付ける。
 pub fn parse_latest(bytes: &[u8]) -> Option<Feed> {
     #[derive(Deserialize)]
     struct Latest {
@@ -45,7 +41,6 @@ pub fn parse_latest(bytes: &[u8]) -> Option<Feed> {
     })
 }
 
-/// `<64 桁の小文字の 16 進数>  kuzukey-setup-<版>.exe`（末尾の改行は許す）。
 pub fn parse_sha256(bytes: &[u8], version: Version) -> Option<String> {
     if bytes.len() as u64 > MAX_SHA256_BYTES {
         return None;

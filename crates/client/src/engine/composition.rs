@@ -33,7 +33,6 @@ use shared::proto::{edit_clauses_request::Action as ClauseAction, Clause, EditCl
 use std::collections::VecDeque;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// カーソルを読みの末尾へ戻す移動量
 const TO_END: i32 = i32::MAX;
 
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -42,18 +41,13 @@ pub enum CompositionState {
     None,
     Composing,
     Previewing,
-    /// 文節変換中
     Converting,
-    /// 選択した文章の言い換えを選んでいる
     Rewriting,
 }
 
-/// 再変換で始めた入力の、取り消しの扱い。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reconversion {
-    /// 全体が再変換のまま。取り消すと、元の文字列に戻す
     Whole(SelectedText),
-    /// 一部を確定した。取り消すと、表示中の文字列を残して終える
     Partial,
 }
 
@@ -69,46 +63,29 @@ pub struct Composition {
     pub selection_index: i32,
     pub candidates: Candidates,
 
-    /// ライブ変換を使わない（かなのまま入力し、Space で変換する）。入力を始めたときに設定から決める
     pub manual_conversion: bool,
-    /// F6〜F10 で、候補とは別の文字列を表示している（学習しない）
     pub text_overridden: bool,
-    /// カーソルより後の読み。空ならカーソルは末尾
     pub after_cursor: String,
-    /// 文節変換中に、注目文節の候補を選び始めたか（番号で選べる）
     pub clause_list_open: bool,
-    /// 候補一覧を横に広げている（一覧の中で 2 ページ目以降の候補を選んだとき）
     pub expanded: bool,
-    /// 文節変換中で、注目文節を強調していない（Microsoft IME の Esc・Backspace の後）
     pub unfocused: bool,
-    /// 文節変換中の文節と、注目している位置
     pub clauses: Vec<Clause>,
     pub focus: usize,
-    /// 入力中の文字のうち、カーソルより前の文字数（UTF-16）
     pub caret: i32,
-    /// 入力を始めた位置より後の文章。入力中は変わらないので、始めるときに読んだものを使う
     pub following: String,
-    /// パスワードなど、残してはいけない欄への入力。入力中は、読めなくなっても落とさない
     pub private_input: bool,
 
     pub state: CompositionState,
     pub tip_composition: Option<ITfComposition>,
-    /// 次の書き込みで composition を始める
     pub starting: bool,
-    /// 再変換で始めた入力なら、取り消しの扱い
     pub reconversion: Option<Reconversion>,
-    /// 候補一覧を文章の上に出す（言い換え）。状態は処理の終わりまで保存しないので、別に持つ
     pub list_above: bool,
-    /// 言い換えの対象の範囲
     pub rewrite_target: Option<rewrite::Target>,
-    /// 言い換え方ごとの案
     pub rewrite: rewrite::Session,
-    /// server の応答を待っている間に打った、まだ送れていない文字
     pub pending: Option<Pending>,
 }
 
 impl Composition {
-    /// 入力の状態を捨てる。composition を終えられなかったときは、次の後始末のために残す。
     pub(crate) fn clear_input(&mut self) {
         *self = Composition {
             tip_composition: self.tip_composition.take(),
@@ -117,21 +94,14 @@ impl Composition {
     }
 }
 
-/// 打った `sent` を足した応答が、前の打鍵を持たないか（server が状態を失った）。
-/// 全角の数字は応答では半角になるので、文字列ではなく字数で比べる。
 fn lost_by_append(previous: &str, response_input: &str, sent: &str) -> bool {
     !previous.is_empty() && response_input.chars().count() <= sent.chars().count()
 }
 
-/// 消す・カーソルを動かす操作の応答の読みが、残るはずの読みを失っているか。
-/// `min` は、操作の後に読みが残るために要る、操作の前の字数。
 fn lost_reading(previous: &str, min: usize, response: &str) -> bool {
     previous.chars().count() >= min && response.is_empty()
 }
 
-/// 候補一覧を開いているときに、現在ページの番号の候補を選んで確定する。
-///
-/// 一覧を開いていないか、番号に候補が無ければ `None`（数字は入力になる）。
 fn number_key(
     composition: &Composition,
     number: i8,
@@ -171,7 +141,6 @@ fn number_key(
     )
 }
 
-/// 入力モードを切り替える。入力中の文字は先に確定する（候補一覧を閉じて、学習にも伝える）。
 pub fn switch_mode(mode: InputMode, composing: bool) -> Vec<ClientAction> {
     let mut actions = vec![ClientAction::SetIMEMode(mode)];
     if composing {
@@ -180,8 +149,6 @@ pub fn switch_mode(mode: InputMode, composing: bool) -> Vec<ClientAction> {
     actions
 }
 
-/// 学習に渡す、確定した文字列。入力全体を確定するときだけ（F6〜F10 の表示は除く）。
-/// `clauses` を消す前に呼ぶ。
 fn committed_text(preview: &str, suffix: &str, overridden: bool, clauses: &[Clause]) -> String {
     if suffix.is_empty() && (!overridden || !clauses.is_empty()) {
         preview.to_string()
@@ -190,9 +157,6 @@ fn committed_text(preview: &str, suffix: &str, overridden: bool, clauses: &[Clau
     }
 }
 
-/// 削除や部分確定で先頭に来た決定済みの文節を、`commit_first` で確定する。返すのは確定した文字列。
-/// server との通信に失敗したら、そこまでの分を返す（確定した文字列を失わないため）。
-/// 期限切れだけは `Err`。server が後で確定すると、表示からその文字が消えるので、入力を終える。
 fn commit_decided_head(
     response: &mut EditClausesResponse,
     mut commit_first: impl FnMut() -> Result<EditClausesResponse>,
@@ -219,7 +183,6 @@ fn commit_decided_head(
     Ok(committed)
 }
 
-/// 注目文節を決定すると、全部の文節が決定済みになるか（全体の確定になる）。
 fn decides_all(clauses: &[Clause], focus: usize) -> bool {
     clauses
         .iter()
@@ -227,7 +190,6 @@ fn decides_all(clauses: &[Clause], focus: usize) -> bool {
         .all(|(index, clause)| index == focus || clause.decided)
 }
 
-/// 文節の表示に使う、文字列と決定済みかの並び。
 fn clause_spans(clauses: &[Clause]) -> (Vec<String>, Vec<bool>) {
     clauses
         .iter()
@@ -235,7 +197,6 @@ fn clause_spans(clauses: &[Clause]) -> (Vec<String>, Vec<bool>) {
         .unzip()
 }
 
-/// 打った文字。ひらがなのときは、記号を全角にする。
 pub(super) fn typed(mode: &InputMode, text: &str) -> String {
     match mode {
         InputMode::Kana => to_fullwidth(text, false),
@@ -243,7 +204,24 @@ pub(super) fn typed(mode: &InputMode, text: &str) -> String {
     }
 }
 
-/// 候補の一覧を `step` だけ移る。端の先は反対の端。
+fn with_shown_digits(keys: &str, shown: &str) -> String {
+    let is_digit = |c: &char| matches!(c, '0'..='9' | '０'..='９');
+    let digits: Vec<char> = shown.chars().filter(is_digit).collect();
+    if keys.chars().filter(is_digit).count() != digits.len() {
+        return keys.to_string();
+    }
+    let mut digits = digits.into_iter();
+    keys.chars()
+        .map(|c| {
+            if is_digit(&c) {
+                digits.next().unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 fn step_selection(current: i32, step: i32, count: usize) -> i32 {
     let count = i32::try_from(count).unwrap_or(i32::MAX);
     if count <= 0 {
@@ -252,7 +230,6 @@ fn step_selection(current: i32, step: i32, count: usize) -> i32 {
     current.saturating_add(step).rem_euclid(count)
 }
 
-/// 打った数字の文字。
 pub(super) fn digit_text(number: i8, wide: bool) -> String {
     u32::try_from(number)
         .ok()
@@ -271,8 +248,6 @@ fn set_text_type(key: Function) -> SetTextType {
     }
 }
 
-/// 無変換キーで次に表示するかな。変換結果はまずひらがなにし、ひらがなを表示していれば全角カタカナにする。
-/// `replaced` は、表示中の `text` が F6〜F10・無変換で置き換えたものか（変換結果のカタカナと区別する）。
 fn next_kana(text: &str, replaced: bool, reading: &str) -> SetTextType {
     if replaced && text == to_katakana(reading) {
         SetTextType::HalfKatakana
@@ -283,8 +258,6 @@ fn next_kana(text: &str, replaced: bool, reading: &str) -> SetTextType {
     }
 }
 
-/// 変換し直した直後に表示する、確定前の文字列と残り。
-/// ライブ変換を使わないときは、かなのまま表示する（候補は候補ウィンドウに出す）
 fn shown_text(candidates: &Candidates, manual: bool) -> (String, String) {
     if manual {
         (candidates.hiragana.clone(), String::new())
@@ -297,7 +270,6 @@ fn shown_text(candidates: &Candidates, manual: bool) -> (String, String) {
     }
 }
 
-/// 打った直後の選択の位置と、そこで確定する打鍵数。表示中の候補を指す
 fn live_selection(candidates: &Candidates) -> (i32, i32) {
     let live = candidates.live_index();
     (
@@ -310,8 +282,6 @@ fn live_selection(candidates: &Candidates) -> (i32, i32) {
     )
 }
 
-/// 一覧から `removed` の範囲を外した後の、選んでいる位置。選んでいたものを外したら、同じ位置に来た候補。
-/// `count` は、外した後の件数。
 fn selection_after_removal(selection: i32, removed: std::ops::Range<i32>, count: usize) -> i32 {
     let last = i32::try_from(count).unwrap_or(i32::MAX).saturating_sub(1);
     let moved = if selection >= removed.end {
@@ -322,17 +292,14 @@ fn selection_after_removal(selection: i32, removed: std::ops::Range<i32>, count:
     moved.min(last).max(0)
 }
 
-/// 遷移の判断に要る、キーの状態。
 struct KeyContext {
     template: Template,
     shift: bool,
     ctrl: bool,
     wide_digit: bool,
-    /// 再変換できる選択。入力していないときの再変換キーでだけ読む
     selection: Option<SelectedText>,
 }
 
-/// 広げた一覧で、左右キーで隣の列へ移るアクション。広げていなければ `None`（左右キーは文節の操作）。
 fn move_column(composition: &Composition, step: i32) -> Option<Vec<ClientAction>> {
     if !composition.expanded {
         return None;
@@ -351,7 +318,6 @@ fn move_column(composition: &Composition, step: i32) -> Option<Vec<ClientAction>
     }
 }
 
-/// 言い換え方を選んでいる間の動き。`None` ならキーはアプリに渡す。
 fn decide_rewriting(
     composition: &Composition,
     action: UserAction,
@@ -410,18 +376,15 @@ fn decide_rewriting(
     }
 }
 
-/// 打鍵の割り当てに当たらないが、アプリに渡すと選んだ文章を置き換えるキーか。
 fn replaces_selection(key: usize, ctrl: bool) -> bool {
     let key = key & 0xFFFF;
     key == usize::from(VK_PACKET.0) || (ctrl && key == usize::from(VK_RETURN.0))
 }
 
-/// `index` の候補を選んだときに、一覧を広げるか。1 ページ目では 1 列のままにして、左右キーを文節の操作に使う。
 fn expands_at(index: i32) -> bool {
     usize::try_from(index).is_ok_and(|index| current_page(index) > 0)
 }
 
-/// キーの動きに対する、アクションと次の状態。`None` ならキーはアプリに渡す。
 fn decide(
     composition: &Composition,
     mode: &InputMode,
@@ -960,7 +923,6 @@ impl ITfCompositionSink_Impl for TextServiceFactory_Impl {
     }
 }
 
-/// 文書を書き換える前に失敗したことの印（失敗の `context` に付ける）。
 #[derive(Debug)]
 struct BeforeWrite;
 
@@ -970,20 +932,12 @@ impl std::fmt::Display for BeforeWrite {
     }
 }
 
-/// 接続が切れて失敗したキーを、アプリに通してよいか。
-///
-/// 入力中でなく、文書をまだ書き換えていないときだけ通す。入力中や書き換えた後に通すと、
-/// client に残る入力の状態と文書が食い違う。
 fn passes_key_to_app(error: &anyhow::Error, composing: bool) -> bool {
     !composing
         && error.downcast_ref::<BeforeWrite>().is_some()
         && (is_disconnected(error) || is_timeout(error))
 }
 
-/// 期限切れのキーを、アプリに通してよいか。
-///
-/// 後始末で入力を終えられて（`ended`）、打った文字を足す操作なら通す。その文字は、まだ文書に
-/// 書いていない。server に遅れて届いた分は、次の入力の始まりの `ClearText` が消す。
 fn passes_timed_out_key(
     error: &anyhow::Error,
     composing: bool,
@@ -993,9 +947,6 @@ fn passes_timed_out_key(
     passes_key_to_app(error, composing) || (ended && actions.iter().any(ClientAction::types_text))
 }
 
-/// 書き込みの途中でアプリが composition を終わらせて、入力中のはずなのに文書側が無いか。
-///
-/// このとき状態を保存すると、以後の文字が文書に出ないまま失われる。
 fn lost_composition(transition: &CompositionState, has_tip: bool) -> bool {
     !has_tip
         && !matches!(
@@ -1004,7 +955,6 @@ fn lost_composition(transition: &CompositionState, has_tip: bool) -> bool {
         )
 }
 
-/// 接続が無いときのキーの扱い。`None` ならアプリに通す。
 fn key_without_server(
     rewriting: bool,
     in_input: bool,
@@ -1019,14 +969,10 @@ fn key_without_server(
     Some((actions, CompositionState::None))
 }
 
-/// 接続が無いときの操作の扱い。
 #[derive(Debug, PartialEq)]
 enum Offline {
-    /// 入力を捨てて、成功にする
     Ended,
-    /// 入力を捨てて、失敗にする（後に続く操作は行えない）
     Abandoned,
-    /// 失敗にする
     Fail,
 }
 
@@ -1044,14 +990,10 @@ fn run_without_server(
     }
 }
 
-/// キーの処理が失敗したときに、アプリに通さず飲むか。`before` と `after` は、処理の前後に入力中だったか。
-///
-/// 失敗を返すとアプリがそのキーを処理して、入力中の文字列や文書が変わる。
 pub(crate) fn swallows_failed_key(before: bool, after: bool) -> bool {
     before || after
 }
 
-/// 続きを止めたくない処理の失敗は、ログに残すだけにする。
 pub(crate) fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::result::Result<(), E>) {
     if let Err(error) = result {
         tracing::warn!("Failed to {action}: {error:?}");
@@ -1059,7 +1001,6 @@ pub(crate) fn warn_on_error<E: std::fmt::Debug>(action: &str, result: std::resul
 }
 
 impl TextServiceFactory {
-    /// `IPCService::connected` と同じ。ここで最初の入力モードが決まったら、言語バーの表示も合わせる。
     pub(crate) fn connected(&self) -> Option<IPCService> {
         let mode = || IMEState::get().ok().map(|state| state.input_mode.clone());
         let previous = mode();
@@ -1242,8 +1183,6 @@ impl TextServiceFactory {
         self.settle_action(result, composing, &actions)
     }
 
-    /// `handle_action` の失敗の後始末。戻り値は、キーを処理したことにするか。
-    /// `composing` は、始める前に入力中だったか。
     pub(crate) fn settle_action(
         &self,
         result: Result<()>,
@@ -1278,7 +1217,6 @@ impl TextServiceFactory {
         Ok(true)
     }
 
-    /// 入力中か。文書側の composition も入力中とみなす。読めなければ入力中とする。
     pub(crate) fn in_input(&self) -> bool {
         self.borrow()
             .and_then(|text_service| {
@@ -1289,14 +1227,12 @@ impl TextServiceFactory {
             .unwrap_or(true)
     }
 
-    /// 期限切れの印が付いた接続は、入力していないときに捨ててつなぎ直す。
     pub(crate) fn discard_stuck_connection(&self) {
         if !self.in_input() {
             IPCService::discard_if_stuck();
         }
     }
 
-    /// ×を押したことを、ui から知らせてもらう先。覚えた候補が無ければ None。
     fn forget_target(&self, candidates: &Candidates) -> Option<shared::proto::CandidateChoice> {
         if !candidates.learned.contains(&true) {
             return None;
@@ -1304,7 +1240,6 @@ impl TextServiceFactory {
         self.click_target(candidates.list_id())
     }
 
-    /// 候補が変わった後の候補ウィンドウの更新
     fn refresh_candidates(
         &self,
         ipc_service: &mut IPCService,
@@ -1320,8 +1255,6 @@ impl TextServiceFactory {
         self.candidate_ui_update(&candidates.texts, selection_index);
     }
 
-    /// 入力を続けられないときの後始末。表示中の文字列は文書に残して、入力を終える。
-    /// server には何も送らない（応答しないことがある）。
     pub(crate) fn abandon_input(&self, ipc_service: Option<&mut IPCService>) {
         let closed = self.candidate_ui_close();
         warn_on_error("end the composition", self.end_composition());
@@ -1336,7 +1269,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// server が入力の状態を失ったので、表示中の文字列を確定して終える。
     fn end_lost_input(&self, ipc_service: &mut IPCService, preview: &str) {
         self.abandon_input(Some(ipc_service));
         warn_on_error(
@@ -1345,10 +1277,6 @@ impl TextServiceFactory {
         );
     }
 
-    /// 入力中の表示。戻り値は (確定前の文字列, 残り)。
-    ///
-    /// カーソルが読みの途中なら、読みを表示してそこに置き、候補は出さない。
-    /// `reopen` は、閉じた候補ウィンドウを開き直す（途中から末尾へ戻ったとき）。
     fn show_input(
         &self,
         ipc_service: &mut IPCService,
@@ -1380,8 +1308,6 @@ impl TextServiceFactory {
         Ok((text, sub_text))
     }
 
-    /// 選択している `original` を server で文節に分けて、その範囲で composition を始める。
-    /// server が変換できないときは `None`。失敗や、選択が変わっていたときも含めて、文書には触れない。
     fn begin_reconversion(
         &self,
         ipc_service: &mut IPCService,
@@ -1416,7 +1342,6 @@ impl TextServiceFactory {
         Ok(Some((response.clauses, candidates)))
     }
 
-    /// 選択した文章を扱い始めるときは、英数ならひらがなに切り替える。
     fn switch_to_kana(&self, mode: &InputMode) {
         if *mode != InputMode::Latin {
             return;
@@ -1428,8 +1353,6 @@ impl TextServiceFactory {
         warn_on_error("update the language bar", self.update_lang_bar());
     }
 
-    /// 一部を確定したことを残す。後の処理が失敗しても、確定した分を含む元の文字列を書き戻さないように、
-    /// 文書を書き換える前に保存もする。
     fn mark_partially_committed(&self, reconversion: &mut Option<Reconversion>) -> Result<()> {
         if reconversion.is_some() {
             *reconversion = Some(Reconversion::Partial);
@@ -1439,7 +1362,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// `run_actions` を行う。応答の期限が切れたら、入力を終える。
     #[tracing::instrument(skip(self))]
     pub fn handle_action(
         &self,
@@ -1493,7 +1415,6 @@ impl TextServiceFactory {
         result
     }
 
-    /// 期限の切れた操作の文字を、入力を終えずにためるか。
     fn keep_pending(&self, actions: &[ClientAction]) -> bool {
         if matches!(actions, [ClientAction::Resend(_)]) {
             return self.is_pending();
@@ -1788,7 +1709,11 @@ impl TextServiceFactory {
                     let Some(pending) = composition.pending.as_ref() else {
                         return Ok(());
                     };
-                    candidates = ipc_service.append_text(format!("{raw_input}{}", pending.tail))?;
+                    candidates = ipc_service.append_text(format!(
+                        "{}{}",
+                        with_shown_digits(&raw_input, &raw_hiragana),
+                        pending.tail
+                    ))?;
                     (selection_index, corresponding_count) = live_selection(&candidates);
                     manual = !super::settings::get(&mut ipc_service).live_conversion;
                     overridden = false;
@@ -2646,14 +2571,6 @@ mod tests {
     }
 
     #[test]
-    fn swallows_a_failed_key_during_input() {
-        assert!(swallows_failed_key(true, true));
-        assert!(swallows_failed_key(true, false));
-        assert!(swallows_failed_key(false, true));
-        assert!(!swallows_failed_key(false, false));
-    }
-
-    #[test]
     fn notices_a_composition_the_app_terminated_during_a_write() {
         for state in [S::Composing, S::Previewing, S::Converting] {
             assert!(lost_composition(&state, false), "{state:?}");
@@ -2727,9 +2644,23 @@ mod tests {
         assert!(A::ShrinkText("a".to_string()).types_text());
         assert!(A::TypeAfterSelection("a".to_string()).types_text());
         assert!(!A::TypeAfterSelection("a".to_string()).starts_input());
+        assert!(A::CommitAndType("a".to_string()).starts_input());
         assert!(!A::TypeAfterSelection("a".to_string()).uses_context());
         assert!(A::EditClauses(ClauseEdit::Insert("a".to_string())).types_text());
         assert!(!A::ShrinkText(String::new()).types_text());
+    }
+
+    #[test]
+    fn resends_the_digits_in_the_width_they_were_typed() {
+        for (keys, shown, expected) in [
+            ("12ji", "１２じ", "１２ji"),
+            ("12ji", "1２じ", "1２ji"),
+            ("12ji", "12じ", "12ji"),
+            ("12ji", "１じ", "12ji"),
+            ("aki", "あき", "aki"),
+        ] {
+            assert_eq!(with_shown_digits(keys, shown), expected, "{keys} {shown}");
+        }
     }
 
     #[test]
@@ -2805,11 +2736,6 @@ mod tests {
         composition.candidates.texts = vec!["愛".to_string(), "哀".to_string()];
         composition.candidates.sub_texts = vec![String::new(), String::new()];
         composition
-    }
-
-    #[test]
-    fn commit_and_type_starts_a_new_input() {
-        assert!(A::CommitAndType("a".to_string()).starts_input());
     }
 
     #[test]

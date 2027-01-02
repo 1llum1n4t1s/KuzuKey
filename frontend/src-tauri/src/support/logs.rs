@@ -1,17 +1,11 @@
-//! お問い合わせに添付するログ（`shared::log` が書いたもの）。上限は UTF-16 の単位で、
-//! 部品ごとに新しい行を残す（1 つの部品のエラーの繰り返しで、ほかが押し出されないようにする）。
-
 use super::length;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// サービスの `diagnostics` の上限。
 pub const LIMIT: usize = 20_000;
 const COMPONENTS: [&str; 5] = ["client", "server", "ui", "launcher", "settings"];
-/// 1 ファイルから読む末尾のバイト数。
 const TAIL: u64 = 64 * 1024;
-/// 利用者名を含みうるフォルダーの環境変数。AppData は利用者フォルダーの外に移せるので先に置き換える。
 const FOLDERS: [&str; 2] = ["APPDATA", "USERPROFILE"];
 
 fn tail(path: &Path) -> String {
@@ -30,12 +24,10 @@ fn tail(path: &Path) -> String {
     String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
 }
 
-/// 日時・版・プロセス ID を除いた、レベルと本文。
 fn message(line: &str) -> &str {
     line.splitn(5, ' ').nth(4).unwrap_or(line)
 }
 
-/// 続けて同じことを書いた行は、最後の 1 行と回数にする。
 fn collapse(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     lines
@@ -58,7 +50,6 @@ fn header(component: &str) -> String {
     format!("== {component} ==")
 }
 
-/// `directory` のログを、上限に収まる 1 つの文にする。無ければ空。
 pub fn collect(directory: &Path) -> String {
     let folders =
         FOLDERS.map(|name| (format!("%{name}%"), std::env::var(name).unwrap_or_default()));

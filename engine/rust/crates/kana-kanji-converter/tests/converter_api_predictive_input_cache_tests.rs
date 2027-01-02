@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConverterAPI/PredictiveInputCacheTests.swift` の移植（9 件）。期待値は元のまま。
-
 use std::path::PathBuf;
 
 use kana_kanji_converter::conversion_algorithms::{

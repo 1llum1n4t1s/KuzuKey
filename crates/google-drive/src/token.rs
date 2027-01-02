@@ -1,6 +1,3 @@
-//! リフレッシュトークンの保存（`%LOCALAPPDATA%\KuzuKey\google_drive.dat`）。DPAPI で、この利用者だけが
-//! 読める形にする。
-
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
@@ -15,7 +12,6 @@ pub fn path(paths: &Paths) -> PathBuf {
     paths.local_dir.join("google_drive.dat")
 }
 
-/// `protect` なら暗号化し、そうでなければ元に戻す。
 fn convert(bytes: &[u8], protect: bool) -> io::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(bytes.len()).map_err(io::Error::other)?,
@@ -57,18 +53,11 @@ fn convert(bytes: &[u8], protect: bool) -> io::Result<Vec<u8>> {
     }
 }
 
-/// # Errors
-/// 暗号化できない・書けないとき。
 pub fn save(paths: &Paths, token: &str) -> io::Result<()> {
     std::fs::create_dir_all(&paths.local_dir)?;
     store::write_replacing(&path(paths), &convert(token.as_bytes(), true)?)
 }
 
-/// 許可を保存してから `commit` を行い、`commit` が失敗したら、保存する前の許可に戻す
-/// （設定と許可が、別のアカウントを指さないようにする）。
-///
-/// # Errors
-/// 外側は、前の許可を読めない・新しい許可を保存できないとき。内側は `commit` の失敗。
 pub fn save_with<E>(
     paths: &Paths,
     token: &str,
@@ -94,7 +83,6 @@ pub fn save_with<E>(
     Ok(committed)
 }
 
-/// 無い・元に戻せないときは `None`。
 pub fn load(paths: &Paths) -> Option<String> {
     let bytes = std::fs::read(path(paths)).ok()?;
     String::from_utf8(convert(&bytes, false).ok()?).ok()

@@ -153,7 +153,6 @@ pub fn to_half_katakana(s: &str) -> String {
     result
 }
 
-/// 半角カナの記号（U+FF61〜U+FF65、U+FF70）になる全角の記号。
 fn half_kana_symbol(c: char) -> Option<char> {
     Some(match c {
         '。' => '｡',
@@ -166,11 +165,6 @@ fn half_kana_symbol(c: char) -> Option<char> {
     })
 }
 
-/// F6〜F10 で表示する文字列。`shown` は、直前の F キーで表示している文字列。
-///
-/// F9・F10 は、続けて押すと打ったとおり → 大文字 → 先頭だけ大文字 → 小文字の順に切り替える。
-/// `progressive`（Microsoft IME）では、続けて押すと、F6 は先頭から 1 字ずつカタカナに、
-/// F7・F8 は末尾から 1 字ずつひらがなに戻す。
 pub fn form_text(
     kind: SetTextType,
     reading: &str,
@@ -214,8 +208,6 @@ pub fn form_text(
     }
 }
 
-/// 全角英数。`to_fullwidth` が変えない大文字と数字も全角にする。かなの句読点などになる記号は、
-/// 打ったとおりの記号の全角にする（「3.14」を「３。１４」にしない）。
 fn full_latin(text: &str) -> String {
     let symbols: String = text
         .chars()

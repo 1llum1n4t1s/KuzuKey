@@ -11,9 +11,7 @@
 
 use super::super::super::trap::unwrap_or_trap;
 
-/// Swift の `Comparable`（`<` だけを要求する）。
 pub trait HeapOrd {
-    /// `self < other`
     fn lt(&self, other: &Self) -> bool;
 }
 
@@ -29,22 +27,18 @@ macro_rules! impl_heap_ord_for_primitive {
 
 impl_heap_ord_for_primitive!(isize, i64, i32, usize, u64, u32, f32, f64);
 
-/// `a > b`（Swift の既定実装）
 fn gt<T: HeapOrd>(a: &T, b: &T) -> bool {
     b.lt(a)
 }
 
-/// `a >= b`（Swift の既定実装）
 fn ge<T: HeapOrd>(a: &T, b: &T) -> bool {
     !a.lt(b)
 }
 
-/// `Swift.max(x, y)`（同値なら後ろの y）
 pub(crate) fn swift_max<'a, T: HeapOrd>(x: &'a T, y: &'a T) -> &'a T {
     if ge(y, x) { y } else { x }
 }
 
-/// `_HeapNode.level(forOffset:)`
 fn level_for_offset(offset: usize) -> u32 {
     (offset + 1).ilog2()
 }
@@ -57,7 +51,6 @@ fn at<T>(buffer: &[T], offset: usize) -> &T {
     super::super::super::trap::at_ref(buffer, offset)
 }
 
-/// `Heap<Element>`
 #[derive(Clone, Debug)]
 pub struct Heap<T: HeapOrd> {
     storage: Vec<T>,
@@ -70,7 +63,6 @@ impl<T: HeapOrd> Default for Heap<T> {
 }
 
 impl<T: HeapOrd> Heap<T> {
-    /// `init()`
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -78,38 +70,32 @@ impl<T: HeapOrd> Heap<T> {
         }
     }
 
-    /// `isEmpty`
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.storage.is_empty()
     }
 
-    /// `count`
     #[must_use]
     pub fn len(&self) -> usize {
         self.storage.len()
     }
 
-    /// `unordered`（内部配列の並び）
     #[must_use]
     pub fn unordered(&self) -> &[T] {
         &self.storage
     }
 
-    /// `insert(_:)`
     pub fn insert(&mut self, element: T) {
         self.storage.push(element);
         let last = self.storage.len() - 1;
         bubble_up(&mut self.storage, last);
     }
 
-    /// `min`
     #[must_use]
     pub fn min(&self) -> Option<&T> {
         self.storage.first()
     }
 
-    /// `max`
     #[must_use]
     pub fn max(&self) -> Option<&T> {
         if self.storage.len() > 2 {
@@ -119,7 +105,6 @@ impl<T: HeapOrd> Heap<T> {
         }
     }
 
-    /// `popMin()`
     pub fn pop_min(&mut self) -> Option<T> {
         let mut removed = self.storage.pop()?;
         if !self.storage.is_empty() {
@@ -132,7 +117,6 @@ impl<T: HeapOrd> Heap<T> {
         Some(removed)
     }
 
-    /// `popMax()`
     pub fn pop_max(&mut self) -> Option<T> {
         if self.storage.len() <= 2 {
             return self.storage.pop();
@@ -156,19 +140,14 @@ impl<T: HeapOrd> Heap<T> {
         Some(removed)
     }
 
-    /// `removeMin()`（空なら停止）
     pub fn remove_min(&mut self) -> T {
-        // INFALLIBLE: 元の `popMin()!`。空なら Swift も停止する。
         unwrap_or_trap(self.pop_min())
     }
 
-    /// `removeMax()`（空なら停止）
     pub fn remove_max(&mut self) -> T {
-        // INFALLIBLE: 元の `popMax()!`。空なら Swift も停止する。
         unwrap_or_trap(self.pop_max())
     }
 
-    /// `replaceMin(with:)`（空なら停止）
     pub fn replace_min(&mut self, replacement: T) -> T {
         assert!(!self.is_empty(), "No element to replace");
         let mut removed = replacement;
@@ -180,7 +159,6 @@ impl<T: HeapOrd> Heap<T> {
         removed
     }
 
-    /// `replaceMax(with:)`（空なら停止）
     pub fn replace_max(&mut self, replacement: T) -> T {
         assert!(!self.is_empty(), "No element to replace");
         let mut removed = replacement;
@@ -210,7 +188,6 @@ impl<T: HeapOrd> Heap<T> {
     }
 }
 
-/// `minValue(a, b)`（同値なら a）
 fn min_value<T: HeapOrd>(buffer: &[T], a: usize, b: usize) -> usize {
     if at(buffer, b).lt(at(buffer, a)) {
         b
@@ -219,7 +196,6 @@ fn min_value<T: HeapOrd>(buffer: &[T], a: usize, b: usize) -> usize {
     }
 }
 
-/// `maxValue(a, b)`（同値なら b）
 fn max_value<T: HeapOrd>(buffer: &[T], a: usize, b: usize) -> usize {
     if ge(at(buffer, b), at(buffer, a)) {
         b
@@ -276,7 +252,6 @@ fn bubble_up<T: HeapOrd>(buffer: &mut [T], start: usize) {
     }
 }
 
-/// `trickleDownMin(node)`。持ち運ぶ値は `buffer[start]` にある。
 fn trickle_down_min<T: HeapOrd>(buffer: &mut [T], start: usize) {
     let count = buffer.len();
     let mut node = start;
@@ -335,7 +310,6 @@ fn min_descendant<T: HeapOrd>(buffer: &[T], c0: usize, gc0: usize) -> usize {
     c0
 }
 
-/// `trickleDownMax(node)`。持ち運ぶ値は `buffer[start]` にある。
 fn trickle_down_max<T: HeapOrd>(buffer: &mut [T], start: usize) {
     let count = buffer.len();
     let mut node = start;

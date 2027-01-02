@@ -1,21 +1,11 @@
-//! Foundation のファイル操作と同じ挙動の補助関数（Windows で Swift 6.4.3 を実測して合わせた）。
-//!
-//! 実測の根拠は `tests/fs_behavior_swift.rs` のコメントに残している。
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// 先頭の BOM（`U+FEFF`）。
 const BOM: char = '\u{FEFF}';
 
-/// `String(contentsOf:encoding: .utf8)`: UTF-8 として読む。先頭の BOM は 1 個だけ取り除く
-/// （2 個あれば 1 個残る。途中・末尾の BOM は残る）。UTF-8 として不正なら `InvalidData`。
-///
-/// # Errors
-/// ファイルを読めないとき、または UTF-8 として読めないとき。
 pub fn read_to_string_utf8(path: &Path) -> io::Result<String> {
     let bytes = fs::read(path)?;
     let string = String::from_utf8(bytes)
@@ -28,7 +18,6 @@ thread_local! {
     static FAILED_PATHS: RefCell<Option<HashSet<PathBuf>>> = const { RefCell::new(None) };
 }
 
-/// 読み取りの失敗を数える。無い・中身が違う（読み直しても変わらない）ものは数えない
 pub(crate) fn note_read_failure(error: &io::Error) {
     if !matches!(
         error.kind(),
@@ -38,7 +27,6 @@ pub(crate) fn note_read_failure(error: &io::Error) {
     }
 }
 
-/// 1 回の変換の範囲。この間に [`read`] が読めなかったファイルは、開き直さない
 pub(crate) struct ConversionReads {
     outermost: bool,
 }
@@ -62,7 +50,6 @@ impl Drop for ConversionReads {
     }
 }
 
-/// 変換の途中で引く辞書のファイルを読む。失敗は [`note_read_failure`] と同じく数える
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     let failed = FAILED_PATHS.with_borrow(|paths| {
         paths
@@ -87,13 +74,10 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     })
 }
 
-/// このスレッドで数えた失敗の数。値を作る前後で違えば、その値は覚えない（ADR-062）
 pub(crate) fn read_failures() -> u64 {
     READ_FAILURES.get()
 }
 
-/// 起動時に読むファイルの読み込み。無い・中身が違う以外の失敗（ほかのプロセスが掴んでいるなど）は数え、
-/// `wait` なら間を空けて読み直す。待つのは 1 つのファイルで最大 0.2 秒（起動時の 6 つで 1.2 秒まで）。
 pub(crate) fn retry_read<T>(wait: bool, mut read: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut result = read();
     for milliseconds in [20, 40, 60, 80] {
@@ -112,7 +96,6 @@ pub(crate) fn retry_read<T>(wait: bool, mut read: impl FnMut() -> io::Result<T>)
     result.inspect_err(note_read_failure)
 }
 
-/// 先頭の BOM を 1 個だけ取り除く。
 #[must_use]
 pub fn strip_leading_bom(string: String) -> String {
     match string.strip_prefix(BOM) {
@@ -121,11 +104,6 @@ pub fn strip_leading_bom(string: String) -> String {
     }
 }
 
-/// `FileManager.removeItem(at:)`: ファイルもフォルダー（中身ごと）も消す。読み取り専用属性があっても消す。
-/// 存在しなければエラー。
-///
-/// # Errors
-/// 対象が無いとき、または消せないとき。
 pub fn remove_item(url: &Path) -> io::Result<()> {
     if fs::symlink_metadata(url)?.is_dir() {
         fs::remove_dir_all(url)
@@ -134,11 +112,6 @@ pub fn remove_item(url: &Path) -> io::Result<()> {
     }
 }
 
-/// `FileManager.copyItem(at:to:)`（ファイル）: コピー先に何かあれば `AlreadyExists`。
-/// コピー元の読み取り専用属性はコピー先へ引き継がれる。
-///
-/// # Errors
-/// コピー先が既にあるとき、またはコピーできないとき。
 pub fn copy_item(from_url: &Path, to_url: &Path) -> io::Result<()> {
     if fs::symlink_metadata(to_url).is_ok() {
         return Err(io::Error::from(io::ErrorKind::AlreadyExists));
@@ -146,21 +119,10 @@ pub fn copy_item(from_url: &Path, to_url: &Path) -> io::Result<()> {
     fs::copy(from_url, to_url).map(|_| ())
 }
 
-/// `Data.write(to:)`: そのまま書く。読み取り専用のファイルへは `PermissionDenied`。
-///
-/// # Errors
-/// 書けないとき。
 pub fn write_data(url: &Path, data: &[u8]) -> io::Result<()> {
     fs::write(url, data)
 }
 
-/// 書き終えたファイルの中身をディスクへ確定させる（電源断で 0 埋めにならないように）。
-///
-/// Windows の `FlushFileBuffers` は書き込み権限のあるハンドルが要るので、読み取り専用属性
-/// （`copy_item` はコピー元から引き継ぐ）があれば、開く間だけ外して戻す。
-///
-/// # Errors
-/// ファイルを開けないとき、属性を変えられないとき、または確定できないとき。
 pub fn sync_file(url: &Path) -> io::Result<()> {
     let open = || fs::OpenOptions::new().write(true).open(url);
     let permissions = fs::metadata(url)?.permissions();
@@ -181,20 +143,13 @@ pub fn sync_file(url: &Path) -> io::Result<()> {
     file.sync_all()
 }
 
-/// `Data.write(to:options: .atomic)`・`String.write(to:atomically: true, ...)`: 同じフォルダーの一時ファイルに
-/// 書いてから置き換える。置き換え先が読み取り専用でも成功し、結果は読み取り専用でなくなる。
-///
-/// # Errors
-/// 書けないとき、または置き換えられないとき。
 pub fn write_atomically(url: &Path, data: &[u8]) -> io::Result<()> {
     use std::sync::atomic::AtomicU64;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     write_atomically_with(&RealOps, &COUNTER, url, data)
 }
 
-/// `write_atomically` が失敗の分岐をテストで確かめるために差し替える、一時ファイルの作成と置き換え。
 trait AtomicOps {
-    /// 一時ファイルを新規に作る（既にあれば `AlreadyExists`）。
     fn create_new(&self, path: &Path) -> io::Result<fs::File>;
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
 }
@@ -265,12 +220,6 @@ fn write_atomically_with(
     }
 }
 
-/// `JSONDecoder` と同じ文字コードの判定（BOM と、BOM が無い UTF-16・UTF-32 の NUL の並び）をして、UTF-8 の JSON の
-/// バイト列にする。UTF-8 の BOM は 1 個だけ取り除く（2 個あれば 1 個残り、`serde_json` も Swift も読めない）。
-/// `FF FE 00 00` は UTF-32LE の BOM ではなく UTF-16LE の BOM と NUL として読まれる（Swift の実測。読めない）。UTF-16・UTF-32 の端数のバイトは無視する。
-///
-/// # Errors
-/// UTF-16・UTF-32 として不正なとき。
 pub fn decode_json_bytes(data: &[u8]) -> Result<Vec<u8>, String> {
     enum Enc {
         Utf8,
@@ -346,7 +295,6 @@ mod tests {
         }
     }
 
-    /// 最初の `collisions` 回は `AlreadyExists` を返し、試した名前を記録する。
     struct Collide {
         collisions: usize,
         tried: RefCell<Vec<String>>,
@@ -372,7 +320,6 @@ mod tests {
         }
     }
 
-    /// `x.txt.<pid>.<連番>.tmp` の連番。
     fn sequence(name: &str) -> Option<u64> {
         name.strip_suffix(".tmp")?.rsplit('.').next()?.parse().ok()
     }
@@ -411,7 +358,6 @@ mod tests {
         assert_eq!(fs::read_dir(&dir.0).map(Iterator::count).ok(), Some(0));
     }
 
-    /// `rename` が 1 回目は `PermissionDenied`、以後は別のエラーで失敗する。
     struct RenameFails {
         calls: RefCell<usize>,
     }

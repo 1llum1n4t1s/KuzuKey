@@ -1,14 +1,10 @@
-//! 学習・忘却・保存。
-
 use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
 use kana_kanji_converter::dictionary_management::entry::CIDData;
 
 use super::*;
 
-/// 1 回の「忘れる」で、同じ表記の別の区切りを探し直す回数の上限。
 const FORGET_LIMIT: usize = 4;
 
-/// 覚えた語を忘れようとしたが、長期記憶を書き直せなかった。
 #[derive(Clone, Copy, Debug)]
 pub struct NotForgotten;
 
@@ -24,9 +20,6 @@ impl Engine {
             && self.learning_directory().is_some()
     }
 
-    /// 直前に返した候補のうち、確定した文字列のものを学習して、(予測なら予測の読み, その単語) を返す。
-    /// 見つからなければ None。
-    /// `index` は、確定した候補の位置。同じ文字列の候補が複数あっても、選んだものを学習する。
     pub(super) fn learn(
         &mut self,
         committed_text: &str,
@@ -88,8 +81,6 @@ impl Engine {
         Some((reading, candidate.data))
     }
 
-    /// 確定した語を覚える。回数は語（読みと表記）ごとに数え、覚える回数に届いた語だけを覚える。
-    /// `before` は `word_before`、`after` は次の語（分かるとき）。`counted` は今回の確定で数えた語。同じ語が何度出ても、1 回と数える。
     pub(super) fn memorize(
         &mut self,
         candidate: &Candidate,
@@ -137,7 +128,6 @@ impl Engine {
         self.memorize_part(candidate, run);
     }
 
-    /// 候補のうち、続いている語 `data` だけを覚える。
     pub(super) fn memorize_part(&mut self, candidate: &Candidate, data: Vec<DicdataElement>) {
         if data.is_empty() {
             return;
@@ -148,11 +138,6 @@ impl Engine {
         self.learning_unsaved = true;
     }
 
-    /// いま出している候補一覧の `index` 番目（文字列が `text`）の、学習で覚えた語を忘れる。
-    /// 一覧が変わっていた・覚えた語を含まないときは false。
-    ///
-    /// # Errors
-    /// 長期記憶を書き直せなかったとき。一覧の印は残るので、もう一度忘れられる。
     pub fn forget_candidate(&mut self, index: i32, text: &str) -> Result<bool, NotForgotten> {
         let result = self.forget_listed(index, text);
         if matches!(result, Ok(true)) {
@@ -161,13 +146,10 @@ impl Engine {
         result
     }
 
-    /// `text` は、この入力の間に記憶を消した候補か。
     pub(super) fn was_forgotten(&self, text: &str) -> bool {
         !self.forgotten.is_empty() && self.forgotten.contains(&digits::half(text))
     }
 
-    /// `text` は、この入力の間に記憶を消した候補か、その一部の文節か。候補を消すと中の語もまとめて忘れるので、
-    /// 文節に分けて確定しても、その語を覚え直さない。
     pub(super) fn was_forgotten_within(&self, text: &str) -> bool {
         let text = digits::half(text);
         self.forgotten
@@ -289,7 +271,6 @@ impl Engine {
         Ok(true)
     }
 
-    /// 表記が `text` の入力の履歴を、読みと数字の幅によらず忘れる。履歴は打ったときの幅で残っている。
     fn forget_shown_history(&mut self, text: &str) -> bool {
         let mut removed = false;
         for text in [digits::half(text), digits::wide(text), text.to_string()] {
@@ -301,7 +282,6 @@ impl Engine {
         removed
     }
 
-    /// いま出している一覧の各候補が、覚えた語を含むか。`index` 番目が `text` でなければ（一覧が変わった）空。
     pub fn learned_marks(&mut self, index: i32, text: &str) -> Vec<bool> {
         let marks: Vec<(String, bool)> =
             if let Some(clauses) = &self.clauses {
@@ -342,9 +322,6 @@ impl Engine {
         }
     }
 
-    /// 忘れた候補が、いま変換し直しても出ないもの（記憶だけから出ていたもの）なら、一覧から外す。
-    /// 先頭を外すときは、それを直しただけの校正の候補（すぐ後ろ）も外す。
-    /// 返すのは、外した後の一覧の印（`learned_marks`）と外した件数。外さなければ None。
     pub fn remove_forgotten(&mut self, index: i32, text: &str) -> Option<(Vec<bool>, i32)> {
         let mut marks = self.learned_marks(index, text);
         let index = usize::try_from(index).ok()?;
@@ -391,7 +368,6 @@ impl Engine {
         Some((marks, i32::try_from(removed).unwrap_or(i32::MAX)))
     }
 
-    /// 先頭が打ち間違いを直した候補なら、直した読み。
     fn leading_correction(&self) -> Option<String> {
         let (text, _, candidate) = self.last_candidates.first()?;
         let (_, found) = self.correction.as_ref()?;
@@ -401,7 +377,6 @@ impl Engine {
             .map(|found| found.reading.clone())
     }
 
-    /// 入力中の読みを変換し直すと、`text` がまた出るか。`listed` が None なら、予測に出るか。
     fn comes_back(&mut self, listed: Option<usize>, text: &str) -> bool {
         let response = self.converted_again();
         let count = match listed {
@@ -416,7 +391,6 @@ impl Engine {
             .any(|suggestion| digits::half(&suggestion.text) == word)
     }
 
-    /// 入力中の読みを変換し直した一覧。出している一覧は変えない。
     fn converted_again(&mut self) -> proto::ComposingText {
         let last_candidates = std::mem::take(&mut self.last_candidates);
         let predictions = std::mem::take(&mut self.predictions);
@@ -435,7 +409,6 @@ impl Engine {
         response
     }
 
-    /// 注目文節の `index` 番目（表示が `text`）が、並べ直しても出ない候補なら外す。返すのは外した件数。
     fn remove_forgotten_choice(
         &mut self,
         clauses: &mut ClauseConversion,
@@ -483,7 +456,6 @@ impl Engine {
         removed
     }
 
-    /// 一覧の印を外す（同じ一覧のまま、もう一度忘れようとしても何もしない）。
     pub(super) fn unmark(&mut self, words: &[DicdataElement]) {
         let forget = |data: &mut Vec<DicdataElement>| {
             for element in data.iter_mut().filter(|element| {
@@ -511,8 +483,6 @@ impl Engine {
         }
     }
 
-    /// 一覧の先頭が読み全体の変換で、利用者が別の候補 `committed_text` を確定したとき、先頭を退けたとみなす。
-    /// `predicted` は予測を選んだときの読み。忘れた語があれば true。
     pub(super) fn forget_rejected_list(
         &mut self,
         reading: &str,
@@ -533,12 +503,6 @@ impl Engine {
         first.is_some_and(|first| self.forget_rejected(&first, committed_text))
     }
 
-    /// 先頭に出した変換 `first` を利用者が `committed` に直して確定したとき、`first` に使った、誤って
-    /// 覚えた句を忘れる。エンジンは確定した語をつないだもの（「で内容にしてください」）も覚えるので、一度
-    /// 誤変換のまま確定すると、正しい表記を覚えた後も同じ点で残り、直しても先頭に戻る。
-    /// 忘れるのは、標準の辞書にもユーザー辞書にも無く、漢字とひらがなが混ざるものか、助詞などと
-    /// 見分けられない数が付くもの（「プリズム2」）だけ。漢字の部分だけが違うもの
-    /// （「伊藤さん」と「伊東さん」）は、文脈で使い分けるので残す。忘れた語があれば true。
     pub(super) fn forget_rejected(&mut self, first: &Candidate, committed: &str) -> bool {
         if !self.learning_enabled() || self.private_input {
             return false;
@@ -578,13 +542,11 @@ impl Engine {
         forgotten
     }
 
-    /// エンジンの記憶から忘れる。長期記憶を書き直せなければ、ログに残して false を返す。
     pub(super) fn forget_memory(&mut self, candidate: &Candidate) -> bool {
         let result = self.converter.forget_memory(candidate);
         self.memory_rewritten(result)
     }
 
-    /// 忘れた後の始末をする。`result` が失敗なら、ログに残して false を返す。
     pub(super) fn memory_rewritten(&mut self, result: Result<(), LearningMemoryError>) -> bool {
         self.scored_readings.clear();
         self.typo_searched.clear();
@@ -601,7 +563,6 @@ impl Engine {
         }
     }
 
-    /// 忘却や保存で使わなくなった学習のファイルを消す（ADR-052）。失敗しても保存した内容は変わらない。
     fn remove_stale_learning_files(&mut self) {
         if let Err(error) = self.converter.remove_stale_learning_files() {
             shared::log_error!(
@@ -611,7 +572,6 @@ impl Engine {
         }
     }
 
-    /// 各文節の選んだ候補を、前から順に学習する。
     pub(super) fn learn_clauses(&mut self, clauses: &ClauseConversion) {
         if !self.learning_enabled() {
             return;
@@ -636,7 +596,6 @@ impl Engine {
         self.commits_forgotten = commits_forgotten;
     }
 
-    /// 学習の保存を予約する必要があるか。true を返したら、呼び出し側が後で `save_learning` を呼ぶ。
     pub fn request_save(&mut self) -> bool {
         let unsaved = self.learning_unsaved
             || self.selections.unsaved()
@@ -648,7 +607,6 @@ impl Engine {
         request
     }
 
-    /// まだ書いていない学習をファイルに保存する。学習データ全体を書き直すので、確定のたびには行わない。
     pub fn save_learning(&mut self) {
         self.save_requested = false;
         if std::mem::take(&mut self.learning_unsaved) {
@@ -665,15 +623,10 @@ impl Engine {
         self.corrections.save();
     }
 
-    /// 設定ファイルの場所（テストでは None）。
     pub fn settings_file(&self) -> Option<PathBuf> {
         self.paths.settings_file.clone()
     }
 
-    /// 学習した入力履歴と、訂正の記録を消す。
-    ///
-    /// # Errors
-    /// 消せないファイルがあるとき。
     pub fn reset_learning(&mut self) -> std::io::Result<()> {
         let history = self.history.clear();
         let history = history.and(self.corrections.clear());
@@ -698,7 +651,6 @@ impl Engine {
     }
 }
 
-/// 続く漢字を 1 つの印に置き換える。かなの並びだけを比べるため。
 fn without_kanji(text: &str) -> String {
     let mut shape = String::with_capacity(text.len());
     for c in text.chars() {

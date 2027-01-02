@@ -1,21 +1,13 @@
-//! 活用した形・助詞のついた形（`言った`・`書きました`・`問題が`）から、辞書の見出しの形（`言う`・`書く`・`問題`）を探す。
-//!
-//! 候補の表記を、漢字を含む前の部分（語幹）と、かなだけの後ろの部分（語尾）に分け、語尾が活用・助詞として自然なときだけ、
-//! 見出しの形を返す。形態素解析ではなく、よくある形を並べた表（辞書に載っているか・品詞が合うかは、引く側が確かめる）。
-
 use crate::is_kanji;
 
-/// 見出しの形の種類。品詞の確認に使う。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Verb,
     Adjective,
-    /// 名詞（助詞・「する」・「です」が付いた形）。
     Noun,
 }
 
 impl Kind {
-    /// 辞書の値の語義の品詞が、この種類に合うか。
     pub fn accepts(self, value: &str) -> bool {
         let wanted = match self {
             Kind::Verb => "動詞",
@@ -29,20 +21,15 @@ impl Kind {
     }
 }
 
-/// 見出しの形の候補。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Lemma {
-    /// 見出しの形（`言う`）。
     pub text: String,
-    /// 表記から取り除いた後ろの部分（`った`）。
     pub tail: String,
-    /// 見出しの形で、取り除いた部分の代わりに付く語尾（`う`）。
     pub ending: &'static str,
     pub kind: Kind,
 }
 
 impl Lemma {
-    /// 候補の読み（ひらがな）から、見出しの形の読みを作る。読みが表記の語尾で終わらないときは空（不明）。
     pub fn reading(&self, reading: &str) -> String {
         let Some(head) = reading
             .strip_suffix(self.tail.as_str())
@@ -58,11 +45,9 @@ impl Lemma {
     }
 }
 
-/// 語尾の長さの上限（文字数）。
 const MAX_TAIL: usize = 12;
 
 struct Godan {
-    /// 辞書形の語尾。
     ending: &'static str,
     a: &'static str,
     i: &'static str,
@@ -156,7 +141,6 @@ const GODAN: [Godan; 9] = [
     },
 ];
 
-/// 「行く」だけは、「行って」「行った」と促音便になる。
 const IKU: Godan = Godan {
     ending: "く",
     a: "か",
@@ -267,7 +251,6 @@ const TA_RESTS: &[&str] = &[
     "ことが",
     "ばかり",
 ];
-/// 一段動詞の語幹（`食べ`）のあとに続く語尾。
 const ICHIDAN_RESTS: &[&str] = &[
     "ない",
     "なかった",
@@ -317,7 +300,6 @@ const ICHIDAN_RESTS: &[&str] = &[
     "に",
     "な",
 ];
-/// い形容詞の語幹（`美し`）のあとに続く語尾。
 const ADJECTIVE_TAILS: &[&str] = &[
     "く",
     "くて",
@@ -343,7 +325,6 @@ const ADJECTIVE_TAILS: &[&str] = &[
     "くないです",
     "くなかったです",
 ];
-/// 辞書形（`書く`・`食べる`・`美しい`）のあとに続く語尾。
 const PLAIN_RESTS: &[&str] = &[
     "",
     "です",
@@ -384,7 +365,6 @@ const PLAIN_RESTS: &[&str] = &[
     "ですか",
     "ですよ",
 ];
-/// 名詞のあとに続く助詞・「です」・「する」。
 const NOUN_TAILS: &[&str] = &[
     "が",
     "を",
@@ -464,15 +444,12 @@ fn follows(tail: &str, head: &str, rests: &[&str]) -> bool {
         .is_some_and(|rest| rests.contains(&rest))
 }
 
-/// 一段動詞の語幹のあとの語尾として自然か。
 fn ichidan_matches(tail: &str) -> bool {
     ICHIDAN_RESTS.contains(&tail)
         || follows(tail, "る", PLAIN_RESTS)
         || voice_matches(tail, "られ", "させ")
 }
 
-/// 受け身・使役の語尾か。「られる」「させる」は、それ自体が一段動詞と同じに活用する（`られ`+`ます`・`せ`+`られた`）。
-/// 変換が文節の途中で区切る、語幹だけの形（`食べられ`+`まし`）も含む。
 fn voice_matches(tail: &str, passive: &str, causative: &str) -> bool {
     [passive, causative].into_iter().any(|voice| {
         tail.strip_prefix(voice)
@@ -496,8 +473,6 @@ fn godan_matches(tail: &str, row: &Godan) -> bool {
         || follows(tail, row.ending, PLAIN_RESTS)
 }
 
-/// `surface`（候補の表記）の見出しの形の候補。語幹の長い順（同じ語幹では、動詞・形容詞・名詞の順）。
-/// 表記そのものは含めない。
 pub fn lemmas(surface: &str) -> Vec<Lemma> {
     let chars: Vec<char> = surface.chars().collect();
     let mut found = Vec::new();

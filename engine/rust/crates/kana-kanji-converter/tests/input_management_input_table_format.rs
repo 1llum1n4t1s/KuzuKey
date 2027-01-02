@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/InputManagement/InputTableFormatTests.swift`
-
 use kana_kanji_converter::input_management::InputStyleManager;
 use kana_kanji_converter::input_management::input_style_manager::{
     FormatError, FormatErrorCase, FormatReport, Side,

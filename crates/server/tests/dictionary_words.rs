@@ -1,5 +1,3 @@
-//! Zenzai が、辞書に 1 語で入っている読みを分けて先頭にしないこと。文の中の語も同じ。
-//! モデル（`target/model`。`scripts/Build-Model.ps1` が作る）と feature `zenzai-cpu` が要る。
 #![cfg(feature = "zenzai-cpu")]
 
 use std::path::PathBuf;
@@ -11,8 +9,7 @@ mod common;
 #[test]
 #[ignore = "ニューラル変換のモデルが要る"]
 fn a_dictionary_word_is_not_split_by_zenzai() {
-    let model = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/model");
-    assert!(model.is_dir(), "モデルがありません: {}", model.display());
+    let model = PathBuf::from(std::env::var("KUZUKEY_MODEL").expect("KUZUKEY_MODEL"));
     let settings = r#"{"zenzai":{"enable":true,"profile":""}}"#;
     let mut engine = common::Home::new("dictionary-words", settings).into_engine(model);
     engine.load_config();

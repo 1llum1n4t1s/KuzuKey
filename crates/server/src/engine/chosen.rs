@@ -1,13 +1,8 @@
-//! 選び直した 1 文節の表記を先頭に出すことと、日付の候補を足すこと。
-
 use super::*;
 use crate::clauses::split_clauses;
 
-/// 日付の候補を置く位置。「昨日」と「機能」のような、読みの普通の変換を 2 つまで前に残す
 pub(super) const DATE_POSITION: usize = 2;
 
-/// 文節が 1 つのとき、選び直して先頭に出している表記の行に、覚えた候補の印を付ける。
-/// エンジンの記憶が古くなって消えていても、候補の一覧の Delete で忘れられるようにする。
 pub(super) fn mark_chosen(
     clauses: &ClauseConversion,
     choices: &mut Choices,
@@ -26,10 +21,6 @@ pub(super) fn mark_chosen(
 }
 
 impl Engine {
-    /// 読み全体 `reading` の先頭 `first` を `committed` に選び直した。1 文節なら、次から先頭に出す。
-    /// エンジンの学習だけでは、保存した後は モデルの選んだ同音語が先頭に戻る。先頭のまま確定したときは
-    /// 覚えない（前後の文章で変わる変換を、直前の確定で固定しないため）。助詞などの誤変換かもしれない数
-    /// （`digits::has_stray`）では呼ばない。
     pub(super) fn note_choice(
         &mut self,
         reading: &str,
@@ -61,7 +52,6 @@ impl Engine {
         }
     }
 
-    /// 一覧の候補を選んで確定したときの `note_choice`。
     pub(super) fn note_listed_choice(
         &mut self,
         reading: &str,
@@ -78,7 +68,6 @@ impl Engine {
         }
     }
 
-    /// 読み全体が `reading` のときに選び直した表記があれば、先頭に出す。
     pub(super) fn lead_with_the_choice(
         &mut self,
         reading: &str,
@@ -140,7 +129,6 @@ impl Engine {
         self.corrected_reading = None;
     }
 
-    /// 日付を指す読みなら、日付の候補を足す。語を持たないので、確定しても学習しない。
     pub(super) fn add_dates(&mut self, reading: &str, suggestions: &mut Vec<proto::Suggestion>) {
         let length = self.composing_text.input().len();
         let count = ComposingCount::InputCount(isize::try_from(length).unwrap_or(isize::MAX));

@@ -1,10 +1,3 @@
-//! キーテンプレートと、キーの割り当て（`%APPDATA%\KuzuKey\settings.json` の `keys`）。
-//!
-//! この DLL は全アプリに読み込まれるので、設定は読むだけで、読めなければ既定値にする
-//! （`shared::AppConfig` は 1 項目でも読めないと全体を捨てるので使わない）。
-//! AppContainer のアプリ（ストアアプリ、Windows の検索など）はこのファイルを読めないので、server に尋ねる
-//! （`settings.rs`、`docs/agents/settings-flow.md`）。
-
 use shared::KeyConfig;
 
 use super::user_action::{Function, Navigation, UserAction};
@@ -23,7 +16,6 @@ const VK_UP: usize = 0x26;
 const VK_RIGHT: usize = 0x27;
 const VK_DOWN: usize = 0x28;
 
-/// キーテンプレート。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Template {
     MsIme,
@@ -41,9 +33,6 @@ impl Template {
     }
 }
 
-/// Microsoft IME の入力中・変換中の Ctrl キー（Windows 11 の実機で確かめた動き）。
-/// Ctrl+↑ は実機では未確認で、以前のバージョンの IME のキー設定の表に合わせている。
-/// 変換中の Ctrl+← → は本家（先頭・末尾へ）と違い、文節を 1 つずつ移る（好きな順に候補を選ぶため）。
 fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
         0x55 => UserAction::Function(Function::Six),
@@ -71,7 +60,6 @@ fn ms_ime_ctrl(key: usize) -> Option<UserAction> {
     })
 }
 
-/// ATOK の Ctrl キー（公式の「ショートカットキー一覧（ATOKスタイル）」）。
 fn atok_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
         0x55 => UserAction::Function(Function::Six),
@@ -94,7 +82,6 @@ fn atok_ctrl(key: usize) -> Option<UserAction> {
     })
 }
 
-/// macOS の日本語入力の Ctrl キー（Apple のガイドの「Mac」の割り当て）。
 fn macos_ctrl(key: usize) -> Option<UserAction> {
     Some(match key {
         0x4A => UserAction::Function(Function::Six),
@@ -115,13 +102,11 @@ fn macos_ctrl(key: usize) -> Option<UserAction> {
     })
 }
 
-/// 通常のキー解釈より先に決める動き。
 #[derive(Debug, PartialEq)]
 pub enum Mapped {
     Action(UserAction),
     ImeOn,
     ImeOff,
-    /// 別幅スペース。普段のスペースは半角なので、全角の空白を入れる。
     WideSpace,
 }
 
@@ -132,14 +117,12 @@ pub struct Modifiers {
     pub alt: bool,
 }
 
-/// server から受け取った `keys` の JSON（空なら既定値）。
 pub fn parse_keys_json(json: &str) -> KeyConfig {
     serde_json::from_str::<KeyConfig>(json)
         .unwrap_or_default()
         .sanitized()
 }
 
-/// 設定ファイルの JSON から `keys` を取り出す（読めなければ既定値）。
 pub fn keys_from(value: Option<&serde_json::Value>) -> KeyConfig {
     value
         .and_then(|value| value.get("keys").cloned())
@@ -156,8 +139,6 @@ pub fn ime_key(key: usize) -> Option<Mapped> {
     }
 }
 
-/// 設定を読む必要があるキーかどうか。それ以外のキーではファイルを開かない
-/// （入力中でない Ctrl+C などは、全アプリで毎回通るので読まない）。
 pub fn is_configurable(key: usize, modifiers: Modifiers, composing: bool, kana: bool) -> bool {
     let plain = !modifiers.ctrl && !modifiers.alt;
     matches!(key, VK_CONVERT | VK_NONCONVERT)
@@ -166,13 +147,10 @@ pub fn is_configurable(key: usize, modifiers: Modifiers, composing: bool, kana: 
         || (kana && plain && !modifiers.shift && matches!(key, 0x30..=0x39 | 0x60..=0x69))
 }
 
-/// Ctrl を足した移動・削除のキー。入力中にアプリに渡すと、入力中の文字列や周りの文章が
-/// 動いたり消えたりする（Ctrl+PageUp・PageDown はアプリのタブの切り替えなので含めない）。
 pub fn keeps_from_app(key: usize, modifiers: Modifiers) -> bool {
     modifiers.ctrl && !modifiers.alt && matches!(key, 0x08 | 0x23..=0x28 | 0x2E)
 }
 
-/// ひらがなで打つ数字を全角にするか。「自動」では、テンキーだけ半角。
 pub fn wide_digit(config: &KeyConfig, key: usize) -> bool {
     match config.number_width.as_str() {
         "full" => true,
@@ -181,7 +159,6 @@ pub fn wide_digit(config: &KeyConfig, key: usize) -> bool {
     }
 }
 
-/// ボタンに出す、言い換えのキーの表記。「なし」なら `None`。
 pub fn rewrite_key_label(config: &KeyConfig) -> Option<&'static str> {
     match config.rewrite.as_str() {
         "ctrl-henkan" => Some("Ctrl+変換"),
@@ -190,7 +167,6 @@ pub fn rewrite_key_label(config: &KeyConfig) -> Option<&'static str> {
     }
 }
 
-/// `composing` は入力中・変換中、`kana` は IME がオン。None なら通常の解釈に任せる。
 pub fn map(
     config: &KeyConfig,
     key: usize,

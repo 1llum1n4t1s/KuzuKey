@@ -1,5 +1,3 @@
-//! `Zenz/ZenzPromptBuilder.swift`
-
 use swift_utils::{Character, StringUtils, characters};
 
 use crate::converter_api::convert_request_options::{
@@ -10,14 +8,12 @@ const INPUT_TAG: &str = "\u{EE00}";
 const OUTPUT_TAG: &str = "\u{EE01}";
 const CONTEXT_TAG: &str = "\u{EE02}";
 const RIGHT_CONTEXT_TAG: &str = "\u{EE07}";
-/// `static let alignmentSeparator`
 pub const ALIGNMENT_SEPARATOR: &str = "\u{EE08}";
 
 fn join(chars: &[Character]) -> String {
     chars.iter().map(Character::as_str).collect()
 }
 
-/// `String.suffix(n)`（文字数 `n` より短ければ全体。`n` が負なら停止）
 #[expect(
     clippy::expect_used,
     reason = "INFALLIBLE: Swift の `suffix(_:)` は負の長さで停止する。同じ条件で停止する"
@@ -29,7 +25,6 @@ pub(crate) fn suffix_chars(text: &str, n: isize) -> String {
     join(chars.get(start..).unwrap_or_default())
 }
 
-/// `String.prefix(n)`（文字数 `n` より短ければ全体。`n` が負なら停止）
 #[expect(
     clippy::expect_used,
     reason = "INFALLIBLE: Swift の `prefix(_:)` は負の長さで停止する。同じ条件で停止する"
@@ -78,14 +73,11 @@ fn v3_conditions(mode: &ZenzaiV3DependentMode) -> Vec<String> {
     conditions
 }
 
-/// `enum ZenzPromptBuilder`
 pub struct ZenzPromptBuilder;
 
 impl ZenzPromptBuilder {
-    /// `alignmentSeparator`
     pub const ALIGNMENT_SEPARATOR: &'static str = ALIGNMENT_SEPARATOR;
 
-    /// `inputPredictionPrompt(leftSideContext:composingText:versionDependentConfig:)`
     #[must_use]
     pub fn input_prediction_prompt(
         left_side_context: &str,
@@ -115,7 +107,6 @@ impl ZenzPromptBuilder {
         Some(format!("{prompt}{INPUT_TAG}{input}"))
     }
 
-    /// `typoCorrectionPromptPrefix(leftSideContext:)`
     #[must_use]
     pub fn typo_correction_prompt_prefix(left_side_context: &str) -> String {
         if left_side_context.is_empty() {
@@ -125,7 +116,6 @@ impl ZenzPromptBuilder {
         }
     }
 
-    /// `candidateEvaluationPrompt(input:inputCursorPosition:userDictionaryPrompt:versionDependentConfig:)`
     #[must_use]
     pub fn candidate_evaluation_prompt(
         input: &str,
@@ -201,7 +191,6 @@ impl ZenzPromptBuilder {
         }
     }
 
-    /// `shouldInsertAlignmentSeparator(input:cursorPosition:)`
     #[must_use]
     pub fn should_insert_alignment_separator(input: &str, cursor_position: Option<isize>) -> bool {
         let Some(cursor_position) = cursor_position else {
@@ -212,7 +201,6 @@ impl ZenzPromptBuilder {
     }
 }
 
-/// `inputWithAlignmentSeparator(_:cursorPosition:)`
 fn input_with_alignment_separator(input: &str, cursor_position: Option<isize>) -> String {
     if !ZenzPromptBuilder::should_insert_alignment_separator(input, cursor_position) {
         return input.to_string();

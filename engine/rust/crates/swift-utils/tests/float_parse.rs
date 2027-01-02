@@ -1,6 +1,3 @@
-//! Swift 6.4.3（Windows）の `Float(String)` で実測した結果との照合。
-//! `tests/golden/float_parse.json` は `[入力, 戻り値の bitPattern（nil は null）]` の列。
-//! 生成手順は MAP.md の「照合用ツール」を参照。
 #![expect(
     clippy::unwrap_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"

@@ -1,6 +1,3 @@
-//! ライブ変換中の最初の Space（文節変換の開始）で、表示している文字列が変わらないことを確かめる。
-//! モデル（`target/model`。`cargo make fetch_model`）と feature `zenzai-cpu` が要る。環境変数 `KUZUKEY_MODEL` にモデルを指定して
-//! `cargo test -p kuzukey-server --features zenzai-cpu --test clause_start -- --ignored`。
 #![cfg(feature = "zenzai-cpu")]
 
 use shared::proto::edit_clauses_request::Action;
@@ -8,7 +5,7 @@ use shared::proto::edit_clauses_request::Action;
 mod common;
 
 fn engine(model: &str) -> common::TempEngine {
-    let json = r#"{"zenzai":{"enable":true,"profile":"","backend":"cpu"}}"#;
+    let json = r#"{"zenzai":{"enable":true,"profile":""}}"#;
     let mut engine = common::Home::new("clause-start-test", json).into_engine(model);
     engine.load_config();
     engine

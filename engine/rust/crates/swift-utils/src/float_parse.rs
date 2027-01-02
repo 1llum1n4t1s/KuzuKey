@@ -1,17 +1,7 @@
-//! Swift の `Float(String)`・`Double(String)`（`LosslessStringConvertible`）と同じ読み方。
-//!
-//! Swift 6.4.3（Windows）の実測（`tests/golden/float_parse.json`）で確かめた差は、`f32::from_str` が
-//! 16 進表記（`0x1p3`・`0x10`）と `nan(payload)`・`snan` を読めないこと、`-nan` の符号ビット。
-//! 前後の空白・全角・`_` は両方とも読まない。10 進は桁数・指数がどれだけ長くても最近接偶数で丸める。
-
-/// 浮動小数点型ごとの定数（`Float` と `Double`）。
 #[derive(Clone, Copy)]
 struct Format {
-    /// 仮数部のビット数
     mant_bits: u32,
-    /// 指数部のビット数
     exp_bits: u32,
-    /// `nan(payload)` で残るペイロードのビット（実測。仮数部の最上位 2 ビットを除く）
     payload_mask: u64,
 }
 
@@ -41,13 +31,11 @@ impl Format {
     }
 }
 
-/// Swift の `Float(s)`。読めない文字列は `None`。範囲外は無限大か 0 になる（`nil` にはならない）。
 #[must_use]
 pub fn swift_float(s: &str) -> Option<f32> {
     parse_bits(s, F32).map(|bits| f32::from_bits(u32::try_from(bits).unwrap_or(0)))
 }
 
-/// Swift の `Double(s)`。読めない文字列は `None`。範囲外は無限大か 0 になる（`nil` にはならない）。
 #[must_use]
 pub fn swift_double(s: &str) -> Option<f64> {
     parse_bits(s, F64).map(f64::from_bits)
@@ -76,7 +64,6 @@ fn parse_bits(s: &str, fmt: Format) -> Option<u64> {
     None
 }
 
-/// 符号を除いた `inf`・`infinity`・`nan`・`snan`（`nan(payload)` つき）。戻り値は符号なしのビット列。
 fn parse_special(body: &str, fmt: Format) -> Option<u64> {
     if body.eq_ignore_ascii_case("inf") || body.eq_ignore_ascii_case("infinity") {
         return Some(fmt.inf());
@@ -98,7 +85,6 @@ fn parse_special(body: &str, fmt: Format) -> Option<u64> {
     Some(base | (value & fmt.payload_mask))
 }
 
-/// `strtoull(_, _, 0)` 相当（空は 0、`0x` は 16 進、先頭 `0` は 8 進、他は 10 進）。大文字の `0X`・符号・空白は読まない。
 fn parse_nan_payload(p: &str) -> Option<u64> {
     let (radix, digits) = if let Some(h) = p.strip_prefix("0x") {
         (16, h)
@@ -117,7 +103,6 @@ fn parse_nan_payload(p: &str) -> Option<u64> {
     Some(value)
 }
 
-/// `[0-9]+(\.[0-9]*)?` または `\.[0-9]+`、続けて任意の `[eE][+-]?[0-9]+`。符号は含まない。
 fn is_decimal(b: &[u8]) -> bool {
     let digits = |from: usize| {
         b.iter()
@@ -150,8 +135,6 @@ fn is_decimal(b: &[u8]) -> bool {
     i == b.len()
 }
 
-/// `0x` の後ろ。`[0-9a-fA-F]*(\.[0-9a-fA-F]*)?`（桁は 1 つ以上）、続けて任意の `[pP][+-]?[0-9]+`。
-/// 戻り値は符号なしのビット列（最近接偶数で丸める）。
 fn parse_hex(s: &str, fmt: Format) -> Option<u64> {
     let mut mant = 0_u64;
     let mut sticky = false;
@@ -213,7 +196,6 @@ fn parse_hex(s: &str, fmt: Format) -> Option<u64> {
     Some(round_to_bits(mant, sticky, exp, fmt))
 }
 
-/// `(mant | sticky) * 2^exp` を浮動小数点のビット列（符号なし）へ最近接偶数で丸める。
 fn round_to_bits(mant: u64, sticky: bool, exp: i64, fmt: Format) -> u64 {
     if mant == 0 {
         return 0;

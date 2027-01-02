@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/DicdataStoreTests/TextReplacerTests.swift` の移植（1 件）。期待値は、絵文字辞書 `eb15a8d` で余分な異体字セレクター（U+FE0F）が消えた分だけ元と違う。
-//!
-//! 元の `TextReplacer.withDefaultEmojiDictionary()`（Windows では `emoji_all_E16.0.txt`）と同じファイルを直接指す。
-
 use std::path::{Path, PathBuf};
 
 use kana_kanji_converter::converter_api::ReplacementTarget;

@@ -1,8 +1,3 @@
-//! `Sources/CliTool/Subcommands/NGramCommands/`（`anco ngram train`・`anco ngram inference`）。
-//!
-//! Windows の元は `SwiftyMarisa` と `Zenzai` が無いビルドで、`train` は `fatalError` で停止し、`inference` は
-//! ダミーの `"[Error] Unsupported"` を出すだけ（ADR-011）。その挙動をそのまま移す。
-
 use std::time::Instant;
 
 use efficient_ngram::{EfficientNGram, ZenzTokenizer, generate_text, train_ngram_from_file};
@@ -12,7 +7,6 @@ use crate::argument_parser::ParsedValues;
 use crate::foundation::bold;
 use crate::{CliError, Environment, Io};
 
-/// `anco ngram train`
 pub fn run_train(
     values: &ParsedValues,
     _env: &Environment,
@@ -31,7 +25,6 @@ pub fn run_train(
     .map_err(|stopped| CliError::Crash(stopped.to_string()))
 }
 
-/// `anco ngram inference`
 pub fn run_inference(
     values: &ParsedValues,
     _env: &Environment,

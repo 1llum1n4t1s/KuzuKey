@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/Core/FullInputProcessingWithPrefixConstraint.swift`
-
 use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{DualIndex, Lattice, LatticeDualIndexMap};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
@@ -12,17 +10,13 @@ use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::dictionary_management::entry::DicdataElementMetadata;
 use crate::input_management::ComposingText;
 
-/// `[.isLearned, .isFromUserDictionary]`
 const LEARNED_OR_USER_DICTIONARY: u32 = DicdataElementMetadata::IS_LEARNED.raw_value()
     | DicdataElementMetadata::IS_FROM_USER_DICTIONARY.raw_value();
 
-/// `metadata.isDisjoint(with: [.isLearned, .isFromUserDictionary])`
 fn is_static_dictionary(metadata: DicdataElementMetadata) -> bool {
     metadata.raw_value() & LEARNED_OR_USER_DICTIONARY == 0
 }
 
-/// `computeMatchedAndTotalLength(prev:currentWord:constraintBytes:)`:
-/// 制約と一致したバイト数と、`prev` の鎖 + 現在の語の候補の全バイト数
 fn compute_matched_and_total_length(
     prev: Option<&RegisteredNode>,
     current_word: &str,
@@ -44,13 +38,10 @@ fn compute_matched_and_total_length(
     (matched, total)
 }
 
-/// `matchesFixedPrefix(matched:total:fixedByteCount:)`: 固定された表記は、学習データやユーザ辞書由来のノードにも制約として掛ける。
-/// 経路の表記が固定された byte 数に達するまで、制約と一致していることを求める。
 fn matches_fixed_prefix(matched: usize, total: usize, fixed_byte_count: usize) -> bool {
     matched >= total.min(fixed_byte_count)
 }
 
-/// `extendMatched(matched:nextWord:constraintBytes:)`: 現在の一致位置から次の語を照合する
 fn extend_matched(matched: usize, next_word: &str, constraint_bytes: &[u8]) -> (usize, bool) {
     let mut ci = matched;
     if ci >= constraint_bytes.len() {
@@ -69,7 +60,6 @@ fn extend_matched(matched: usize, next_word: &str, constraint_bytes: &[u8]) -> (
 }
 
 impl Kana2Kanji {
-    /// カナを漢字に変換する関数, 前提はなくかな列が与えられた場合（接頭辞制約つき）。
     pub fn kana2lattice_all_with_prefix_constraint(
         &mut self,
         input_data: &ComposingText,
@@ -106,7 +96,6 @@ impl Kana2Kanji {
             constraint.covers_every_word
                 || (enforces_constraint_on_static_dictionary && is_static_dictionary(metadata))
         };
-        // 本家は、2語目以降の語で表記の終わりに届く経路を通さない。全文の制約ではそれを通す
         let can_precede_eos = |total: usize| {
             total < constraint_length
                 || (constraint.covers_every_word && total == constraint_length)
@@ -411,8 +400,6 @@ impl Kana2Kanji {
         (result, lattice)
     }
 
-    /// `buildLatticeWithIncrementalCache(inputData:inputCount:surfaceCount:incrementalCacheInfo:dicdataStoreState:)`:
-    /// 逐次入力の差分更新を活用してLatticeを構築
     pub fn build_lattice_with_incremental_cache(
         &mut self,
         input_data: &ComposingText,
@@ -533,7 +520,6 @@ impl Kana2Kanji {
         new_lattice
     }
 
-    /// 全位置を辞書引きして `Lattice` にする（`buildLatticeWithIncrementalCache` の通常の辞書引きの部分）
     fn lookup_all(
         &mut self,
         input_data: &ComposingText,

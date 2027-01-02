@@ -1,8 +1,3 @@
-//! `Sources/CliTool/Subcommands/DictCommands/BuildCommand.swift`（`anco dict build`）。
-//!
-//! 作業フォルダーの `worddict/*.tsv` から LOUDS を、`c/*.csv` と `mm.csv` からコストのバイナリを作る。
-//! `-v/--verbose` は元でも何もしない。
-
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,13 +16,10 @@ use crate::foundation::{
 };
 use crate::{CliError, Environment, Io};
 
-/// この文字を含む単語は飛ばす
 const SKIP_CHARACTERS: [&str; 4] = ["ヷ", "ヸ", "　", "\0"];
 
-/// 読み込むコスト表の数（`0...1318`）
 const COST_FILE_COUNT: i64 = 1319;
 
-/// 元の出力は、パイプでは終了時まで溜まる。クラッシュ（`CliError::Crash`）したときは出ないので、最後にまとめて出す。
 struct Log(Vec<String>);
 
 impl Log {
@@ -57,12 +49,10 @@ pub fn run(values: &ParsedValues, _env: &Environment, io: &mut Io<'_>) -> Result
     result
 }
 
-/// `URL(...).path` に `/name` をつなぐ
 fn child_path(base: &str, name: &str) -> String {
     format!("{}/{name}", base.trim_end_matches('/'))
 }
 
-/// 書き込みの失敗（`Data.write(to:options:.atomic)` の `NSError`）
 fn write_error(error: &io::Error, work: &str, relative: &str) -> CliError {
     let path = child_path(&absolute_path(work), relative);
     if matches!(error.raw_os_error(), Some(2 | 3)) {
@@ -83,7 +73,6 @@ fn write_error(error: &io::Error, work: &str, relative: &str) -> CliError {
     ))
 }
 
-/// `<相対> -- file:///...` の `file:///...` 側
 fn base_of(description: &str) -> String {
     description
         .split_once(" -- ")
@@ -99,7 +88,6 @@ fn read_error(error: &io::Error, path: &str) -> CliError {
     ))
 }
 
-/// `contentsOfDirectory(at:)` の失敗
 fn list_error(error: &io::Error, path: &str) -> CliError {
     if matches!(error.raw_os_error(), Some(2 | 3)) {
         return CliError::Failure(
@@ -110,7 +98,6 @@ fn list_error(error: &io::Error, path: &str) -> CliError {
     read_error(error, path)
 }
 
-/// `CharacterSet.newlines` で分ける（`components(separatedBy:)`。区切りの文字ごとに分かれるので、`\r\n` は空を挟む）
 fn split_newlines(text: &str) -> Vec<&str> {
     text.split(|c: char| {
         matches!(
@@ -121,7 +108,6 @@ fn split_newlines(text: &str) -> Vec<&str> {
     .collect()
 }
 
-/// 削除（`removeItem(at:)`）の失敗
 fn remove_error(error: &io::Error, path: &str) -> CliError {
     CliError::Failure(cocoa_error_description(
         error,
@@ -154,7 +140,6 @@ fn is_skipped(ruby: &str) -> bool {
         .any(|c| SKIP_CHARACTERS.contains(&c.nfc().as_ref()))
 }
 
-/// `Dict.Build.run()`
 fn build(work: &str, gitkeep: bool, clean: bool, log: &mut Log) -> Result<(), CliError> {
     let work_shown = absolute_path(work);
     let source_dir = Path::new(work).join("worddict");
@@ -245,7 +230,6 @@ fn build(work: &str, gitkeep: bool, clean: bool, log: &mut Log) -> Result<(), Cl
     Ok(())
 }
 
-/// `char2UInt8` で飛ばす文字を除き、ID の順に並べた文字
 fn target_chars() -> Vec<String> {
     CHARS
         .iter()
@@ -258,7 +242,6 @@ fn char_map() -> HashMap<Character, u8> {
     DictionaryBuilder::char_id_map(&CHARS.concat())
 }
 
-/// `CostBuilder.build()`
 fn build_costs(work: &str) -> Result<(), CliError> {
     for cid in 0..COST_FILE_COUNT {
         build_if_c(work, cid)?;

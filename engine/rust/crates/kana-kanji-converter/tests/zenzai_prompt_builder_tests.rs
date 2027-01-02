@@ -1,10 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConversionAlgorithms/ZenzPromptBuilderTests.swift`（期待値は元のまま）
-//!
-//! 移していないテスト（`KanaKanjiConverter` の `zenzaiMemoizationCache` が必要なもの。converter_api の
-//! zenzai 部分が仮置きの間は移せない）:
-//! - `testZenzaiMemoizationCacheSurvivesStopComposition`
-//! - `testZenzaiMemoizationCacheIsScopedToConverterAndCanBePurged`
-
 use kana_kanji_converter::conversion_algorithms::Kana2Kanji;
 use kana_kanji_converter::conversion_algorithms::zenzai::PrefixConstraint;
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz_candidate_evaluator::{

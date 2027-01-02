@@ -1,7 +1,7 @@
 #Requires -Version 7
 param(
     [Parameter(Mandatory)][string]$Destination,
-    [ValidateSet('pwsh', 'cmake', 'llvm', 'inno', 'cargo-make')][string[]]$Tools = @('pwsh', 'cmake', 'llvm', 'inno', 'cargo-make')
+    [ValidateSet('cmake', 'llvm', 'inno', 'cargo-make')][string[]]$Tools = @('cmake', 'llvm', 'inno', 'cargo-make')
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -23,15 +23,6 @@ function Get-Verified([string]$Url, [string]$Sha256) {
 
 $variables = [ordered]@{}
 $paths = @()
-
-if ('pwsh' -in $Tools) {
-    $pwshZip = Get-Verified 'https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip' `
-        '8F4C3878C8DA9A5A599C23294FD585AB3C4269A4EC140CF18B7904CDCA132A48'
-    $pwshDir = (New-Item -ItemType Directory -Force (Join-Path $Destination 'pwsh')).FullName
-    & $tar -xf $pwshZip -C $pwshDir
-    $paths += $pwshDir
-    & (Join-Path $pwshDir 'pwsh.exe') -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion)"'
-}
 
 if ('cmake' -in $Tools) {
     $cmakeZip = Get-Verified 'https://github.com/Kitware/CMake/releases/download/v4.5.2/cmake-4.5.2-windows-x86_64.zip' `
@@ -68,8 +59,8 @@ if ('inno' -in $Tools) {
 }
 
 if ('cargo-make' -in $Tools) {
-    $cargoMakeZip = Get-Verified 'https://github.com/sagiegurari/cargo-make/releases/download/0.38.2/cargo-make-v0.38.2-x86_64-pc-windows-msvc.zip' `
-        '0F3653FC2FD306BF68AA47F9BB89C2BE9B8B7257D5739CCC7DD46D1FADD4FCCF'
+    $cargoMakeZip = Get-Verified 'https://github.com/sagiegurari/cargo-make/releases/download/0.39.0/cargo-make-v0.39.0-x86_64-pc-windows-msvc.zip' `
+        'D63937B54D91DA4B22D0294903E4A54787D263E4687273FF3393967F4F8A5E4F'
     $cargoMakeDir = (New-Item -ItemType Directory -Force (Join-Path $Destination 'cargo-make')).FullName
     & $tar -xf $cargoMakeZip -C $cargoMakeDir
     $paths += $cargoMakeDir

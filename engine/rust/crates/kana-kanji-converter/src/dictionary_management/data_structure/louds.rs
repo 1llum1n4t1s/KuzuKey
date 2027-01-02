@@ -1,15 +1,10 @@
-//! `DataStructure/LOUDS.swift`: LOUDS（辞書の木を表す簡潔データ構造）の検索。
-
 use std::ops::Range;
 
 use super::trap::{at, at_mut, make_range, sub, to_index, to_u32};
 
-/// 1 ワードのビット数（`unit`）。
 const UNIT: usize = 64;
-/// `uExp`（`unit` = 2^6）。
 const U_EXP: u32 = 6;
 
-/// Swift の `x << k`（スマートシフト）: `k` がビット幅以上なら 0 になる。
 fn smart_shl(x: u64, k: usize) -> u64 {
     u32::try_from(k)
         .ok()
@@ -17,25 +12,19 @@ fn smart_shl(x: u64, k: usize) -> u64 {
         .unwrap_or(0)
 }
 
-/// `(~(byte << k)).leadingZeroBitCount`
 fn leading_zeros_of_inverted_shift(byte: u64, k: usize) -> usize {
     (!smart_shl(byte, k)).leading_zeros() as usize
 }
 
-/// `struct LOUDS`
 #[derive(Clone, Debug)]
 pub struct Louds {
     bits: Vec<u64>,
-    /// index を並べて flatten した配列。
     flat_char2node_indices: Vec<u32>,
-    /// 256 個の値（累積和）。`flat_char2node_indices[index[char - 1]..index[char]]` が `nodeIndices`。
     flat_char2node_indices_index: Vec<u32>,
-    /// 0 の数（1 の数ではない）。
     rank_large: Vec<u32>,
 }
 
 impl Louds {
-    /// `init(bytes:nodeIndex2ID:)`
     #[must_use]
     pub fn new(bytes: Vec<u64>, node_index2id: &[u8]) -> Self {
         let mut index_counts = [0usize; 256];
@@ -74,7 +63,6 @@ impl Louds {
         }
     }
 
-    /// `parentNodeIndex` 個の 0 を探索し、その次から 1 個増えるまでの Index を返す。
     #[must_use]
     pub fn child_node_indices(&self, parent_node_index: usize) -> Range<usize> {
         let parent = parent_node_index as i64;
@@ -116,7 +104,6 @@ impl Louds {
         }
     }
 
-    /// `charIndex` を取得する。
     #[must_use]
     pub fn search_char_node_index(&self, parent_node_index: usize, char: u8) -> Option<usize> {
         let child = self.child_node_indices(parent_node_index);
@@ -151,10 +138,6 @@ impl Louds {
         }
     }
 
-    /// 完全一致検索を実行する。
-    ///
-    /// - `chars`: CharID に変換した文字列。
-    /// - 戻り値: 対応する loudstxt3 ファイル内のインデックス。
     #[must_use]
     pub fn search_node_index(&self, chars: &[u8]) -> Option<usize> {
         let mut index = 1;
@@ -164,7 +147,6 @@ impl Louds {
         Some(index)
     }
 
-    /// `prefixNodeIndices(nodeIndex:depth:maxDepth:maxCount:)`
     #[must_use]
     pub fn prefix_node_indices_from(
         &self,
@@ -189,7 +171,6 @@ impl Louds {
         child_node_indices
     }
 
-    /// 各位置で許容する文字 ID を指定して検索する。存在する枝だけを辿る。
     #[must_use]
     pub fn prefix_node_indices_with_options(
         &self,
@@ -230,12 +211,6 @@ impl Louds {
         result
     }
 
-    /// 前方一致検索を実行する。
-    ///
-    /// 「しかい」を入力した場合、そこから先の「しかいし」「しかいしゃ」「しかいいん」なども探す。
-    /// - `chars`: CharID に変換した文字列。
-    /// - `max_depth`: 先に進む深さの最大値。
-    /// - 戻り値: 対応する loudstxt3 ファイル内のインデックスのリスト。
     #[must_use]
     pub fn prefix_node_indices(&self, chars: &[u8], max_depth: i64, max_count: i64) -> Vec<usize> {
         let Some(node_index) = self.search_node_index(chars) else {
@@ -245,13 +220,10 @@ impl Louds {
     }
 }
 
-/// `struct MovingTowardPrefixSearchHelper`
 #[derive(Debug)]
 pub struct MovingTowardPrefixSearchHelper<'a> {
     louds: &'a Louds,
-    /// 最終出力となる `(depth, index)`。
     pub indices: Vec<(usize, usize)>,
-    /// 現在の探索結果を保存しておく `(nodeIndex, char)`。
     pub stack: Vec<(usize, u8)>,
 }
 
@@ -265,7 +237,6 @@ impl<'a> MovingTowardPrefixSearchHelper<'a> {
         }
     }
 
-    /// `indicesInDepth(depth:)`
     #[must_use]
     pub fn indices_in_depth(&self, depth: Range<usize>) -> Vec<usize> {
         self.indices
@@ -275,11 +246,6 @@ impl<'a> MovingTowardPrefixSearchHelper<'a> {
             .collect()
     }
 
-    /// `target` を用いて更新する。
-    ///
-    /// - `target`: 検索対象の `CharID` の列。
-    /// - 戻り値: `updated` はこれによって `indices` の更新があったかどうか。
-    ///   `available_max_index` はアクセスに成功した最大インデックス。
     pub fn update(&mut self, target: &[u8]) -> (bool, usize) {
         let mut updated = false;
         let mut available_max_index = 0;

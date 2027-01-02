@@ -1,6 +1,3 @@
-//! `ConverterAPI/KeyboardLanguage.swift`
-
-/// `enum KeyboardLanguage: String`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyboardLanguage {
     EnUS,
@@ -10,7 +7,6 @@ pub enum KeyboardLanguage {
 }
 
 impl KeyboardLanguage {
-    /// `rawValue`
     #[must_use]
     pub const fn raw_value(self) -> &'static str {
         match self {
@@ -21,7 +17,6 @@ impl KeyboardLanguage {
         }
     }
 
-    /// `init?(rawValue:)`
     #[must_use]
     pub fn from_raw_value(raw_value: &str) -> Option<Self> {
         match raw_value {

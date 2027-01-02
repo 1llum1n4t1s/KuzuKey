@@ -8,7 +8,6 @@ use tower::service_fn;
 
 const SERVER_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// 画面に渡す、モデルの状態（`components/model-status.tsx` の型と同じ）。
 #[derive(Debug, serde::Serialize)]
 pub struct ModelStatus {
     state: &'static str,
@@ -85,12 +84,10 @@ impl IPCService {
         self.send_update_config(false)
     }
 
-    /// 設定を読み直させたうえで、学習した入力履歴を消させる。
     pub fn reset_learning(&mut self) -> anyhow::Result<()> {
         self.send_update_config(true)
     }
 
-    /// 言い換えのモデルの状態を尋ねる。`retry` は失敗した取得をやり直させる。
     pub fn rewrite_status(&mut self, retry: bool) -> ModelStatus {
         let mut client = self.kuzukey_client.clone();
         self.model_status(async move {
@@ -100,7 +97,6 @@ impl IPCService {
         })
     }
 
-    /// ニューラル変換のモデルの状態を尋ねる。`retry` は失敗した取得をやり直させる。
     pub fn neural_model_status(&mut self, retry: bool) -> ModelStatus {
         let mut client = self.kuzukey_client.clone();
         self.model_status(async move {
@@ -110,7 +106,6 @@ impl IPCService {
         })
     }
 
-    /// server に届かない場合も、画面に出す状態にして返す。
     fn model_status(
         &self,
         request: impl std::future::Future<

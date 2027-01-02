@@ -7,7 +7,6 @@ use super::{
     input_mode::InputMode, ipc_service::IPCService, pending::PATIENCE, settings::ClientConfig,
 };
 
-/// 接続を試した時刻。続けて失敗する間、キーのたびには試さない。
 #[derive(Debug)]
 pub struct Retry {
     last: Option<Instant>,
@@ -18,7 +17,6 @@ impl Retry {
         Self { last: None }
     }
 
-    /// 前の試行から `interval` が経っていれば、`now` を記録して true。
     pub fn begin(&mut self, now: Instant, interval: Duration) -> bool {
         if self
             .last
@@ -30,7 +28,6 @@ impl Retry {
         true
     }
 
-    /// 次の `begin` を、間隔に関係なく試せるようにする。
     pub fn reset(&mut self) {
         self.last = None;
     }
@@ -40,10 +37,8 @@ impl Retry {
 pub struct IMEState {
     pub ipc_service: Option<IPCService>,
     pub retry: Retry,
-    /// 動いている server が応答しない間の、最初と最後の期限切れの時刻。応答したら `None`
     pub slow: Option<(Instant, Instant)>,
     pub input_mode: InputMode,
-    /// このプロセスの最初の入力モードを設定どおりにした
     pub initial_mode_applied: bool,
 }
 
@@ -70,13 +65,11 @@ impl IMEState {
         }
     }
 
-    /// server が動いていて、応答が遅いだけとみなせるか。
     pub fn is_slow(&self, now: Instant) -> bool {
         self.slow
             .is_some_and(|(since, _)| now.saturating_duration_since(since) < PATIENCE)
     }
 
-    /// 応答の期限が切れた。続く間は最初の時刻を残し、間が空いたら数え直す。
     pub fn mark_slow(&mut self, now: Instant) {
         let since = self
             .slow
@@ -85,8 +78,6 @@ impl IMEState {
         self.slow = Some((since, now));
     }
 
-    /// 最初の入力モードを当てる。アプリ（プロセス）で 1 回だけで、以後は利用者が切り替えたモードを保つ。
-    /// server に尋ねられなかった設定では当てない（次に受け取れたときに当てる）。
     pub fn apply_initial_mode(&mut self, config: &ClientConfig) {
         if self.initial_mode_applied || !config.from_server {
             return;

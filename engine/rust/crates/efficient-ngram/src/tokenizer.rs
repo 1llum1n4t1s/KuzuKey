@@ -1,17 +1,3 @@
-//! `Tokenizer.swift`（`ZenzTokenizer`）と、それが使う swift-tokenizers の BPE・ByteLevel の挙動。
-//!
-//! 元は swift-tokenizers（`Tokenizers`）に `tokenizer/` のデータを渡して使う。Rust では `tokenizers` crate を
-//! 使わず、同じ手順を直接書く。理由は、語彙に無いバイト文字（空白・改行など）の扱いが Swift と
-//! `tokenizers` crate で違い（Swift は 1 バイトにつき `[UNK]`（ID 0）を出し、`tokenizers` は捨てる）、
-//! 全文の encode でも Swift の手順をそのまま再現するほうが確実なため。
-//! Swift で実測した ID 列（`tests/golden/tokenizer.json`）と照合する。
-//!
-//! 手順（Swift の `PreTrainedTokenizer.tokenize` / `BPETokenizer` / `ByteLevelPreTokenizer` / `ByteLevelDecoder`）:
-//! 1. 入力を added token（`[UNK]` `[PAD]` `<s>` `</s>`）で区切る。added token はそのまま ID になる。
-//! 2. 残りを `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+` で分け、UTF-8 バイトを
-//!    GPT-2 のバイト→文字表で文字にして BPE する。
-//! 3. BPE の結果が語彙に無ければ、そのトークンの UTF-8 バイトごとに `<0xNN>` を作り、これも語彙に無いので `[UNK]`。
-
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
@@ -23,7 +9,6 @@ use unicode_segmentation::UnicodeSegmentation;
 const TOKENIZER_JSON: &[u8] = include_bytes!("../tokenizer/tokenizer.json");
 const TOKENIZER_CONFIG_JSON: &[u8] = include_bytes!("../tokenizer/tokenizer_config.json");
 
-/// 同梱データの読み込みに失敗したとき（元は `try!` で停止する）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenizerError(pub String);
 
@@ -39,7 +24,6 @@ fn err(message: &str) -> TokenizerError {
     TokenizerError(message.to_string())
 }
 
-/// GPT-2 の `bytes_to_unicode`: 印字できるバイトはそのまま、残りは U+0100 から順に割り当てる。
 fn byte_encoder_table() -> [char; 256] {
     let mut table = ['\0'; 256];
     let mut next_extra: u32 = 256;
@@ -61,22 +45,18 @@ fn byte_encoder_table() -> [char; 256] {
     table
 }
 
-/// `\p{L}`（Swift 6.4.3 の ICU を全スカラーで実測した表）
 fn is_letter(c: char) -> bool {
     swift_unicode::icu_is_letter(c)
 }
 
-/// `\p{N}`
 fn is_number(c: char) -> bool {
     swift_unicode::icu_is_number(c)
 }
 
-/// ICU の `\s`
 fn is_space(c: char) -> bool {
     swift_unicode::icu_is_space(c)
 }
 
-/// ByteLevel の正規表現による分割。
 fn pre_tokenize(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let n = chars.len();
@@ -139,15 +119,11 @@ fn match_at(chars: &[char], i: usize, at: &impl Fn(usize) -> Option<char>) -> us
     i
 }
 
-/// 追加トークン（`added_tokens`）
 struct AddedToken {
     content: String,
     id: i64,
 }
 
-/// `ZenzTokenizer`
-///
-/// 高速経路のキャッシュは内部で `Mutex` を使う。元は「スレッドごとに 1 つ使う」前提でスレッド安全ではない。
 pub struct ZenzTokenizer {
     token_to_id: HashMap<String, i64>,
     id_to_token: HashMap<i64, String>,
@@ -164,10 +140,6 @@ pub struct ZenzTokenizer {
 }
 
 impl ZenzTokenizer {
-    /// `init(enableFastTokenizerPath:)`
-    ///
-    /// # Errors
-    /// 同梱の `tokenizer/` のデータを読めないとき（元は `try!` で停止する。同梱データなので通常は起きない）。
     pub fn new(enable_fast_tokenizer_path: bool) -> Result<Self, TokenizerError> {
         let data: Value =
             serde_json::from_slice(TOKENIZER_JSON).map_err(|_| err("tokenizer.json"))?;
@@ -283,7 +255,6 @@ impl ZenzTokenizer {
         })
     }
 
-    /// `encode(text:)`: 既定は高速経路（Unicode スカラーごとに encode してキャッシュする）。
     #[must_use]
     pub fn encode(&self, text: &str) -> Vec<i64> {
         if !self.fast_path_enabled {
@@ -292,7 +263,6 @@ impl ZenzTokenizer {
         self.encode_fast_by_unicode_scalar(text)
     }
 
-    /// `encodeSlow(text:)`: 全文を一度に encode する。
     #[must_use]
     pub fn encode_slow(&self, text: &str) -> Vec<i64> {
         let mut ids = Vec::new();
@@ -338,12 +308,6 @@ impl ZenzTokenizer {
         output
     }
 
-    /// `text.split(by: addedTokensRegex)`: 先頭から見て、その位置で始まる最初の added token（並びの順）で区切る。
-    ///
-    /// 元（`PreTokenizer.swift` の `split(by captureRegex:)`）は、正規表現の一致位置（UTF-16 の位置）を、
-    /// そのまま `Character`（書記素）の個数として `index(offsetBy:)` に渡す。絵文字などで UTF-16 と書記素の
-    /// 個数が食い違うと、区切り位置がずれる。その不具合も含めて同じ計算をする
-    /// （`"😀<s>abc"` は `["😀<", "<s>", "bc"]` になる）。
     fn split_by_added_tokens<'a>(&self, text: &'a str) -> Vec<Section<'a>> {
         let bounds: Vec<usize> = text
             .grapheme_indices(true)
@@ -391,7 +355,6 @@ impl ZenzTokenizer {
         sections
     }
 
-    /// `model(piece)` と `convertTokenToId`: 1 つの分割片を ID にする。
     fn model_ids(&self, piece: &str, ids: &mut Vec<i64>) {
         let encoded: String = piece.bytes().map(|b| self.encode_byte(b)).collect();
         for token in self.bpe(&encoded) {
@@ -416,7 +379,6 @@ impl ZenzTokenizer {
         }
     }
 
-    /// GPT-2 のバイト→文字表。
     #[expect(
         clippy::indexing_slicing,
         reason = "INFALLIBLE: u8 は 0..=255 で、表は 256 個"
@@ -425,7 +387,6 @@ impl ZenzTokenizer {
         self.byte_encoder[usize::from(byte)]
     }
 
-    /// `BPETokenizer.bpe(token:)`
     fn bpe(&self, token: &str) -> Vec<String> {
         let mut word: Vec<String> = token.chars().map(String::from).collect();
         if word.len() <= 1 {
@@ -463,7 +424,6 @@ impl ZenzTokenizer {
         word
     }
 
-    /// `decode(tokens:)`: 範囲外の ID は捨てる。
     #[must_use]
     pub fn decode(&self, tokens: &[i64]) -> String {
         let token_strings: Vec<&str> = tokens
@@ -489,10 +449,7 @@ impl ZenzTokenizer {
         self.clean_up(&decoded)
     }
 
-    /// `ByteLevelDecoder.convertTokensToString`: 連結して 1 文字ずつバイトに戻し、UTF-8 として読む（不正な並びは U+FFFD）。
     fn byte_level_decode(&self, tokens: &[&str]) -> String {
-        // INFALLIBLE: 語彙の文字がすべてバイト表に有ることは `new` で確かめてある（無ければ `new` が Err）。
-        // added token の文字は decode の前に取り除かれるので、ここへは来ない。
         let bytes: Vec<u8> = tokens
             .concat()
             .chars()
@@ -501,7 +458,6 @@ impl ZenzTokenizer {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    /// `cleanUp(text:)`（`clean_up_tokenization_spaces` が真のときだけ）
     fn clean_up(&self, text: &str) -> String {
         if !self.clean_up_tokenization_spaces {
             return text.to_string();
@@ -524,19 +480,16 @@ impl ZenzTokenizer {
         result
     }
 
-    /// `startTokenID`（`bosTokenId!`。同梱データには必ずある）
     #[must_use]
     pub const fn start_token_id(&self) -> i64 {
         self.bos_token_id
     }
 
-    /// `endTokenID`（`eosTokenId!`。同梱データには必ずある）
     #[must_use]
     pub const fn end_token_id(&self) -> i64 {
         self.eos_token_id
     }
 
-    /// `vocabSize`: 元は 6000 の直書き（FIXME）。
     #[must_use]
     pub const fn vocab_size(&self) -> usize {
         6000

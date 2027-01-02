@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/DictionaryBuilderTests.swift` の移植。
-//! 期待値は元のまま。書き出しのバイト一致と読み込みの照合（`data_structure_golden.rs`）が覆う分は省いた。
 #![expect(
     clippy::indexing_slicing,
     reason = "テストの補助関数。固定の入力の切り出しで、範囲外ならテストが失敗してよい"
@@ -25,7 +23,6 @@ use swift_utils::{Character, characters};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// 一時フォルダー（Drop で消す）。
 struct TmpDir(PathBuf);
 
 impl TmpDir {
@@ -85,7 +82,6 @@ fn entry(word: &str, ruby: &str, lcid: i64, rcid: i64, mid: i64, value: f32) -> 
     )
 }
 
-/// `Array(entries.flatMapSet { Array($0.ruby) }).sorted()`
 fn sorted_ruby_chars(entries: &[DicdataElement]) -> Vec<Character> {
     let mut chars: Vec<Character> = flat_map_set(entries, |e| characters(&e.ruby))
         .into_iter()

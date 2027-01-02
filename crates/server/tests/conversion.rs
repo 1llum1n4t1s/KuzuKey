@@ -1,5 +1,3 @@
-//! 同梱する辞書を使い、サービスの関数を直接呼ぶ（名前付きパイプは使わない）。
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -137,8 +135,6 @@ async fn edits_clauses() {
     assert!(edit(&service, Action::Focus, 1).await.clauses.is_empty());
 }
 
-/// ライブ変換中の最初の Space は、選んでいる候補が表示している文字列と一致し、2 回目の Space で
-/// その候補を選んでも表示は変わらない。
 #[tokio::test]
 async fn first_space_selects_the_shown_clause() {
     let service = service();
@@ -180,14 +176,12 @@ async fn editing_the_reading_discards_the_clauses() {
     assert_eq!(append(&service, "a").await.hiragana, "あ");
 }
 
-/// 学習を一時フォルダーに書くサービス。フォルダーは `Home` が落ちるときに消える。
 fn learning_service(name: &str) -> (common::Home, MyKuzukeyService) {
     let home = common::Home::new(name, r#"{"learning":{"enable":true}}"#);
     let service = service_with(Some(home.settings_file()));
     (home, service)
 }
 
-/// 入力履歴を消せなかったときは、成功を返さない。
 #[cfg(windows)]
 #[tokio::test]
 async fn reports_a_history_that_cannot_be_removed() {
@@ -207,7 +201,6 @@ async fn reports_a_history_that_cannot_be_removed() {
     reset().await.unwrap();
 }
 
-/// 学習を全部消せるのは設定アプリだけ。設定の読み直しは、どこからでも受ける。
 #[tokio::test]
 async fn only_the_settings_app_may_reset_the_learning() {
     let (_home, service) = learning_service("reset-caller");
@@ -225,7 +218,6 @@ async fn only_the_settings_app_may_reset_the_learning() {
     }
 }
 
-/// 設定アプリからの消去は、本物のパイプを通しても受ける。
 #[tokio::test]
 async fn the_settings_app_resets_the_learning_through_the_pipe() {
     let own = std::env::current_exe().unwrap();
@@ -262,7 +254,6 @@ async fn the_settings_app_resets_the_learning_through_the_pipe() {
     client.update_config(request).await.unwrap();
 }
 
-/// 打った読みを、先頭の候補のまま通常の確定をする。確定した文字列を返す。
 async fn commit_first_suggestion(service: &MyKuzukeyService, keys: &str) -> String {
     let text = append(service, keys).await.suggestions[0].text.clone();
     commit(service, text.clone()).await;
@@ -326,7 +317,6 @@ async fn learns_the_choices_of_committed_clauses() {
     assert_eq!(started.clauses[0].text, chosen);
 }
 
-/// 何度も確定した語があるとき、1 度だけのカタカナでは順位を入れ替えない。2 度目からは普通に覚える。
 #[test]
 fn a_single_katakana_commit_does_not_beat_a_repeated_word() {
     for (keys, usual, katakana) in [
@@ -354,7 +344,6 @@ fn a_single_katakana_commit_does_not_beat_a_repeated_word() {
     }
 }
 
-/// 1 度の確定は、品詞の違う語をつないだ文でも、部分確定でも、1 度と数える。
 #[tokio::test]
 async fn counts_each_commit_once() {
     let (_home, service) = learning_service("count-once");
@@ -391,7 +380,6 @@ async fn counts_each_commit_once() {
     assert_eq!(first("ringo").await, "林檎");
 }
 
-/// 2 回目で覚える設定では、カタカナも 2 回目から先頭に出る。
 #[tokio::test]
 async fn learns_katakana_on_the_configured_commit() {
     let (home, service) = learning_service("katakana-threshold");
@@ -566,8 +554,6 @@ async fn shows_a_conversion_of_the_typed_reading_first() {
     }
 }
 
-/// 打ったかなに戻る予測（「感じで」の「かんじ」）は、読みに収まる同じ文字列の候補に置き換わり、
-/// 確定しても打っていない語を数えない。
 #[test]
 fn does_not_learn_words_beyond_the_typed_reading() {
     let home = common::Home::new("beyond", r#"{"learning":{"enable":true,"threshold":9}}"#);
@@ -576,10 +562,7 @@ fn does_not_learn_words_beyond_the_typed_reading() {
 
     let type_word = |engine: &mut Engine| {
         engine.commit_text("", 0);
-        for key in "kanji".chars() {
-            engine.append_text(&key.to_string());
-        }
-        engine.append_text("").suggestions
+        engine.append_text("kanji").suggestions
     };
     let count = type_word(&mut engine).len();
     for index in 0..count {
@@ -764,7 +747,6 @@ async fn edit_text(service: &MyKuzukeyService, action: Action, text: &str) -> Ed
         .into_inner()
 }
 
-/// 変換を取り消したときの読み（server が持っている変換対象）。
 async fn cancelled_reading(service: &MyKuzukeyService) -> String {
     edit(service, Action::Cancel, 0)
         .await
@@ -836,7 +818,6 @@ async fn deletes_a_clause() {
     assert_eq!(append(&service, "a").await.hiragana, "あ");
 }
 
-/// 覚えた候補には印が付き、忘れると印が外れて元の順に戻る。覚えていない候補は忘れられない。
 #[tokio::test]
 async fn forgets_a_learned_candidate() {
     let (home, service) = learning_service("forget");
@@ -896,7 +877,6 @@ async fn forgets_a_learned_candidate() {
     assert!(after.iter().all(|s| !s.learned), "{after:?}");
 }
 
-/// 入力を続けたまま忘れても、前の変換の途中結果から覚えた語が戻らない。語をつないだ記憶（「紙を」）も残らない。
 #[tokio::test]
 async fn forgotten_words_do_not_come_back() {
     let (_home, service) = learning_service("forget-again");
@@ -959,7 +939,6 @@ async fn forgotten_words_do_not_come_back() {
     }
 }
 
-/// 約 20 語のユーザー辞書（中黒・ゔ・長音・短縮よみ・同じ読みの複数語・前方一致になる読みを含む）。
 const COMPARISON_DICTIONARY: &str = r#"{"entries":[
     {"reading":"えふ・えふ","word":"中黒の試験語","pos":"noun"},
     {"reading":"さん・ば","word":"中黒の短縮語","pos":"short-reading"},
@@ -983,7 +962,6 @@ const COMPARISON_DICTIONARY: &str = r#"{"entries":[
     {"reading":"てすと","word":"TEST試験","pos":"short-reading"}
 ]}"#;
 
-/// 入力を 1 打鍵ずつ送り、打鍵ごとの候補列 (文字列, 対応する打鍵数, 残りの読み) を集める。
 async fn suggestions_per_keystroke(
     service: &MyKuzukeyService,
     keys: &str,
@@ -1006,7 +984,6 @@ async fn suggestions_per_keystroke(
     states
 }
 
-/// 比較に使う入力と、最後の打鍵で候補に出るはずのユーザー語。client はローマ字入力の「/」を「・」にして送る。
 const COMPARISON_INPUTS: [(&str, &[&str]); 11] = [
     ("efu・efu", &["中黒の試験語"]),
     ("san・ba", &["中黒の短縮語"]),
@@ -1021,12 +998,10 @@ const COMPARISON_INPUTS: [(&str, &[&str]); 11] = [
     ("kyouhatesutodesu", &[]),
 ];
 
-/// LOUDS と動的の候補列の差。各要素は「文字列/対応する打鍵数/残りの読み」。
 #[derive(Debug, PartialEq)]
 struct Difference {
     only_louds: Vec<String>,
     only_dynamic: Vec<String>,
-    /// 両方にある候補の並びが違うとき、最初に食い違う位置の (LOUDS, 動的)
     first_order_difference: Option<(String, String)>,
 }
 
@@ -1068,16 +1043,6 @@ fn pinned(
     }
 }
 
-/// 同じ辞書で LOUDS の経路と動的の経路が返す候補の違い (入力, 何打鍵目か)。
-///
-/// 打ち間違いの補正（「hog」を「ほご」と読むなど）で出る候補がある打鍵での、
-/// 1. 補正で当たったユーザー語の評価が、動的では減点され LOUDS では減点されない
-/// 2. 同点のときの並びが、動的は全ノードの前、LOUDS は先頭文字の辞書の後
-///
-/// と、打ちかけのローマ字がある打鍵（「kawas」「kawasak」）での、
-/// 3. LOUDS は打ちかけのローマ字からもユーザー語を予測し、動的は予測しない
-///
-/// に当たる差だけである（ADR-033）。それ以外の打鍵では、候補列は完全に一致する。
 fn known_differences() -> Vec<((&'static str, usize), Difference)> {
     vec![
         (
@@ -1119,8 +1084,6 @@ fn known_differences() -> Vec<((&'static str, usize), Difference)> {
     ]
 }
 
-/// 打ち間違いの補正の探索に、時間の上限を付けないサービス。リリースビルドの上限（40 ms）があると、
-/// 負荷で試す読みの数が変わり、2 つの経路の候補を比べられない。
 fn unhurried_service(settings_file: PathBuf) -> MyKuzukeyService {
     let mut engine = Engine::new(common::paths("", Some(settings_file))).unwrap();
     engine.set_typo_tuning(Tuning {
@@ -1288,8 +1251,6 @@ async fn reloading_the_user_dictionary_replaces_words_and_the_old_cache() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-/// 候補に無い文字列（F6〜F10 の表示）を確定したら、その前に確定した語の続きにしない。
-/// 取り消しでは、前に確定した語の続きのまま。
 #[tokio::test]
 async fn forgets_the_left_when_an_unknown_text_is_committed() {
     let service = service();
@@ -1381,7 +1342,6 @@ fn reconverts_a_committed_text() {
     assert_eq!(engine.edit_clauses(Action::Start, 0).clauses, []);
 }
 
-/// 打った英字が無い文節には、ローマ字の候補を出す設定でも「きょうは,」のような候補を足さない。
 #[test]
 fn adds_no_romaji_choice_without_typed_keys() {
     let home = common::Home::new("no-romaji", r#"{"candidates":{"romaji":true}}"#);
@@ -1395,7 +1355,6 @@ fn adds_no_romaji_choice_without_typed_keys() {
     );
 }
 
-/// 文節が固定できる、4 つの文節。
 const FOUR_PHRASES: [(&str, &str); 4] = [
     ("今日は", "きょうは"),
     ("良い", "いい"),
@@ -1493,7 +1452,6 @@ fn edits_around_decided_clauses() {
     assert_eq!(engine.edit_clauses(Action::Focus, i32::MAX).focus, 2);
 }
 
-/// client は、削除で先頭に来た決定済みの文節を CommitFirst で確定する。
 #[test]
 fn commits_a_decided_clause_left_at_the_head_by_a_deletion() {
     let mut engine = Engine::new(common::paths("", None)).unwrap();
@@ -1566,7 +1524,6 @@ fn learns_only_the_reconverted_clauses() {
     assert!(second.learned[index], "{:?}", second.candidates);
 }
 
-/// 内蔵辞書に足した苗字と下の名前（ADR-045）が候補に出る。
 #[tokio::test]
 async fn added_names_are_candidates() {
     let service = service();

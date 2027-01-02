@@ -1,7 +1,3 @@
-//! `InputTables/default*.swift` の表データ（元のソースから機械的に書き出したもの。内容と順序は元のまま）。
-//! 書き出しに使った規則: `"key": "value",` の行を出現順にそのまま並べる。
-
-/// defaultRoman2Kana.swift (292 entries)
 pub(crate) static DEFAULT_ROMAN_TO_KANA: [(&str, &str); 292] = [
     ("a", "あ"),
     ("xa", "ぁ"),
@@ -297,7 +293,6 @@ pub(crate) static DEFAULT_ROMAN_TO_KANA: [(&str, &str); 292] = [
     ("zl", "→"),
 ];
 
-/// defaultAzik.swift (611 entries)
 pub(crate) static DEFAULT_AZIK: [(&str, &str); 611] = [
     ("a", "あ"),
     ("i", "い"),
@@ -912,7 +907,6 @@ pub(crate) static DEFAULT_AZIK: [(&str, &str); 611] = [
     ("gt", "ごと"),
 ];
 
-/// defaultKanaJIS.swift (121 entries)
 pub(crate) static DEFAULT_KANA_JIS: [(&str, &str); 121] = [
     ("1", "ぬ"),
     ("2", "ふ"),
@@ -1037,7 +1031,6 @@ pub(crate) static DEFAULT_KANA_JIS: [(&str, &str); 121] = [
     ("ほ「", "ぽ"),
 ];
 
-/// defaultKanaUS.swift (118 entries)
 pub(crate) static DEFAULT_KANA_US: [(&str, &str); 118] = [
     ("1", "ぬ"),
     ("2", "ふ"),

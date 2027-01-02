@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/Core/SuffixReplacementProcessing.swift`
-
 use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{Lattice, LatticeDualIndexMap, LatticeIndex};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
@@ -10,22 +8,6 @@ use crate::input_management::ComposingText;
 use crate::input_management::composing_text::DifferenceSuffix;
 
 impl Kana2Kanji {
-    /// カナを漢字に変換する関数, 最後の一文字が変わった場合。
-    ///
-    /// ### 実装状況
-    /// (0)多用する変数の宣言。
-    ///
-    /// (1)まず、変更前の一文字につながるノードを全て削除する。
-    ///
-    /// (2)次に、変更後の一文字につながるノードを全て列挙する。
-    ///
-    /// (3)(1)を解析して(2)にregisterしていく。
-    ///
-    /// (4)registerされた結果をresultノードに追加していく。
-    ///
-    /// (5)ノードをアップデートした上で返却する。
-    ///
-    /// `previous_result` は `(inputData, lattice)`。
     pub fn kana2lattice_changed(
         &mut self,
         input_data: &ComposingText,

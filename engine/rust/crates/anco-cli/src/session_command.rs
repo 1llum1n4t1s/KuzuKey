@@ -1,5 +1,3 @@
-//! `Sources/CliTool/Subcommands/SessionCommand.swift`
-
 use std::io::BufRead;
 use std::path::Path;
 
@@ -22,15 +20,12 @@ use crate::{CliError, Environment, Io};
 
 const PROMPT: &str = "== Type :q to end session, type :d to delete character, type :c to stop composition. For other commands, type :h ==";
 
-/// `TypoCorrection` の使い方（`:h` の末尾に足す行）
 const TYPO_HELP: &str = ":tc [n] [beam=N] [top_k=N] [max_steps=N] [alpha=F] [beta=F] [gamma=F] - typo correction candidates (LM + channel)";
 
-/// `CharacterSet.newlines`
 fn is_newline(c: char) -> bool {
     matches!(c, '\u{0A}'..='\u{0D}' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
-/// `loadReplayInputs()`
 fn load_replay_inputs(path: &str) -> Result<Vec<String>, CliError> {
     let text = kana_kanji_converter::file_system::read_to_string_utf8(Path::new(path)).map_err(
         |error| {
@@ -51,7 +46,6 @@ fn load_replay_inputs(path: &str) -> Result<Vec<String>, CliError> {
     Ok(inputs)
 }
 
-/// `readLine(strippingNewline: true)`。入力の終わりは `None`。
 fn read_line(stdin: &mut dyn BufRead) -> Option<String> {
     let mut bytes = Vec::new();
     match stdin.read_until(b'\n', &mut bytes) {
@@ -92,7 +86,6 @@ fn print_candidates(io: &mut Io<'_>, candidates: &[Candidate], report_score: boo
     }
 }
 
-/// `contextualInputDisplay(_:)`
 fn contextual_input_display(result: &ExecutionResult) -> String {
     let text = characters(result.composing_text.convert_target());
     let cursor = usize::try_from(result.composing_text.convert_target_cursor_position())
@@ -113,7 +106,6 @@ fn contextual_input_display(result: &ExecutionResult) -> String {
     }
 }
 
-/// `printResult(_:)`
 fn print_result(io: &mut Io<'_>, result: &ExecutionResult, report_score: bool) {
     match result.action {
         Action::Quit => {}
@@ -170,7 +162,6 @@ fn print_result(io: &mut Io<'_>, result: &ExecutionResult, report_score: bool) {
     }
 }
 
-/// `printTypoCorrectionResult(_:)`
 fn print_typo_correction_result(io: &mut Io<'_>, result: &TypoCorrectionResult) {
     if result.candidates.is_empty() {
         io.print("No typo correction candidate found.");

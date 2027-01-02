@@ -1,12 +1,5 @@
-//! 校正支援。候補の表記から、ら抜き言葉・れ足す言葉・さ入れ言葉・二重敬語・助詞の重なりを見つけて、
-//! 直した表記を作る。
-//!
-//! 直したものは候補として足すだけで、打ったとおりの候補は変えない。単語を並べずに、辞書の
-//! 品詞・活用・使われやすさと、文章での続き方だけで見分ける。どちらとも読める形は、正しいものとして何もしない。
-
 use kana_kanji_converter::dictionary_management::entry::{CIDData, DicdataElement};
 
-/// 指摘の種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     RaNuki,
@@ -17,7 +10,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// 候補ウィンドウで、直した候補に添える短い説明。
     pub fn label(self) -> &'static str {
         match self {
             Kind::RaNuki => "ら抜きの訂正",
@@ -29,25 +21,19 @@ impl Kind {
     }
 }
 
-/// 直した表記と、最初に見つけた指摘の種類。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Fix {
     pub text: String,
     pub kind: Kind,
 }
 
-/// 見分けるのに使う辞書。
 pub trait Dictionary {
-    /// 読み（カタカナ）が同じ語を、標準の辞書から探す。
     fn words(&mut self, ruby: &str) -> Vec<DicdataElement>;
-    /// すぐ隣り合う 2 語の点数。文章で見込みより多く続く組は正、少ない組は負、分からない組は 0。
     fn neighbor(&self, left: &DicdataElement, right: &DicdataElement) -> f32;
 }
 
 type Lookup<'a> = &'a mut dyn Dictionary;
 
-/// `text`（候補の表記）を直す。`data` は候補の語（先頭から順に `text` を作るもの。分からなければ空）。
-/// 直すところが無ければ None。
 pub fn fix(text: &str, data: &[DicdataElement], lookup: Lookup) -> Option<Fix> {
     fix_grammar(text, data, lookup)
         .filter(|(fixed, _)| fixed != text)
@@ -56,25 +42,17 @@ pub fn fix(text: &str, data: &[DicdataElement], lookup: Lookup) -> Option<Fix> {
 
 type Cids = std::ops::RangeInclusive<i64>;
 
-/// 品詞 ID（`CIDData::base`）の範囲。動詞の活用の種類ごとに並んでいる。
 const ICHIDAN: Cids = 617..=625;
 const GODAN: Cids = 675..=834;
 const KAHEN: Cids = 571..=580;
-/// サ変の「する」。「させていただく」も、辞書では 1 語のサ変
 const SAHEN: Cids = 598..=611;
-/// 名詞・サ変接続（「利用」）
 const SAHEN_NOUN: Cids = 1283..=1283;
-/// 名詞・動詞非自立的（「ご覧」）
 const VERBAL_NOUN: Cids = 1308..=1308;
-/// 五段・ラ行特殊（「おっしゃる」「いらっしゃる」「なさる」「くださる」）。どれも敬語
 const HONORIFIC: Cids = 790..=799;
-/// 動詞に付く「れる・られる・せる・させる」
 const VERB_SUFFIX: Cids = 868..=876;
 
-/// 1 字の格助詞（「が」「を」「に」など）と係助詞（「は」「も」）
 const PARTICLES: [Cids; 2] = [147..=156, 261..=262];
 
-/// 数と、数の後に付く「時間」「人」など
 const NUMBER: i64 = 1295;
 const COUNTER: i64 = 1300;
 
@@ -83,19 +61,14 @@ const I_ROW: &str = "イキギシチニビミリイ";
 const U_ROW: &str = "ウクグスツヌブムルウ";
 const E_ROW: &str = "エケゲセテネベメレエ";
 
-/// 「れる」までで 1 つの動詞とはみなさない、「る」の形との使われやすさの差（約 10 倍）
 const POTENTIAL_GAP: f32 = 2.3;
 
-/// 可能の動詞（「書ける」）は、文章で「られる」がほとんど続かない。「続ける」のような 1 つの動詞と分ける点数
 const POTENTIAL_NEIGHBOR: f32 = -1.3;
 
-/// 五段動詞（「開く」）と対になる 1 つの動詞（「開ける」）とみなす、五段動詞との使われやすさの差の上限
 const PAIRED_VERB_GAP: f32 = 0.6;
 
-/// 使役を縮めた形とみなす、元の動詞との使われやすさの差（約 400 倍）
 const SHORT_CAUSATIVE_GAP: f32 = 6.0;
 
-/// 敬語の動詞の後の「れ…」を除いたときの、ラ行五段の活用。3 番目はラ行特殊の形。
 const WITHOUT_RERU: [(&str, &str, &str); 9] = [
     ("れたい", "りたい", "りたい"),
     ("れたく", "りたく", "りたく"),
@@ -119,12 +92,10 @@ fn to_hiragana(c: char) -> char {
     }
 }
 
-/// カタカナの読みを、ひらがなの表記にする。
 pub fn kana(ruby: &str) -> String {
     ruby.chars().map(to_hiragana).collect()
 }
 
-/// 表記と読みの組。
 #[derive(Clone, Copy)]
 struct Form<'a> {
     word: &'a str,
@@ -139,7 +110,6 @@ impl<'a> Form<'a> {
         }
     }
 
-    /// 末尾が `from` の段の字なら、同じ行の `to` の段の字に替える（「書け」→「書く」）。
     fn shifted(self, from: &str, to: &str) -> Option<(String, String)> {
         let last = self.ruby.chars().last()?;
         let next = from.chars().zip(to.chars()).find(|(c, _)| *c == last)?.1;
@@ -151,8 +121,6 @@ impl<'a> Form<'a> {
         ))
     }
 
-    /// この表記と読みの語が、`classes` のどれかの活用で辞書にあるか。「流れに乗る」のように
-    /// 1 語で載っている句は、最後の語の活用で見る。
     fn is_in(self, classes: &[Cids], lookup: Lookup) -> bool {
         lookup.words(self.ruby).iter().any(|element| {
             element.word == self.word
@@ -162,7 +130,6 @@ impl<'a> Form<'a> {
         })
     }
 
-    /// `class` の活用の語としての、辞書での使われやすさ（対数の確率）。辞書に無い語は負の無限大。
     fn value(self, class: &Cids, lookup: Lookup) -> f32 {
         lookup
             .words(self.ruby)
@@ -174,8 +141,6 @@ impl<'a> Form<'a> {
             .fold(f32::NEG_INFINITY, f32::max)
     }
 
-    /// 五段動詞の使役を縮めた形（「休まさ」は「休む」の「休ます」）か。「動かす」のような 1 つの動詞は、元の動詞と
-    /// 同じくらい使われるので、使われやすさの差で分ける。
     fn is_short_causative(self, lookup: Lookup) -> bool {
         let Some(short) = self.shifted("サ", "ス") else {
             return false;
@@ -203,7 +168,6 @@ impl<'a> Form<'a> {
                 >= SHORT_CAUSATIVE_GAP
     }
 
-    /// 一段動詞の語幹の後ろに、文章で「られる」が続く度合い。
     fn rareru_score(self, lookup: Lookup) -> f32 {
         let Some(stem) = lookup.words(self.ruby).into_iter().find(|element| {
             element.word == self.word && ICHIDAN.contains(&CIDData::base(element.rcid))
@@ -223,15 +187,12 @@ impl<'a> Form<'a> {
         score
     }
 
-    /// 五段動詞の可能の形の語幹（「書け」は「書く」）か。
     fn is_potential(self, lookup: Lookup) -> bool {
         self.godan_lead(lookup) > PAIRED_VERB_GAP
             && self.rareru_score(lookup) <= POTENTIAL_NEIGHBOR
             && (self.word.chars().any(is_kanji) || self.is_only_potential_reading(lookup))
     }
 
-    /// かなの語幹（「いけ」）の読みが、可能の形（「行け」）のほかには、ほとんど使われない動詞（「生け」）にしか
-    /// ならないか。「かけ」は「書け」とも「掛け」とも読めるので当てはまらない。
     fn is_only_potential_reading(self, lookup: Lookup) -> bool {
         let Some((_, base)) = self.shifted(E_ROW, U_ROW) else {
             return false;
@@ -254,7 +215,6 @@ impl<'a> Form<'a> {
             })
     }
 
-    /// 「け」を「く」に替えた五段動詞（「書け」に対する「書く」）の使われやすさ。無ければ None。
     fn godan_base(self, lookup: Lookup) -> Option<f32> {
         let (word, ruby) = self.shifted(E_ROW, U_ROW)?;
         let value = Form {
@@ -265,7 +225,6 @@ impl<'a> Form<'a> {
         value.is_finite().then_some(value)
     }
 
-    /// 五段動詞（「書く」）が、「る」を付けた一段動詞（「書ける」）より、どれだけ使われるか。
     fn godan_lead(self, lookup: Lookup) -> f32 {
         let Some(godan) = self.godan_base(lookup) else {
             return f32::NEG_INFINITY;
@@ -278,8 +237,6 @@ impl<'a> Form<'a> {
         godan - ichidan
     }
 
-    /// 「る」を付けた一段動詞と五段動詞がどちらもある語幹のうち、可能の形ではない 1 つの動詞（「開け」「育て」）か。
-    /// サ行とラ行は、同じ漢字の別の動詞（「起こせ」と「起き」）と見分けられないので含めない。
     fn is_paired_verb(self, lookup: Lookup) -> bool {
         if self.ruby.ends_with(['セ', 'レ']) {
             return false;
@@ -289,8 +246,6 @@ impl<'a> Form<'a> {
             && self.rareru_score(lookup) > 0.0
     }
 
-    /// かなだけの語幹（「たべ」）に「られる」を付けるか。「られる」を付けない読み方（「ねれ」なら「練れ」）が、
-    /// ほとんど使われないときだけ。
     fn kana_takes_rareru(self, lookup: Lookup) -> bool {
         let mut value = |ruby: &str, class| best_value(&lookup.words(ruby), class);
         let base = format!("{}ル", self.ruby);
@@ -306,10 +261,6 @@ impl<'a> Form<'a> {
                 .all(|other| verb - other >= POTENTIAL_GAP)
     }
 
-    /// 「られる」を付ける語幹（「見」「食べ」「来」）で、ほかの読み方が無いか。「る」を付けた形が五段動詞でも
-    /// あるもの（「混じ」は「混じる」）と、五段動詞の可能の形かもしれないもの（「書け」は「書く」）は含めない。
-    /// 「る」を付けた形（「見る」）が「れる」を付けた形（「見れる」）と同じくらいしか使われないときは、「れる」までで
-    /// 1 つの動詞（「現る」に対する「現れる」）とみなす。
     fn takes_rareru(self, lookup: Lookup) -> bool {
         if !self.word.chars().any(is_kanji) {
             return self.kana_takes_rareru(lookup);
@@ -342,7 +293,6 @@ impl<'a> Form<'a> {
             && (self.godan_base(lookup).is_none() || self.is_paired_verb(lookup))
     }
 
-    /// 動詞の連用形か（「読み」は「読む」、「出かけ」は「出かける」）。
     fn is_continuative(self, lookup: Lookup) -> bool {
         let (word, ruby) = (format!("{}る", self.word), format!("{}ル", self.ruby));
         Form {
@@ -359,7 +309,6 @@ impl<'a> Form<'a> {
             })
     }
 
-    /// 尊敬の「お」「ご」を除いた残り。
     fn without_honorific_prefix(self) -> Option<Self> {
         let word = ["お", "ご", "御"]
             .iter()
@@ -372,7 +321,6 @@ impl<'a> Form<'a> {
     }
 }
 
-/// `class` の活用の語のうち、最も使われるものの使われやすさ。1 つも無ければ負の無限大。
 fn best_value(words: &[DicdataElement], class: &Cids) -> f32 {
     words
         .iter()
@@ -381,10 +329,8 @@ fn best_value(words: &[DicdataElement], class: &Cids) -> f32 {
         .fold(f32::NEG_INFINITY, f32::max)
 }
 
-/// 直す場所（表記のバイトの範囲）と、入れる文字列。
 type Edit = (std::ops::Range<usize>, String, Kind);
 
-/// 語の品詞と活用から、文法の誤りを直す。種類は最初に見つけたもの。
 fn fix_grammar(text: &str, data: &[DicdataElement], lookup: Lookup) -> Option<(String, Kind)> {
     let mut edits: Vec<Edit> = Vec::new();
     let mut offset = 0;
@@ -413,7 +359,6 @@ fn is_suffix(element: &DicdataElement, head: &str) -> bool {
     VERB_SUFFIX.contains(&CIDData::base(element.lcid)) && element.word.starts_with(head)
 }
 
-/// ら抜き言葉（「見れる」「食べれない」）に「ら」を入れる。
 fn ra_nuki(
     element: &DicdataElement,
     rest: &[DicdataElement],
@@ -445,7 +390,6 @@ fn ra_nuki(
         .flatten()
 }
 
-/// れ足す言葉（「書けれる」「行けれない」）の「れ」を除く。可能の形に、可能の「れる」は続かない。
 fn re_tasu(
     element: &DicdataElement,
     rest: &[DicdataElement],
@@ -460,7 +404,6 @@ fn re_tasu(
     Some((at..at + 'れ'.len_utf8(), String::new(), Kind::ReTasu))
 }
 
-/// 続けて打った同じ助詞（「本をを」）の片方を除く。「の」は「私のの」のように続くこともあるので含めない。
 fn repeated_particle(
     element: &DicdataElement,
     rest: &[DicdataElement],
@@ -496,8 +439,6 @@ fn repeated_particle(
     })
 }
 
-/// さ入れ言葉（「読まさせて」）の「さ」を除く。五段動詞の未然形に付くのは「せる」なので、「読ま」＋「させて」も、
-/// 使役を縮めた形にもう一度使役が付く「休まさ」＋「せて」も誤り。「動かさせて」のような他動詞の使役は正しい。
 fn sa_ire(
     element: &DicdataElement,
     rest: &[DicdataElement],
@@ -525,8 +466,6 @@ fn sa_ire(
     Some((at..at + 'さ'.len_utf8(), String::new(), Kind::SaIre))
 }
 
-/// 二重敬語（「お読みになられる」「おっしゃられる」）の「れる」を除く。尊敬の「なられる」が正しい言い方
-/// （「社長になられる」「お元気になられる」）もあるので、「お」「ご」の後が動詞のときだけ直す。
 fn double_honorific(
     before: &[DicdataElement],
     element: &DicdataElement,
@@ -564,8 +503,6 @@ fn double_honorific(
     ))
 }
 
-/// `before` が「お＋動詞の連用形＋に」「ご＋サ変名詞＋に」「ご覧に」で終わるか。「お世話になられる」のような
-/// 「お＋名詞」は、「世話になる」の尊敬で正しいこともあるので含めない。
 fn after_honorific_verb(before: &[DicdataElement], lookup: Lookup) -> bool {
     let Some((particle, before)) = before.split_last() else {
         return false;

@@ -1,9 +1,3 @@
-//! 入力モードのアイコンを右クリックしたときのメニュー。
-//!
-//! `TF_LBI_STYLE_BTN_BUTTON` の項目には `InitMenu` が呼ばれないので、`OnClick` で自前のポップアップを出す。
-//! メニューを開いている間もメッセージは処理されて TSF の呼び出しが割り込むので、
-//! 呼び出し側は `TextService` や `IMEState` を借りたまま呼ばない。
-
 use windows::{
     core::w,
     Win32::{
@@ -45,7 +39,6 @@ impl Drop for Menu {
     }
 }
 
-/// メニューの持ち主。`TrackPopupMenu` には呼び出し元のスレッドの窓が要る。
 struct Owner {
     hwnd: HWND,
     temporary: bool,
@@ -92,7 +85,6 @@ impl Drop for Owner {
     }
 }
 
-/// `point`（画面の座標）にメニューを出し、選ばれた項目を返す。選ばずに閉じたら `None`。
 pub fn show(point: POINT, mode: &InputMode) -> Result<Option<MenuChoice>> {
     let menu = Menu(unsafe { CreatePopupMenu()? });
     unsafe {

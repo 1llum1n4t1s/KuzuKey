@@ -60,8 +60,6 @@ fn items() -> Vec<Item> {
     items
 }
 
-/// ひらがなの読みを打鍵にする。打てない文字があれば None。
-/// 「ん」は母音・y・n・文末の前で「nn」、「っ」は次の子音を重ねる。
 fn romaji(reading: &str) -> Option<String> {
     const BASE: &str = "あa いi うu えe おo かka きki くku けke こko さsa しsi すsu せse そso たta ちti つtu てte とto なna にni ぬnu ねne のno はha ひhi ふhu へhe ほho まma みmi むmu めme もmo やya ゆyu よyo らra りri るru れre ろro わwa をwo がga ぎgi ぐgu げge ごgo ざza じzi ずzu ぜze ぞzo だda ぢdi づdu でde どdo ばba びbi ぶbu べbe ぼbo ぱpa ぴpi ぷpu ぺpe ぽpo ゔvu";
     let table: Vec<(char, &str)> = BASE
@@ -188,7 +186,6 @@ fn neighbors(key: char) -> &'static str {
     }
 }
 
-/// 1 か所壊す。(種類, 壊した打鍵)
 fn broken(keys: &str, rng: &mut Rng) -> Option<(&'static str, String)> {
     let letters: Vec<char> = keys.chars().collect();
     if letters.len() < 4 {
@@ -246,7 +243,7 @@ fn engine(enable: bool, tuning: Tuning) -> Engine {
     let settings = directory.join(format!("measure-{enable}.json"));
     let charset = std::env::var("KZ_CHARSET").unwrap_or_else(|_| "no-surrogate".to_string());
     let json = format!(
-        r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}},"candidates":{{"charset":"{charset}"}}}}"#,
+        r#"{{"zenzai":{{"enable":{},"profile":""}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}},"candidates":{{"charset":"{charset}"}}}}"#,
         !model.is_empty()
     );
     std::fs::write(&settings, json).unwrap();
@@ -257,15 +254,10 @@ fn engine(enable: bool, tuning: Tuning) -> Engine {
 }
 
 struct Typed {
-    /// 打ち終わりの読み
     reading: String,
-    /// 1 打ごとの先頭の候補
     tops: Vec<String>,
-    /// 最後の一覧（先頭から 10 件）
     list: Vec<String>,
-    /// 1 打ごとの秒数
     seconds: Vec<f64>,
-    /// 1 打ごとの探索の記録
     traces: Vec<typo::Trace>,
 }
 
@@ -491,10 +483,6 @@ fn measure_typo_correction() {
     }
 }
 
-/// 探索の記録を 1 打ずつ書き出す（`KZ_DUMP` のファイル）。点数の設定は書き出した表から決める。
-/// 補正は採らない設定（`adopt` を大きくする）で流す。
-///
-/// 行: `種類 件 打 最後か 1字あたり 差 直した打鍵が元の打鍵か 探索マイクロ秒 試した数`
 #[test]
 #[ignore = "辞書と AJIMEE-Bench が要る。手で流す"]
 fn dump_typo_scores() {
@@ -558,7 +546,6 @@ fn dump_typo_scores() {
     std::fs::write(&dump, &rows).unwrap();
 }
 
-/// `KZ_KEYS`（`;` 区切りの打鍵）を打って、1 打ごとの先頭の候補と探索の記録を出す。
 #[test]
 #[ignore = "辞書が要る。手で流す"]
 fn inspect_typo_keys() {

@@ -13,7 +13,6 @@ function SidebarProvider({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** 左に固定して浮かせた面。幅は `--sidebar-width`。 */
 function Sidebar({ className, children, ...props }: React.ComponentProps<"div">) {
   return (
     <div data-slot="sidebar" className="text-sidebar-foreground">
@@ -77,7 +76,6 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
   )
 }
 
-/** 項目の見た目を、子の要素（リンク）に当てる。 */
 function SidebarMenuButton({ className, ...props }: React.ComponentProps<typeof Slot>) {
   return (
     <Slot

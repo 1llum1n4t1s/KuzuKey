@@ -29,7 +29,6 @@ use windows::{
     },
 };
 
-/// `PROCESSENTRY32W::szExeFile`（NUL 終端）が winlogon の実行ファイル名か。
 fn is_winlogon(exe_file: &[u16]) -> bool {
     let end = exe_file
         .iter()
@@ -38,7 +37,6 @@ fn is_winlogon(exe_file: &[u16]) -> bool {
     String::from_utf16_lossy(&exe_file[..end]).eq_ignore_ascii_case("winlogon.exe")
 }
 
-/// get token from current process
 fn open_current_process_token() -> Result<HANDLE> {
     let mut h_token = HANDLE::default();
     unsafe {
@@ -54,7 +52,6 @@ fn open_current_process_token() -> Result<HANDLE> {
     }
 }
 
-/// check for ui access
 pub fn check_for_ui_access() -> Result<bool> {
     let mut token_ui_access: BOOL = false.into();
     let mut token_len: u32 = 0;

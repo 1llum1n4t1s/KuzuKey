@@ -1,5 +1,3 @@
-//! モデルを取得する専用スレッドと、その状態。言い換え（`rewrite`）とニューラル変換（`neural_model`）が使う。
-
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -11,16 +9,11 @@ use shared::proto::GetRewriteStatusResponse;
 
 use crate::dictionary_sync::Waker;
 
-/// 設定ファイルが直接書き換えられたときに気づくまでの時間（ふつうは UpdateConfig で起こされる）。
 const POLL_SETTINGS: Duration = Duration::from_secs(60);
-/// 通信の失敗で取得できなかったときに、自動で取り直すまでの時間。
 const NETWORK_RETRY: Duration = Duration::from_secs(5 * 60);
 
-/// 受信が最長記録を超えないまま通信の失敗がこの回数続いたら、自動の取り直しをやめる。
 const STALLED_ROUNDS: u32 = 3;
 
-/// 自動の取り直しを続けるかの判断。Range が使われず毎回最初から取り直して切れる環境で、大量の通信を
-/// 繰り返さないようにする。
 #[derive(Default)]
 struct Stall {
     longest: u64,
@@ -28,8 +21,6 @@ struct Stall {
 }
 
 impl Stall {
-    /// 通信の失敗の後も自動で取り直すか。`received` はこの巡で受け取った中での最大の長さ。何も受け取れない
-    /// 失敗（接続できない）は通信量が無いので数えない。
     fn retries(&mut self, received: Option<u64>) -> bool {
         match received {
             Some(length) if length > self.longest => {
@@ -43,7 +34,6 @@ impl Stall {
     }
 }
 
-/// 取り消されたかと、進み具合の知らせ先を受け取って、モデルを用意する
 pub(crate) type Fetch<'a> =
     dyn Fn(&dyn Fn() -> bool, &dyn Fn(Progress)) -> Result<(), FetchError> + 'a;
 
@@ -54,12 +44,9 @@ struct Phase {
     error: Error,
 }
 
-/// モデルの状態。取得のスレッドと要求が共有する。
 pub(crate) struct ModelFetch {
-    /// ログに書く名前
     name: &'static str,
     total: u64,
-    /// 設定を読んでから `enabled` に反映するまでを、1 つずつにする
     setting: Mutex<()>,
     enabled: AtomicBool,
     retry: AtomicBool,
@@ -100,8 +87,6 @@ impl ModelFetch {
         self.setting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `read` で設定を読んで反映し、読めた値を返す。読めないときは変えない。
-    /// 読み込みと反映の間に別のスレッドが反映すると、古い値で上書きするので、まとめて排他にする。
     pub(crate) fn apply_setting(&self, read: impl FnOnce() -> Option<bool>) -> Option<bool> {
         let _setting = self.setting();
         let enabled = read()?;
@@ -116,13 +101,11 @@ impl ModelFetch {
         self.waker.wake();
     }
 
-    /// 使っているモデルが壊れていたので、確かめ直させる。
     pub(crate) fn verify_again(&self) {
         self.set(State::Verifying, 0, Error::None);
         self.wake();
     }
 
-    /// 使えるとしていたモデルが、読めなかった。
     #[cfg(any(feature = "zenzai", test))]
     pub(crate) fn mark_broken(&self) {
         let mut phase = self.phase();
@@ -132,12 +115,10 @@ impl ModelFetch {
         }
     }
 
-    /// オンで、検証済みのモデルがある。
     pub(crate) fn ready(&self) -> bool {
         self.enabled.load(Ordering::Acquire) && self.phase().state == State::Ready
     }
 
-    /// `retry` は、失敗した取得をもう一度始める。
     pub(crate) fn status(&self, supported: bool, retry: bool) -> GetRewriteStatusResponse {
         if retry {
             let mut phase = self.phase();
@@ -166,8 +147,6 @@ impl ModelFetch {
         }
     }
 
-    /// 取得の専用スレッドの本体。`apply` は設定を読んで反映し、`fetch` は検証済みのモデルを用意する。
-    /// `finished` は、用意できたときと、確かめ直したときに、使えるとする前に呼ぶ。読み込めなければ `false` を返す。
     pub(crate) fn run(&self, apply: &dyn Fn(), fetch: &Fetch<'_>, finished: &dyn Fn() -> bool) {
         let mut delay = Duration::ZERO;
         let mut retry_at: Option<Instant> = None;
@@ -296,7 +275,6 @@ mod tests {
         assert!(model.ready());
         assert!(arrivals.try_recv().is_ok());
 
-        // 使えている間は、確かめ直したか取り直したときだけ知らせる
         model.wake();
         std::thread::sleep(Duration::from_millis(100));
         assert!(arrivals.try_recv().is_err());

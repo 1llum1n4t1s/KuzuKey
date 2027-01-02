@@ -1,13 +1,9 @@
-//! 同じ読みで同じ語を確定した回数。設定の回数（`learning.threshold`）に届くまでは、エンジンに覚えさせない。
-//! 回数は学習データのフォルダーの `selections.json`（`[[読み, 語, 回数], …]`。新しいものほど後ろ）に残す。
-
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 
 use crate::counts::Counts;
 
-/// 覚えておく組の数。超えたら、長く確定していないものから捨てる
 const CAPACITY: usize = 5000;
 
 pub(crate) const FILENAME: &str = "selections.json";
@@ -33,7 +29,6 @@ impl Selections {
         }
     }
 
-    /// 確定を 1 回数えて、`threshold` 回に届いたかを返す。1 回で覚える設定では、数えない。
     pub fn reaches(&mut self, reading: &str, word: &str, threshold: u32) -> bool {
         if threshold <= 1 {
             return true;
@@ -62,12 +57,10 @@ impl Selections {
         self.table.save();
     }
 
-    /// 語の回数を消す（記憶を消したので、また覚える回数から数え直す）。
     pub fn forget(&mut self, reading: &str, word: &str) {
         self.table.forget(Some(reading), word);
     }
 
-    /// 数えた回数を消す。ファイルを消せなければ、最初の失敗を返す（残りも消す）。
     pub fn clear(&mut self) -> std::io::Result<()> {
         self.table.clear()
     }

@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConversionAlgorithms/ClauseDataUnitTests.swift`
-//!
-//! 期待値は元のまま。
-
 use kana_kanji_converter::conversion_algorithms::LatticeRange;
 use kana_kanji_converter::converter_api::ClauseDataUnit;
 

@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/Zenzai/Zenz/`
-
 pub mod fixed_size_heap;
 pub mod heap;
 pub mod neural_runtime;
@@ -19,17 +17,14 @@ pub mod zenzai_typo_candidate_generator;
 pub use fixed_size_heap::FixedSizeHeap;
 pub use heap::{Heap, HeapOrd};
 
-/// `String(decoding: bytes, as: UTF8.self)`（不正なバイト列は U+FFFD に置き換える）
 pub(crate) fn utf8_lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// `String(data: Data(bytes), encoding: .utf8)`（不正なバイト列は `nil`）
 pub(crate) fn utf8_strict(bytes: &[u8]) -> Option<String> {
     String::from_utf8(bytes.to_vec()).ok()
 }
 
-/// Swift の `sorted(by:)` 相当の安定ソート。`are_in_increasing_order(a, b)` は `a` が `b` より先に並ぶ条件。
 pub(crate) fn stable_sorted_by<T>(
     mut values: Vec<T>,
     are_in_increasing_order: impl Fn(&T, &T) -> bool,

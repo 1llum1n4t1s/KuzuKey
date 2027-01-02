@@ -1,6 +1,3 @@
-//! 「アップデート確認」と「今すぐ更新」。設定アプリは昇格せず、取得も実行もしない。
-//! 更新は、導入先の launcher を昇格して起動し、自動アップデートと同じ検証を通して行う。
-
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -17,7 +14,6 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
-/// 配信元の最新版を確かめる。「今すぐ更新」で入れられる版なら、その版を返す。
 fn newer_version(current: &str) -> Result<Option<String>, String> {
     let current = Version::parse(current)
         .ok_or_else(|| format!("このアプリの版（{current}）を読めません"))?;
@@ -33,8 +29,6 @@ fn newer_version(current: &str) -> Result<Option<String>, String> {
     Ok(offered.then(|| latest.version.to_string()))
 }
 
-/// launcher と同じ判定（途中で失敗した導入は、今の版も入れ直す）。
-/// 導入していない開発実行では、入れ直すものが無い。
 fn is_offered(
     latest: Version,
     current: Version,
@@ -54,7 +48,6 @@ fn fetch_failure(error: std::io::Error) -> String {
     }
 }
 
-/// 導入先の launcher.exe。昇格させるので、利用者が変えられる環境変数や自分の場所からは決めない。
 fn installed_launcher() -> Option<PathBuf> {
     // SAFETY: 返った文字列は、写してから解放する。
     let program_files = unsafe {
@@ -67,7 +60,6 @@ fn installed_launcher() -> Option<PathBuf> {
     launcher.is_file().then_some(launcher)
 }
 
-/// `launcher.exe --update-now` を管理者として起動し、終わるまで待って結果を返す。
 fn run_elevated(launcher: &Path) -> Result<Option<Outcome>, String> {
     let file: Vec<u16> = launcher.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: 文字列は NUL 終端で呼び出しの間生きている。開いたプロセスのハンドルは閉じる。

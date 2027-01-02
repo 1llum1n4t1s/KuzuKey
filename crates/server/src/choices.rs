@@ -1,19 +1,13 @@
-//! 読み全体を 1 文節で変換したときに、先頭の候補から選び直した表記。同じ読みだけを打ったときに先頭へ出す。
-//! 学習データのフォルダーの `choices.json`（`[[読み, 表記, 回数], …]`。新しいものほど後ろ）に残す。
-
 use std::path::Path;
 
 use crate::counts::Counts;
 
-/// 覚えておく組の数。超えたら、長く選び直していないものから捨てる
 const CAPACITY: usize = 5000;
 
 const FILENAME: &str = "choices.json";
 
-/// 繰り返し使ったとみなす回数
 const REPEATED: u32 = 2;
 
-/// 先頭に出すまでの、選び直しの回数。カタカナは、エンジンの学習（ADR-040）と同じく 1 度では入れ替えない。
 fn needed(word: &str, threshold: u32) -> u32 {
     if word.chars().all(|c| matches!(c, 'ァ'..='ヶ' | 'ー')) {
         threshold.max(REPEATED)
@@ -43,7 +37,6 @@ impl Choices {
         }
     }
 
-    /// 選び直しを 1 回数える。`threshold` 回に届いたら、同じ読みのほかの表記に替える。
     pub fn choose(&mut self, reading: &str, word: &str, threshold: u32) {
         let table = &mut self.table;
         table.load();
@@ -67,7 +60,6 @@ impl Choices {
         table.unsaved = true;
     }
 
-    /// 先頭に出した表記を、そのまま確定した。
     pub fn confirm(&mut self, reading: &str, word: &str) {
         self.table.load();
         let found = self
@@ -81,7 +73,6 @@ impl Choices {
         }
     }
 
-    /// 読み `reading` で先頭に出す表記。
     pub fn get(&mut self, reading: &str, threshold: u32) -> Option<String> {
         self.table.load();
         self.table
@@ -91,17 +82,14 @@ impl Choices {
             .map(|(_, word, _)| word.clone())
     }
 
-    /// 読み `reading` で選び直した表記を忘れる。
     pub fn forget_reading(&mut self, reading: &str) {
         self.table.forget_reading(reading);
     }
 
-    /// 読み `reading` で選び直した表記 `word` を忘れる。無ければ false。
     pub fn forget(&mut self, reading: &str, word: &str) -> bool {
         self.table.forget(Some(reading), word)
     }
 
-    /// 表記 `word` を、読みによらず忘れる。無ければ false。
     pub fn forget_word(&mut self, word: &str) -> bool {
         self.table.forget(None, word)
     }
@@ -114,7 +102,6 @@ impl Choices {
         self.table.save();
     }
 
-    /// 全部消す。ファイルを消せなければ、最初の失敗を返す（残りも消す）。
     pub fn clear(&mut self) -> std::io::Result<()> {
         self.table.clear()
     }

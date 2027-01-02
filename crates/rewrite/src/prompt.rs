@@ -1,34 +1,21 @@
-//! 言い方と翻訳先ごとの固定の指示と例文。実測した指示をそのまま使う（指示だけだと意味の反転や質問への返答が出る）。
-//! 翻訳は例文を付けず、モデルの説明にある指示をそのまま使う。
-//!
-//! 固定部（指示と例文）は制御トークンとして読み、利用者の文章を含む部分は制御トークンとして読まない。
-
 use serde::{Deserialize, Serialize};
 
-/// 言い換え方。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Style {
-    /// 口調を変えずに、誤字と回りくどさを直す
     Polish,
     Polite,
     Casual,
     Concise,
-    /// 英語に翻訳する
     English,
-    /// 日本語に翻訳する
     Japanese,
-    /// 中国語（簡体字）に翻訳する
     Chinese,
-    /// 韓国語に翻訳する
     Korean,
 }
 
 impl Style {
-    /// 言い換え方の数。
     pub const COUNT: usize = 8;
 
-    /// 翻訳先の言語。言い換えなら `None`。
     fn target(self) -> Option<&'static str> {
         match self {
             Style::English => Some("English"),
@@ -39,7 +26,6 @@ impl Style {
         }
     }
 
-    /// 翻訳か。
     pub fn translates(self) -> bool {
         self.target().is_some()
     }
@@ -56,7 +42,6 @@ impl Style {
         }
     }
 
-    /// 例文（入力, 出力）。
     fn examples(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Style::Polish => &[
@@ -172,13 +157,11 @@ impl Style {
     }
 }
 
-/// モデルの対話の書式（GGUF に入っている `chat_template` と同じ）。
 const BEGIN: &str = "<｜hy_begin▁of▁sentence｜>";
 const SYSTEM_END: &str = "<｜hy_place▁holder▁no▁3｜>";
 const USER: &str = "<｜hy_User｜>";
 const REPLY_END: &str = "<｜hy_place▁holder▁no▁2｜>";
 
-/// 発話の頭に付ける、頼みごと。「言い換え」と頼むと、直すところの無い文章も書き換える。
 fn request(style: Style) -> &'static str {
     match style {
         Style::Polish => "次の文章を校正してください。",
@@ -186,7 +169,6 @@ fn request(style: Style) -> &'static str {
     }
 }
 
-/// 固定部。利用者の文章の発話の始まりまで。
 pub fn fixed(style: Style) -> String {
     if let Some(language) = style.target() {
         return format!(
@@ -215,7 +197,6 @@ pub fn fixed(style: Style) -> String {
     prompt
 }
 
-/// 利用者の文章の発話。制御トークンとして読まない。
 pub fn user(style: Style, text: &str) -> String {
     if style.translates() {
         text.to_string()
@@ -224,8 +205,6 @@ pub fn user(style: Style, text: &str) -> String {
     }
 }
 
-/// 利用者の文章を、続けて読むと特別な 1 トークンになる語（「<think>」「/think」など）の途中で分けたもの。
-/// 語彙で「利用者定義」の語は、`parse_special` を切っても 1 トークンになるので、別々に読ませる。
 pub fn pieces(text: &str) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut start = 0;
@@ -248,7 +227,6 @@ pub fn pieces(text: &str) -> Vec<&str> {
     pieces
 }
 
-/// 発話の後、案を書かせるまで。
 pub const REPLY: &str = "<｜hy_Assistant｜>";
 
 #[cfg(test)]

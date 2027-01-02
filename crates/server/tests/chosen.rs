@@ -1,6 +1,3 @@
-//! 選び直した 1 文節の表記を先頭に出すことと、日付の候補。同梱する辞書を使う。
-//! `KUZUKEY_MODEL` にモデルを指定し、`zenzai-cpu` の機能を付けると、Zenzai ありで確かめる。
-
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 use kuzukey_server::engine::Engine;
@@ -15,11 +12,10 @@ fn engine(name: &str) -> TempEngine {
     engine_with_choices(name, "")
 }
 
-/// `choices` は choices.json の中身（空なら置かない）。エンジンの記憶は無い。
 fn engine_with_choices(name: &str, choices: &str) -> TempEngine {
     let model = std::env::var("KUZUKEY_MODEL").unwrap_or_default();
     let settings = format!(
-        r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":true,"threshold":1,"record_corrections":true}}}}"#,
+        r#"{{"zenzai":{{"enable":{},"profile":""}},"learning":{{"enable":true,"threshold":1,"record_corrections":true}}}}"#,
         !model.is_empty()
     );
     let home = Home::new(name, &settings);
@@ -55,7 +51,6 @@ fn position(suggestions: &[Suggestion], text: &str) -> i32 {
     i32::try_from(at).unwrap()
 }
 
-/// 一覧から `word` を選んで確定する。
 fn choose(engine: &mut Engine, reading: &str, word: &str) {
     let suggestions = typed(engine, reading);
     engine.commit_text(word, position(&suggestions, word));
@@ -66,7 +61,6 @@ fn clause_text(engine: &mut Engine, keep_shown: bool) -> String {
     response.clauses.iter().map(|c| c.text.as_str()).collect()
 }
 
-/// Space で変換して、文節の一覧から `word` を選んで確定する。
 fn choose_in_clause(engine: &mut Engine, reading: &str, word: &str) {
     typed(engine, reading);
     let response = engine.edit_clauses(Action::Start, 1);
@@ -155,7 +149,6 @@ fn a_forgotten_choice_no_longer_leads() {
     assert_eq!(typed(&mut engine, "はし")[0].text, first);
 }
 
-/// エンジンの記憶が古くなって消え、選び直した表記だけが残っていても、どの一覧からも忘れられる。
 #[test]
 fn a_choice_without_the_memory_can_be_forgotten() {
     for (typed_keys, reading, word) in [
@@ -185,7 +178,6 @@ fn a_choice_without_the_memory_can_be_forgotten() {
     }
 }
 
-/// 語の後の「に」を「2」にした確定は残さず、文の始めで選んだ「2」も語の後では使わない。
 #[test]
 fn a_number_chosen_for_a_particle_does_not_lead_after_a_word() {
     let mut engine = engine("chosen-stray");
@@ -221,7 +213,6 @@ fn today() -> (i64, i64, i64) {
     shared::log::local_date()
 }
 
-/// `test` を今日の日付で行う。途中で日付が変わった回は、成否を見ずにやり直す。
 fn on_one_day(test: impl Fn((i64, i64, i64))) {
     loop {
         let day = today();
@@ -285,7 +276,6 @@ fn check_a_date_is_not_learned((year, month, day): (i64, i64, i64)) {
     }
 }
 
-/// 選び直した表記は、前後の文章のある文と、読みの違う入力の変換を変えない。
 #[test]
 fn a_choice_does_not_change_longer_readings() {
     let mut engine = engine("chosen-longer");
@@ -420,7 +410,6 @@ fn a_prediction_with_digits_is_not_a_date() {
     assert_eq!(count(), 2);
 }
 
-/// 英字の幅を選び直すと、次からその幅が先頭に出る。忘れさせると、元に戻る。
 #[test]
 fn the_chosen_letter_width_leads() {
     let mut engine = engine("chosen-letter-width");

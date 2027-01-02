@@ -1,5 +1,3 @@
-//! 変換候補の表示用の文字列と、確定する文字数の変換。
-
 use std::collections::{HashMap, HashSet};
 
 use kana_kanji_converter::converter_api::Candidate;
@@ -7,8 +5,6 @@ use kana_kanji_converter::dictionary_management::entry::DicdataElementMetadata;
 use kana_kanji_converter::input_management::composing_text::{ComposingCount, ComposingText};
 use swift_utils::{character_count, Character};
 
-/// 候補の読みが `reading` の残りを超えるときは、残りのかなをそのまま足して終える。
-/// 文字数は Swift の `Character`（書記素クラスタ）で数える。
 pub fn construct_candidate_string(candidate: &Candidate, reading: &[Character]) -> String {
     let mut remaining = reading;
     let mut result = String::new();
@@ -26,12 +22,8 @@ pub fn construct_candidate_string(candidate: &Candidate, reading: &[Character]) 
     result
 }
 
-/// ユーザー辞書にある、小文字の英字で始まる語の（読み, 表記）。読みは片仮名。
 pub type RegisteredEnglish = HashSet<(String, String)>;
 
-/// 小文字で始まる英単語の候補（`support`）のすぐ後ろに、先頭を大文字にした候補（`Support`）を足す。
-/// 同じ文字列の候補がすでにあれば足さない。足した候補は、選ぶと大文字の語として学習する。
-/// ユーザー辞書の語（`registered`）は、登録したとおりの表記だけを出す。
 pub fn with_capitalized(
     candidates: Vec<Candidate>,
     registered: &RegisteredEnglish,
@@ -61,9 +53,6 @@ pub fn with_capitalized(
     result
 }
 
-/// 読み全体（`reading`。片仮名）を変換した候補の先頭が、読みをそのまま片仮名にしたもの（アフター）なら、
-/// 同じ読みの英単語の候補（after）をそのすぐ後ろに寄せる。表から足した英単語は点数が低く、読みを細かく
-/// 区切った候補（溢たー）より後ろに並ぶため。読みより先まで読む候補（予測）の位置は変えない。
 pub fn with_english_after_katakana(
     mut candidates: Vec<Candidate>,
     reading: &str,
@@ -88,7 +77,6 @@ pub fn with_english_after_katakana(
     candidates
 }
 
-/// 候補の読み（片仮名のまま）。
 fn ruby(candidate: &Candidate) -> String {
     candidate
         .data
@@ -97,7 +85,6 @@ fn ruby(candidate: &Candidate) -> String {
         .collect()
 }
 
-/// かなの読みで引いた英単語の候補か。
 fn is_english(candidate: &Candidate) -> bool {
     let Some(first) = candidate.text.chars().next() else {
         return false;
@@ -114,8 +101,6 @@ fn is_english(candidate: &Candidate) -> bool {
             .all(|element| element.word.is_ascii() && !element.ruby.is_ascii())
 }
 
-/// かなの読みで引いた、小文字で始まる英単語の候補なら、先頭を大文字にしたもの。
-/// メールアドレスや URL など、単語に使わない文字を含むものは対象にしない。
 fn capitalize(candidate: &Candidate) -> Option<Candidate> {
     let first = candidate.text.chars().next()?;
     let is_word = |c: char| c.is_ascii_alphabetic() || matches!(c, ' ' | '-' | '\'');
@@ -136,7 +121,6 @@ fn capitalize(candidate: &Candidate) -> Option<Candidate> {
     Some(capitalized)
 }
 
-/// 候補が表す読み（ひらがな）。打った読みより先まで読む候補（予測）は、読みが定まらないので空。
 pub fn candidate_reading(candidate: &Candidate, fitting: usize) -> String {
     if fitting != candidate.data.len() {
         return String::new();
@@ -152,8 +136,6 @@ pub fn candidate_reading(candidate: &Candidate, fitting: usize) -> String {
         .collect()
 }
 
-/// 候補の先頭から、読みが `length` 文字に収まる語の数。語の数より小さければ、打った読みより先まで読む
-/// 候補（予測）。
 pub fn fitting_count(candidate: &Candidate, length: usize) -> usize {
     let mut rest = length;
     candidate
@@ -167,19 +149,11 @@ pub fn fitting_count(candidate: &Candidate, length: usize) -> usize {
         .count()
 }
 
-/// `before` から `after` までに消えた、打鍵（`input`）の数。proto の `corresponding_count` に使う。
-///
-/// `SurfaceCount` が独立セグメント（「きゃ」のようにまとめて変換される打鍵）の途中を指すと、
-/// エンジンはそのセグメントをかなに置き換えてから削除するので、この値は近似になる。
 pub fn wire_count(before: &ComposingText, after: &ComposingText) -> i32 {
     let removed = before.input().len().saturating_sub(after.input().len());
     i32::try_from(removed).unwrap_or(i32::MAX)
 }
 
-/// 候補ごとの、確定したあとに残る読みと、確定する打鍵の数。
-///
-/// 入力を複製して `prefix_complete` するたびに、残りの読みを入力の全体から作り直すので、1 回の仕事が
-/// 入力の長さに比例する。候補は数百件あるのに、確定する件数の種類は少ないので、件数ごとに 1 回だけ計算する。
 pub struct Completions<'a> {
     text: &'a ComposingText,
     done: HashMap<Vec<(bool, isize)>, (i32, String)>,
@@ -193,7 +167,6 @@ impl<'a> Completions<'a> {
         }
     }
 
-    /// `count` を確定したあとの (`wire_count`, 残る読み)。
     pub fn of(&mut self, count: &ComposingCount) -> (i32, String) {
         let mut key = Vec::new();
         flatten(count, &mut key);
@@ -212,7 +185,6 @@ impl<'a> Completions<'a> {
     }
 }
 
-/// `prefix_complete` が順に行う操作（種類と件数）の並び。同じ並びなら結果も同じ。
 fn flatten(count: &ComposingCount, into: &mut Vec<(bool, isize)>) {
     match count {
         ComposingCount::InputCount(n) => into.push((false, *n)),
@@ -224,10 +196,6 @@ fn flatten(count: &ComposingCount, into: &mut Vec<(bool, isize)>) {
     }
 }
 
-/// `ShrinkText` の offset を、エンジンに渡す件数にする。
-///
-/// 直前に返した候補のうち `corresponding_count` が一致する最初のものの件数を使う。
-/// 一致しなければ、offset を打鍵数の範囲に収めて打鍵数として扱う。
 pub fn shrink_count<'a>(
     candidates: impl IntoIterator<Item = (i32, &'a ComposingCount)>,
     offset: i32,
@@ -269,7 +237,6 @@ mod tests {
         text
     }
 
-    /// (`corresponding_count`, 残るかな)
     fn completed(input: &str, count: &ComposingCount) -> (i32, String) {
         let before = typed(input);
         let mut after = before.clone();

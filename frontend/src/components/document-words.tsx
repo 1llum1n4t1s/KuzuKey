@@ -33,7 +33,6 @@ const unreadPages = ({ name, pages }: Unread) => {
 
 let searching: Promise<Preview | null> | null = null;
 
-/** ユーザー辞書の一覧の「文書から追加」。文書から言葉を拾い、選んだものだけを足す。 */
 export function DocumentWords({ onAdded }: { onAdded: (entries: Word[]) => void }) {
     const [rows, setRows] = useState<Row[]>([]);
     const [max, setMax] = useState(0);

@@ -1,9 +1,3 @@
-//! `ConverterAPI/TemplateData.swift`
-//!
-//! 元の `DateTemplateLiteral.previewString()` は `Date()` を読む。ここでは `preview_string_at` が時刻と UTC との差を
-//! 引数に取り、`preview_string` が現在の時刻と時間帯でそれを呼ぶ。
-//! 元の `TemplateData.save/load` は `documentDirectory`（OS の「書類」フォルダー）を使うので、保存先を引数に取る形にした。
-
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,22 +14,17 @@ use super::util::{
     same_string, split_characters,
 };
 
-/// `TemplateLiteralType`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplateLiteralType {
     Date,
     Random,
 }
 
-/// `TemplateLiteralProtocol`
 pub trait TemplateLiteralProtocol: Send + Sync {
-    /// `export()`
     fn export(&self) -> String;
-    /// `previewString()`
     fn preview_string(&self) -> String;
 }
 
-/// `any TemplateLiteralProtocol`（元は存在型。種類は 2 つだけ）
 #[derive(Clone, Debug)]
 pub enum TemplateLiteral {
     Date(DateTemplateLiteral),
@@ -58,7 +47,6 @@ impl TemplateLiteralProtocol for TemplateLiteral {
     }
 }
 
-/// `TemplateLiteralProtocol.parse(splited:key:)`
 fn parse(splited: &[String], key: &str) -> String {
     let prefix = format!("{key}=\"");
     let first = splited
@@ -74,7 +62,6 @@ fn parse(splited: &[String], key: &str) -> String {
     result
 }
 
-/// `TemplateData`
 #[derive(Clone, Debug)]
 pub struct TemplateData {
     pub name: String,
@@ -83,10 +70,8 @@ pub struct TemplateData {
 }
 
 impl TemplateData {
-    /// `static let dataFileName`
     pub const DATA_FILE_NAME: &'static str = "user_templates.json";
 
-    /// `init(template:name:)`
     #[must_use]
     pub fn new(template: &str, name: &str) -> Self {
         let rest = drop_first(template, 1);
@@ -111,22 +96,16 @@ impl TemplateData {
         }
     }
 
-    /// `previewString`
     #[must_use]
     pub fn preview_string(&self) -> String {
         self.literal.preview_string()
     }
 
-    /// `encode(to:)`（キーは `template` と `name`）
     #[must_use]
     pub fn encode(&self) -> Value {
         json!({ "template": self.literal.export(), "name": self.name })
     }
 
-    /// `init(from:)`
-    ///
-    /// # Errors
-    /// `template` か `name` が無い・文字列でないとき。
     pub fn decode(value: &Value) -> Result<Self, String> {
         let template = value
             .get("template")
@@ -139,7 +118,6 @@ impl TemplateData {
         Ok(Self::new(template, name))
     }
 
-    /// `save(_:)`（保存先のフォルダーを引数に取る）
     pub fn save(data: &[Self], directory: &Path) {
         let json = Value::Array(data.iter().map(Self::encode).collect());
         let path = directory.join(Self::DATA_FILE_NAME);
@@ -148,7 +126,6 @@ impl TemplateData {
         }
     }
 
-    /// `load()`（読み込み元のフォルダーを引数に取る）
     #[must_use]
     pub fn load(directory: &Path) -> Vec<Self> {
         let path = directory.join(Self::DATA_FILE_NAME);
@@ -169,7 +146,6 @@ impl TemplateData {
         }
     }
 
-    /// `load()` の読み込めなかったときの既定の一覧
     #[must_use]
     pub fn default_templates() -> Vec<Self> {
         vec![
@@ -192,7 +168,6 @@ impl TemplateData {
     }
 }
 
-/// `DateTemplateLiteral.CalendarType`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalendarType {
     Western,
@@ -200,7 +175,6 @@ pub enum CalendarType {
 }
 
 impl CalendarType {
-    /// `rawValue`
     #[must_use]
     pub const fn raw_value(self) -> &'static str {
         match self {
@@ -209,7 +183,6 @@ impl CalendarType {
         }
     }
 
-    /// `init?(rawValue:)`
     #[must_use]
     pub fn from_raw_value(raw_value: &str) -> Option<Self> {
         match raw_value {
@@ -219,7 +192,6 @@ impl CalendarType {
         }
     }
 
-    /// `identifier`
     #[must_use]
     pub const fn identifier(self) -> CalendarIdentifier {
         match self {
@@ -229,7 +201,6 @@ impl CalendarType {
     }
 }
 
-/// `DateTemplateLiteral.Language`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     English,
@@ -237,7 +208,6 @@ pub enum Language {
 }
 
 impl Language {
-    /// `rawValue`
     #[must_use]
     pub const fn raw_value(self) -> &'static str {
         match self {
@@ -246,7 +216,6 @@ impl Language {
         }
     }
 
-    /// `init?(rawValue:)`
     #[must_use]
     pub fn from_raw_value(raw_value: &str) -> Option<Self> {
         match raw_value {
@@ -256,7 +225,6 @@ impl Language {
         }
     }
 
-    /// `identifier`
     #[must_use]
     pub const fn identifier(self) -> &'static str {
         self.raw_value()
@@ -270,7 +238,6 @@ impl Language {
     }
 }
 
-/// `DateTemplateLiteral`
 #[derive(Clone, Debug)]
 pub struct DateTemplateLiteral {
     pub format: String,
@@ -291,7 +258,6 @@ impl PartialEq for DateTemplateLiteral {
 }
 
 impl DateTemplateLiteral {
-    /// `init(format:type:language:delta:deltaUnit:)`
     #[must_use]
     pub fn new(
         format: impl Into<String>,
@@ -309,7 +275,6 @@ impl DateTemplateLiteral {
         }
     }
 
-    /// `static let example`
     #[must_use]
     pub fn example() -> Self {
         Self::new(
@@ -321,10 +286,6 @@ impl DateTemplateLiteral {
         )
     }
 
-    /// `previewString()` の、時刻を引数にした版。
-    ///
-    /// `now_unix_seconds` は `Date()` に当たる UNIX 秒。`utc_offset` は、時間帯の UTC との差（秒）を、
-    /// `delta` を足した後の時刻に対して返す関数。
     #[must_use]
     pub fn preview_string_at(
         &self,
@@ -341,7 +302,6 @@ impl DateTemplateLiteral {
         formatter.string(target, utc_offset(target))
     }
 
-    /// `import(from:escaped:)`。元が停止する値（暦・言語が不明、ずらす秒数の桁あふれ）は `None`（ADR-056）
     #[must_use]
     pub fn import(string: &str) -> Option<Self> {
         let splited = split_characters(string, " ", true);
@@ -382,7 +342,6 @@ impl TemplateLiteralProtocol for DateTemplateLiteral {
     }
 }
 
-/// 時間帯（この環境の時間帯）の、その時刻での UTC との差（秒）
 fn local_utc_offset(unix_seconds: f64) -> i64 {
     let edge = if unix_seconds < 0.0 {
         Timestamp::MIN
@@ -393,7 +352,6 @@ fn local_utc_offset(unix_seconds: f64) -> i64 {
     i64::from(TimeZone::system().to_offset(time).seconds())
 }
 
-/// `RandomTemplateLiteral.ValueType`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValueType {
     Int,
@@ -402,7 +360,6 @@ pub enum ValueType {
 }
 
 impl ValueType {
-    /// `rawValue`
     #[must_use]
     pub const fn raw_value(self) -> &'static str {
         match self {
@@ -412,7 +369,6 @@ impl ValueType {
         }
     }
 
-    /// `init?(rawValue:)`
     #[must_use]
     pub fn from_raw_value(raw_value: &str) -> Option<Self> {
         match raw_value {
@@ -424,7 +380,6 @@ impl ValueType {
     }
 }
 
-/// `RandomTemplateLiteral.Value`
 #[derive(Clone, Debug)]
 pub enum RandomValue {
     Int { from: i64, to: i64 },
@@ -446,7 +401,6 @@ impl PartialEq for RandomValue {
 }
 
 impl RandomValue {
-    /// `type`
     #[must_use]
     pub const fn value_type(&self) -> ValueType {
         match self {
@@ -456,7 +410,6 @@ impl RandomValue {
         }
     }
 
-    /// `string`
     #[must_use]
     pub fn string(&self) -> String {
         match self {
@@ -473,25 +426,21 @@ impl RandomValue {
     }
 }
 
-/// `RandomTemplateLiteral`
 #[derive(Clone, Debug, PartialEq)]
 pub struct RandomTemplateLiteral {
     pub value: RandomValue,
 }
 
-/// `Double(_:)`（`String` から。前後の空白は読まない）
 fn parse_double(string: &str) -> Option<f64> {
     swift_utils::float_parse::swift_double(string)
 }
 
 impl RandomTemplateLiteral {
-    /// `init(value:)`
     #[must_use]
     pub const fn new(value: RandomValue) -> Self {
         Self { value }
     }
 
-    /// `import(from:escaped:)`。元が停止する値（型が不明、値の欠け、乱数の範囲にできない数値）は `None`（ADR-056）
     #[must_use]
     pub fn import(string: &str) -> Option<Self> {
         let splited = split_characters(string, " ", true);

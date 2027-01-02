@@ -1,20 +1,9 @@
-//! `ConversionAlgorithms/Core/UnchangedInputProcessing.swift`
-
 use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{Lattice, LatticeIndex};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
 use crate::input_management::ComposingText;
 
 impl Kana2Kanji {
-    /// カナを漢字に変換する関数, キャッシュから単に復元する。
-    ///
-    /// ### 実装方法
-    /// (1)まず、計算済みノードを捜査して、新しい文末につながるものをresultにregisterしていく。
-    ///   N_bestの計算は既にやってあるので不要。
-    ///
-    /// (2)次に、返却用ノードを計算する。
-    ///
-    /// `previous_result` は `(inputData, lattice)`。
     #[must_use]
     pub fn kana2lattice_no_change(
         &mut self,

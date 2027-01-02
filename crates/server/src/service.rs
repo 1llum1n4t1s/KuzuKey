@@ -1,5 +1,3 @@
-//! gRPC のサービス。変換は時間がかかるので、`spawn_blocking` の中で行う。
-
 use std::future::Future as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,17 +23,14 @@ use crate::engine::Engine;
 use crate::neural_model::NeuralModel;
 use crate::rewrite::{RewriteStream, Rewriter};
 
-/// 確定してから、学習をファイルに書くまでの時間。続けて確定する間は、まとめて 1 回で書く
 const SAVE_DELAY: Duration = Duration::from_secs(5);
 
-/// 予測の温めで、1 字の読みの間に空ける時間
 const WARM_PAUSE: Duration = Duration::from_millis(5);
 
 pub struct MyKuzukeyService {
     engine: Arc<Mutex<Engine>>,
     order: Arc<tokio::sync::Mutex<()>>,
     settings_file: Option<PathBuf>,
-    /// 学習を全部消すことを許す exe
     settings_app: Option<PathBuf>,
     context_at_start: Arc<AtomicBool>,
     dictionary_sync: OnceLock<Arc<crate::dictionary_sync::Waker>>,
@@ -43,7 +38,6 @@ pub struct MyKuzukeyService {
     neural_model: OnceLock<NeuralModel>,
 }
 
-/// エンジンが panic して poison になっていたら、入力中の状態を捨てて使い続ける。
 fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|poisoned| {
         let mut guard = poisoned.into_inner();
@@ -67,19 +61,16 @@ impl MyKuzukeyService {
         }
     }
 
-    /// 言い換えのモデルの取得を受け持つ（2 回目以降は何もしない）。
     pub fn start_rewrite(&self) {
         self.rewriter
             .get_or_init(|| Arc::new(Rewriter::start(self.settings_file.clone())));
     }
 
-    /// ニューラル変換のモデルの取得を受け持つ（2 回目以降は何もしない）。
     pub fn start_neural_model(&self) {
         self.neural_model.get_or_init(|| {
             let engine = Arc::clone(&self.engine);
             let context_at_start = Arc::clone(&self.context_at_start);
             NeuralModel::start(self.settings_file.clone(), move || {
-                // 読み込みの間、変換を待たせない
                 #[cfg(feature = "zenzai")]
                 if let Some(directory) = crate::neural_model::directory() {
                     crate::sentence_model::refresh(&directory);
@@ -99,8 +90,6 @@ impl MyKuzukeyService {
         });
     }
 
-    /// ユーザー辞書の同期のスレッドを始める（2 回目以降は何もしない）。同期は変換用のロックの外で動き、
-    /// 回ごとにロックを取って、辞書が変わっていれば読み直し、読めなかった設定と辞書も読み直す。
     pub fn start_dictionary_sync(&self) {
         self.dictionary_sync.get_or_init(|| {
             let engine = Arc::clone(&self.engine);
@@ -113,14 +102,12 @@ impl MyKuzukeyService {
         });
     }
 
-    /// 設定アプリとみなす exe を差し替える（テスト用）。
     #[must_use]
     pub fn with_settings_app(mut self, exe: PathBuf) -> Self {
         self.settings_app = Some(exe);
         self
     }
 
-    /// 設定と辞書を読み直させる。`reset_learning` なら、学習した入力履歴も消す。
     pub async fn apply_config(&self, reset_learning: bool) -> Result<(), Status> {
         if let Some(rewriter) = self.rewriter.get() {
             rewriter.config_changed();
@@ -155,8 +142,6 @@ impl MyKuzukeyService {
         self.in_order(move || operation(&mut lock(&engine))).await
     }
 
-    /// `work` を、呼ばれた順に 1 つずつ別のスレッドで行う。列に並んだ後は、要求の future が捨てられても行う
-    /// （確定の学習を失わないため）。
     #[allow(clippy::result_large_err)]
     async fn in_order<T: Send + 'static>(
         &self,
@@ -180,8 +165,6 @@ impl MyKuzukeyService {
             .map_err(|error| Status::internal(format!("conversion failed: {error}")))
     }
 
-    /// `run` の後、まだ書いていない学習があれば保存を予約する。予約まで同じスレッドで行うので、接続が切れて
-    /// 要求の future が捨てられても保存される。
     #[allow(clippy::result_large_err)]
     async fn run_and_save<T: Send + 'static>(
         &self,
@@ -203,7 +186,6 @@ impl MyKuzukeyService {
         .await
     }
 
-    /// 1 字の読みの辞書の予測を、要求を待たせないように 1 つずつ引いて覚えさせる。
     pub fn warm_predictions_later(&self) {
         let engine = Arc::clone(&self.engine);
         tokio::task::spawn_blocking(move || {
@@ -215,7 +197,6 @@ impl MyKuzukeyService {
     }
 }
 
-/// 後で、学習をまとめて保存する。
 fn save_learning_later(runtime: &tokio::runtime::Handle, engine: Arc<Mutex<Engine>>) {
     runtime.spawn(async move {
         tokio::time::sleep(SAVE_DELAY).await;
@@ -624,7 +605,6 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        // 最初のファイルができても、保存はまだ続いている
         drop(lock(&service.engine));
         drop(service);
         std::fs::remove_dir_all(&directory).unwrap();

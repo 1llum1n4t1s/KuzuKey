@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConversionAlgorithms/LatticeTests.swift`
-//!
-//! 期待値は元のまま。添字の確認は `indices[i]`（範囲外は停止）を `get(i)` に置き換えた。
-
 use kana_kanji_converter::conversion_algorithms::{DualIndex, LatticeDualIndexMap};
 use kana_kanji_converter::input_management::{
     ComposingText, InputElement, InputPiece, InputStyle, InputStyleManager, InputTable,

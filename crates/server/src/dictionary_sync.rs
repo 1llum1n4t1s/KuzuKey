@@ -1,11 +1,3 @@
-//! ユーザー辞書の同期の専用スレッド。同期フォルダーを読み書きし、他の PC の変更を取り込むのは server だけ。
-//!
-//! 変換用のロックの外で動き、毎回呼び出し側（`refresh`）を呼ぶ。`refresh` は、辞書が変わったときと、
-//! 読めなかった設定と辞書があるときに、変換エンジンに読み直させる。
-//! 起動の 10 秒後に 1 回、以後は 60 秒ごと（フォルダーの失敗の後は 5 分あけて）と、UpdateConfig で起こされたときに
-//! 1 回行う。ファイルの監視はしない。1 回の流れは `user_dictionary_sync::run`。Google ドライブにつないでいるときは、
-//! その前後の受け取りと送信を含めて `google_drive::sync`。
-
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -26,10 +18,8 @@ const START_DELAY: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(60);
 const FOLDER_FAILURE_DELAY: Duration = Duration::from_secs(5 * 60);
 const BUSY_DELAY: Duration = Duration::from_secs(5);
-/// 続けて busy でもこの回数までは短い間隔でやり直す（それ以上は直らない原因とみなし、`POLL` に戻す）
 const BUSY_RETRIES: u32 = 3;
 
-/// スレッドを起こす合図。待っている間に鳴らされたら、次の待ちはすぐ終わる。
 #[derive(Default)]
 pub struct Waker {
     pending: Mutex<bool>,
@@ -44,7 +34,6 @@ impl Waker {
         }
     }
 
-    /// 起こされるか `timeout` が過ぎるまで待つ。
     pub(crate) fn wait(&self, timeout: Duration) {
         let Ok(mut pending) = self.pending.lock() else {
             std::thread::sleep(timeout);
@@ -61,8 +50,6 @@ impl Waker {
     }
 }
 
-/// 同期のスレッドを始める。`refresh` は回ごとに呼び、`user_dictionary.json` が変わったかを渡す
-/// （変換エンジンの辞書の読み直しと、読めなかった設定・辞書の読み直し）。
 pub fn spawn(
     settings_file: Option<PathBuf>,
     refresh: impl Fn(bool) + Send + 'static,
@@ -203,7 +190,6 @@ fn worker(settings_file: Option<&Path>, refresh: &dyn Fn(bool), waker: &Waker) {
     }
 }
 
-/// 1 回の同期。途中で panic しても、スレッドを止めない。
 fn run_guarded(
     settings: &DictionarySyncSettings,
     paths: &Paths,
@@ -228,7 +214,6 @@ fn run_guarded(
     guarded(memory, |memory| run::run_once(&context, memory))
 }
 
-/// Google ドライブの同期 1 回。許可が無い（このビルドで使えないときも）なら、ログインを求める。
 fn run_drive_guarded(cycle: &Cycle<'_>, drive: &mut Option<Drive>, memory: &mut Memory) -> Outcome {
     if drive.is_none() {
         *drive = auth::client_secret()
@@ -248,7 +233,6 @@ fn run_drive_guarded(cycle: &Cycle<'_>, drive: &mut Option<Drive>, memory: &mut 
     outcome
 }
 
-/// ログに残す失敗の種別（語・コメント・パスは書かない）。同じ種別は、同期がうまくいくまで 1 回だけ返す。
 fn first_failure(logged: &mut Vec<ErrorKind>, error: Option<ErrorKind>) -> Option<ErrorKind> {
     let Some(error) = error else {
         logged.clear();
@@ -261,7 +245,6 @@ fn first_failure(logged: &mut Vec<ErrorKind>, error: Option<ErrorKind>) -> Optio
     Some(error)
 }
 
-/// 短い間隔でやり直す。続けて `BUSY_RETRIES` 回を超えたら、`POLL` のままにする。
 fn retry_soon(busy_runs: &mut u32, delay: &mut Duration) {
     *busy_runs = busy_runs.saturating_add(1);
     if *busy_runs <= BUSY_RETRIES {
@@ -269,7 +252,6 @@ fn retry_soon(busy_runs: &mut u32, delay: &mut Duration) {
     }
 }
 
-/// 同期 1 回分。panic しても失敗の結果にして返す。
 fn guarded(memory: &mut Memory, run: impl FnOnce(&mut Memory) -> Outcome) -> Outcome {
     catch_unwind(AssertUnwindSafe(|| run(memory))).unwrap_or_else(|_| {
         memory.reset();
@@ -281,15 +263,12 @@ fn guarded(memory: &mut Memory, run: impl FnOnce(&mut Memory) -> Outcome) -> Out
     })
 }
 
-/// 読み直し。途中で panic しても、スレッドを止めない。engine は読み直せなかった印を読む前に下ろすので、
-/// panic した読み直しを自動で繰り返さない。
 fn reload_guarded(refresh: &dyn Fn(bool), dictionary_changed: bool) {
     if catch_unwind(AssertUnwindSafe(|| refresh(dictionary_changed))).is_err() {
         shared::log_error!("Reloading the settings or the user dictionary panicked");
     }
 }
 
-/// 同期の行き先（フォルダーと Google ドライブの接続）の変化を見て、前の行き先の記録を忘れる必要を持つ。
 #[derive(Default)]
 struct Destination {
     current: Option<(String, String)>,
@@ -297,7 +276,6 @@ struct Destination {
 }
 
 impl Destination {
-    /// 前に見た行き先から変わっていれば `true`。最初に見た値は、変わったとみなさない。
     fn observe(&mut self, settings: &DictionarySyncSettings) -> bool {
         let next = (settings.folder.clone(), settings.drive_connection.clone());
         let changed = self
@@ -309,7 +287,6 @@ impl Destination {
         changed
     }
 
-    /// 忘れる必要があれば `forget` を行う。成功するまで、必要の印を残す。
     fn forget_old<E>(&mut self, forget: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
         if self.forget {
             forget()?;

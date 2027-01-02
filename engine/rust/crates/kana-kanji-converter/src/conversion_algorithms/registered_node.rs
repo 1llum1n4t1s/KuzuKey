@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/RegisteredNode.swift`
-
 use std::sync::Arc;
 
 use super::lattice::LatticeRange;
@@ -10,12 +8,10 @@ use crate::dictionary_management::affinity::{LeftWords, carry};
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::entry::{CIDData, DicdataElement, DicdataElementMetadata};
 
-/// `UInt16(clamping:)`
 fn clamp_u16(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
 }
 
-/// `RegisteredNodePayload`: N-bestの複数経路で共通する辞書データと入力範囲を1回だけ保持する。
 #[derive(Debug)]
 pub struct RegisteredNodePayload {
     pub data: DicdataElement,
@@ -23,17 +19,12 @@ pub struct RegisteredNodePayload {
 }
 
 impl RegisteredNodePayload {
-    /// `init(data:range:)`
     #[must_use]
     pub fn new(data: DicdataElement, range: LatticeRange) -> Self {
         Self { data, range }
     }
 }
 
-/// `RegisteredNode`（元は `indirect enum`）。
-///
-/// 辞書データと入力範囲は、同じ `LatticeNode` から派生した N-best 経路間で共有する。
-/// `clone` は `prev` の鎖を共有する（元のボックスの共有と同じ）。
 #[derive(Clone, Debug)]
 pub struct RegisteredNode {
     payload: Arc<RegisteredNodePayload>,
@@ -41,12 +32,10 @@ pub struct RegisteredNode {
     total_value: PValue,
     candidate_utf8_count: u16,
     constraint_matched_utf8_count: u16,
-    /// 次の単語との相性を見るための、左の内容語
     left_words: LeftWords,
 }
 
 impl RegisteredNode {
-    /// `init(data:registered:totalValue:range:)`
     #[must_use]
     pub fn new(
         data: DicdataElement,
@@ -74,7 +63,6 @@ impl RegisteredNode {
         }
     }
 
-    /// `init(payload:registered:totalValue:constraintState:)`。`constraint_state` は `(matched, total)`。
     #[must_use]
     pub fn with_payload(
         payload: Arc<RegisteredNodePayload>,
@@ -109,7 +97,6 @@ impl RegisteredNode {
         }
     }
 
-    /// 得点だけを替えた写し。辞書データと `prev` の鎖は共有する。
     #[must_use]
     pub fn with_total_value(&self, total_value: PValue) -> Self {
         Self {
@@ -118,55 +105,46 @@ impl RegisteredNode {
         }
     }
 
-    /// `data`: このノードが保持する辞書データ
     #[must_use]
     pub fn data(&self) -> &DicdataElement {
         &self.payload.data
     }
 
-    /// 次の単語から見た、左の内容語
     #[must_use]
     pub fn left_words(&self) -> LeftWords {
         self.left_words
     }
 
-    /// `prev`: 1つ前のノードのデータ
     #[must_use]
     pub fn prev(&self) -> Option<&RegisteredNode> {
         self.prev.as_deref()
     }
 
-    /// `totalValue`: 始点からこのノードまでのコスト
     #[must_use]
     pub fn total_value(&self) -> PValue {
         self.total_value
     }
 
-    /// `candidateUTF8Count`
     #[must_use]
     pub fn candidate_utf8_count(&self) -> u16 {
         self.candidate_utf8_count
     }
 
-    /// `constraintMatchedUTF8Count`
     #[must_use]
     pub fn constraint_matched_utf8_count(&self) -> u16 {
         self.constraint_matched_utf8_count
     }
 
-    /// `range`: `composingText`の`input`で対応する範囲
     #[must_use]
     pub fn range(&self) -> LatticeRange {
         self.payload.range
     }
 
-    /// `static func BOSNode()`: 始点ノードを生成する関数
     #[must_use]
     pub fn bos_node() -> Self {
         Self::new(DicdataElement::bos_data(), None, 0.0, LatticeRange::zero())
     }
 
-    /// 確定した文の続きを変換するときの始点ノード（ADR-038）。`value` は、文頭から始めるときとの点数の差
     #[must_use]
     pub fn after_left(value: PValue, left_words: LeftWords) -> Self {
         Self {
@@ -176,7 +154,6 @@ impl RegisteredNode {
         }
     }
 
-    /// `static func fromLastCandidate(_:)`: 入力中、確定した部分を考慮した始点ノードを生成する関数
     #[must_use]
     pub fn from_last_candidate(candidate: &Candidate) -> Self {
         Self::new(
@@ -199,8 +176,6 @@ impl RegisteredNode {
         )
     }
 
-    /// `getCandidateData()`: ノードを遡り、`CandidateData`を構築する関数。
-    /// 文節単位の区切り情報を持った変換候補データを返す。
     #[must_use]
     pub fn get_candidate_data(&self) -> CandidateData {
         let mut chain: Vec<&RegisteredNode> = Vec::with_capacity(8);

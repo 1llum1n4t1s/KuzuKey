@@ -1,41 +1,21 @@
-//! `StringUtils.swift`: `StringProtocol` の拡張。
-//!
-//! Swift の正規表現（ICU）で書かれた判定は、Swift で全 ASCII・主要ブロックを実測して
-//! 同じ結果になる文字クラスの判定に置き換えている（`tests/swift_golden.rs`）。
-
 use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
 
 use crate::swift_unicode::is_replace_stop;
 
-/// `StringProtocol` の拡張。`str` に実装する。
 pub trait StringUtils {
-    /// ローマ字と数字のみかどうか。空文字列は `false`。
     fn only_roman_alphabet_or_number(&self) -> bool;
-    /// ローマ字のみかどうか。空文字列は `false`。
     fn only_roman_alphabet(&self) -> bool;
-    /// 英語辞書の検索キー。許可文字だけを確認し、記号やスペースの位置・個数は制限しない。
     fn is_english_dictionary_prefix(&self) -> bool;
-    /// 登録語は許可文字だけで構成され、英字を 1 文字以上含む。
     fn is_english_dictionary_word(&self) -> bool;
-    /// ローマ字を含むかどうか。空文字列は `false`。
     fn contains_roman_alphabet(&self) -> bool;
-    /// 英語として許容可能な文字のみで構成されているか。空文字列は `false`。
     fn is_english_sentence(&self) -> bool;
-    /// 仮名か。空文字列は `false`。
     fn is_kana(&self) -> bool;
-    /// ひらがなをすべてカタカナにした文字列。
     fn to_katakana(&self) -> String;
-    /// カタカナをすべてひらがなにした文字列。
     fn to_hiragana(&self) -> String;
-    /// テンプレートデータ用のエスケープ（`\` -> `\b`、NUL -> `\0`、改行 -> `\n`、タブ -> `\t`、
-    /// `,` -> `\c`、空白 -> `\s`、`"` -> `\d`）。
     fn template_data_specific_escaped(&self) -> String;
-    /// `template_data_specific_escaped` の逆変換。
     fn template_data_specific_unescaped(&self) -> String;
 }
 
-/// `isEnglishSentence` が許す文字:
-/// `[0-9a-zA-Z\n !'_<>\[\]{}*@`^|~="#$%&+(),\-./:;?’\\]`
 fn is_english_sentence_char(c: char) -> bool {
     c.is_ascii_alphanumeric()
         || matches!(
@@ -77,7 +57,6 @@ fn is_english_sentence_char(c: char) -> bool {
         )
 }
 
-/// `isEnglishDictionaryPrefix` が許す文字。
 fn is_english_dictionary_char(c: char) -> bool {
     c.is_ascii_alphanumeric()
         || matches!(
@@ -86,7 +65,6 @@ fn is_english_dictionary_char(c: char) -> bool {
         )
 }
 
-/// ハングルの音節（U+AC00...U+D7A3）を、初声・中声（・終声）に分ける。`decompose_canonical` は音節を分けない。
 fn decompose_hangul(c: char) -> Option<Vec<char>> {
     const S_BASE: u32 = 0xAC00;
     const T_COUNT: u32 = 28;
@@ -107,7 +85,6 @@ fn decompose_hangul(c: char) -> Option<Vec<char>> {
         .collect()
 }
 
-/// ハングル字母の組が書記素の中で続く（`prev` の直後に `next` が来ると 1 つにまとまる）か。
 fn hangul_continues(prev: char, next: char) -> bool {
     #[derive(PartialEq)]
     enum Kind {
@@ -138,7 +115,6 @@ fn hangul_continues(prev: char, next: char) -> bool {
     )
 }
 
-/// 一致の直後（`originals[last + 1]`）が置換を止めるか。結合文字などの表と、ハングル字母の続きで止まる。
 fn stops_replacement(originals: &[char], last: usize) -> bool {
     let next = originals.get(last + 1).copied();
     let prev = originals.get(last).copied();
@@ -146,8 +122,6 @@ fn stops_replacement(originals: &[char], last: usize) -> bool {
         || matches!((prev, next), (Some(p), Some(n)) if hangul_continues(p, n))
 }
 
-/// 正準分解したスカラー列。各スカラーが元の何番目のスカラーから来たかを `origin` に持つ。
-/// 結合文字の正準順序づけ（ccc の安定整列）も行うので、`unicode_normalization` の NFD と同じ並びになる。
 fn decompose_with_origin(text: &str) -> (Vec<char>, Vec<usize>) {
     let mut scalars: Vec<(char, usize)> = Vec::with_capacity(text.len());
     for (i, c) in text.chars().enumerate() {
@@ -176,19 +150,6 @@ fn decompose_with_origin(text: &str) -> (Vec<char>, Vec<usize>) {
     scalars.into_iter().unzip()
 }
 
-/// `Foundation` の `replacingOccurrences(of:with:)`。
-///
-/// Foundation と同じく、正規等価な文字列として一致を探す（`"か\u{3099}"` を `"が"` で探すと見つかり、
-/// `"\u{37E}"` を `";"` で、`"\u{212A}"` を `"K"` で探しても見つかる）。実装は、テキストと検索語を正準分解した列で比べ、
-/// 一致の始まりと終わりが元のスカラーの境目に当たるものだけを採る（元のスカラーの途中までの一致は採らない）。
-/// 一致しなかった部分は元の文字のまま出力する。
-///
-/// Swift で実測したところ、見つけた位置の直後に結合文字（Extend）が続くとその位置は置換されない
-/// （`",\u{301}"` は変わらない）。直前の文字は影響しない。置換した直後からは続けて探す（重ならない）。
-///
-/// 残る差: 一致の範囲が結合文字の正準順序づけで元のスカラーと入り交じる入力（検索語・テキストの結合文字の並びが
-/// 違うとき）は、元のスカラーの連続した範囲として採れるものだけを置換する。そうでない入力は置換しない
-/// （`tests/golden/replace.json` の入力では Swift と全件一致）。
 #[must_use]
 pub fn replacing_occurrences(text: &str, target: &str, replacement: &str) -> String {
     if target.is_empty() {
@@ -226,7 +187,6 @@ pub fn replacing_occurrences(text: &str, target: &str, replacement: &str) -> Str
     result
 }
 
-/// 分解列の `pos..pos + n` が、元のスカラーの連続した範囲をちょうど覆うならその範囲 `(first, last)` を返す。
 fn origin_span(origin: &[usize], pos: usize, n: usize) -> Option<(usize, usize)> {
     let inside = origin.get(pos..pos + n)?;
     let first = *inside.iter().min()?;

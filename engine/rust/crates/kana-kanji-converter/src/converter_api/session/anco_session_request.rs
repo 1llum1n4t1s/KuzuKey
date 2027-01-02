@@ -1,5 +1,3 @@
-//! `ConverterAPI/Session/AncoSessionRequest.swift`
-
 use swift_utils::characters;
 use swift_utils::float_parse::swift_float;
 use swift_utils::number_description::float_description;
@@ -8,21 +6,18 @@ use super::super::util::{
     drop_first, has_prefix_string, join, parse_isize, same_string, split_characters,
 };
 
-/// `AncoSessionRequest.HelpItem`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HelpItem {
     pub usage: String,
     pub description: String,
 }
 
-/// `AncoSessionRequest.SpecialInput`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpecialInput {
     EndOfText,
 }
 
 impl SpecialInput {
-    /// `init?(decoding:)`
     #[must_use]
     pub fn decoding(command: &str) -> Option<Self> {
         if same_string(command, "eot") {
@@ -32,7 +27,6 @@ impl SpecialInput {
         }
     }
 
-    /// `encodedCommand`
     #[must_use]
     pub const fn encoded_command(self) -> &'static str {
         match self {
@@ -41,7 +35,6 @@ impl SpecialInput {
     }
 }
 
-/// `AncoSessionRequest.TypoCorrection`
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypoCorrection {
     pub raw_command: String,
@@ -54,7 +47,6 @@ pub struct TypoCorrection {
     pub gamma: f32,
 }
 
-/// `AncoSessionRequest`
 #[derive(Clone, Debug, PartialEq)]
 pub enum AncoSessionRequest {
     Quit,
@@ -89,7 +81,6 @@ fn is_command(command: &str, short: &str, long: Option<&str>) -> bool {
 }
 
 impl AncoSessionRequest {
-    /// `helpItems`
     #[must_use]
     pub fn help_items() -> Vec<HelpItem> {
         [
@@ -129,7 +120,6 @@ impl AncoSessionRequest {
         .collect()
     }
 
-    /// `helpText`
     #[must_use]
     pub fn help_text() -> String {
         let body = Self::help_items()
@@ -140,7 +130,6 @@ impl AncoSessionRequest {
         format!("== anco session commands ==\n{body}")
     }
 
-    /// `init?(decoding:)`
     #[must_use]
     pub fn decoding(command: &str) -> Option<Self> {
         let eq = |name: &str| same_string(command, name);
@@ -303,7 +292,6 @@ impl AncoSessionRequest {
         })
     }
 
-    /// `encodedCommand`
     #[must_use]
     pub fn encoded_command(&self) -> String {
         match self {

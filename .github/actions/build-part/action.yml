@@ -3,7 +3,7 @@ description: 配布物を server・client・client-x86・settings・data に分�
 
 inputs:
   part:
-    description: server（変換サーバー）・client（IME の DLL・launcher・ui）・client-x86（32 ビットの IME の DLL）・settings（設定アプリ）・data（辞書・語釈・モデル・フォント）
+    description: server（変換サーバー）・client（IME の DLL・launcher・ui）・client-x86（32 ビットの IME の DLL）・settings（設定アプリ）・data（辞書・語釈・フォント）
     required: true
   save-cache:
     description: "'true' ならキャッシュを保存する（main の run だけで使う。版タグの run は main のキャッシュしか読めない）"
@@ -78,7 +78,6 @@ runs:
           data     = @('fetch_fonts', 'fetch_gloss', 'fetch_dictionary')
         }[$env:PART]
         if (-not $tasks) { throw "知らない part です: $env:PART" }
-        # 署名する版で空のままビルドすると、Google ドライブの同期が使えない版になる。
         if ($env:KUZUKEY_SIGN -eq '1' -and $env:PART -in 'server', 'settings' -and [string]::IsNullOrEmpty($env:KUZUKEY_GOOGLE_CLIENT_SECRET)) {
           throw 'GitHub の Environment release の Secrets にある KUZUKEY_GOOGLE_CLIENT_SECRET が空です。登録してから、もう一度実行してください。'
         }
@@ -94,7 +93,6 @@ runs:
         PART: ${{ inputs.part }}
       run: |
         $ErrorActionPreference = 'Stop'
-        # post_build が読む場所のまま置く。
         $files = @{
           server   = @('target/release/kuzukey-server.exe')
           client   = @('target/release/kuzukey_windows.dll', 'target/release/launcher.exe', 'target/release/ui.exe')

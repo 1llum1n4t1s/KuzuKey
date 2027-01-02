@@ -1,30 +1,19 @@
-//! 日本語 WordNet（wnja）の XML（WN-LMF）から、語釈を取り出す。
-//!
-//! 語（`LexicalEntry`）が持つ語義（`Sense`）は、概念（`Synset`）の番号で語釈（`Definition`）につながる。
-//! 配布される XML は 1 行に 1 つのタグなので、行ごとに読む。
-
 use std::collections::{BTreeMap, HashMap};
 
-/// 1 つの語の 1 つの読みに残す語義の数。
 const MAX_SENSES_PER_READING: usize = 5;
-/// 用例の文字数。超えるものは使わない。
 const MAX_EXAMPLE_CHARS: usize = 100;
-/// これより確かさの低い語義（機械の照合で疑わしいとされたもの）は使わない。
 const MIN_CONFIDENCE: f32 = 0.6;
 
 #[derive(Default)]
 struct Entry {
-    /// 表記（見出しと、かなでない別表記）。
     forms: Vec<String>,
     reading: String,
     pos: String,
     adjective: String,
     sahen: bool,
-    /// 概念の番号と、文章での使用回数。
     senses: Vec<(String, u32)>,
 }
 
-/// 表記ごとの `読み<TAB>品詞<TAB>語釈` の行。語義は、文章でよく使われる順に並べる。
 pub fn extract(xml: &str) -> BTreeMap<String, String> {
     let (definitions, examples) = definitions(xml);
     let mut found = BTreeMap::<String, Vec<String>>::new();
@@ -113,7 +102,6 @@ fn add(
     }
 }
 
-/// 活用する語の語幹（末尾のかなを除いたもの）。全部がかなの語は、そのまま。
 fn stem(form: &str) -> &str {
     let stem = form.trim_end_matches(|c| matches!(c, 'ぁ'..='ゖ'));
     if stem.is_empty() {
@@ -135,7 +123,6 @@ fn part_of_speech(entry: &Entry) -> &'static str {
     }
 }
 
-/// 概念の番号ごとの、日本語の語釈（1 つ目）と、その概念の用例。
 fn definitions(xml: &str) -> (HashMap<String, String>, HashMap<String, Vec<String>>) {
     let mut found = HashMap::new();
     let mut examples: HashMap<String, Vec<String>> = HashMap::new();
@@ -173,7 +160,6 @@ fn attribute(line: &str, name: &str) -> Option<String> {
     Some(crate::unescape(rest.split_once('"')?.0))
 }
 
-/// `<タグ>文字</タグ>` の文字。
 fn text(line: &str) -> Option<String> {
     let (_, rest) = line.split_once('>')?;
     Some(crate::unescape(rest.rsplit_once("</")?.0.trim()))

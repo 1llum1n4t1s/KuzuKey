@@ -1,8 +1,3 @@
-//! `anco` の入口（引数の解析・文言・終了コード・辞書が無いときの扱い）の確認。
-//!
-//! 期待値は元の `CliTool.exe` の実出力（`app-cases/` の記録と同じ内容）。辞書の中身を使う変換そのものは、
-//! `rust-anything app replay` の `app-cases/` の全ケースで確かめている。
-
 use std::io::Cursor;
 use std::path::PathBuf;
 
@@ -35,7 +30,6 @@ fn run_with(args: &[&str], stdin: &str, bundle: PathBuf) -> Ran {
     }
 }
 
-/// 辞書が無い環境で動かす
 fn run(args: &[&str]) -> Ran {
     run_with(
         args,

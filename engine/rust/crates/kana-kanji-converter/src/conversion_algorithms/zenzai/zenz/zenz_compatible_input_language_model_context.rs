@@ -1,5 +1,3 @@
-//! `Zenz/ZenzCompatibleInputLanguageModelContext.swift`
-
 use efficient_ngram::{EfficientNGram, ZenzTokenizer};
 use swift_utils::{Character, characters};
 
@@ -7,18 +5,12 @@ use super::neural_runtime::NeuralToken;
 use super::utf8_strict;
 use super::zenz_context::ZenzContext;
 
-/// `struct ZenzFiniteHistoryCacheDescriptor`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ZenzFiniteHistoryCacheDescriptor {
     pub namespace: String,
     pub token_limit: isize,
 }
 
-/// `protocol ZenzCompatibleInputLanguageModelContext`
-///
-/// typo correction から見た入力言語モデルの共通インターフェース。
-/// 文字列の token 化、語彙の参照、次 token の対数確率分布の取得だけを抽象化する。
-/// Swift では `nextLogProbs` が `func`（参照型の内部状態を使う）だが、Rust では `&mut self` にする。
 pub trait ZenzCompatibleInputLanguageModelContext {
     fn vocab_size(&self) -> usize;
     fn encode_raw(&self, text: &str) -> Vec<i64>;
@@ -28,13 +20,11 @@ pub trait ZenzCompatibleInputLanguageModelContext {
         prompt_token_ids: &[i64],
         emitted_token_ids: &[i64],
     ) -> Option<Vec<f32>>;
-    /// 既定は `nil`
     fn finite_history_cache_descriptor(&self) -> Option<ZenzFiniteHistoryCacheDescriptor> {
         None
     }
 }
 
-/// `struct NGramContext`
 pub struct NGramContext {
     model: EfficientNGram,
     tokenizer: ZenzTokenizer,
@@ -43,7 +33,6 @@ pub struct NGramContext {
 }
 
 impl NGramContext {
-    /// `init(model:cacheNamespace:historyTokenLimit:tokenizer:)`
     #[must_use]
     pub fn new(
         model: EfficientNGram,
@@ -164,7 +153,6 @@ impl ZenzCompatibleInputLanguageModelContext for ZenzContext {
         let full_token_ids: Vec<NeuralToken> = prompt_token_ids
             .iter()
             .chain(emitted_token_ids.iter())
-            // INFALLIBLE: Swift の `NeuralToken($0)` は Int32 に収まらないと停止する。収まる値だけが来る。
             .map(|id| NeuralToken::try_from(*id).unwrap_or(NeuralToken::MAX))
             .collect();
         if full_token_ids.is_empty() {
@@ -176,7 +164,6 @@ impl ZenzCompatibleInputLanguageModelContext for ZenzContext {
         let mut logit_values: Vec<f32> = vec![0.0; vocab_size];
         let mut max_logit: f32 = f32::NEG_INFINITY;
         for (index, slot) in logit_values.iter_mut().enumerate() {
-            // INFALLIBLE: ロジットは語彙数の行を 1 つ持つ。範囲外なら Swift も停止する。
             let value = *super::super::super::trap::at_ref(&logits, index);
             *slot = value;
             if value > max_logit {

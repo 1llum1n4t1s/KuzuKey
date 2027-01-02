@@ -1,5 +1,3 @@
-//! `Sources/KanaKanjiConverterModule/InputManagement/`
-
 pub mod composing_text;
 pub mod input_piece;
 pub mod input_style;

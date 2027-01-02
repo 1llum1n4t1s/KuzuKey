@@ -1,5 +1,3 @@
-//! WinHTTP の https 通信（Windows のプロキシの設定を使う）。リダイレクトはたどらない。
-
 use std::ffi::c_void;
 use std::io;
 use std::ptr::{null, null_mut};
@@ -14,7 +12,6 @@ use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_QUERY_STATUS_CODE,
 };
 
-/// 応答の本文の上限。同期するファイル（64 MiB まで）が入る大きさ。
 const MAX_RESPONSE_BYTES: usize = user_dictionary_sync::format::MAX_FILE_BYTES as usize + 1;
 
 #[derive(Debug)]
@@ -32,14 +29,10 @@ pub struct Response {
     pub location: Option<String>,
 }
 
-/// 通信の口。テストでは偽物に差し替える。
 pub trait Transport: Send + Sync {
-    /// # Errors
-    /// 送れない・応答を受け取れないとき。状態コードが失敗でも `Ok`。
     fn send(&self, request: &Request<'_>) -> io::Result<Response>;
 }
 
-/// `https://host/path?query` を、ホストとそれより後に分ける。ポートや利用者名の付いたものは使わない。
 pub(crate) fn split(url: &str) -> Option<(&str, &str)> {
     let rest = url.strip_prefix("https://")?;
     let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));

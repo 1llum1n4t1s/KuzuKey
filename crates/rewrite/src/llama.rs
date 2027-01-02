@@ -1,9 +1,3 @@
-//! 推論。言い方ごとの固定部は一度だけ読み、その時点の状態を保存して、要求のたびに戻して使い回す。
-//!
-//! context に置く sequence は 1 本だけにする（固定部を別の sequence に置いて複製すると、ほかの sequence が
-//! あることで logits がずれる）。
-//! 戻した状態から読んだ結果は、同じ位置で分けて読んだ結果と一致する。
-
 use std::num::NonZeroU32;
 use std::path::Path;
 
@@ -22,14 +16,12 @@ const CONTEXT: u32 = 4096;
 const BATCH: usize = 512;
 const THREADS: i32 = 4;
 const SEQUENCE: i32 = 0;
-/// 案の長さの上限（トークン）。
 const MAX_OUTPUT: usize = 512;
 
 pub struct Generator {
     model: &'static LlamaModel,
     context: LlamaContext<'static>,
     batch: LlamaBatch<'static>,
-    /// 固定部を読んだ後の状態と、固定部の長さ（言い方ごと）
     fixed: [Option<(SeqState, usize)>; Style::COUNT],
 }
 
@@ -38,10 +30,6 @@ fn text_of(error: impl std::fmt::Display) -> String {
 }
 
 impl Generator {
-    /// モデルを読む。モデルはプロセスの終わりまで手放さない（メモリはプロセスを終えて返す）。
-    ///
-    /// # Errors
-    /// モデルを読めないとき。
     pub fn load(path: &Path) -> Result<Self, String> {
         let mut backend = LlamaBackend::init().map_err(text_of)?;
         backend.void_logs();
@@ -66,8 +54,6 @@ impl Generator {
         })
     }
 
-    /// `tokens` を `start` の位置から読む。`logits` なら最後のトークンの確率を残す。
-    /// `cancelled` が true を返したら、途中でやめて false。
     fn decode(
         &mut self,
         tokens: &[LlamaToken],
@@ -96,7 +82,6 @@ impl Generator {
         Ok(true)
     }
 
-    /// context を固定部を読んだ直後の状態にして、固定部の長さを返す。取り消されたら `None`。
     fn prepare(
         &mut self,
         style: Style,
@@ -125,10 +110,6 @@ impl Generator {
         Ok(Some(tokens.len()))
     }
 
-    /// `text` の案のトークン列。取り消されたときと、上限までに終わらなかったときは `None`。
-    ///
-    /// # Errors
-    /// 推論に失敗したとき。
     pub fn generate(
         &mut self,
         style: Style,
@@ -173,7 +154,6 @@ impl Generator {
         Ok(None)
     }
 
-    /// トークン列の文章。
     pub fn text(&self, tokens: &[LlamaToken]) -> String {
         let vocab = self.model.vocab();
         let bytes: Vec<u8> = tokens

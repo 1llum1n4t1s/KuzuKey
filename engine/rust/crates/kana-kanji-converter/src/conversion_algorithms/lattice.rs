@@ -1,9 +1,3 @@
-//! `ConversionAlgorithms/Lattice.swift`
-//!
-//! `LatticeNode` は Swift では class で、`prefix`・`suffix`・`merge` や前回のラティスと今回のラティスの間で
-//! 同じノードを共有し、非 mutating のまま中身を書き換える。Rust では [`LatticeNodeRef`]（共有ハンドル）で
-//! 同じ性質を再現する。`Lattice` の `clone` はノードを共有する（深いコピーにしない）。
-
 use std::collections::HashMap;
 
 use super::lattice_node::{LatticeNode, LatticeNodeRef};
@@ -11,9 +5,6 @@ use super::registered_node::RegisteredNode;
 use super::trap::{at_mut, at_ref, sub};
 use crate::input_management::{ComposingCount, ComposingText};
 
-/// `LatticeNodeArray`: 同じ位置から始まるノードの列（input 添字のものと surface 添字のもの）
-///
-/// ラティスが持つ列を借りるだけで、取り出すたびに複製しない。
 #[derive(Clone, Copy, Default)]
 pub struct LatticeNodeArray<'a> {
     pub input_indexed_nodes: &'a [LatticeNodeRef],
@@ -21,14 +12,12 @@ pub struct LatticeNodeArray<'a> {
 }
 
 impl LatticeNodeArray<'_> {
-    /// `makeIterator()`: input 添字のノード、surface 添字のノードの順
     pub fn iter(&self) -> impl Iterator<Item = &LatticeNodeRef> {
         self.input_indexed_nodes
             .iter()
             .chain(self.surface_indexed_nodes.iter())
     }
 
-    /// `Sequence.filter`
     #[must_use]
     pub fn filtered(
         &self,
@@ -55,7 +44,6 @@ impl<'a> IntoIterator for &LatticeNodeArray<'a> {
     }
 }
 
-/// `LatticeDualIndexMap.DualIndex`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DualIndex {
     InputIndex(usize),
@@ -67,7 +55,6 @@ pub enum DualIndex {
 }
 
 impl DualIndex {
-    /// `inputIndex`
     #[must_use]
     pub fn input_index(self) -> Option<usize> {
         match self {
@@ -79,7 +66,6 @@ impl DualIndex {
         }
     }
 
-    /// `surfaceIndex`
     #[must_use]
     pub fn surface_index(self) -> Option<usize> {
         match self {
@@ -93,7 +79,6 @@ impl DualIndex {
     }
 }
 
-/// `LatticeDualIndexMap`
 #[derive(Clone, Debug)]
 pub struct LatticeDualIndexMap {
     input_index_to_surface_index_map: HashMap<usize, usize>,
@@ -102,11 +87,6 @@ pub struct LatticeDualIndexMap {
 }
 
 impl LatticeDualIndexMap {
-    /// `init(_:)`
-    ///
-    /// 元は `Dictionary(inputToSurface.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })`。
-    /// 同じ surface 添字に複数の input 添字が対応するとき、どれが残るかは元ではハッシュ順（実行ごとに変わる）。
-    /// Rust は input 添字の昇順で最初のものを残す（ADR-010: 決まった順に固定する）。
     #[must_use]
     pub fn new(composing_text: &ComposingText) -> Self {
         if composing_text.has_identity_input_surface_index_mapping() {
@@ -131,7 +111,6 @@ impl LatticeDualIndexMap {
         }
     }
 
-    /// `dualIndex(for:)`
     #[must_use]
     pub fn dual_index(&self, lattice_index: LatticeIndex) -> DualIndex {
         if self.is_identity {
@@ -166,7 +145,6 @@ impl LatticeDualIndexMap {
         }
     }
 
-    /// `indices(inputCount:surfaceCount:)`
     #[must_use]
     pub fn indices(&self, input_count: usize, surface_count: usize) -> Vec<DualIndex> {
         if self.is_identity {
@@ -204,7 +182,6 @@ impl LatticeDualIndexMap {
     }
 }
 
-/// `Lattice`
 #[derive(Clone, Default)]
 pub struct Lattice {
     input_indexed_nodes: Vec<Vec<LatticeNodeRef>>,
@@ -212,16 +189,11 @@ pub struct Lattice {
 }
 
 impl Lattice {
-    /// `init()`
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// `init(inputCount:surfaceCount:rawNodes:)`
-    ///
-    /// `raw_nodes` の各要素の先頭のノードの開始位置で、input 添字か surface 添字かと位置を決める。
-    /// 範囲外の位置は元と同じく停止する。
     #[must_use]
     pub fn with_raw_nodes<N: Into<LatticeNodeRef>>(
         input_count: usize,
@@ -250,8 +222,6 @@ impl Lattice {
         lattice
     }
 
-    /// `prefix(inputCount:surfaceCount:)`: 先頭の `input_count`・`surface_count` 個の位置のノードのうち、
-    /// 終端がそれ以内のものだけを残す。
     #[must_use]
     pub fn prefix(&self, input_count: usize, surface_count: usize) -> Self {
         let filter = |node: &LatticeNodeRef| match node.lock().range.end_index() {
@@ -276,7 +246,6 @@ impl Lattice {
         }
     }
 
-    /// `suffix(inputCount:surfaceCount:)`
     #[must_use]
     pub fn suffix(&self, input_count: usize, surface_count: usize) -> Self {
         fn suffix_of(nodes: &[Vec<LatticeNodeRef>], count: usize) -> Vec<Vec<LatticeNodeRef>> {
@@ -289,7 +258,6 @@ impl Lattice {
         }
     }
 
-    /// `predicate` を満たすノードだけの写し。ノードは元と共有する（本家に無い。ADR-068）
     #[must_use]
     pub fn filtered(&self, mut predicate: impl FnMut(&LatticeNodeRef) -> bool) -> Self {
         let mut filter = |nodes: &Vec<LatticeNodeRef>| {
@@ -305,7 +273,6 @@ impl Lattice {
         }
     }
 
-    /// `merge(_:)`
     pub fn merge(&mut self, lattice: &Self) {
         fn merge_into(target: &mut Vec<Vec<LatticeNodeRef>>, source: &[Vec<LatticeNodeRef>]) {
             for (index, node_array) in source.iter().enumerate() {
@@ -327,8 +294,6 @@ impl Lattice {
         );
     }
 
-    /// `resetNodeStates()`: 探索で変化した状態をすべて削除する。ノードは共有されているので、
-    /// このラティスから切り出した他のラティスのノードも同じく初期化される。
     pub fn reset_node_states(&self) {
         for nodes in self
             .input_indexed_nodes
@@ -346,7 +311,6 @@ impl Lattice {
         }
     }
 
-    /// `subscript(index:)`（添字が範囲外なら停止する）
     #[must_use]
     pub fn at(&self, index: DualIndex) -> LatticeNodeArray<'_> {
         let i_nodes: &[LatticeNodeRef] = index
@@ -361,7 +325,6 @@ impl Lattice {
         }
     }
 
-    /// `indexedNodes(indices:)`: `(isHead, nodes)`。`isHead` は input も surface も添字が 0 のとき（片方だけ 0 なら偽）。
     pub fn indexed_nodes<'a>(
         &'a self,
         indices: &'a [DualIndex],
@@ -374,7 +337,6 @@ impl Lattice {
         })
     }
 
-    /// `makeIterator()`: surface 添字の位置を先頭から全部、続けて input 添字の位置を先頭から全部。
     pub fn iter(&self) -> impl Iterator<Item = LatticeNodeArray<'_>> + '_ {
         let surface = self
             .surface_indexed_nodes
@@ -393,7 +355,6 @@ impl Lattice {
         surface.chain(input)
     }
 
-    /// `isEmpty`
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.input_indexed_nodes.is_empty() && self.surface_indexed_nodes.is_empty()
@@ -406,7 +367,6 @@ impl From<LatticeNode> for LatticeNodeRef {
     }
 }
 
-/// `Lattice.LatticeIndex`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LatticeIndex {
     Surface(usize),
@@ -414,35 +374,29 @@ pub enum LatticeIndex {
 }
 
 impl LatticeIndex {
-    /// `isZero`
     #[must_use]
     pub fn is_zero(self) -> bool {
         self == Self::Surface(0) || self == Self::Input(0)
     }
 }
 
-/// `Lattice.LatticeRange`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LatticeRange {
     Surface { from: isize, to: isize },
     Input { from: isize, to: isize },
 }
 
-/// 添字として使う位置。元の `Int` が負のとき、添字に使った所で停止する。
 #[expect(clippy::expect_used, reason = "Swift の配列は負の添字で停止する")]
 fn index_of(value: isize) -> usize {
-    // INFALLIBLE: 元は負の添字で配列アクセスが停止する。
     usize::try_from(value).expect("negative lattice index")
 }
 
 impl LatticeRange {
-    /// `static var zero`
     #[must_use]
     pub const fn zero() -> Self {
         Self::Input { from: 0, to: 0 }
     }
 
-    /// `count`
     #[must_use]
     pub fn count(self) -> ComposingCount {
         match self {
@@ -451,7 +405,6 @@ impl LatticeRange {
         }
     }
 
-    /// `startIndex`
     #[must_use]
     pub fn start_index(self) -> LatticeIndex {
         match self {
@@ -460,7 +413,6 @@ impl LatticeRange {
         }
     }
 
-    /// `endIndex`
     #[must_use]
     pub fn end_index(self) -> LatticeIndex {
         match self {
@@ -469,9 +421,6 @@ impl LatticeRange {
         }
     }
 
-    /// `offseted(inputOffset:surfaceOffset:)`
-    ///
-    /// 元と同じく、負の位置も持てる（添字として使うとき、`start_index`・`end_index` で停止する）。
     #[must_use]
     pub fn offseted(self, input_offset: isize, surface_offset: isize) -> Self {
         match self {

@@ -1,5 +1,3 @@
-//! 文節変換の状態と、文節への区切り方。
-
 use kana_kanji_converter::converter_api::Candidate;
 use kana_kanji_converter::dictionary_management::dicdata_store::DicdataStore;
 use kana_kanji_converter::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
@@ -11,7 +9,6 @@ use swift_utils::{character_count, Character};
 use crate::corrections::Kind;
 use crate::digits::{self, Widths};
 
-/// 候補が、学習で覚えた語を含むか。
 pub(crate) fn learned(candidate: &Candidate) -> bool {
     candidate.data.iter().any(|element| {
         element
@@ -20,29 +17,22 @@ pub(crate) fn learned(candidate: &Candidate) -> bool {
     })
 }
 
-/// 文節の候補。学習しないもの（ひらがな・カタカナ）は `candidate` が None。
 pub(crate) struct Choice {
     pub text: String,
     pub candidate: Option<Candidate>,
-    /// F6〜F10 などで指定した文字列。数字の幅を、打ったときの幅に直さない
     pub literal: bool,
-    /// 校正支援が足した候補の説明（`proofread::Kind::label`）。それ以外は空
     pub note: &'static str,
 }
 
 pub(crate) struct Unit {
     pub reading: String,
-    /// 0 番目は区切ったときの文字列。伸び縮みして作り直した文節は、候補を並べるまで空
     pub choices: Vec<Choice>,
     pub selected: usize,
-    /// 変換した候補まで並べたか（注目したときに 1 回だけ並べる）
     pub listed: bool,
-    /// 利用者が決定した文節（注目も区切り直しもしない）
     pub decided: bool,
 }
 
 impl Choice {
-    /// 画面に出す文字列。
     fn shown(&self, widths: &Widths, skip: usize) -> String {
         match &self.candidate {
             _ if self.literal => self.text.clone(),
@@ -63,7 +53,6 @@ impl Unit {
         }
     }
 
-    /// 同じ文字列の候補が無ければ足す。
     pub fn push(&mut self, choice: Choice) {
         if self
             .choices
@@ -74,8 +63,6 @@ impl Unit {
         }
     }
 
-    /// 校正支援の候補を、0 番目（区切ったときの文字列）のすぐ後ろに置く。同じ文字列の候補が
-    /// あれば、それを動かして印を付ける。選んでいる候補は変えない。
     pub fn insert_note(&mut self, mut choice: Choice) {
         if self.choices.is_empty() {
             return;
@@ -107,21 +94,17 @@ impl Unit {
         self.choices.get(self.selected)
     }
 
-    /// 選んでいるのが変換の候補か。かなのまま・F6〜F10 などの文字列なら false。
     pub fn is_candidate(&self) -> bool {
         self.chosen()
             .is_some_and(|choice| choice.candidate.is_some())
     }
 
-    /// 選んだ候補の単語。かなのままの候補など、単語が分からなければ空。
     pub fn words(&self) -> Vec<DicdataElement> {
         self.chosen()
             .and_then(|choice| choice.candidate.as_ref())
             .map_or_else(Vec::new, |candidate| candidate.data.clone())
     }
 
-    /// 全角で打った数字があるときは、候補を見える文字列にそろえる。同じ表記は 1 つにまとめ、
-    /// 数字だけの候補には反対の幅も並べる。`skip` は、この文節より前にある数字の数。
     pub fn settle_widths(&mut self, widths: &Widths, skip: usize) {
         if !widths.any_wide() {
             return;
@@ -163,33 +146,26 @@ impl Unit {
 pub(crate) struct ClauseConversion {
     pub units: Vec<Unit>,
     pub focus: usize,
-    /// 確定したものと比べる、始めたときの表示。訂正を記録も学習もしないときは None
     pub origin: Option<Origin>,
 }
 
-/// 文節変換を始めたときの表示と、そこから先に確定した文節。
 pub(crate) struct Origin {
     pub kind: Kind,
-    /// 始めたときの変換。再変換の元の文字列なら None
     pub candidate: Option<Candidate>,
     pub reading: String,
     pub text: String,
     pub committed_reading: String,
     pub committed_text: String,
-    /// 先に確定した文節に、日付の候補がある（変換の訂正とみなさない）
     pub dated: bool,
-    /// 始めたときの、入力の左と右の文章
     pub before: String,
     pub after: String,
 }
 
 impl ClauseConversion {
-    /// 各文節の選んでいる候補の単語をつないだもの。
     pub fn words(&self) -> Vec<DicdataElement> {
         self.units.iter().flat_map(Unit::words).collect()
     }
 
-    /// 各文節の選んでいる文字列をつないだもの（表示と同じ数字の幅）。
     pub fn text(&self, widths: &Widths) -> String {
         self.response(widths)
             .clauses
@@ -250,7 +226,6 @@ impl ClauseConversion {
     }
 }
 
-/// 候補の読み（カタカナ）が `reading` の全体と一致するか。
 pub(crate) fn reads_as(candidate: &Candidate, reading: &str) -> bool {
     let ruby: String = candidate
         .data
@@ -260,7 +235,6 @@ pub(crate) fn reads_as(candidate: &Candidate, reading: &str) -> bool {
     ruby == reading.to_katakana()
 }
 
-/// 各文節の選んでいる文字列をつないだもの。
 pub(crate) fn joined(units: &[Unit]) -> String {
     units
         .iter()
@@ -269,8 +243,6 @@ pub(crate) fn joined(units: &[Unit]) -> String {
         .collect()
 }
 
-/// 語の列を、エンジンと同じ区切りで文節に分ける。返すのは (読みの文字数, 文字列, 語)。
-/// 文字列が空の語は、前の文節につなぐ。
 pub fn split_clauses(data: &[DicdataElement]) -> Vec<(usize, String, Vec<DicdataElement>)> {
     let mut clauses: Vec<(usize, String, Vec<DicdataElement>)> = Vec::new();
     let mut last_rcid = None;
@@ -291,8 +263,6 @@ pub fn split_clauses(data: &[DicdataElement]) -> Vec<(usize, String, Vec<Dicdata
     clauses
 }
 
-/// `reading` 全体を、その読みの候補 `candidate` の区切りで文節に分ける。
-/// 候補が無ければ、かなのままの 1 文節にする。読みが空なら文節は無い。
 pub(crate) fn divide(reading: &[Character], candidate: Option<&Candidate>) -> Vec<Unit> {
     if reading.is_empty() {
         return Vec::new();
@@ -381,7 +351,6 @@ mod tests {
         element(word, ruby, CIDData::固有名詞.cid())
     }
 
-    /// 係助詞の「は」（前の文節につながる）
     fn particle(word: &str, ruby: &str) -> DicdataElement {
         element(word, ruby, 261)
     }

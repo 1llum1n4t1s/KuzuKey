@@ -1,5 +1,3 @@
-//! `Sources/KanaKanjiConverterModule/DictionaryManagement/`
-
 pub mod affinity;
 pub mod data_structure;
 pub mod dicdata_store;

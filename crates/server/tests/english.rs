@@ -1,5 +1,3 @@
-//! 片仮名の読みで英単語とゲームタイトルが引けること（`dictionary-build` が `data` の `english*.tsv` と `game-titles.tsv` から足す）。
-
 mod common;
 
 use kuzukey_server::engine::Engine;
@@ -31,7 +29,6 @@ fn offers_english_after_katakana() {
     }
 }
 
-/// 表から足した英単語も、片仮名の先頭候補のすぐ後ろに並ぶ（点数のままだと、読みを区切った候補より後ろになる）
 #[test]
 fn english_from_the_table_follows_the_katakana_word() {
     let mut engine = Engine::new(common::paths("./none", None)).unwrap();
@@ -68,7 +65,6 @@ fn offers_capitalized_english_next_to_the_word() {
     );
 }
 
-/// ユーザー辞書の語は、登録したとおりの表記だけを出す（選んで覚えた後も）。
 #[test]
 fn registered_words_are_not_capitalized() {
     let home = common::Home::new(

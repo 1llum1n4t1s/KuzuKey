@@ -1,9 +1,3 @@
-//! 変換の品質の計測（手で流す）。`scripts/Measure-Quality.ps1` がベンチマークを取得して流す。
-//!
-//! AJIMEE-Bench と `data/quality-daily.tsv`・`data/quality-spoken.tsv`（話し言葉）・`data/quality-chat.tsv`（RealPersonaChat から作った雑談）を、1 字ずつ打った場合（入力中の変換）と、読みをまとめて
-//! 渡した場合（`whole`。再変換の代わりの測り方で、`reconvert` は通さない）と、`reconvert` を通した場合の 3 通りで変換し、1 番目・10 番目までの正解率と文字の誤り率を出す。
-//! 1 件ずつの結果は `target/quality/<名前>-<打ち方>.tsv` に書くので、変更の前後を diff で比べる。
-
 #![cfg(feature = "zenzai-cpu")]
 
 use std::time::Instant;
@@ -83,7 +77,6 @@ fn items() -> Vec<Item> {
     items
 }
 
-/// 全角・半角と末尾の句点の違いは数えない。
 fn normalized(text: &str) -> Vec<char> {
     let text: String = text.nfkc().collect();
     text.trim_end_matches('。').chars().collect()
@@ -117,7 +110,6 @@ fn score(candidates: &[String], expected: &[String]) -> Scored {
     }
 }
 
-/// 変換した候補と、打鍵ごとの時間（ミリ秒）を返す。
 fn convert(
     engine: &mut Engine,
     item: &Item,
@@ -165,7 +157,6 @@ fn convert(
     candidates
 }
 
-/// 前に測った結果（`base`）と 1 件ずつ比べ、直った数・悪くなった数・先頭が変わった候補を出す。
 fn compare(base: &str, mode: &str, name: &str, rows: &[String]) {
     let file = root().join(format!("target/quality/{base}-{mode}.tsv"));
     let before =

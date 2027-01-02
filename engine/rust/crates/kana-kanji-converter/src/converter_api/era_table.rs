@@ -1,8 +1,3 @@
-//! ICU の `JapaneseCalendar` の元号表（大化から令和まで）。
-//! Swift 6.4.3（Windows）の `DateFormatter` を 1 日ずつ走査して実測した（`ApiGolden eras`、`tests/golden/api_eras.json`）。
-//! 生成物。手で直さない。各要素は `(開始日の 1970-01-01 からの日数, 日本語名, 英語名, 日本語の GGGGG)`。先頭は走査の開始日。
-//! 日付はグレゴリオ改暦（1582-10-15）より前をユリウス暦で数える。
-
 pub(super) const JAPANESE_ERAS: [(i64, &str, &str, &str); 237] = [
     (-506000, "大化", "Taika (645–650)", "大化"),
     (-482072, "白雉", "Hakuchi (650–671)", "白雉"),

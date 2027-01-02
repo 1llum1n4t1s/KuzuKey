@@ -1,15 +1,9 @@
-//! 同じ役割のプロセスがセッションの中で重ならないようにする、名前付きの mutex。
-
 use std::io;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 
-/// `name` の mutex を持つプロセスがいなければ、印を返す（落とすまで有効）。いれば `Ok(None)`。
-///
-/// # Errors
-/// mutex を作れないとき。
 pub fn single_instance(name: &str) -> io::Result<Option<OwnedHandle>> {
     let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
     // SAFETY: name は NUL 終端で、返ったハンドルは OwnedHandle が閉じる。

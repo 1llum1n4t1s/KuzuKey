@@ -1,35 +1,19 @@
-//! Wiktionary 日本語版の wikitext から、日本語の項目の語釈を取り出す。
-//!
-//! 取り出すのは、日本語の節（`=={{L|ja}}==`）にある品詞の見出しの下の `#` の行（語義）と、その下の `##`（下位の語義）・
-//! `#*` `#:`（用例）の行、見出し `類義語`・`語源` の節。
-//! リンクとテンプレートは、読める文字に直す（直せないテンプレートは捨てる）。
-//! 語義以外の行は、品詞の欄に `~` で始まる印（`crate::EXAMPLE` など）を付けて、語義の後ろに並べる。
-
 use crate::{is_kanji, ETYMOLOGY, EXAMPLE, SUBSENSE, SYNONYMS};
 
-/// 1 つの項目に残す語義の数（補足の行は数えない）。
 const MAX_SENSES: usize = 20;
-/// かな見出しの項目から、漢字表記の項目へ移す前に残しておく語義の数。
 const MAX_KANA_SENSES: usize = 80;
-/// 1 つの読みに残す語義の数（漢字 1 字の項目は、読みごとに語義が並ぶ）。
 const MAX_SENSES_PER_READING: usize = 8;
-/// 1 つの語義に残す文字数。超えたら「…」で切る。
 const MAX_GLOSS_CHARS: usize = 300;
-/// 1 つの語義に添える用例の数と、下位の語義の数。
 const MAX_EXAMPLES: usize = 2;
 const MAX_SUBSENSES: usize = 3;
-/// 用例の文字数。超えるもの（長い引用）は使わない。
 const MAX_EXAMPLE_CHARS: usize = 100;
-/// 類義語の文字数（語の区切りで切る）と、語源の文字数（文の区切りで切る）。
 const MAX_SYNONYM_CHARS: usize = 160;
 const MAX_ETYMOLOGY_CHARS: usize = 300;
 
-/// 見出しの下で集める節。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Collect {
     None,
     Synonyms,
-    /// `{{related}}` の節。`* {{synonym}}: …` の行だけを使う。
     Related,
     Etymology,
 }
@@ -44,21 +28,10 @@ fn collect_of(text: &str) -> Collect {
     }
 }
 
-/// 値の行が、語義の本文の行（補足の行ではない）か。
 fn is_sense_row(row: &(String, String, String)) -> bool {
     !crate::is_extra(&row.1)
 }
 
-/// 項目の wikitext から、`読み<TAB>品詞<TAB>語釈` の行を並べた文章を作る。日本語の語釈が無ければ `None`。
-///
-/// 読み（ひらがな）は、品詞の節の見出し語のテンプレート（`{{ja-noun|じしょ}}`）、見出しがかなならその見出し、
-/// ページの `{{kana-DEFAULTSORT}}` の順で決める。分からなければ空。漢字の項目で語釈が `（わたし、わたくし）…` と
-/// 読みから始まるときは、その読み（`,` 区切り）を語義の読みにして、語釈から外す。
-///
-/// かな見出しの項目の見出しが `{{verb}}：書く・描く` のとき、語釈が `（書く）…` で始まる語義の読みは `かく@書く` にする
-/// （`@` の後は、その語義が表す漢字表記。`resolve_kanji_forms` が、漢字表記の項目へ移すときに使う）。
-/// 見出しごとに漢字表記が違う項目（`{{verb}}：書く・描く` と `{{verb}}：搔く`）では、表記を示さない語義にも、その見出しの
-/// 漢字表記を付ける。
 pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     let page_reading = kana_reading(title).or_else(|| sort_key(wikitext));
     let title_is_kana = kana_reading(title).is_some();
@@ -246,7 +219,6 @@ pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// 見出しの下で集めた行（`類義語`・`語源` の節）を、補足の行にする。
 fn finish_collect(
     mode: Collect,
     lines: Vec<String>,
@@ -284,8 +256,6 @@ fn finish_collect(
     }
 }
 
-/// `類義語` の節の `* [[辞典]]、[[字引き]]` の行（`inline` のときは、`{{related}}` の節の `* {{synonym}}: …` の行）から、
-/// 類義語を `、` で並べる。
 fn synonyms_text(lines: &[String], inline: bool) -> Option<String> {
     let mut words: Vec<String> = Vec::new();
     for line in lines {
@@ -327,7 +297,6 @@ fn synonyms_text(lines: &[String], inline: bool) -> Option<String> {
     (!kept.is_empty()).then(|| kept.join("、"))
 }
 
-/// `語源` の節の、日本語で書かれた行（かなを含む）を 3 行まで並べる。かな以外だけ（`{{etyl|en|ja}} {{m|en|x}}`）の行は使わない。
 fn etymology_text(lines: &[String]) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     for line in lines {
@@ -347,7 +316,6 @@ fn etymology_text(lines: &[String]) -> Option<String> {
     (!joined.is_empty()).then(|| cut_at_sentence(&joined, MAX_ETYMOLOGY_CHARS))
 }
 
-/// `max` 文字を超える文章を、超えない最後の「。」で切る（「。」が無ければ「…」で切る）。
 pub(crate) fn cut_at_sentence(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -359,7 +327,6 @@ pub(crate) fn cut_at_sentence(text: &str, max: usize) -> String {
     }
 }
 
-/// `#` の後ろが用例（`*`・`:`・`*:`）の行なら、その用例（使えなければ `Some(None)`）。用例の行でなければ `None`。
 fn example_marker(body: &str) -> Option<Option<String>> {
     let rest = match body.strip_prefix('*') {
         Some(rest) => rest.strip_prefix(':').unwrap_or(rest),
@@ -371,7 +338,6 @@ fn example_marker(body: &str) -> Option<Option<String>> {
     Some(clean_example(rest))
 }
 
-/// 用例の行を、本文だけにする。出典（末尾の `（… 『書名』）`）を外し、長いもの・日本語でないもの・書式が残るものは使わない。
 fn clean_example(text: &str) -> Option<String> {
     let rendered = plain(text);
     let text = strip_citation(&rendered);
@@ -394,7 +360,6 @@ fn clean_example(text: &str) -> Option<String> {
     Some(text.to_string())
 }
 
-/// 末尾の出典（`〔夏目漱石『こころ』〕`・`（夏目漱石『吾輩は猫である』）`・`（夏目漱石「坊っちゃん」）`）を外す。
 fn strip_citation(text: &str) -> &str {
     let mut text = text.trim_end();
     'again: loop {
@@ -425,7 +390,6 @@ fn strip_citation(text: &str) -> &str {
     }
 }
 
-/// 末尾が `close` の文章（その `close` を除いたもの `body`）で、対応する `open` の位置。
 fn rfind_open(body: &str, open: char, close: char) -> Option<usize> {
     let mut depth = 1usize;
     for (at, c) in body.char_indices().rev() {
@@ -441,8 +405,6 @@ fn rfind_open(body: &str, open: char, close: char) -> Option<usize> {
     None
 }
 
-/// `夏目漱石「坊っちゃん」`・`アーサー・コナン・ドイル、三上於菟吉訳「土色の顔」` のように、人名や団体名・新聞名のあとに
-/// 作品名の `「…」` が付いた形（作者が無く `「方丈記」` だけのものも）。
 fn is_author_and_work(inside: &str) -> bool {
     let Some((author, work)) = inside.split_once('「') else {
         return false;
@@ -453,8 +415,6 @@ fn is_author_and_work(inside: &str) -> bool {
         && !author.contains(['。', '！', '？', 'は', 'が', 'を', 'に'])
 }
 
-/// `1906年、伊藤左千夫「野菊の墓」` のような、出典だけの行。年（3〜4 桁）の `年、` で始まり、`。` が無く、作品名（`「…」`・`『…』`）や
-/// 国会の会議録・青空文庫などの出所が書かれている。
 fn is_citation_header(text: &str) -> bool {
     let Some((year, rest)) = text.split_once("年、") else {
         return false;
@@ -467,7 +427,6 @@ fn is_citation_header(text: &str) -> bool {
         && (rest.contains(['「', '『']) || rest.contains("国会") || rest.contains("青空文庫"))
 }
 
-/// どの語義にも付かない補足の行を落とす。用例・下位の語義は直前の語義（かその用例）に、類義語・語源は同じ読みの語義があるときだけ残す。
 fn drop_orphan_extras(lines: &mut Vec<String>) {
     let sense_readings: Vec<String> = lines
         .iter()
@@ -491,12 +450,10 @@ fn drop_orphan_extras(lines: &mut Vec<String>) {
     });
 }
 
-/// 値の行が、補足の行か。
 fn is_extra_line(line: &str) -> bool {
     line.split('\t').nth(1).is_some_and(crate::is_extra)
 }
 
-/// 語義の行が `max` 件を超える分を落とす。落とした語義の用例などは残さず、語全体の説明（類義語・語源）だけ残す。
 fn truncate_senses(lines: &mut Vec<String>, max: usize) {
     let mut seen = 0;
     lines.retain(|line| {
@@ -509,11 +466,8 @@ fn truncate_senses(lines: &mut Vec<String>, max: usize) {
     });
 }
 
-/// 漢字表記を並べるときの区切り。
 const FORM_SEPARATORS: [char; 7] = ['・', '･', '、', '，', ',', '/', '／'];
 
-/// 見出しごとに漢字表記が違うとき、表記を示さない語義に、その見出しの漢字表記を付ける。見出しも表記を示さないときは
-/// `@` だけを付ける（ほかのどの語義にも無い表記の語にだけ移す）。
 fn mark_section_forms(senses: &mut [(String, String, String)], sections: &[(usize, Vec<String>)]) {
     let mut kinds: Vec<&Vec<String>> = sections
         .iter()
@@ -536,7 +490,6 @@ fn mark_section_forms(senses: &mut [(String, String, String)], sections: &[(usiz
     }
 }
 
-/// 品詞の見出し `{{verb}}：書く・描く`・`{{verb}}・越、超` の、品詞の後の漢字表記。
 fn heading_forms(text: &str) -> Vec<String> {
     let rest = match text.split_once(['：', ':']) {
         Some((_, rest)) => rest,
@@ -552,7 +505,6 @@ fn heading_forms(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `焼（き）芋` は、かっこの中を省いた表記と入れた表記にする。`取る（一般的用字）` のような後ろのかっこは注なので読まない。
 fn without_parens(text: &str) -> Vec<String> {
     let parts: Vec<&str> = text.split(['（', '）', '(', ')']).map(str::trim).collect();
     match parts.as_slice() {
@@ -567,7 +519,6 @@ fn without_parens(text: &str) -> Vec<String> {
     }
 }
 
-/// 漢字で始まる、漢字とかなだけの表記か。
 fn is_kanji_form(text: &str) -> bool {
     text.chars().next().is_some_and(is_kanji)
         && text
@@ -575,7 +526,6 @@ fn is_kanji_form(text: &str) -> bool {
             .all(|c| is_kanji(c) || matches!(c, '\u{3041}'..='\u{30FA}' | 'ー'))
 }
 
-/// かな見出しの品詞の下の行（`{{ja-verb|越える|超える}}`・`{{ja-verb}}【[[書]]く・[[描]]く】`）にある漢字表記。
 fn head_forms(line: &str) -> Vec<String> {
     let mut texts: Vec<String> = Vec::new();
     let mut rest = line;
@@ -606,7 +556,6 @@ fn head_forms(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// 同音異義のページ（`こうみょう`）の `*【[[高名]]】：高い評価を…` から、表記と `読み<TAB>名詞<TAB>語釈` の行を取り出す。
 pub fn homonyms(title: &str, wikitext: &str) -> Vec<(String, String)> {
     let Some(reading) = kana_reading(title) else {
         return Vec::new();
@@ -636,7 +585,6 @@ pub fn homonyms(title: &str, wikitext: &str) -> Vec<(String, String)> {
     found
 }
 
-/// 漢字 1 字の項目の「意義」（字の意味）の行。日本語の語釈が無い字に使う。
 pub fn character_meanings(title: &str, wikitext: &str) -> Option<String> {
     let mut characters = title.chars();
     if !characters.next().is_some_and(is_kanji) || characters.next().is_some() {
@@ -661,7 +609,6 @@ pub fn character_meanings(title: &str, wikitext: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// 語釈の先頭の `（A、B）` を取り出す。中身と、それより後ろの文字を返す。
 fn leading_paren(gloss: &str) -> Option<(&str, &str)> {
     let (close, rest) = if let Some(rest) = gloss.strip_prefix('（') {
         ('）', rest)
@@ -674,9 +621,6 @@ fn leading_paren(gloss: &str) -> Option<(&str, &str)> {
     Some((&rest[..end], rest[end + close.len_utf8()..].trim()))
 }
 
-/// 語釈が `（わたし、わたくし）一人称。` のように読みから始まるとき、読み（ひらがな）と残りの語釈。
-///
-/// カタカナの分野（`（コンピュータ）`）と区別するため、表記（`title_chars` 文字）に対して長すぎるかなは、読みとみなさない。
 fn leading_readings(gloss: &str, title_chars: usize) -> Option<(Vec<String>, String)> {
     let (inner, rest) = leading_paren(gloss)?;
     if rest.is_empty() || inner.contains('ー') {
@@ -698,10 +642,6 @@ fn leading_readings(gloss: &str, title_chars: usize) -> Option<(Vec<String>, Str
         .then(|| (readings, rest.to_string()))
 }
 
-/// 語釈が `（書く）…` のように漢字表記から始まるとき、その表記と残りの語釈。`title` は、かなの見出し。
-///
-/// 見出しに無い表記でも、見出しと同じ送り仮名で終わる（`かける` の `（懸ける）`）なら、表記とみなす。それは見出しの表記の
-/// 別の書き方なので、見出しの表記も一緒に返す。
 fn leading_forms(gloss: &str, forms: &[String], title: &str) -> Option<(Vec<String>, String)> {
     let (inner, rest) = leading_paren(gloss)?;
     if rest.is_empty() {
@@ -726,7 +666,6 @@ fn leading_forms(gloss: &str, forms: &[String], title: &str) -> Option<(Vec<Stri
     Some((matched, rest.to_string()))
 }
 
-/// 見出し語のテンプレート（`{{ja-noun|[[じしょ]]}}`）の最初の引数が、かなならその読み。
 fn head_reading(line: &str) -> Option<String> {
     let rest = line.strip_prefix("{{")?;
     let (inner, after) = split_balanced(rest, "{{", "}}")?;
@@ -750,20 +689,17 @@ fn head_reading(line: &str) -> Option<String> {
     kana_reading(render(first).trim())
 }
 
-/// ページの `[[category:{{ja}}|よみ]]` の読み。
 fn category_reading(wikitext: &str) -> Option<String> {
     let at = wikitext.find("[[category:{{ja}}|")? + "[[category:{{ja}}|".len();
     let rest = &wikitext[at..];
     kana_reading(rest[..rest.find("]]")?].trim())
 }
 
-/// 読みの項目への案内 `{{wagokanji of|よみ}}` の読み。
 fn pointer_reading(text: &str) -> Option<String> {
     let (_, rest) = text.split_once("{{wagokanji of|")?;
     kana_reading(rest[..rest.find(['}', '|'])?].trim())
 }
 
-/// `text` の最初の `[[かな]]` のリンクの読み。
 fn link_reading(text: &str) -> Option<String> {
     let mut rest = text;
     while let Some(at) = rest.find("[[") {
@@ -776,20 +712,17 @@ fn link_reading(text: &str) -> Option<String> {
     None
 }
 
-/// `line`（`wikitext` の中の 1 行）より後ろの文章。
 fn line_rest<'a>(wikitext: &'a str, line: &str) -> &'a str {
     let start = (line.as_ptr() as usize).saturating_sub(wikitext.as_ptr() as usize) + line.len();
     wikitext.get(start..).unwrap_or("")
 }
 
-/// ページの `{{kana-DEFAULTSORT|よみ}}` の読み。
 fn sort_key(wikitext: &str) -> Option<String> {
     let rest = &wikitext[wikitext.find("{{kana-DEFAULTSORT|")? + "{{kana-DEFAULTSORT|".len()..];
     let end = rest.find(['}', '|'])?;
     kana_reading(rest[..end].trim())
 }
 
-/// かな（ひらがな・カタカナ・長音符）だけの文字列を、ひらがなにして返す。
 pub(crate) fn kana_reading(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;
@@ -803,7 +736,6 @@ pub(crate) fn kana_reading(text: &str) -> Option<String> {
         .collect()
 }
 
-/// 全体が 1 つの `（…）` だけの語釈（読みや分野だけで、意味が無い）か。
 fn is_label_only(gloss: &str) -> bool {
     gloss
         .strip_prefix('（')
@@ -811,7 +743,6 @@ fn is_label_only(gloss: &str) -> bool {
         .is_some_and(|inner| !inner.contains(['（', '）']))
 }
 
-/// 「読みの漢字表記」だけの項目（例: 走る → はしる）に、読みの項目の語釈を移す。移せなければ項目を消す。
 pub fn resolve_kanji_forms(entries: &mut std::collections::BTreeMap<String, String>) {
     let pending: Vec<String> = entries
         .iter()
@@ -886,7 +817,6 @@ pub fn resolve_kanji_forms(entries: &mut std::collections::BTreeMap<String, Stri
     }
 }
 
-/// 読みの項目の語義 `line` の読み（`かく@書く`）が、漢字表記 `form` を示しているか。
 fn names_form(line: &str, form: &str) -> bool {
     let reading = line.split('\t').next().unwrap_or_default();
     let forms = reading.split_once('@').map_or("", |(_, forms)| forms);
@@ -898,7 +828,6 @@ fn names_form(line: &str, form: &str) -> bool {
     })
 }
 
-/// `==見出し==` の行を、（階層, 見出し）に分ける。
 fn heading(line: &str) -> Option<(usize, &str)> {
     let leading = line.bytes().take_while(|&b| b == b'=').count();
     let trailing = line.bytes().rev().take_while(|&b| b == b'=').count();
@@ -914,7 +843,6 @@ fn is_japanese(text: &str) -> bool {
     text == "{{l|ja}}" || text == "{{ja}}" || text == "日本語"
 }
 
-/// 語釈が「`{{wagokanji of}}` の『読み』の漢字表記」だけのとき、その読みを返す。語釈は読みの項目にある。
 pub fn kanji_form_of(value: &str) -> Vec<&str> {
     value
         .lines()
@@ -925,7 +853,6 @@ pub fn kanji_form_of(value: &str) -> Vec<&str> {
         .collect()
 }
 
-/// 品詞の見出しなら、日本語の品詞名を返す。語源・発音などの見出しは `None`。
 fn pos_of(text: &str) -> Option<String> {
     let text = text.split(['：', ':']).next()?;
     let mut names = Vec::new();
@@ -1009,7 +936,6 @@ fn plain_pos(text: &str) -> Option<&'static str> {
     WORDS.iter().copied().find(|word| *word == text)
 }
 
-/// 文にあると、載せていない部分（下の表・後ろの節）を指す文だと見る言葉。Wikipedia の導入と Wiktionary の語義で使う。
 pub(crate) const POINTS_ELSEWHERE: [&str; 7] = [
     "下記",
     "上記",
@@ -1020,23 +946,18 @@ pub(crate) const POINTS_ELSEWHERE: [&str; 7] = [
     "次のとおり",
 ];
 
-/// 載せていない部分を指す文か。
 pub(crate) fn points_elsewhere(sentence: &str) -> bool {
     POINTS_ELSEWHERE.iter().any(|word| sentence.contains(word))
 }
 
-/// Wiktionary の語義で、載せていない部分（語源・関連語・訳語の節）を指す文か。
-/// `以下、` は Wikipedia では略称の断り（`（以下、NHK）`）に多いので、Wiktionary の語義でだけ見る。
 fn sense_points_elsewhere(sentence: &str) -> bool {
     points_elsewhere(sentence) || sentence.contains("以下、")
 }
 
-/// 語釈の 1 行を、読める文字だけにして整え、長さをそろえる。
 fn clean(text: &str) -> String {
     shorten(&drop_pointing_sentences(&plain(text)))
 }
 
-/// 2 文目以降で、載せていない部分を指す文に当たったら、そこから後ろを落とす（最初の文は残す）。
 fn drop_pointing_sentences(text: &str) -> String {
     let Some(end) = text.find('。') else {
         return text.to_string();
@@ -1051,7 +972,6 @@ fn drop_pointing_sentences(text: &str) -> String {
     text.to_string()
 }
 
-/// wikitext の 1 行を、読める文字だけにして整える。
 pub(crate) fn plain(text: &str) -> String {
     let rendered = render(text).replace("'''", "").replace("''", "");
     let joined = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1063,12 +983,10 @@ pub(crate) fn plain(text: &str) -> String {
         .to_string()
 }
 
-/// 長すぎる語釈を「…」で切る。
 pub(crate) fn shorten(text: &str) -> String {
     shorten_to(text, MAX_GLOSS_CHARS)
 }
 
-/// `max` 文字を超える文章を「…」で切る。
 pub(crate) fn shorten_to(text: &str, max: usize) -> String {
     let mut chars = text.chars();
     let head: String = chars.by_ref().take(max).collect();
@@ -1079,7 +997,6 @@ pub(crate) fn shorten_to(text: &str, max: usize) -> String {
     }
 }
 
-/// リンク・テンプレート・タグを読める文字に直す。
 pub(crate) fn render(input: &str) -> String {
     let mut out = String::new();
     let mut rest = input;
@@ -1145,7 +1062,6 @@ pub(crate) fn render(input: &str) -> String {
     out
 }
 
-/// 先頭の `&名前;` を文字に直す。知らない名前は捨てる（`&` で始まらない・`;` が近くに無いときは `None`）。
 fn entity(rest: &str) -> Option<(&'static str, &str)> {
     let end = rest.find(';').filter(|&end| (2..=10).contains(&end))?;
     let name = &rest[1..end];
@@ -1191,7 +1107,6 @@ fn entity(rest: &str) -> Option<(&'static str, &str)> {
     Some((text, &rest[end + 1..]))
 }
 
-/// `open` の直後から始まる `s` で、対応する `close` までの中身と、その後ろを返す（入れ子を数える）。
 pub(crate) fn split_balanced<'a>(
     s: &'a str,
     open: &str,
@@ -1217,7 +1132,6 @@ pub(crate) fn split_balanced<'a>(
     None
 }
 
-/// `[[対象]]`・`[[対象|表示]]` の表示を返す。カテゴリとファイルは捨てる。
 fn link(inner: &str) -> String {
     let inner = inner.strip_prefix(':').unwrap_or(inner);
     let lower = inner.to_ascii_lowercase();
@@ -1239,7 +1153,6 @@ fn link(inner: &str) -> String {
     }
 }
 
-/// 入れ子の外にある `|` で分ける。
 fn split_top(s: &str) -> Vec<&str> {
     let bytes = s.as_bytes();
     let (mut depth, mut start, mut i) = (0i32, 0, 0);
@@ -1264,7 +1177,6 @@ fn split_top(s: &str) -> Vec<&str> {
     parts
 }
 
-/// `名前=値` の形の引数か。
 fn is_named(arg: &str) -> bool {
     arg.split_once('=').is_some_and(|(key, _)| {
         let key = key.trim();
@@ -1275,7 +1187,6 @@ fn is_named(arg: &str) -> bool {
     })
 }
 
-/// テンプレートの中身（`名前|引数|…`）を読める文字に直す。分からないテンプレートは捨てる。
 fn template(inner: &str) -> String {
     let parts = split_top(inner);
     let name = parts[0].trim().to_lowercase().replace('_', " ");
@@ -1318,7 +1229,6 @@ fn template(inner: &str) -> String {
     }
 }
 
-/// `{{context}}` の分野の名前。英語の符号は日本語にし、知らないものは捨てる。
 fn context_label(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;

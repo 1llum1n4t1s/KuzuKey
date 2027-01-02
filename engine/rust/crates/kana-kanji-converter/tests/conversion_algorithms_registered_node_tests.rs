@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConversionAlgorithms/RegisteredNodeTests.swift`
-//!
-//! 期待値は元のまま。
-
 use kana_kanji_converter::conversion_algorithms::{LatticeRange, RegisteredNode};
 use kana_kanji_converter::converter_api::{Candidate, CandidateData, ClauseDataUnit};
 use kana_kanji_converter::dictionary_management::entry::{
@@ -9,7 +5,6 @@ use kana_kanji_converter::dictionary_management::entry::{
 };
 use kana_kanji_converter::input_management::ComposingCount;
 
-/// `DicdataElement(word:ruby:cid:mid:value:)`
 fn element(word: &str, ruby: &str, cid: CIDData, mid: i64, value: f32) -> DicdataElement {
     DicdataElement::with_cid(
         word,

@@ -1,8 +1,3 @@
-//! Google ドライブの API。
-//!
-//! フォルダーやファイルの名前は重なることも、利用者が動かすこともあるので、置いた場所ではなく、
-//! ファイルに付けた印（iPhone 版と同じ）で見つける。
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,10 +15,7 @@ const PROPERTY: &str = "kuzukey";
 const FILE_MARK: &str = "user-dictionary";
 const FOLDER_MARK: &str = "user-dictionary-folder";
 const ROOT_MARK: &str = "root-folder";
-/// フォルダー方式が作る `KuzuKey` と重ならない名前にする（`drive.file` では、パソコンの Google ドライブのアプリが
-/// 置いたフォルダーが見えず、同じ名前だと `KuzuKey (1)` ができる）。iPhone 版と同じ。
 const ROOT_NAME: &str = "KuzuKey Sync";
-/// 1.1.5 までの名前。
 const OLD_ROOT_NAME: &str = "KuzuKey";
 const JSON_TYPE: &str = "application/json; charset=UTF-8";
 const MAX_PAGES: usize = 100;
@@ -47,7 +39,6 @@ struct ItemList {
     next_page_token: Option<String>,
 }
 
-/// URL に入れてよい番号か。
 fn is_id(id: &str) -> bool {
     !id.is_empty()
         && id
@@ -93,10 +84,6 @@ impl Drive {
         }
     }
 
-    /// ログインしているアカウント。どの端末でも同じものを選べるように、画面に出す。
-    ///
-    /// # Errors
-    /// 通信の失敗。
     pub fn account(&mut self) -> Result<String, Failure> {
         let url = format!("{API}/about?{}", query(&[("fields", "user(emailAddress)")]));
         let response = self.perform("GET", &url, Vec::new(), &[])?;
@@ -106,18 +93,10 @@ impl Drive {
             .ok_or(Failure::InvalidResponse)
     }
 
-    /// 同期のファイルの一覧。新しい順に並ぶ。
-    ///
-    /// # Errors
-    /// 通信の失敗。
     pub fn files(&mut self) -> Result<Vec<Item>, Failure> {
         self.items(FILE_MARK)
     }
 
-    /// 一覧を得た後に消えていれば `None`。
-    ///
-    /// # Errors
-    /// 通信の失敗。
     pub fn read(&mut self, id: &str) -> Result<Option<Vec<u8>>, Failure> {
         if !is_id(id) {
             return Err(Failure::InvalidResponse);
@@ -134,10 +113,6 @@ impl Drive {
         }
     }
 
-    /// 自分のファイルを書いて、その番号を返す。`id` は前に書いたファイルで、無くなっていれば作り直す。
-    ///
-    /// # Errors
-    /// 通信の失敗。
     pub fn publish(
         &mut self,
         name: &str,
@@ -149,7 +124,6 @@ impl Drive {
         Ok(id)
     }
 
-    /// 前の版が作ったフォルダーを、今の名前に変える。利用者が付けた名前は変えない。
     fn rename_old_root(&mut self) -> Result<(), Failure> {
         for root in self.items(ROOT_MARK)? {
             if root.name == OLD_ROOT_NAME && is_id(&root.id) {
@@ -243,7 +217,6 @@ impl Drive {
         Ok(parse::<Item>(&response.body)?.id)
     }
 
-    /// 大きな辞書も送れるように、送り先を受け取ってから中身を送る。送り終えるまで、前の内容が残る。
     fn upload(
         &mut self,
         method: &str,
@@ -276,7 +249,6 @@ impl Drive {
         parse(&response.body)
     }
 
-    /// 401 は 1 回だけ更新してやり直す。
     fn perform(
         &mut self,
         method: &str,

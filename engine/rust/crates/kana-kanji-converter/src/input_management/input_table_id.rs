@@ -1,10 +1,7 @@
-//! `InputManagement/InputTableID.swift`
-
 use std::hash::{Hash, Hasher};
 
 use swift_utils::nfc;
 
-/// `InputTableID`。`TableName` の `String` は Swift と同じく正規等価で比べる。
 #[derive(Clone, Debug)]
 pub enum InputTableID {
     DefaultRomanToKana,

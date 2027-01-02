@@ -1,11 +1,6 @@
-//! `ArrayUtils.swift`: Sequence / Collection の拡張。
-//!
-//! Swift の `Set` は順序を持たないので `HashSet` で返す（要素の順序は元と同じく不定）。
-
 use std::collections::HashSet;
 use std::hash::Hash;
 
-/// `Collection.flatMapSet(transform:)`
 pub fn flat_map_set<I, S, F>(items: I, mut transform: F) -> HashSet<S::Item>
 where
     I: IntoIterator,
@@ -20,7 +15,6 @@ where
     set
 }
 
-/// `Collection.suffix(while:)`: 末尾から、条件を満たす間だけ続く部分列を返す。
 #[must_use]
 pub fn suffix_while<T, F>(items: &[T], mut condition: F) -> &[T]
 where
@@ -33,7 +27,6 @@ where
     items.get(left..).unwrap_or_default()
 }
 
-/// `Collection.hasPrefix(_:)`
 #[must_use]
 pub fn has_prefix<T: PartialEq>(items: &[T], prefix: &[T]) -> bool {
     if items.len() < prefix.len() {
@@ -42,7 +35,6 @@ pub fn has_prefix<T: PartialEq>(items: &[T], prefix: &[T]) -> bool {
     items.iter().zip(prefix).all(|(u, v)| u == v)
 }
 
-/// `Collection.hasSuffix(_:)`
 #[must_use]
 pub fn has_suffix<T: PartialEq>(items: &[T], suffix: &[T]) -> bool {
     if items.len() < suffix.len() {
@@ -55,7 +47,6 @@ pub fn has_suffix<T: PartialEq>(items: &[T], suffix: &[T]) -> bool {
         .all(|(i, value)| items.get(items.len() - count + i) == Some(value))
 }
 
-/// `Collection.commonPrefix(with:)`: 先頭から等しい間の要素。
 #[must_use]
 pub fn common_prefix<T: PartialEq + Clone>(items: &[T], other: &[T]) -> Vec<T> {
     let mut prefix = Vec::new();

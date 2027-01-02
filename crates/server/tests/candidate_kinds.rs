@@ -1,5 +1,3 @@
-//! 変換候補に含める文字の種類と文字セット（設定の `candidates`）。
-
 use shared::proto::edit_clauses_request::Action;
 
 mod common;
@@ -9,7 +7,6 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// `candidates` は、設定ファイルの `candidates` の JSON。
     fn new(name: &str, candidates: &str) -> Self {
         let settings = format!(r#"{{"learning":{{"enable":false}},"candidates":{candidates}}}"#);
         let home = common::Home::new(&format!("kinds-{name}"), &settings);
@@ -27,14 +24,12 @@ impl Fixture {
         texts
     }
 
-    /// 入力全体を 1 文節として変換したときの候補。
     fn clause(&mut self, keys: &str) -> Vec<String> {
         self.type_keys(keys);
         self.engine.edit_clauses(Action::Start, 0).candidates
     }
 }
 
-/// `expected` は、ひらがな・全角カタカナ・半角カタカナ・ローマ字の有無。
 fn assert_kinds(texts: &[String], expected: [bool; 4]) {
     let found = ["かさ", "カサ", "ｶｻ", "kasa"].map(|kind| texts.iter().any(|text| text == kind));
     assert_eq!(found, expected, "{texts:?}");
@@ -69,7 +64,6 @@ fn keeps_the_leading_candidate_and_readings_without_kana() {
     assert!(fixture.type_keys("12").contains(&"12".to_string()));
 }
 
-/// ローマ字の候補は、文節ごとの打った文字になり、選べる。
 #[test]
 fn romaji_choice_follows_the_clause() {
     let mut fixture = Fixture::new("romaji", r#"{"romaji":true}"#);
@@ -105,7 +99,6 @@ fn drops_candidates_outside_the_charset() {
     }
 }
 
-/// 続けて打った「w」は全角が先頭で、半角も選べる。ほかの英字だけの読みは、全角を 2 番目に出す。
 #[test]
 fn letters_are_offered_in_both_widths() {
     let mut fixture = Fixture::new("letters", "{}");

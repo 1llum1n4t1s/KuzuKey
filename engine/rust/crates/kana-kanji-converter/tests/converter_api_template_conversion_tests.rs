@@ -1,8 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConverterAPI/TemplateConversionTests.swift` の移植（1 件）。期待値は元のまま。
-//!
-//! 元は `DateFormatter`（端末のカレンダー・ロケール）で今日の日付を作る。ここでは自前の `DateFormatter`（西暦・`yyyy年MM月dd日`）に、
-//! 現在の時刻と端末のローカル時差を渡して作る。
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jiff::ZonedDateTime;
@@ -85,7 +80,6 @@ fn test_template_conversion() {
     }
 }
 
-/// 不正なタグはユーザー辞書に登録できるので、panic せず文字のまま返す
 #[test]
 fn invalid_template_tags_are_left_as_text() {
     let date = |kind: &str, language: &str, delta: &str| {

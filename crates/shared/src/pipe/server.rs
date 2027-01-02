@@ -1,5 +1,3 @@
-//! server と ui が、自分のパイプで tonic を受け付ける部品（feature `pipe-server`）。
-
 use futures_util::stream::{self, Stream};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -47,7 +45,6 @@ pub struct TonicNamedPipeServer {
     inner: NamedPipeServer,
 }
 
-/// パイプにつないだプロセス。要求の `extensions` から取り出せる。
 #[derive(Debug, Clone, Copy)]
 pub struct Caller {
     process: u32,
@@ -58,10 +55,6 @@ impl Caller {
         Self { process }
     }
 
-    /// 動いている exe のパス。
-    ///
-    /// # Errors
-    /// 終わったプロセスと、調べる権限の無いプロセス。
     pub fn executable(self) -> io::Result<PathBuf> {
         let mut path = vec![0u16; 32_768];
         let mut length = path.len() as u32;
@@ -82,10 +75,6 @@ impl Caller {
         Ok(OsString::from_wide(&path).into())
     }
 
-    /// AppContainer の中か、整合性が中より低いプロセスか。
-    ///
-    /// # Errors
-    /// 終わったプロセスと、調べる権限の無いプロセス（昇格したものなど）。
     pub fn is_low_privileged(self) -> io::Result<bool> {
         let process = self.open()?;
         let mut token = null_mut();
@@ -146,7 +135,6 @@ fn token_is_low_privileged(token: &OwnedHandle) -> io::Result<bool> {
 }
 
 impl Connected for TonicNamedPipeServer {
-    /// 分からなければ `None`
     type ConnectInfo = Option<Caller>;
 
     fn connect_info(&self) -> Self::ConnectInfo {
@@ -193,7 +181,6 @@ impl AsyncWrite for TonicNamedPipeServer {
 }
 
 impl TonicNamedPipeServer {
-    /// `base` に自分のセッションの番号を付けた名前でパイプを作る（`shared::pipe`）。
     pub fn new(base: &str) -> impl Stream<Item = io::Result<TonicNamedPipeServer>> {
         let setup = super::session_id().and_then(|session| {
             Ok(Instances {
@@ -205,7 +192,6 @@ impl TonicNamedPipeServer {
     }
 }
 
-/// 受け付けに使うパイプのインスタンスの作成と接続待ち。
 trait Listener {
     type Instance;
     type Client;
@@ -217,7 +203,6 @@ trait Listener {
 
 struct Instances {
     name: String,
-    /// stream が持つので、パイプを作る呼び出しの間生きている
     security_attributes: UnsafeSecurityAttributes,
 }
 
@@ -246,22 +231,17 @@ impl Listener for Instances {
     }
 }
 
-/// 次のインスタンスを作れないときと接続待ちに失敗したときに、やり直すまで待つ時間
 const RETRY_DELAY: Duration = Duration::from_millis(150);
 
-/// 受け付けの状態。最初に stream を進めるまで、パイプは作らない。
 enum Accepting<L: Listener> {
     Setup(io::Result<L>),
     Listening {
         listener: L,
         instance: L::Instance,
-        /// 失敗が続いている間は、理由を 1 回だけ出す
         failing: bool,
     },
 }
 
-/// 接続を受け付け続ける。tonic は stream のエラーを捨てて serve を正常終了させるので、
-/// エラーで終えるのは、用意の失敗と最初のインスタンスを作れないときだけにする。
 fn accept<L: Listener>(setup: io::Result<L>) -> impl Stream<Item = io::Result<L::Client>> {
     stream::try_unfold(Accepting::Setup(setup), |state| async move {
         let (mut listener, mut instance, mut failing) = match state {
@@ -312,16 +292,10 @@ fn report_once(failing: &mut bool, error: &io::Error) {
     }
 }
 
-/// パイプを作れない理由を出す。tonic は stream のエラーを捨てて serve を正常終了させる。
 fn report(error: &io::Error) {
     crate::log_error!("named pipe: {error}");
 }
 
-/// サンドボックス内のアプリからも接続できる権利の指定。
-/// see https://nathancorvussolis.blogspot.com/2018/05/windows-ime-security.html
-///
-/// 全権は、このプロセスの利用者・SYSTEM・管理者だけに与える。AppContainer と制限トークンには接続に要る権利だけを
-/// 与え（0x12008b = 読み取りと書き込み）、パイプの追加作成（他のアプリの接続の横取り）を許さない。
 fn security_attributes() -> io::Result<UnsafeSecurityAttributes> {
     let sddl = format!(
         "D:(A;;GA;;;{})(A;;0x12008b;;;AC)(A;;0x12008b;;;RC)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)",
@@ -345,7 +319,6 @@ fn security_attributes() -> io::Result<UnsafeSecurityAttributes> {
     }))
 }
 
-/// このプロセスの利用者の SID（文字列）。
 fn user_sid() -> io::Result<String> {
     let token = HANDLE(-4isize as _);
     let mut buffer = [0u64; 32];
@@ -374,7 +347,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::future::poll_fn;
 
-    /// 決めた順に接続と作成を失敗させる偽のパイプ。インスタンスは作った順の番号。
     struct Fake {
         connects: VecDeque<bool>,
         creates: VecDeque<bool>,

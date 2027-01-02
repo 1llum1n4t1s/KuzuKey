@@ -1,4 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConverterAPI/ConverterTests.swift` の移植（2 件）。期待値は元のまま。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"

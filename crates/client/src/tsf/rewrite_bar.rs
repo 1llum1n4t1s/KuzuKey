@@ -1,8 +1,3 @@
-//! 選択した文章の上の「言い換え・翻訳」ボタン。アプリの窓を owner にした小さな半透明の窓に、GDI で描く。
-//!
-//! 全アプリに読み込まれる DLL の中の窓なので、文言は固定で、COM への参照も本文も持たない。
-//! 押されたら、通知の窓へ世代を `PostMessage` するだけで、処理は通知の窓が行う。
-
 use std::{cell::Cell, rc::Rc};
 
 use anyhow::{Context as _, Result};
@@ -56,52 +51,37 @@ use super::rewrite_label::{rasterize, Font, Label};
 
 const CLASS_NAME: PCWSTR = w!("KuzuKeyRewriteButton");
 pub const LABEL: &str = "言い換え・翻訳";
-/// 高さと、選択との間隔（DIP）。幅は、文字に合わせる
 const HEIGHT: i32 = 30;
 const GAP: i32 = 6;
-/// 文字の大きさ、左右の余白、文言とキーの表記の間隔（DIP）
 const LABEL_SIZE: i32 = 14;
 const KEY_SIZE: i32 = 12;
 const PADDING: i32 = 12;
 const SPACING: i32 = 10;
-/// 影のための余白（DIP）。`base.css` の `body` の余白と同じ
 const MARGIN: i32 = 7;
 
-/// ボタンを出す相手の位置。
 #[derive(Clone, Copy)]
 pub struct Anchor {
-    /// 選択した文章の範囲（物理 px）
     pub selection: RECT,
-    /// アプリの窓。ボタンの owner にする
     pub owner: HWND,
-    /// 読んだときのフォーカス。変われば消す
     pub focus: HWND,
 }
 
-/// ボタンの見た目を決める設定。
 #[derive(Clone, Default)]
 pub struct Look {
-    /// 「外観」のテーマの名前
     pub theme: String,
     pub font: Font,
-    /// 言い換えのキーの表記。キーが「なし」なら無い
     pub shortcut: Option<&'static str>,
 }
 
-/// ボタンの状態。`Debug` に本文や範囲を出さない。
 #[derive(Default)]
 pub struct Bar {
     pub machine: Machine,
-    /// 前に見た選択の範囲。同じ選択には出し直さない
     pub seen: Option<ITfRange>,
     pub context: Option<ITfContext>,
-    /// 出したときの選択。押されたときの照合に使う
     pub selected: Option<SelectedText>,
     pub anchor: Option<Anchor>,
     pub window: Option<BarWindow>,
-    /// 出すと決めたときの設定
     pub look: Look,
-    /// タイマーと通知を受ける窓
     pub notify: HWND,
 }
 
@@ -111,21 +91,16 @@ impl std::fmt::Debug for Bar {
     }
 }
 
-/// 窓のプロシージャが使う値。`WM_NCDESTROY` で解放する。
 struct Data {
     notify: HWND,
-    /// 押されたことを知らせるメッセージ
     click: u32,
     generation: u32,
     dpi: u32,
     theme: String,
-    /// 文言と、あればキーの表記
     labels: Vec<Label>,
-    /// ボタンの幅（物理 px）
     width: i32,
     hover: Cell<bool>,
     pressed: Cell<bool>,
-    /// 生きている間の HWND。owner と一緒に消えることがある
     alive: Rc<Cell<isize>>,
 }
 
@@ -134,7 +109,6 @@ impl Data {
         scale(dip, self.dpi)
     }
 
-    /// 窓の中の、影の余白を除いたボタンの範囲。
     fn button(&self) -> RECT {
         let margin = self.scale(MARGIN);
         RECT {
@@ -156,7 +130,6 @@ fn scale(dip: i32, dpi: u32) -> i32 {
     dip * dpi as i32 / 96
 }
 
-/// 出しているボタン。捨てると消える。
 pub struct BarWindow {
     alive: Rc<Cell<isize>>,
 }
@@ -166,7 +139,6 @@ impl BarWindow {
         self.alive.get() != 0
     }
 
-    /// `anchor` の上（入らなければ下）に出す。置ける場所が無ければ `None`。
     pub fn show(
         anchor: Anchor,
         look: Look,
@@ -293,22 +265,17 @@ impl Drop for BarWindow {
     }
 }
 
-/// ストアアプリの light dismiss に、IME の窓として加わる。
-///
 /// # Safety
 /// `hwnd` は、このスレッドの窓であること。
 unsafe fn notify_ime(event: u32, hwnd: HWND) {
     NotifyWinEvent(event, hwnd, OBJID_CLIENT.0, CHILDID_SELF as i32);
 }
 
-/// 色は `0xRRGGBB`。
 struct Colors {
     background: u32,
-    /// 左端・中央・右端の色。あれば `background` の代わりに塗る
     gradient: Option<[u32; 3]>,
     text: u32,
     border: u32,
-    /// 枠の太さ・角の半径（DIP）
     frame: i32,
     radii: [i32; 2],
     shadow: (u32, u32),
@@ -351,7 +318,6 @@ fn dark_apps() -> bool {
     read.0 == 0 && light == 0
 }
 
-/// ハイコントラストでは Windows の色、ほかは候補ウィンドウと同じテーマの色にする。
 fn colors(theme: &str, hover: bool) -> Colors {
     let palette = palette(theme, dark_apps);
     let mut colors = Colors {
@@ -381,11 +347,9 @@ fn colors(theme: &str, hover: bool) -> Colors {
     colors
 }
 
-/// 窓に渡す、不透明度つきの画像。
 struct Painted {
     dc: HDC,
     bitmap: HBITMAP,
-    /// 影の余白を含む大きさ
     size: SIZE,
 }
 
@@ -400,7 +364,6 @@ impl Drop for Painted {
 }
 
 impl Painted {
-    /// `position` が無ければ、今の位置のまま画像だけを替える。
     fn show(&self, hwnd: HWND, position: Option<(i32, i32)>) -> Result<()> {
         let position = position.map(|(x, y)| POINT { x, y });
         let blend = BLENDFUNCTION {
@@ -481,7 +444,6 @@ fn render(data: &Data) -> Result<Painted> {
     Ok(painted)
 }
 
-/// 面と文字を描く。角丸・枠・影は `compose` が付ける。
 fn draw(pixels: &mut [u32], stride: i32, frame: i32, colors: &Colors, data: &Data) {
     let button = data.button();
     let left = button.left + frame;
@@ -501,7 +463,6 @@ fn draw(pixels: &mut [u32], stride: i32, frame: i32, colors: &Colors, data: &Dat
     }
 }
 
-/// 文言と、あればキーの表記が入る幅（物理 px）。
 fn button_width(labels: &[Label], dpi: u32) -> i32 {
     let text: i32 = labels.iter().map(|label| label.width).sum();
     let spaces = labels.len().saturating_sub(1) as i32;
@@ -514,7 +475,6 @@ fn redraw(hwnd: HWND, data: &Data) {
     }
 }
 
-/// メッセージの `lparam` にある位置。
 fn point(lparam: LPARAM) -> POINT {
     POINT {
         x: i32::from(lparam.0 as u16 as i16),

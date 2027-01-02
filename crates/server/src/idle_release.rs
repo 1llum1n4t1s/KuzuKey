@@ -1,5 +1,3 @@
-//! 裏で読み込み、使わない間は手放す、大きいもの。
-
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -8,7 +6,6 @@ enum State<T> {
     Released,
     Loading,
     Loaded(Arc<T>),
-    /// 読めなかった。読み直さない
     Failed,
 }
 
@@ -22,7 +19,6 @@ struct Shared<T> {
 pub struct IdleRelease<T>(Arc<Shared<T>>);
 
 impl<T: Send + Sync + 'static> IdleRelease<T> {
-    /// `idle` の間 `get` が呼ばれなければ手放す。
     pub fn new(idle: Duration, load: impl Fn() -> Option<T> + Send + Sync + 'static) -> Self {
         Self(Arc::new(Shared {
             state: Mutex::new((State::Released, Instant::now())),
@@ -32,7 +28,6 @@ impl<T: Send + Sync + 'static> IdleRelease<T> {
         }))
     }
 
-    /// 読み終わっていれば返す。手放していれば、裏で読み込み始めて `None` を返す。
     pub fn get(&self) -> Option<Arc<T>> {
         let mut guard = self.0.lock();
         guard.1 = Instant::now();
@@ -50,12 +45,10 @@ impl<T: Send + Sync + 'static> IdleRelease<T> {
         }
     }
 
-    /// 読めなかった。
     pub fn failed(&self) -> bool {
         matches!(self.0.lock().0, State::Failed)
     }
 
-    /// 読み込みを待つ。
     pub fn wait(&self) {
         self.get();
         let guard = self.0.lock();
@@ -86,7 +79,6 @@ impl<T> Shared<T> {
             let left = self.idle.saturating_sub(guard.1.elapsed());
             if left.is_zero() {
                 let released = std::mem::replace(&mut guard.0, State::Released);
-                // 手放すのに時間がかかるので、その間 `get` を待たせない
                 drop(guard);
                 drop(released);
                 return;

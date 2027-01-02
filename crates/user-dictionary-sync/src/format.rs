@@ -1,8 +1,3 @@
-//! 端末ファイル（同期フォルダーに置く）と同期の記録（この PC に置く）の形式。
-//!
-//! 他の PC のファイルは信頼しない入力として、大きさ・行数・文字数の上限を付けて読み、使えない記録だけを落とす。
-//! 書くときは、語ごとに 1 行、同一性キーの順に固定し、同じ状態なら同じバイト列にする。
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -12,18 +7,12 @@ use shared::user_dictionary::UserWord;
 
 use crate::model::{Clock, Entry, Key, Record, Stamp, State, MAX_OBSERVED_AT};
 
-/// 端末ファイルの `format`。
 pub const DEVICE_FORMAT: &str = "kuzukey-user-dictionary-sync";
-/// 同期の記録の `format`。
 pub const STATE_FORMAT: &str = "kuzukey-user-dictionary-sync-state";
-/// 読める版。新しい版のファイルは使わない。
 pub const VERSION: u64 = 1;
 
-/// 読む端末ファイルの上限。
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-/// 端末ファイル 1 つの記録の上限。超えるファイルは、ファイルごと使わない。
 pub const MAX_RECORDS: usize = 400_000;
-/// 同期の記録の上限（自分で書くファイルなので、端末ファイルより広くとる）。
 pub const MAX_STATE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_STATE_RECORDS: usize = 1_000_000;
 
@@ -31,26 +20,19 @@ const MAX_READING_CHARS: usize = 256;
 const MAX_WORD_CHARS: usize = 1024;
 const MAX_COMMENT_CHARS: usize = 1024;
 const MAX_POS_CHARS: usize = 64;
-/// 記録の刻印の上限。時刻（ミリ秒）は 2^53（JSON の数が正確に書ける範囲）まで、連番は `u32::MAX` の半分まで。
-/// 超える行は、他の PC のファイルが壊れているか悪意があるとみなして落とす（時計を先へ進められてしまうため）。
 pub const MAX_STAMP_AT: u64 = 1 << 53;
 pub const MAX_STAMP_SEQ: u32 = u32::MAX / 2;
 
-/// 端末 ID（128 ビットの乱数の 32 桁の 16 進、小文字）か。
 pub fn is_device_id(text: &str) -> bool {
     text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// 読めなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseError {
     TooLarge,
     NotJson,
-    /// 別の形式の JSON。
     WrongFormat,
-    /// 新しい版の形式。使わない。
     NewerVersion,
-    /// 形式は合っているが、使えない（端末 ID が不正など）。
     Invalid,
     TooManyRecords,
 }
@@ -76,7 +58,6 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// 読んだファイルの 1 行（記録）。
 #[derive(Debug, Deserialize)]
 struct RawRecord {
     reading: String,
@@ -92,7 +73,6 @@ struct RawRecord {
     by: String,
 }
 
-/// 書くファイルの 1 行。状態から借りて、複製しない。
 #[derive(Serialize)]
 struct WireRecord<'a> {
     reading: &'a str,
@@ -107,7 +87,6 @@ struct WireRecord<'a> {
     by: &'a str,
 }
 
-/// 1 行が読めなければ、その行だけ捨てられるようにする。
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum MaybeRecord {
@@ -119,7 +98,6 @@ fn too_long(text: &str, max_chars: usize) -> bool {
     text.len() > max_chars * 4 || text.chars().count() > max_chars
 }
 
-/// 上限を確かめ、語として使えるものだけを、整えた形で返す。
 fn accept(raw: RawRecord) -> Option<Record> {
     if too_long(&raw.reading, MAX_READING_CHARS)
         || too_long(&raw.word, MAX_WORD_CHARS)
@@ -175,7 +153,6 @@ fn record_line(key: &Key, entry: &Entry) -> String {
     .unwrap_or_default()
 }
 
-/// `{...,"records":[<1 行ずつ>]}`。`header` は `}` で終わる JSON のオブジェクト。
 fn with_records(header: &str, state: &State) -> Vec<u8> {
     let mut text = String::with_capacity(header.len() + state.len() * 160 + 32);
     text.push_str(header.strip_suffix('}').unwrap_or(header));
@@ -193,7 +170,6 @@ fn with_records(header: &str, state: &State) -> Vec<u8> {
     text.into_bytes()
 }
 
-/// 状態の指紋。端末 ID と全記録（キーの順）から決まり、書いた時刻などの見出しには依らない。
 pub fn digest(device: &str, state: &State) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"kuzukey-user-dictionary-sync-digest\n");
@@ -251,7 +227,6 @@ fn collect(records: Vec<MaybeRecord>, limits: Limits) -> Result<(State, usize), 
     Ok((state, total - kept))
 }
 
-/// 読んだ端末ファイル。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceFile {
     pub device: String,
@@ -259,9 +234,7 @@ pub struct DeviceFile {
     pub app_version: String,
     pub written_at: u64,
     pub state: State,
-    /// 使えなくて落とした記録の数。
     pub dropped: usize,
-    /// 知らない項目（書き直しでも出す）。
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -287,10 +260,6 @@ struct RawDeviceFile {
     extra: BTreeMap<String, Value>,
 }
 
-/// 端末ファイルを読む。BOM は読み飛ばす。
-///
-/// # Errors
-/// 大きすぎる・JSON でない・別の形式・新しい版・端末 ID が不正・記録が多すぎるとき。
 pub fn parse_device_file(bytes: &[u8]) -> Result<DeviceFile, ParseError> {
     parse_device_file_with(bytes, Limits::DEVICE)
 }
@@ -344,7 +313,6 @@ fn unknown_only(extra: &BTreeMap<String, Value>, known: &[&str]) -> BTreeMap<Str
         .collect()
 }
 
-/// 端末ファイルの中身。語ごとに 1 行で、キーの順。
 pub fn write_device_file(
     device: &str,
     computer: &str,
@@ -367,63 +335,43 @@ pub fn write_device_file(
     with_records(&header, state)
 }
 
-/// 覚えておく、公開済みと確かめていない指紋の数。
 pub const MAX_PENDING: usize = 8;
 
-/// 覚えておく、以前の公開の指紋の数。
 pub const MAX_HISTORY: usize = 256;
 
-/// 最後に公開した内容。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Published {
-    /// 公開した内容の指紋。
     pub digest: String,
-    /// 公開を始めたが、済んだと記録していない内容の指紋（新しい順に最大 `MAX_PENDING` 個。途中で止まった公開を、
-    /// 衝突と間違えないため。公開が続けて途中で止まっても、フォルダーにあるのはこのどれかになる）。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<String>,
-    /// 以前に公開した（しようとした）内容の指紋（新しい順に後ろで最大 `MAX_HISTORY` 個）。クラウドが自分の
-    /// ファイルを前の版に戻したときに、衝突と間違えないため。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<String>,
-    /// 公開した時刻（ミリ秒）。
     pub at: u64,
-    /// 公開した内容の `local_revision` と `revision`。
     pub local_revision: u64,
     pub revision: u64,
 }
 
-/// 読んだ端末ファイルの、見た時の大きさと更新時刻。同じなら読み直さない。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Seen {
     pub len: u64,
-    /// 更新時刻（UNIX 時刻のナノ秒）。
     pub modified: u64,
-    /// 読めたファイルの、端末 ID。読めなかったファイルは持たない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
-    /// 新しい版の形式で、使わなかったファイル。
     #[serde(skip_serializing_if = "is_false")]
     pub newer: bool,
 }
 
-/// 同期の記録（`user_dictionary_sync.json`）。この PC が知る全状態と、同期の進み具合。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SyncRecord {
     pub clock: Clock,
-    /// この PC で編集した（食い違いの解消で足した語を含む）たびに増える。
     pub local_revision: u64,
-    /// 状態が変わるたび（他の PC の記録の取り込みも）に増える。
     pub revision: u64,
     pub published: Option<Published>,
-    /// 同期フォルダーのファイル名ごとに、読み済みの大きさと更新時刻。
     pub seen: BTreeMap<String, Seen>,
     pub state: State,
-    /// 自分の端末ファイルの見出しにあった、知らない項目（公開し直すときも出す）。
     pub own_extra: BTreeMap<String, Value>,
-    /// 知らない項目（書き直しでも出す）。
     pub extra: BTreeMap<String, Value>,
 }
 
@@ -482,10 +430,6 @@ const KNOWN_STATE_KEYS: [&str; 10] = [
 ];
 
 impl SyncRecord {
-    /// 同期の記録を読む。BOM は読み飛ばす。
-    ///
-    /// # Errors
-    /// 大きすぎる・JSON でない・別の形式・新しい版のとき。
     pub fn parse(bytes: &[u8]) -> Result<SyncRecord, ParseError> {
         let bytes = shared::strip_bom(bytes);
         check_header(bytes, STATE_FORMAT, Limits::STATE)?;

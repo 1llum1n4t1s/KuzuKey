@@ -1,5 +1,3 @@
-//! ダンプの読み込み: 記事名とカテゴリ（SQL）、記事の冒頭（XML）。
-
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
@@ -24,7 +22,6 @@ pub struct Category {
 }
 
 pub struct Wiki {
-    /// 名前空間 0 の非リダイレクト記事
     pub articles: HashMap<u32, String>,
     pub redirects: HashSet<String>,
     pub categories: HashMap<String, Category>,
@@ -92,9 +89,7 @@ pub fn load(dumps: &Path) -> io::Result<Wiki> {
     })
 }
 
-/// XML を流し読みして、読みが取れた記事を `id\t題名\t読み` で書き出す。
 pub fn extract_readings(dumps: &Path, output: &Path) -> io::Result<(u64, u64)> {
-    /// 冒頭として読む上限。最初の見出しより前だけを見る。
     const LEAD_LIMIT: usize = 48 * 1024;
     let file = File::open(dump(dumps, "pages-articles.xml.bz2"))?;
     let mut input = BufReader::with_capacity(1 << 20, MultiBzDecoder::new(BufReader::new(file)));

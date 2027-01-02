@@ -1,5 +1,3 @@
-//! Swift 6.4.3（Windows）の実測との照合（`tools/swift-golden` の `probe` モード）。
-//! - `golden/json_decode.json`: `[名前, 入力バイト列（16 進）, [[String: String]] として読んだ結果（読めなければ null）]`
 #![expect(
     clippy::unwrap_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -15,7 +13,6 @@ fn from_hex(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Swift の出力と同じ形（キー順に `k=v` を `,`、要素を `;` でつなぐ）にする。
 fn decode_like_swift(bytes: &[u8]) -> Option<String> {
     let utf8 = decode_json_bytes(bytes).ok()?;
     let items: Vec<BTreeMap<String, String>> = serde_json::from_slice(&utf8).ok()?;
@@ -38,7 +35,6 @@ fn json_decoder_encoding_detection_matches_swift() {
     check_json_cases(include_str!("golden/json_decode.json"), 50);
 }
 
-/// BOM 付きの UTF-16・UTF-32 で、長さに端数のバイトがあるとき。
 #[test]
 fn json_decoder_bom_with_trailing_bytes_matches_swift() {
     check_json_cases(include_str!("golden/json_decode_odd.json"), 10);

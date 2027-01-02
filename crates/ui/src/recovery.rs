@@ -1,8 +1,3 @@
-//! WebView2 のプロセスが落ちたときの作り直し。
-//!
-//! 描画・browser プロセスの終了は放っておくと戻らず、候補ウィンドウが出ないままになる。
-//! ui を終了すると client がつながれなくなり IME 全体が使えないので、WebView だけを作り直す。
-
 use std::time::{Duration, Instant};
 
 use tao::event_loop::EventLoopProxy;
@@ -17,7 +12,6 @@ use wry::{WebView, WebViewExtWindows as _};
 
 use crate::UserEvent;
 
-/// この時間内に作り直すのは `MAX_RESTARTS` 回まで（落ち続けるときに、作り直しを繰り返さない）。
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const MAX_RESTARTS: usize = 3;
 
@@ -27,12 +21,10 @@ pub enum Page {
     Indicator,
 }
 
-/// 直近に作り直した時刻。
 #[derive(Default)]
 pub struct Restarts(Vec<Instant>);
 
 impl Restarts {
-    /// `now` に作り直してよければ、回数に数えて true。
     fn allow(&mut self, now: Instant) -> bool {
         self.0.retain(|at| now.duration_since(*at) < RESTART_WINDOW);
         let allowed = self.0.len() < MAX_RESTARTS;
@@ -43,7 +35,6 @@ impl Restarts {
     }
 }
 
-/// `webview` のプロセスが落ちたら `UserEvent::WebViewFailed` を送る。登録できなくても表示は続ける。
 pub fn watch(webview: &WebView, page: Page, proxy: EventLoopProxy<UserEvent>) {
     let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
         let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
@@ -63,7 +54,6 @@ pub fn watch(webview: &WebView, page: Page, proxy: EventLoopProxy<UserEvent>) {
     }
 }
 
-/// プロセスが落ちた `slot` の WebView を捨てて、`build` で作り直す。
 pub fn rebuild(
     slot: &mut Option<WebView>,
     restarts: &mut Restarts,
@@ -76,8 +66,6 @@ pub fn rebuild(
     }
 }
 
-/// WebView が無ければ、回数の上限内で 1 回だけ作る。上限に達して試さなかったら false。
-/// 失敗や打ち切りの後も、次に表示するときに呼び直して復帰する。
 pub fn revive(
     slot: &mut Option<WebView>,
     restarts: &mut Restarts,

@@ -1,16 +1,7 @@
-//! `NumberFormatter`（`numberStyle = .spellOut`、`locale = ja-JP`）が整数に返す漢数字。
-//!
-//! 元は Foundation（ICU の日本語の規則）に任せている。呼び出し元（`getWiseDicdata`）は絶対値が 1E12 以下の整数に絞るので、
-//! その範囲は `swift-golden` の `dicdata` モードで実測した結果（`tests/golden/dicdata.json` の `spellOut`、-1000 から 12000 の全部と
-//! 位の境目・乱数、絶対値 9E12 まで）と全件照合している（`tests/dictionary_management_golden.rs`）。
-
-/// 0 から 9 の漢数字
 const DIGITS: [&str; 10] = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
 
-/// 4 桁ごとの位（万・億・兆）
 const GROUP_UNITS: [&str; 4] = ["", "万", "億", "兆"];
 
-/// 1 から 9999 を、千・百・十の位だけを使った漢数字にする。千・百・十の前の「一」は付けない。
 fn spell_group(value: u32) -> String {
     let mut out = String::new();
     let places: [(u32, &str); 3] = [(1000, "千"), (100, "百"), (10, "十")];
@@ -40,10 +31,6 @@ fn digit_name(digit: u32) -> &'static str {
         .unwrap_or("")
 }
 
-/// `NumberFormatter.string(from: NSNumber(value: n))`（`.spellOut`・`ja-JP`）。
-///
-/// 実測したのは絶対値 9E12 までで、規則は兆までの 4 つの位で決まる。絶対値が 1E16 以上は `None`（実測していない。
-/// 呼び出し側が 1E12 に絞るので使われない）。
 #[must_use]
 pub fn spell_out(n: i64) -> Option<String> {
     let magnitude = n.unsigned_abs();

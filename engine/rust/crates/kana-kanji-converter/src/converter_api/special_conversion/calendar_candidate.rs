@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/CalendarCandidate.swift`
-
 use swift_utils::{StringUtils, characters};
 
 use super::super::util::{
@@ -12,7 +10,6 @@ use crate::input_management::ComposingCount;
 use crate::input_management::ComposingText;
 
 impl KanaKanjiConverter {
-    /// `toSeirekiCandidates(_:)`: 和暦で書かれた入力を西暦に変換した結果を返す関数。
     #[must_use]
     pub fn to_seireki_candidates(&self, input_data: &ComposingText) -> Vec<Candidate> {
         let string = input_data.convert_target().to_katakana();
@@ -34,7 +31,6 @@ impl KanaKanjiConverter {
         }
     }
 
-    /// `toSeireki(_:)`
     fn to_seireki(string: &str) -> Option<String> {
         let katakana_string_count = characters(string).len();
         if same_string(string, "メイジガンネン") {
@@ -79,7 +75,6 @@ impl KanaKanjiConverter {
         None
     }
 
-    /// `toWarekiCandidates(_:)`: 西暦で書かれた入力を和暦に変換する関数
     #[must_use]
     pub fn to_wareki_candidates(&self, input_data: &ComposingText) -> Vec<Candidate> {
         let string = input_data.convert_target().to_katakana();

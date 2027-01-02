@@ -1,30 +1,19 @@
-//! 同期フォルダー（`<選んだフォルダー>\KuzuKey\UserDictionary`）の入出力。
-//!
-//! フォルダーを調べて読み書きするのは server だけ（設定アプリは、選んだフォルダーを確かめて保存するときに限る）。
-//! ファイルの中身からパスを作らない。読むのは、列挙で得たファイル名のファイルだけ。
-
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use crate::format::MAX_FILE_BYTES;
 use crate::store::{modified_nanos, write_replacing_unsynced};
 
-/// 選んだフォルダーの下の置き場。
 pub fn sync_dir(base: &Path) -> PathBuf {
     base.join("KuzuKey").join("UserDictionary")
 }
 
-/// 選んだフォルダーが使えない理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderError {
-    /// 絶対パスでない・`..` を含む。
     NotAbsolute,
     NotUtf8,
-    /// KuzuKey 自身の置き場（`%APPDATA%\KuzuKey`・`%LOCALAPPDATA%\KuzuKey`・導入先）の中。
     Forbidden,
-    /// フォルダーが無い。
     Missing,
-    /// 置き場を作れない・試し書きできない。
     Unwritable,
 }
 
@@ -50,19 +39,11 @@ fn lowered(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `inner` が `outer` と同じか、その下か。大文字小文字は区別しない。
 fn is_inside(inner: &Path, outer: &Path) -> bool {
     let (inner, outer) = (lowered(inner), lowered(outer));
     inner.len() >= outer.len() && inner[..outer.len()] == outer[..]
 }
 
-/// 選ばれたフォルダーを、同期フォルダーの元（`KuzuKey\UserDictionary` を付ける前）に直して確かめる。
-/// 末尾が `KuzuKey\UserDictionary` なら上に直す。末尾が `KuzuKey` で中に `UserDictionary`
-/// フォルダーがあるとき（別の PC が作った置き場）も、上に直す。絶対パスで UTF-8 であり、`forbidden`
-/// （KuzuKey の置き場）の中や、それを含む場所でないこと。
-///
-/// # Errors
-/// 使えないフォルダーのとき。
 pub fn normalize_choice(picked: &Path, forbidden: &[PathBuf]) -> Result<PathBuf, FolderError> {
     if picked.to_str().is_none() {
         return Err(FolderError::NotUtf8);
@@ -91,11 +72,6 @@ pub fn normalize_choice(picked: &Path, forbidden: &[PathBuf]) -> Result<PathBuf,
     Ok(base)
 }
 
-/// 同期フォルダーの元が、KuzuKey の置き場の中や、それを含む場所でないことを確かめる。
-/// 実在するパスは、リンクなどをたどった実際の場所でも比べる。
-///
-/// # Errors
-/// `Forbidden`・`NotAbsolute`・`NotUtf8`。
 pub fn check_location(base: &Path, forbidden: &[PathBuf]) -> Result<(), FolderError> {
     if base.to_str().is_none() {
         return Err(FolderError::NotUtf8);
@@ -126,10 +102,6 @@ pub fn check_location(base: &Path, forbidden: &[PathBuf]) -> Result<(), FolderEr
     Ok(())
 }
 
-/// 置き場（`KuzuKey\UserDictionary`）を作り、試し書きして、その場所を返す。選んだフォルダー自体は作らない。
-///
-/// # Errors
-/// フォルダーが無い・作れない・書けないとき。
 pub fn prepare(base: &Path) -> Result<PathBuf, FolderError> {
     if !base.is_dir() {
         return Err(FolderError::Missing);
@@ -143,27 +115,19 @@ pub fn prepare(base: &Path) -> Result<PathBuf, FolderError> {
     Ok(directory)
 }
 
-/// 置き場にあるファイル 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub name: String,
     pub len: u64,
-    /// 更新時刻（UNIX 時刻のナノ秒）。
     pub modified: u64,
 }
 
-/// 端末ファイルとして読む名前か。`.json` で終わり、`.` や `~` で始まらない。
 fn is_device_file_name(name: &str) -> bool {
     name.len() > ".json".len()
         && name.to_ascii_lowercase().ends_with(".json")
         && !name.starts_with(['.', '~'])
 }
 
-/// 置き場の端末ファイルを名前の順に挙げる。競合コピー（`<id>-PC.json`・`<id> (1).json`）も含む。
-/// 置き場が無ければ空。
-///
-/// # Errors
-/// フォルダーを調べられなかったとき。
 pub fn list(directory: &Path) -> io::Result<Vec<Listed>> {
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -195,7 +159,6 @@ pub fn list(directory: &Path) -> io::Result<Vec<Listed>> {
     Ok(listed)
 }
 
-/// 置き場の 1 ファイルの今の大きさと更新時刻。
 pub fn stat(directory: &Path, name: &str) -> Option<Listed> {
     let metadata = std::fs::metadata(directory.join(name)).ok()?;
     metadata.is_file().then(|| Listed {
@@ -205,7 +168,6 @@ pub fn stat(directory: &Path, name: &str) -> Option<Listed> {
     })
 }
 
-/// 列挙で得たファイルを読む。上限（64 MiB）を超える分は読まず、`Ok(None)`。
 pub fn read(directory: &Path, listed: &Listed) -> io::Result<Option<Vec<u8>>> {
     if listed.len > MAX_FILE_BYTES {
         return Ok(None);
@@ -216,8 +178,6 @@ pub fn read(directory: &Path, listed: &Listed) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes))
 }
 
-/// 自分の端末ファイル（`<端末 ID>.json`）を書く。同じフォルダーの `~<id>.json.tmp` に書いて置き換える。
-/// ほかの端末が読める上限（64 MiB）を超える内容は書かず、`FileTooLarge` を返す。
 pub fn publish(directory: &Path, device: &str, bytes: &[u8]) -> io::Result<()> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(io::ErrorKind::FileTooLarge.into());

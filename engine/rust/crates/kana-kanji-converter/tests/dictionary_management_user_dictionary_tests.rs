@@ -1,4 +1,3 @@
-//! ユーザー辞書を LOUDS のファイルにして引く経路（ADR-033）のテスト。Swift 版にはない拡張なので、期待値は Rust 側の仕様。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。失敗したらテストが失敗してよい"
@@ -27,7 +26,6 @@ fn default_dictionary_url() -> PathBuf {
     )
 }
 
-/// 使い終わったら消す一時フォルダー（リポジトリの外）。
 struct TempDirectory(PathBuf);
 
 impl TempDirectory {
@@ -205,4 +203,25 @@ fn user_shard_is_read_once_and_dropped_on_reload() {
 
     state.update_user_dictionary_url(&directory.0, true);
     assert!(state.user_dictionary_shard("user0").is_none());
+}
+
+#[test]
+fn reloading_the_user_dictionary_applies_to_the_current_input() {
+    let missing = Path::new("./no-user-dictionary");
+    let mut converter = KanaKanjiConverter::with_dictionary_url(&default_dictionary_url(), false);
+    let has_word = |converter: &mut KanaKanjiConverter, reading: &str| {
+        request(converter, reading, missing)
+            .main_results
+            .iter()
+            .any(|candidate| candidate.text.starts_with("登録〓"))
+    };
+    for (words, reading, expected) in [
+        (Vec::new(), "ずもも", false),
+        (vec![entry("登録〓", "ズモモ")], "ずももは", true),
+        (Vec::new(), "ずももはあ", false),
+    ] {
+        converter.import_dynamic_user_dictionary(words, Vec::new());
+        converter.update_user_dictionary_url(missing, true);
+        assert_eq!(has_word(&mut converter, reading), expected);
+    }
 }

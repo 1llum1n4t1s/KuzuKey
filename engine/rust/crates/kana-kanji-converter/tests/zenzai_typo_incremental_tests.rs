@@ -1,8 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConversionAlgorithms/ZenzaiTypoIncrementalTests.swift`（期待値は元のまま）
-//!
-//! `Dictionary(grouping: ..., by: \.self).mapValues(\.count)` は、`ZenzaiTypoCandidate` が `Hash` を持たないので、
-//! 等しい候補の個数を `PartialEq` で数えて比べる（同じ比較）。
-
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz_compatible_input_language_model_context::ZenzCompatibleInputLanguageModelContext;
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenzai_typo_candidate_generator::{
     ExperimentalTypoCorrectionConfig, TypoCorrectionLanguageModel, ZenzaiTypoCandidate,

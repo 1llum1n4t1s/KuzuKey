@@ -1,5 +1,3 @@
-//! WinHTTP で配信元から取得する。
-
 use crate::feed::{parse_latest, Feed, LATEST_PATH, MAX_LATEST_BYTES};
 use std::ffi::c_void;
 use std::io::{self, Write};
@@ -13,7 +11,6 @@ use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 
-/// 配信元。
 pub struct Base {
     secure: bool,
     host: String,
@@ -21,7 +18,6 @@ pub struct Base {
     prefix: String,
 }
 
-/// 通常のビルドでは固定。`update-test` のときだけ、環境変数 `KUZUKEY_UPDATE_BASE_URL` で差し替えられる。
 pub fn base() -> Base {
     #[cfg(feature = "update-test")]
     {
@@ -40,7 +36,6 @@ pub fn base() -> Base {
     }
 }
 
-/// `https://host[:port][/prefix]` か `http://127.0.0.1[:port][/prefix]`。
 #[cfg(feature = "update-test")]
 fn parse_test_base(url: &str) -> Option<Base> {
     let (secure, rest) = match url.strip_prefix("https://") {
@@ -113,14 +108,12 @@ fn set_u32(handle: &Handle, option: u32, value: u32) -> io::Result<()> {
     })
 }
 
-/// 配信元の最新版の情報を取得して読む。`Ok(None)` は、取得できたが読めない内容。
 pub fn latest(base: &Base) -> io::Result<Option<Feed>> {
     let mut body = Vec::new();
     get(base, LATEST_PATH, MAX_LATEST_BYTES, &mut body)?;
     Ok(parse_latest(&body))
 }
 
-/// `path` を GET して `sink` に書く。200 以外と、`limit` バイトを超える本体は失敗にする。
 pub fn get(base: &Base, path: &str, limit: u64, sink: &mut dyn Write) -> io::Result<()> {
     let agent = wide("KuzuKey-Updater");
     let host = wide(&base.host);

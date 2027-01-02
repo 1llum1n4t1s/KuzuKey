@@ -1,5 +1,3 @@
-//! `DictionaryManagement/TypoCorrection.swift`: 入力の誤りを訂正した読みの候補を列挙する。
-
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -15,27 +13,22 @@ use crate::input_management::{
     ComposingText, InputPiece, InputStyle, InputStyleManager, InputTable, InputTableID,
 };
 
-/// `TypoCorrectionGenerator.ProcessRange`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessRange {
     pub left_index: usize,
     pub right_index_range: Range<usize>,
 }
 
-/// `TypoCorrectionGenerator.TypoCandidate`
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypoCandidate {
     pub input_elements: Vec<InputElement>,
     pub weight: PValue,
 }
 
-/// スタックの 1 要素 `(convertTargetElements, count, penalty)`
 type StackItem = (Vec<ConvertTargetElement>, usize, PValue);
 
-/// `TypoCorrectionGenerator.next()` が返す `(読み, (endIndex, penalty))`
 pub type TypoGeneratorItem = (Vec<Character>, (LatticeIndex, PValue));
 
-/// `struct TypoCorrectionGenerator`
 #[derive(Clone, Debug)]
 pub struct TypoCorrectionGenerator {
     max_penalty: PValue,
@@ -45,7 +38,6 @@ pub struct TypoCorrectionGenerator {
     stack: Vec<StackItem>,
 }
 
-/// `[ConvertTargetElement]` の `string` をつないだ文字列
 fn joined_string(elements: &[ConvertTargetElement]) -> String {
     elements
         .iter()
@@ -56,7 +48,6 @@ fn joined_string(elements: &[ConvertTargetElement]) -> String {
 impl TypoCorrectionGenerator {
     const LENGTHS: [usize; 2] = [0, 1];
 
-    /// `init(inputs:range:)`
     #[must_use]
     pub fn new(inputs: &[InputElement], range: ProcessRange) -> Self {
         let max_penalty: PValue = 3.5 * 3.0;
@@ -124,7 +115,6 @@ impl TypoCorrectionGenerator {
         }
     }
 
-    /// `check(_:isPrefixOf:)`
     fn check(left: &[ConvertTargetElement], right: &[ConvertTargetElement]) -> bool {
         if left.len() > right.len() {
             false
@@ -156,7 +146,6 @@ impl TypoCorrectionGenerator {
         }
     }
 
-    /// `target`で始まる場合は到達不可能であることを知らせる
     pub fn set_unreachable_path(&mut self, target: &[Character]) {
         if target.is_empty() {
             return;
@@ -166,7 +155,6 @@ impl TypoCorrectionGenerator {
         });
     }
 
-    /// `setUnreachablePath` の `removeAll` の条件
     fn is_unreachable(
         convert_target_elements: &[ConvertTargetElement],
         target: &[Character],
@@ -226,7 +214,6 @@ impl TypoCorrectionGenerator {
         false
     }
 
-    /// `next()`
     pub fn next_item(&mut self) -> Option<TypoGeneratorItem> {
         while let Some((convert_target_elements, count, penalty)) = self.stack.pop() {
             let mut result: Option<TypoGeneratorItem> = None;
@@ -325,7 +312,6 @@ impl TypoCorrectionGenerator {
         None
     }
 
-    /// `getTypo(_:)`
     fn get_typo(elements: &[InputElement]) -> Vec<TypoCandidate> {
         if elements.is_empty() {
             return Vec::new();
@@ -427,7 +413,6 @@ impl TypoCorrectionGenerator {
         }
     }
 
-    /// `dictionary[key, default: []]`（キーは `String` の `==` なので正規等価）
     fn lookup(dictionary: &HashMap<String, Vec<TypoCandidate>>, key: &str) -> Vec<TypoCandidate> {
         dictionary
             .get(nfc(key).as_ref())
@@ -435,7 +420,6 @@ impl TypoCorrectionGenerator {
             .unwrap_or_default()
     }
 
-    /// ダイレクト入力用
     fn direct_possible_typo() -> &'static HashMap<String, Vec<TypoCandidate>> {
         static TABLE: OnceLock<HashMap<String, Vec<TypoCandidate>>> = OnceLock::new();
         TABLE.get_or_init(|| {

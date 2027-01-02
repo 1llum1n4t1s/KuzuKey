@@ -1,5 +1,3 @@
-//! 校正支援を、実際の辞書で通す（語の区切りと品詞 ID は辞書で決まるため）。
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kuzukey_server::engine::Engine;
@@ -33,7 +31,6 @@ fn typed(engine: &mut Engine, romaji: &str) -> Vec<Suggestion> {
     suggestions
 }
 
-/// (先頭の候補, 2 番目の候補, 2 番目の候補の印)
 fn top(engine: &mut Engine, romaji: &str) -> (String, String, String) {
     let suggestions = typed(engine, romaji);
     let second = suggestions.get(1).cloned().unwrap_or_default();

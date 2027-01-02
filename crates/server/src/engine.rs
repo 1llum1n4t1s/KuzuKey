@@ -1,5 +1,3 @@
-//! 変換エンジンと、入力中の状態。
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -67,20 +65,16 @@ use chosen::mark_chosen;
 use correction::Correction;
 use kinds::{has_kana, is_kana, is_kanji, romaji};
 
-/// server が起動時に読むファイルの場所。
 #[derive(Clone, Debug)]
 pub struct EnginePaths {
     pub dictionary_directory: PathBuf,
     pub emoji_dictionary_file: PathBuf,
-    /// 文を変換するモデル（docs/agents/mitsume-model.md）。取得が終わるまでは無い
     pub model_directory: PathBuf,
     pub settings_file: Option<PathBuf>,
-    /// 入力の履歴。None ならファイルに残さない
     pub history_file: Option<PathBuf>,
 }
 
 impl EnginePaths {
-    /// 配布物の配置（実行ファイルと同じフォルダーに辞書がある）。
     pub fn in_directory(directory: &Path, settings_file: Option<PathBuf>) -> Self {
         Self {
             dictionary_directory: shared::bundled_dir(directory, "Dictionary"),
@@ -93,13 +87,11 @@ impl EnginePaths {
     }
 }
 
-/// 左の文章の前に置く、変換プロファイルの長さの上限。モデルが見る左の文章は 120 字まで。
 #[cfg(feature = "zenzai")]
 const MAX_PROFILE_CHARS: usize = 60;
 #[cfg(feature = "zenzai")]
 const MAX_CONTEXT_CHARS: usize = 120;
 
-/// 変換プロファイルを、入力欄の文章の前に書いた文章にする。
 #[cfg(feature = "zenzai")]
 fn with_profile(profile: &str, context: &str) -> String {
     let profile: String = profile.trim().chars().take(MAX_PROFILE_CHARS).collect();
@@ -112,11 +104,8 @@ fn with_profile(profile: &str, context: &str) -> String {
     format!("{profile}\n{context}")
 }
 
-/// 打鍵ごとの変換で `ZenzaiMode` に渡す推論回数。1 なら、大きいモデルを使う条件を厳しくして、速さを優先する。
 const KEYSTROKE_INFERENCE_LIMIT: isize = 1;
 
-/// 再変換と、Space 変換で読み全体を引き直すときの推論回数。利用者が明示的に求める変換なので時間をかけ、
-/// 2 以上なら、迷うときに大きいモデルでじっくり変換し直す（docs/design/neural-conversion.md）。
 const WHOLE_INFERENCE_LIMIT: isize = 4;
 
 pub struct Engine {
@@ -124,109 +113,64 @@ pub struct Engine {
     composing_text: ComposingText,
     context: String,
     right_context: String,
-    /// 入力中の読みのすぐ左に確定した単語（新しいものほど後ろ）。左の文章と合わなくなったら捨てる
     left: Vec<DicdataElement>,
-    /// 入力のすぐ左にある文章の終わり（`word_before`）。改行も残し、この server で確定した分も続ける
     left_end: String,
     settings: ZenzaiSettings,
-    /// 最後に設定ファイルを読もうとして、読めなかった（無い場合は含めない）
     settings_unread: bool,
-    /// 起動してから設定を一度でも読めた。読めていない間は、学習をオフにした利用者かもしれないので覚えない
     settings_loaded: bool,
-    /// ユーザー辞書の読み直しに失敗して、やり直しを待っているもの
     waiting: Option<Waiting>,
     text_replacer: TextReplacer,
     paths: EnginePaths,
-    /// 直前に返した候補の (表示した文字列, `corresponding_count`, 候補)。確定した候補の学習と `ShrinkText` に使う
     last_candidates: Vec<(String, i32, Candidate)>,
-    /// 直前に調べた打鍵と、その打ち間違いの補正
     correction: Option<(String, Option<Correction>)>,
-    /// 補正した候補を先頭に出しているときの、直した読み
     corrected_reading: Option<String>,
-    /// 全部かなになる打ち間違いで採った直し方。前の打鍵が変わらない間は、後の打鍵にも当てる
     typo_edit: Option<typo::Edit>,
-    /// 直し方を探して、採れる直し方がなかった範囲の読み（同じ範囲を打つたびに探し直さない）
     typo_searched: Vec<String>,
-    /// 打ち間違いの補正で、読み全体を点数だけで変換した結果（読みごと）。辞書・学習・設定が変わるまで同じ
     scored_readings: HashMap<String, Option<Candidate>>,
-    /// 打ち間違いの補正の点数の設定
     typo_tuning: typo::Tuning,
-    /// 直前の補正の探索の記録（計測用）
     typo_trace: typo::Trace,
-    /// 文を変換するモデルがそろっている
     model_ready: bool,
-    /// 次の変換で `ZenzaiMode` に渡す推論回数
     zenzai_inference_limit: isize,
-    /// 直前に辞書だけで変換した先頭。打ちかけのローマ字が残る打鍵で使う（`dictionary_spelling.rs`）
     dictionary_top: Option<Candidate>,
-    /// 先頭の候補を並べ直した（`dictionary_spelling.rs`・`volitional.rs`）
     reordered: bool,
-    /// ほかの区切り方の候補を求める変換のセッション
     alternatives_session: Option<ConversionSessionID>,
-    /// 文節変換の状態。入力が変わったら捨てる
     clauses: Option<ClauseConversion>,
-    /// まだファイルに書いていない学習があるか
     learning_unsaved: bool,
-    /// 学習の保存を予約したか
     save_requested: bool,
-    /// 覚える回数に届くまでの、確定の回数
     selections: Selections,
-    /// 先頭の候補から選び直した 1 文節の表記（`chosen.rs`）
     choices: Choices,
-    /// 選び直した表記を先頭に出す前の、先頭の候補
     converted_first: Option<String>,
-    /// エンジンに渡すユーザー辞書の LOUDS のフォルダー。LOUDS にできないときは `./test`（何も無い場所）
     user_dictionary_url: PathBuf,
-    /// ユーザー辞書の英単語。先頭を大文字にした候補を足さない
     registered_english: RegisteredEnglish,
-    /// client が予測の付いた一覧に対応している
     client_predictions: bool,
-    /// パスワードの欄など、入力を覚えない欄
     private_input: bool,
-    /// この入力の間に記憶を消した候補（数字は半角）。同じ入力で確定しても、覚え直さない
     forgotten: Vec<String>,
-    /// いま確定しているのは、この入力の間に記憶を消した候補か
     commits_forgotten: bool,
-    /// 上の 2 つを受け取った後、入力の始まりの `ClearText` がまだ来ていない
     client_fresh: bool,
-    /// 直前の一覧の先頭に出した予測
     predictions: Vec<predictions::Prediction>,
     history: History,
     corrections: Corrections,
-    /// 確定の途中の入力
     unit: Pending,
 }
 
-/// ユーザー辞書の LOUDS が無いときにエンジンへ渡す場所（何も置かれていない相対パス）
 const NO_USER_DICTIONARY: &str = "./test";
 
-/// LOUDS にしたユーザー辞書を置くフォルダーの名前（設定のフォルダーの下）
 const USER_DICTIONARY_CACHE: &str = "user_dictionary_cache";
 
-/// ユーザー辞書の読み直しの失敗（読めないファイルがある・書き出せない）の後に、やり直しを待っているもの。
 struct Waiting {
-    /// 全部が読めるようになるまで試さないファイル
     paths: Vec<PathBuf>,
     next: Instant,
-    /// 続けて失敗した回数
     failures: u32,
 }
 
-/// 自動のやり直しが失敗した後の、最初の間隔と上限
 const FIRST_RETRY_DELAY: Duration = Duration::from_secs(60);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30 * 60);
 
-/// 学習に使う最大の記憶数
 const MAX_MEMORY_COUNT: i64 = 65536;
 
-/// 文節の候補を求めるときの `n_best`
 const CLAUSE_CANDIDATE_COUNT: usize = 20;
 
 impl Engine {
-    /// 辞書を読み込み、1 回変換して温める。
-    ///
-    /// # Errors
-    /// 辞書のフォルダーが無いとき。
     pub fn new(paths: EnginePaths) -> Result<Self, String> {
         if !paths.dictionary_directory.is_dir() {
             return Err(format!(
@@ -320,7 +264,6 @@ impl Engine {
 
     pub fn append_text(&mut self, text: &str) -> proto::ComposingText {
         self.drop_clauses();
-        // まとめて送られた分も、1 字ずつ打ったのと同じ結果にする
         for char in text.chars() {
             self.insert_typed(char.encode_utf8(&mut [0; 4]));
         }
@@ -328,19 +271,16 @@ impl Engine {
         self.with_predictions(response)
     }
 
-    /// client が予測に対応しているかと、入力を覚えない欄かを受け取る。
     pub fn set_client(&mut self, predictions: bool, private_input: bool) {
         self.client_predictions = predictions;
         self.private_input = private_input;
         self.client_fresh = true;
     }
 
-    /// 入力した内容を覚えるか。
     fn records_learning(&self) -> bool {
         self.learning_enabled() && !self.private_input && !self.commits_forgotten
     }
 
-    /// 確定した分を、途中の入力に足す。覚えない欄の分が混ざる入力は、後で欄が変わっても覚えない。
     fn push_unit(&mut self, reading: &str, text: &str) {
         self.unit.push(reading, text);
         if !self.records_learning() {
@@ -348,7 +288,6 @@ impl Engine {
         }
     }
 
-    /// 途中の入力を、1 件の履歴にする。
     fn record_unit(&mut self) {
         if let Some((reading, text)) = self.unit.take() {
             if self.records_learning() && !self.was_forgotten(&text) {
@@ -357,7 +296,6 @@ impl Engine {
         }
     }
 
-    /// 打った文字をカーソルの位置に入れる。
     fn insert_typed(&mut self, text: &str) {
         if let Some(digit) = digits::wide_element(text) {
             self.composing_text.insert_at_cursor_position(vec![digit]);
@@ -368,8 +306,6 @@ impl Engine {
             .insert_str_at_cursor_position(text, &style);
     }
 
-    /// 打った文字の入力方式。ローマ字立ち直り（`input.roman_recovery`）では、続けて打った「w」を
-    /// 「っ」にせず、そのまま入れる。
     fn style_for(&mut self, text: &str) -> InputStyle {
         if !self.settings.roman_recovery {
             return InputStyle::Roman2Kana;
@@ -412,7 +348,6 @@ impl Engine {
         self.commits_forgotten = false;
     }
 
-    /// 入力が変わったので、前の変換から得た派生状態（候補・打ち間違いの補正）を捨てる。
     fn discard_candidates(&mut self) {
         self.last_candidates.clear();
         self.predictions.clear();
@@ -423,8 +358,6 @@ impl Engine {
         self.scored_readings.clear();
     }
 
-    /// 入力全体を確定する。確定した候補を学習してから、入力を空にする。
-    /// 文節変換の結果をそのまま確定したときは、文節ごとに選んだ候補を学習する。
     pub fn commit_text(&mut self, committed_text: &str, index: i32) {
         let widths = Widths::of(self.composing_text.input(), self.settings.half_numbers);
         let reading = self.composing_text.convert_target().to_string();
@@ -526,12 +459,10 @@ impl Engine {
         self.clear_text();
     }
 
-    /// 設定と辞書のあるフォルダー（`%APPDATA%\KuzuKey`）。設定ファイルが無いテストでは None。
     fn data_directory(&self) -> Option<&Path> {
         self.paths.settings_file.as_deref().and_then(Path::parent)
     }
 
-    /// 先頭を確定して、残りを変換する。`committed_text` は確定する候補の文字列（学習に使う）。
     pub fn shrink_text(
         &mut self,
         offset: i32,
@@ -598,7 +529,6 @@ impl Engine {
         self.with_predictions(response)
     }
 
-    /// カーソルより左の文章のうち最後の段落と、右の文章のうち最初の段落を文脈にする。
     pub fn set_context(&mut self, context: &str, right_context: &str) {
         self.right_context = right_context
             .split(['\r', '\n'])
@@ -635,14 +565,11 @@ impl Engine {
         }
     }
 
-    /// 文を変換するモデルがそろったので、使い始める。
     pub fn use_arrived_model(&mut self) {
         self.load_settings();
         self.forget_alternatives();
     }
 
-    /// 読めなかった設定を読み直す。辞書は、`dictionary_changed` か、待っているもの（`waiting`）が
-    /// 読めるようになって次に試す時刻が来たときに読み直す。
     pub fn refresh_unread(&mut self, dictionary_changed: bool) {
         self.refresh_unread_at(dictionary_changed, Instant::now());
     }
@@ -676,19 +603,16 @@ impl Engine {
         }
     }
 
-    /// ユーザー辞書のファイルが変わったときに、辞書を読み直す（設定の更新と、他の PC との同期の後）。
     pub fn reload_user_dictionary(&mut self) {
         self.reload_user_dictionary_at(0, Instant::now());
     }
 
-    /// `failures` は、この読み直しの前に続けて失敗した回数。
     fn reload_user_dictionary_at(&mut self, failures: u32, now: Instant) {
         self.scored_readings.clear();
         self.load_user_dictionary(failures, now);
         self.forget_alternatives();
     }
 
-    /// `paths` が読めるようになったら読み直す。失敗が続くほど、次に試すまでの間隔を倍にする。
     fn wait_for(&mut self, paths: Vec<PathBuf>, failures: u32, now: Instant) {
         let delay = match failures {
             0 => Duration::ZERO,
@@ -701,7 +625,6 @@ impl Engine {
         });
     }
 
-    /// ニューラル変換を使うか。モデルの取得が終わるまでは使わない。
     pub fn uses_zenzai(&self) -> bool {
         cfg!(feature = "zenzai")
             && self.settings.enable
@@ -719,7 +642,6 @@ impl Engine {
         self.private_input
     }
 
-    /// ユーザー辞書を読み直す。ファイルが無ければ空、壊れていれば今の辞書のまま。
     fn load_user_dictionary(&mut self, failures: u32, now: Instant) {
         let Some(path) = self
             .data_directory()
@@ -780,7 +702,6 @@ impl Engine {
         }
     }
 
-    /// エンジンが引くユーザー辞書の場所を変え、前の場所の LOUDS とシャードを捨てさせる。
     fn use_user_dictionary_url(&mut self, url: PathBuf) {
         self.converter.update_user_dictionary_url(&url, true);
         self.user_dictionary_url = url;
@@ -790,9 +711,6 @@ impl Engine {
         self.paths.dictionary_directory.join("louds/charID.chid")
     }
 
-    /// LOUDS に書ける語を `user_dictionary_cache` に書き出し、そのフォルダーを返す。
-    /// 古いフォルダーは消す。書ける語が無ければ `Ok(None)`。作れなかったときは何も消さず、
-    /// 読めるようになるのを待つファイル（分からなければ空）を `Err` で返す。
     fn write_user_dictionary_cache(
         &self,
         words: &[DicdataElement],
@@ -834,7 +752,6 @@ impl Engine {
         }
     }
 
-    /// 途中で panic して中身が半端になったかもしれない状態を捨てる。
     pub fn reset_after_panic(&mut self) {
         self.zenzai_inference_limit = KEYSTROKE_INFERENCE_LIMIT;
         self.clear_text();
@@ -843,7 +760,13 @@ impl Engine {
         self.stop_composition();
     }
 
-    /// ニューラル変換を使う設定なら、文を変換するモデル。
+    pub(crate) fn has_model(&self) -> bool {
+        #[cfg(feature = "zenzai")]
+        return self.sentence_model().is_some();
+        #[cfg(not(feature = "zenzai"))]
+        false
+    }
+
     #[cfg(feature = "zenzai")]
     pub fn sentence_model(&self) -> Option<std::sync::Arc<crate::sentence_model::Mitsume>> {
         if !self.uses_zenzai() {
@@ -901,7 +824,6 @@ impl Engine {
         options
     }
 
-    /// 入力中の読み全体を変換するときの設定。直前に確定した文の続きとして変換する。
     fn sentence_options(&self) -> ConvertRequestOptions {
         let mut options = self.options();
         options.left_words = self.left_words();
@@ -1008,8 +930,6 @@ impl Engine {
         }
     }
 
-    /// 全角で打った数字の候補は全角にして、エンジンが返した幅の候補も後ろに残す。
-    /// 数字だけの読みは、先頭の候補の両方の幅を並べる。
     fn restore_widths(
         &mut self,
         widths: &Widths,
@@ -1060,7 +980,6 @@ impl Engine {
     }
 }
 
-/// 打った文字をつないだもの。
 fn typed_keys(input: &[InputElement]) -> String {
     input
         .iter()
@@ -1076,7 +995,6 @@ fn typed_keys(input: &[InputElement]) -> String {
 mod tests {
     use super::*;
 
-    /// 学習を 1 回で覚える一時の設定を使うエンジン。
     fn learning_engine(name: &str) -> (Engine, PathBuf) {
         learning_engine_with(name, r#"{"learning":{"enable":true,"threshold":1}}"#)
     }
@@ -1086,7 +1004,6 @@ mod tests {
         (engine_in(&directory), directory)
     }
 
-    /// `settings_json` を settings.json に書いた一時フォルダー。
     fn settings_directory(name: &str, settings_json: &str) -> PathBuf {
         let directory =
             std::env::temp_dir().join(format!("kuzukey-{name}-test-{}", std::process::id()));
@@ -1109,7 +1026,6 @@ mod tests {
         .unwrap()
     }
 
-    /// 共有を許さずに開き、持っている間はほかから読めなくする。
     fn hold(path: &Path) -> std::fs::File {
         use std::os::windows::fs::OpenOptionsExt as _;
         std::fs::OpenOptions::new()
@@ -1275,7 +1191,6 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    /// `charID.chid` を掴めるように、辞書を写したフォルダーを使うエンジンの場所。
     fn copied_paths(directory: &Path) -> EnginePaths {
         fn copy(from: &Path, to: &Path) {
             std::fs::create_dir_all(to).unwrap();
@@ -1428,16 +1343,11 @@ mod tests {
         engine.commit_text(text, index);
     }
 
-    /// 「旅行に行こう」を打って「旅行に」だけを確定し、残りの候補を返す。
     fn commit_head(engine: &mut Engine) -> Vec<proto::Suggestion> {
         let (index, offset) = find(&type_keys(engine, "ryokouniikou"), "旅行に");
         engine.shrink_text(offset, "旅行に", index).suggestions
     }
 
-    /// 学習を保存して、覚えた語に `word` を含むものがあるか。
-    ///
-    /// 覚えた「に東京」は、変換の候補では「に」と「東京」の組と同じ表記なので区別できない。
-    /// 保存したファイル（語を UTF-8 で持つ）を調べる。
     fn memorized(engine: &mut Engine, word: &str) -> bool {
         engine.save_learning();
         let learning = engine.learning_directory().unwrap();
@@ -1485,7 +1395,6 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    /// 始めたときの表示と違う変換は、見せていないので、直しても忘れる対象にしない。
     #[test]
     fn a_conversion_that_was_not_shown_is_not_rejected() {
         let (mut engine, directory) = learning_engine("not-shown");
@@ -1501,7 +1410,6 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    /// 途中まで打って出る予測の表示が読み全体の変換と同じになっても、選べば読み全体の語を覚える。
     #[test]
     fn a_sentence_shown_by_a_prediction_keeps_all_of_its_words() {
         let (mut engine, directory) = learning_engine("same-text");

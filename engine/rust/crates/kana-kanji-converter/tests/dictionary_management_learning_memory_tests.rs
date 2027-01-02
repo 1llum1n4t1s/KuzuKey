@@ -1,4 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/LearningMemoryTests.swift` の移植（8 件）。期待値は元のまま。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データ・一時フォルダーの操作で、失敗したらテストが失敗してよい"
@@ -25,7 +24,6 @@ use swift_utils::{Character, characters};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// 一時フォルダー（Drop で消す）。
 struct TmpDir(PathBuf);
 
 impl TmpDir {
@@ -306,7 +304,6 @@ fn test_forget_memory() {
     );
 }
 
-/// 記憶のシャードを読み込み済み（キャッシュ済み）でも、保存した語が見え、忘れた語が見えなくなる。
 #[test]
 fn test_memory_shard_cache_is_refreshed_by_save_and_forget() {
     let dir = TmpDir::new("LearningManagerShardCache");
@@ -346,7 +343,6 @@ fn test_memory_shard_cache_is_refreshed_by_save_and_forget() {
     assert!(!has(&dicdata, &second));
 }
 
-/// 保存前の学習語は、今回足した字で終わるものも引ける（1 字ずつの入力。ADR-043）。
 #[test]
 fn test_unsaved_word_ending_at_the_new_character_is_looked_up() {
     let dir = TmpDir::new("LearningManagerUnsaved");
@@ -373,7 +369,6 @@ fn test_unsaved_word_ending_at_the_new_character_is_looked_up() {
     assert!(nodes.iter().any(|node| node.data.word == element.word));
 }
 
-/// 読みを指定した忘却は、読みの違う同じ表記を残す（`forget_memory` は両方忘れる）
 #[test]
 fn test_forget_memory_of_reading_keeps_other_readings() {
     for exact in [true, false] {
@@ -450,7 +445,6 @@ fn test_coarse_forget_memory() {
     );
 }
 
-/// `count` 語を長期記憶に書き出す（ノードが 2048 を超えるとシャードが 2 つになる）。
 fn write_words(directory: &Path, count: u16) {
     let mut trie = TemporalLearningMemoryTrie::new();
     for i in 0..count {
@@ -480,7 +474,6 @@ fn file_names(directory: &Path) -> Vec<String> {
     names
 }
 
-/// 2 シャード分を書いてから減らし、名前が似ているだけのファイルを置く。
 fn shrunk(name: &str) -> TmpDir {
     let dir = TmpDir::new(name);
     write_words(dir.path(), 3000);
@@ -518,7 +511,6 @@ fn test_remove_stale_shards_after_shrinking() {
     assert_eq!(words.first().map(|word| word.word.as_str()), Some("語5"));
 }
 
-/// 書き出しの途中で止まると残る一時ファイルと、名前が似ているだけのファイルを置く。
 fn leave_temporaries(dir: &Path) -> [&'static str; 3] {
     for name in [
         "memory0.loudstxt3.2.123.4.tmp",
@@ -538,7 +530,6 @@ fn leave_temporaries(dir: &Path) -> [&'static str; 3] {
     unrelated
 }
 
-/// 使用中で消せない一時ファイルがあっても、余りのシャードは消す
 #[cfg(windows)]
 #[test]
 fn test_stale_shards_are_removed_when_a_temporary_is_in_use() {
@@ -626,7 +617,6 @@ fn test_remove_stale_shards_does_nothing_when_counts_do_not_match() {
     assert_eq!(file_names(dir.path()), before);
 }
 
-/// ほかのプロセスが掴んでいるのと同じ状態にする（共有を一切許さずに開く）
 #[cfg(windows)]
 fn lock_file(path: &Path) -> fs::File {
     use std::os::windows::fs::OpenOptionsExt;
@@ -764,7 +754,6 @@ fn test_reset_after_an_interrupted_save_enables_learning_again() {
     assert!(manager.enabled());
 }
 
-/// `seconds`（1970-01-01 UTC から）を指す、動かせる時計の学習
 fn manager_with_clock(seconds: &Arc<AtomicUsize>, memory_url: &Path) -> LearningManager {
     let seconds = Arc::clone(seconds);
     let mut manager = LearningManager::with_clock(
@@ -783,7 +772,6 @@ fn stored_words(directory: &Path) -> Vec<(String, f32)> {
         .collect()
 }
 
-/// 時計が過去へ戻っている間に保存しても、戻った後に前の学習の回数は変わらず消えない（ADR-059）。
 #[test]
 fn test_clock_going_backwards_keeps_learned_words() {
     const DAY: usize = 86_400;
@@ -814,7 +802,6 @@ fn test_clock_going_backwards_keeps_learned_words() {
     }
 }
 
-/// 同じ読みの語が 256 以上でも保存でき、最近使った 255 語が残る。
 #[test]
 fn test_save_keeps_the_most_recent_words_of_one_reading() {
     let dir = TmpDir::new("LearningMemoryManyWords");
@@ -850,7 +837,6 @@ fn test_save_keeps_the_most_recent_words_of_one_reading() {
     }
 }
 
-/// 切り詰められた `memory.louds` は「無い」として扱い、次の保存で書き直す（ADR-061）。
 #[test]
 fn test_truncated_memory_louds_is_rewritten_by_the_next_save() {
     let dir = TmpDir::new("LearningMemoryTruncated");

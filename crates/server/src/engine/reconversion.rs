@@ -1,12 +1,7 @@
-//! 確定した文字列の再変換。
-
 use super::*;
 use crate::reading::Segment;
 
 impl Engine {
-    /// 入力中の状態を消し、`segments` の読みを打った状態にして、`segments` どおりに区切った
-    /// 文節変換を始める。各文節の 0 番目の候補は元の表記で、そのまま確定しても学習しない。
-    /// `segments` が空なら、何も入力していない状態にして空の応答を返す。
     pub fn reconvert(&mut self, segments: &[Segment]) -> proto::EditClausesResponse {
         self.clear_text();
         self.stop_composition();

@@ -1,11 +1,8 @@
-//! `DictionaryManagement/JapaneseNumber.swift`: 読み（カタカナ）から漢数字・算用数字を作る。
-
 use swift_utils::characters;
 
 use super::dicdata_store::DicdataStore;
 use super::entry::{CIDData, DicdataElement, DicdataElementMetadata, MIDData};
 
-/// `private enum JapaneseNumber`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum JapaneseNumber {
     Ichi,
@@ -109,7 +106,6 @@ impl JapaneseNumber {
     }
 }
 
-/// `private enum Number`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Number {
     Zero,
@@ -145,7 +141,6 @@ type Stack = (Number, Number, Number, Number);
 
 const ZERO_STACK: Stack = (Number::Zero, Number::Zero, Number::Zero, Number::Zero);
 
-/// スカラー値を 1 つずつ読む（`lookahead` つき）。
 struct Scalars {
     items: Vec<char>,
     position: usize,
@@ -165,7 +160,6 @@ impl Scalars {
     }
 }
 
-/// `parseLiteral(input:)`
 fn parse_literal(input: &str) -> Vec<JapaneseNumber> {
     use JapaneseNumber as J;
     let mut scalars = Scalars {
@@ -313,7 +307,6 @@ fn parse_literal(input: &str) -> Vec<JapaneseNumber> {
     tokens
 }
 
-/// `parseTokens(tokens:)`
 fn parse_tokens(tokens: &[JapaneseNumber]) -> Vec<Stack> {
     use JapaneseNumber as J;
     let mut max_digits: Option<usize> = None;
@@ -387,7 +380,6 @@ fn parse_tokens(tokens: &[JapaneseNumber]) -> Vec<Stack> {
 }
 
 impl DicdataStore {
-    /// `getJapaneseNumberDicdata(head:)`
     #[must_use]
     pub fn get_japanese_number_dicdata(&self, head: &str) -> Vec<DicdataElement> {
         let tokens = parse_literal(head);

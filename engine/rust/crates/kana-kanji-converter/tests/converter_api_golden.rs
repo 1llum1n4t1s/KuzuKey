@@ -1,12 +1,3 @@
-//! Swift 6.4.3（Windows）の元の ConverterAPI を実辞書（Zenzai なし）で動かして採取した値との照合。
-//! `tests/golden/api_*.json`・`template_golden.json` は `tools/swift-golden/converter` の `ApiGolden` が書いたもの。
-//!
-//! - `api`: `KanaKanjiConverter.requestCandidates` の最終候補一覧（文字列・読み・値のビット列・順序）。
-//!   値の降順に並ぶ候補を、値が完全に等しいものごとのグループにして、グループの並びは順序込み、グループの中は順不同で比べる
-//!   （同点候補の順は ADR-010 の既知の差）。N_best や予測の件数で切れる最後のグループは、値と件数だけ比べる。
-//!   `parseTemplate` を通った候補（実行時刻・乱数で変わる）の text は、data の word の連結で比べる。
-//! - `template`: `DateFormatter` の書式（和暦・曜日・午前午後など）の文字列。
-//! - `width`: `applyingTransform(.fullwidthToHalfwidth, reverse:)` の対応表。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -202,7 +193,6 @@ fn composing_string(c: &ComposingCount) -> String {
     }
 }
 
-/// `goldenText`（`parseTemplate` を通った候補は data の word の連結に置き換える）
 fn golden_text(c: &Candidate) -> String {
     let words: String = c.data.iter().map(|d| d.word.as_str()).collect();
     if words != c.text && words.contains('<') {
@@ -321,7 +311,6 @@ fn run_case(c: &ApiCaseJ, dictionary: &Path, emoji_file: &Path) -> Vec<ApiRunJ> 
     runs
 }
 
-/// 値の降順に並んだ一覧を、値が完全に等しいものごとのグループにする。
 fn groups(list: &[ApiCandJ]) -> Vec<(u32, Vec<String>)> {
     let mut out: Vec<(u32, Vec<String>)> = Vec::new();
     for item in list {
@@ -397,10 +386,6 @@ fn compare_list(name: &str, swift: &[ApiCandJ], rust: &[ApiCandJ], cut: bool) ->
     None
 }
 
-/// Swift 自身が実行ごとに結果を変えるケースの、観測した全ての結果（`api_variants.json`。`main`・`prediction` だけ）。
-/// 同点（値が同じ）の並びや、同じ text の候補を 1 つにまとめるときにどれが残るかは、Swift の Dictionary・Set の
-/// ハッシュ乱数で実行ごとに変わる（ADR-010、`app-cases/known-ties.md`）。そのため、観測した結果のどれかと
-/// 「件数・値の並び・候補の集まり」が一致すればよい（並びと、まとめたときに残るほうは比べない）。
 #[derive(Deserialize)]
 struct VariantJ {
     main: Vec<Vec<ApiCandJ>>,

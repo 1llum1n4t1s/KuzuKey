@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/LOUDSParsingTests.swift` の移植（7 件）。
-//! 期待値は元のまま。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。固定の入力の変換で、失敗したらテストが失敗してよい"

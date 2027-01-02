@@ -1,5 +1,3 @@
-//! 分野の定義（domains.toml）に従ってカテゴリを辿り、追加辞書の TSV と件数を書き出す。
-
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -20,7 +18,6 @@ pub struct Config {
 #[derive(Deserialize)]
 struct Domain {
     name: String,
-    /// 先に書いた group が記事を取る（同じ記事は 1 回だけ数える）
     group: Vec<Group>,
 }
 
@@ -29,12 +26,10 @@ struct Group {
     name: String,
     roots: Vec<String>,
     depth: u32,
-    /// この文字列を含むカテゴリは、その下も辿らない（末尾が `$` なら後方一致）
     #[serde(default)]
     exclude: Vec<String>,
 }
 
-/// 曖昧さ回避の記事が属するカテゴリ
 const DISAMBIGUATION: [&str; 2] = ["すべての曖昧さ回避", "曖昧さ回避"];
 
 #[derive(Default, Serialize)]
@@ -44,7 +39,6 @@ struct Counts {
     disambiguation_or_list: usize,
     with_reading: usize,
     kana_only: usize,
-    /// かなだけの題名（読みの有無を問わない）
     kana_only_titles_all: usize,
     length_out_of_range: usize,
     unknown_character: usize,
@@ -52,7 +46,6 @@ struct Counts {
     entries: usize,
 }
 
-/// 起点から下位カテゴリを辿る。戻り値は (カテゴリ名, 深さ) を浅い順。
 pub fn walk(wiki: &Wiki, roots: &[String], depth: u32, exclude: &[String]) -> Vec<(String, u32)> {
     let mut visited: HashSet<&str> = HashSet::new();
     let mut frontier: Vec<&str> = roots.iter().map(String::as_str).collect();
@@ -77,7 +70,6 @@ pub fn walk(wiki: &Wiki, roots: &[String], depth: u32, exclude: &[String]) -> Ve
     order
 }
 
-/// 基本辞書の `charID.chid` にある文字
 fn known_characters(charid: &Path) -> io::Result<HashSet<char>> {
     Ok(fs::read_to_string(charid)?.chars().collect())
 }
@@ -195,7 +187,6 @@ pub fn run(
     Ok(())
 }
 
-/// 依頼された語（issue の題名の「」内）のうち、読みが取れる語を数える。
 fn wanted(
     wiki: &Wiki,
     readings: &HashMap<u32, String>,

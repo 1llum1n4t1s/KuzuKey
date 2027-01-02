@@ -1,8 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/ConverterTests/AncoSessionTests.swift` の移植（10 件）。期待値は元のまま。
-//!
-//! 元の `AncoSession(defaultDictionaryRequestOptions:)`・`TextReplacer.withDefaultEmojiDictionary()` は、
-//! 標準辞書・絵文字辞書（Windows では `emoji_all_E16.0.txt`）の場所を直接渡して再現する。
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -198,7 +193,6 @@ fn test_dump_command_writes_history() {
     );
 }
 
-/// 変換に渡った設定を記録する。
 #[derive(Default)]
 struct OptionsRecorder(Mutex<Option<ConvertRequestOptions>>);
 

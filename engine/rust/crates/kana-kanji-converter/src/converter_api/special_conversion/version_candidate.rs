@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/VersionCandidate.swift`
-
 use swift_utils::StringUtils;
 
 use super::super::util::{element, same_string};
@@ -9,7 +7,6 @@ use crate::input_management::ComposingCount;
 use crate::input_management::ComposingText;
 
 impl KanaKanjiConverter {
-    /// `toVersionCandidate(_:options:)`: バージョン情報を表示する関数。
     #[must_use]
     pub fn to_version_candidate(
         &self,

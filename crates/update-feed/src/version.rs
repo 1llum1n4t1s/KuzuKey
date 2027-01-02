@@ -1,19 +1,15 @@
-//! `x.y.z` の版。
-
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u64, pub u64, pub u64);
 
 impl Version {
-    /// `(0|[1-9]\d*)` の 3 要素だけを受け付ける。
     pub fn parse(text: &str) -> Option<Version> {
         let mut parts = text.split('.').map(component);
         let version = Version(parts.next()??, parts.next()??, parts.next()??);
         parts.next().is_none().then_some(version)
     }
 
-    /// `0.1.0-alpha.1` のような版の、数値の部分。
     pub fn numeric_prefix(text: &str) -> Option<Version> {
         Version::parse(text.split('-').next()?)
     }

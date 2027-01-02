@@ -1,5 +1,3 @@
-//! `Sources/CliTool/Subcommands/EvaluateCommand.swift`
-
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -16,14 +14,12 @@ use crate::json::{EvaluationInputItem, Json, decode_evaluation_items, encode};
 use crate::options::SharedConversionOptions;
 use crate::{CliError, Environment, Io};
 
-/// `EvaluateItemOutput`
 #[derive(Clone, Debug)]
 pub struct EvaluateItemOutput {
     pub text: String,
     pub score: f64,
 }
 
-/// `EvaluateItem`
 #[derive(Clone, Debug)]
 pub struct EvaluateItem {
     pub query: String,
@@ -32,12 +28,10 @@ pub struct EvaluateItem {
     pub left_context: String,
     pub right_context: String,
     pub entropy: f64,
-    /// 正解と判定できた最高の順位（-1 は無し）
     pub max_rank: i64,
 }
 
 impl EvaluateItem {
-    /// `init(query:answers:left_context:right_context:outputs:)`
     #[must_use]
     pub fn new(
         query: String,
@@ -100,7 +94,6 @@ impl EvaluateItem {
     }
 }
 
-/// `Int(value)`（元は範囲外・非有限で異常終了する）
 fn swift_int(value: f64) -> Result<i64, CliError> {
     if !value.is_finite()
         || value >= 9_223_372_036_854_775_807.0
@@ -113,14 +106,12 @@ fn swift_int(value: f64) -> Result<i64, CliError> {
     Ok(value as i64)
 }
 
-/// 秒（`Date().timeIntervalSince1970`）
 fn timestamp() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// `EvaluateResult`
 pub struct EvaluateResult {
     pub n_best: i64,
     pub timestamp: f64,
@@ -139,7 +130,6 @@ impl EvaluateResult {
         }
     }
 
-    /// `stable` のときの丸め
     pub fn make_stable(&mut self, round_entropy: bool) -> Result<(), CliError> {
         self.execution_time = 0.0;
         self.timestamp = 0.0;
@@ -194,7 +184,6 @@ impl EvaluateResult {
         ])
     }
 
-    /// 符号化して、`--output` のファイルか標準出力へ
     pub fn write(&self, output: Option<&str>, io: &mut Io<'_>) -> Result<(), CliError> {
         let json = encode(&self.to_json()).map_err(|error| {
             CliError::Failure(format!("EncodingError.invalidValue: {}", error.0))
@@ -219,7 +208,6 @@ impl EvaluateResult {
     }
 }
 
-/// `parseInputFile()`
 pub fn parse_input_file(path: &str) -> Result<Vec<EvaluationInputItem>, CliError> {
     let target = if path.is_empty() { "." } else { path };
     let data = std::fs::read(target).map_err(|error| {

@@ -1,6 +1,3 @@
-//! WinHTTP でモデルを取得する。自動アップデート（update-feed）の取得は配信元に固定して昇格した launcher が使うので、
-//! 緩めずに別に持つ。こちらはリダイレクトに従う（https から http へは従わない）。
-
 use std::ffi::c_void;
 use std::io;
 use std::ptr::{null, null_mut};
@@ -60,7 +57,6 @@ fn set_u32(handle: &Handle, option: u32, value: u32) -> io::Result<()> {
     })
 }
 
-/// `http[s]://host[:port]/path` を分ける。(TLS, host, port, path)
 fn split(url: &str) -> Option<(bool, &str, u16, &str)> {
     let (secure, rest) = match url.strip_prefix("https://") {
         Some(rest) => (true, rest),
@@ -75,7 +71,6 @@ fn split(url: &str) -> Option<(bool, &str, u16, &str)> {
     Some((secure, host, port, path))
 }
 
-/// 応答。本体は `read` で順に読む。
 pub(crate) struct Response {
     request: Handle,
     _connection: Handle,
@@ -85,8 +80,6 @@ pub(crate) struct Response {
     pub content_length: Option<u64>,
 }
 
-/// 応答ヘッダーを文字列で読む。無ければ `None`。
-///
 /// # Safety
 /// `request` は応答を受け取った後の要求のハンドル。
 unsafe fn header(request: &Handle, query: u32) -> Option<String> {
@@ -123,7 +116,6 @@ impl io::Read for Response {
     }
 }
 
-/// `url` を GET する。`start` が 0 でなければ、その位置からの `Range` を付ける。
 pub(crate) fn get(url: &str, start: u64) -> io::Result<Response> {
     let (secure, host, port, path) = split(url).ok_or_else(|| io::Error::other("bad URL"))?;
     let agent = wide("KuzuKey");

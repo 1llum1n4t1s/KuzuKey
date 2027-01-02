@@ -1,8 +1,3 @@
-//! ユーザー辞書を LOUDS のファイルにして、内容ごとのフォルダーに置く。
-//!
-//! エンジンの動的ユーザー辞書は打鍵ごとに全語を調べるので、語が多いと重い。LOUDS にすると
-//! 読みの前方一致で引ける（ADR-033）。フォルダーの名前は内容のハッシュで、同じ内容なら作り直さない。
-
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
@@ -15,23 +10,17 @@ use kana_kanji_converter::dictionary_management::data_structure::{Louds, LoudsFi
 use kana_kanji_converter::dictionary_management::entry::DicdataElement;
 use sha2::{Digest, Sha256};
 
-/// フォルダーの作り方（ファイルの形）を変えたときに上げる。上げると古いフォルダーは使われない。
 const FORMAT_VERSION: u32 = 2;
 
-/// 書き出しが済んだ印のファイル。これがあるフォルダーだけを使う。
 const COMPLETE_FILE: &str = "complete";
 
-/// 作りかけのフォルダーの名前の頭。
 const TEMPORARY_PREFIX: &str = ".tmp-";
 
-/// 作りかけのフォルダーを、別のプロセスが作っているかもしれないとして残す時間。
 const TEMPORARY_GRACE: Duration = Duration::from_secs(10 * 60);
 
 const RENAME_ATTEMPTS: u32 = 3;
 const RENAME_INTERVAL: Duration = Duration::from_millis(100);
 
-/// 語と短縮よみ（LOUDS に書けるもの）から、キャッシュのフォルダーの名前を決める。
-/// 内容・`charID.chid`・この版の形式とアプリの版が同じなら同じ名前になる。
 pub fn cache_key(char_id: &[u8], words: &[DicdataElement], shortcuts: &[DicdataElement]) -> String {
     cache_key_for(env!("CARGO_PKG_VERSION"), char_id, words, shortcuts)
 }
@@ -75,11 +64,6 @@ fn is_complete(directory: &Path) -> bool {
     directory.join(COMPLETE_FILE).is_file()
 }
 
-/// `path` を消す。リンク（シンボリックリンク・ジャンクション）は、中身をたどらずリンクだけを消す。
-///
-/// キャッシュのフォルダー（名前が `.tmp-` で始まらないもの）は、消す途中で止まっても `complete` だけが
-/// 残って欠けたフォルダーが使われることのないよう、まず同じ場所の `.tmp-del-…` に付け替えてから消す。
-/// 付け替えられないときは何も消さず `Err` を返す。消し損ねた `.tmp-*` は `remove_stale` が後で消す。
 fn remove_entry(path: &Path) -> io::Result<()> {
     static SEQUENCE: AtomicU32 = AtomicU32::new(0);
     let file_type = fs::symlink_metadata(path)?.file_type();
@@ -106,7 +90,6 @@ fn remove_entry(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// `root` が本物のフォルダー（リンクでもファイルでもない）か、まだ無いことを確かめる。
 fn check_root(root: &Path) -> io::Result<()> {
     match fs::symlink_metadata(root) {
         Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
@@ -140,17 +123,13 @@ fn write_into(
     shared::write_atomically(&directory.join(COMPLETE_FILE), &record)
 }
 
-/// 変換結果を調べた結果。
 #[derive(Debug, PartialEq)]
 enum Check {
     Usable,
-    /// 壊れているか、あるはずなのに無い
     Broken,
-    /// 読めないファイルがある（ほかのプロセスが掴んでいるなど）。壊れているかは分からない
     Unreadable(PathBuf),
 }
 
-/// `file` が開いて読めるか。無い場合も、掴まれてはいないので読めるとする。
 pub fn is_readable(file: &Path) -> bool {
     match read_start(file) {
         Ok(()) => true,
@@ -158,12 +137,10 @@ pub fn is_readable(file: &Path) -> bool {
     }
 }
 
-/// 中身の全部は読まずに、開いて読めることを確かめる。
 fn read_start(file: &Path) -> io::Result<()> {
     fs::File::open(file)?.read(&mut [0]).map(drop)
 }
 
-/// 完成の記録（`complete`）にある全ファイルの大きさと読めること、LOUDS の形を調べる。
 fn check(directory: &Path, words: &[DicdataElement], shortcuts: &[DicdataElement]) -> Check {
     let complete = directory.join(COMPLETE_FILE);
     let record = match fs::read_to_string(&complete) {
@@ -206,10 +183,8 @@ fn check(directory: &Path, words: &[DicdataElement], shortcuts: &[DicdataElement
     result
 }
 
-/// `prepare` が使える変換結果を返せなかった理由。
 #[derive(Debug)]
 pub enum PrepareError {
-    /// このファイルが読めなくて、調べられなかった。消さず、作り直していない
     Unreadable(PathBuf),
     Failed(io::Error),
 }
@@ -234,15 +209,9 @@ type Hook = Box<dyn FnMut(&Path)>;
 
 #[cfg(test)]
 thread_local! {
-    /// テストで、書き出した直後の一時フォルダーに割り込む。
     pub(crate) static AFTER_WRITE: std::cell::RefCell<Option<Hook>> = std::cell::RefCell::new(None);
 }
 
-/// 語と短縮よみ（`split_user_dictionary_entries` で LOUDS に書けると分かったもの）を、`root` の下の
-/// 内容ごとのフォルダーに LOUDS で書き出し、そのフォルダーを返す。書き出し済みで壊れていなければ作り直さない。
-///
-/// # Errors
-/// 使えると確かめられる変換結果を返せないとき（[`PrepareError`]）。
 pub fn prepare(
     converter: &KanaKanjiConverter,
     root: &Path,
@@ -338,8 +307,6 @@ fn prepare_with(
     existing().unwrap_or_else(|| Err(error.into()))
 }
 
-/// `root` の中の、`keep`（フォルダーの名前）以外を消す。エラーは無視する。
-/// 作りかけのフォルダーは、更新から 10 分以内なら残す。
 pub fn remove_stale(root: &Path, keep: Option<&str>) {
     remove_stale_with_grace(root, keep, TEMPORARY_GRACE);
 }
@@ -365,7 +332,6 @@ fn remove_stale_with_grace(root: &Path, keep: Option<&str>, grace: Duration) {
     }
 }
 
-/// 更新から `grace` 以内か。調べられないときは新しいものとして残す。
 fn is_recent(path: &Path, grace: Duration) -> bool {
     let Ok(modified) = fs::symlink_metadata(path).and_then(|metadata| metadata.modified()) else {
         return true;
@@ -402,7 +368,6 @@ mod tests {
         KanaKanjiConverter::with_dictionary_url(&directory, false)
     }
 
-    /// 使い終わったら消す、リポジトリの外の一時フォルダー。
     struct Temp(PathBuf);
 
     impl Temp {
@@ -425,7 +390,6 @@ mod tests {
         }
     }
 
-    /// `link` から `target` へのディレクトリのリンクを作る。Windows では権限が要らないジャンクション。
     fn make_directory_link(link: &Path, target: &Path) -> bool {
         #[cfg(windows)]
         {
@@ -600,7 +564,6 @@ mod tests {
         }
     }
 
-    /// ほかのファイルが開かれていて置き換えられない間は、壊れた方を使えるものとして返さない。
     #[cfg(windows)]
     #[test]
     fn a_broken_louds_that_cannot_be_replaced_is_an_error() {
@@ -626,7 +589,6 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), written);
     }
 
-    /// 無いのが正しい LOUDS（語や短縮よみが 1 つも無い方）のために作り直さない。
     #[test]
     fn a_louds_that_is_not_expected_is_not_rebuilt() {
         let temp = Temp::new();
@@ -661,7 +623,6 @@ mod tests {
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
     }
 
-    /// ほかのプロセスが掴んでいて読めないだけなら、消さず、作り直さない。
     #[cfg(windows)]
     #[test]
     fn a_louds_that_cannot_be_read_is_kept() {
@@ -752,8 +713,6 @@ mod tests {
         assert!(fs::symlink_metadata(&link).is_err());
     }
 
-    /// 消す途中で止まっても、`complete` だけが残って欠けたフォルダーが使われることはない
-    /// （付け替えられなければ手を付けず、付け替えたら元の名前は無くなる）。
     #[cfg(windows)]
     #[test]
     fn a_locked_cache_folder_is_never_left_half_deleted() {

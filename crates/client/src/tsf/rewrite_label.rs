@@ -1,9 +1,3 @@
-//! 「言い換え・翻訳」ボタンの文字。候補ウィンドウ・入力モードのポップと同じ「外観」のフォントで描く。
-//!
-//! GDI は woff2 を読めず、全アプリの中で大きなフォントを広げたくもないので、既定のフォント（IBM Plex Sans JP）は、
-//! ボタンに出す字だけを抜き出したもの（作り方は docs/agents/candidate-window.md）を DLL に入れてある。
-//! GDI の小さな文字は字形を画素に合わせて変えるので、大きく描いて縮め、WebView2 の文字に近づける。
-
 use anyhow::{Context as _, Result};
 use windows::{
     core::HSTRING,
@@ -23,20 +17,16 @@ use windows::{
 const BUNDLED_FAMILY: &str = "KuzuKey Button";
 const REGULAR: &[u8] = include_bytes!("../../fonts/KuzuKeyButton-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("../../fonts/KuzuKeyButton-Bold.ttf");
-/// 縦横それぞれ、この倍率で描いてから縮める
 const OVERSAMPLE: i32 = 4;
-/// Chromium（Skia）が、文字の色の明るさに合わせて縁の濃さを直すときの値。実際の描画と比べて合わせた
 const CONTRAST: f32 = 0.5;
 const GAMMA: f32 = 1.8;
 
-/// 「外観」のフォント。`family` が空なら、同梱のフォント。
 #[derive(Debug, Clone, Default)]
 pub struct Font {
     pub family: String,
     pub bold: bool,
 }
 
-/// 1 行の文字の、画素ごとの濃さ（0〜1）。
 pub struct Label {
     pub width: i32,
     pub height: i32,
@@ -44,7 +34,6 @@ pub struct Label {
 }
 
 impl Label {
-    /// `pixels`（1 行が `stride` 個の `0x00RRGGBB`）の `(left, top)` に、`color` で重ねる。
     pub fn paint(&self, pixels: &mut [u32], stride: i32, (left, top): (i32, i32), color: u32) {
         let source = luminance(color);
         let rows = self.coverage.chunks(self.width.max(1) as usize);
@@ -61,7 +50,6 @@ impl Label {
     }
 }
 
-/// 色の明るさ（0〜1）。
 fn luminance(color: u32) -> f32 {
     let linear = [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
         .into_iter()
@@ -70,7 +58,6 @@ fn luminance(color: u32) -> f32 {
     linear.powf(1.0 / GAMMA)
 }
 
-/// 明るさ `source` の文字の濃さを、Skia と同じ式で直す（暗い文字は薄く、明るい文字は濃くなる）。
 fn adjust(raw: f32, source: f32) -> f32 {
     let under = 1.0 - source;
     let (source_linear, under_linear) = (source.powf(GAMMA), under.powf(GAMMA));
@@ -91,7 +78,6 @@ fn mix(from: u32, to: u32, amount: f32) -> u32 {
     })
 }
 
-/// 作った順と逆に片付ける、描くための道具。
 struct Tools {
     dc: HDC,
     font: Option<HFONT>,
@@ -117,7 +103,6 @@ impl Drop for Tools {
     }
 }
 
-/// この名前のフォントが Windows に入っているか。
 fn is_installed(dc: HDC, family: &str) -> bool {
     unsafe extern "system" fn found(
         _: *const LOGFONTW,
@@ -153,7 +138,6 @@ fn is_installed(dc: HDC, family: &str) -> bool {
     installed
 }
 
-/// `text` を `size`（DIP）の文字で描く。
 pub fn rasterize(text: &str, font: &Font, size: i32, dpi: u32) -> Result<Label> {
     let mut tools = Tools {
         dc: unsafe { CreateCompatibleDC(None) },
@@ -286,7 +270,6 @@ mod tests {
         assert!(draw("", true).1 > regular.1 * 1.1);
     }
 
-    /// 同梱のフォントには使う字しか入っていないので、文言を変えたら作り直す。
     #[test]
     fn the_bundled_fonts_have_every_letter() {
         use shared::KeyConfig;
@@ -307,7 +290,6 @@ mod tests {
         }
     }
 
-    /// `cmap` の形式 4 に載っている字。
     fn letters(font: &[u8]) -> Vec<u16> {
         let short = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]);
         let long = |at: usize| (usize::from(short(at)) << 16) + usize::from(short(at + 2));

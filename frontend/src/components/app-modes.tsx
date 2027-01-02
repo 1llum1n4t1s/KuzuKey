@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { AppWindow, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { OptionSelect } from "@/components/option-select";
+import { knownValue, OptionSelect } from "@/components/option-select";
 import { SettingCard, SettingRow, SubRow } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -15,7 +15,6 @@ const MODES = [
     { value: "kana", label: "ひらがな" },
 ];
 
-/** 選べるアプリ（src-tauri の apps）。`app` は exe の名前。 */
 type AppEntry = { app: string; name: string; icon: string | null; running: boolean };
 
 const sameApp = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -28,7 +27,6 @@ function AppIcon({ icon }: { icon: string | null | undefined }) {
     );
 }
 
-/** アプリの名前と exe の名前。名前が分からなければ、exe の名前だけを出す。 */
 function AppLabel({ app, name }: { app: string; name: string | undefined }) {
     return (
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -38,7 +36,6 @@ function AppLabel({ app, name }: { app: string; name: string | undefined }) {
     );
 }
 
-/** 「アプリを追加」。開いているアプリとインストール済みのアプリから選ぶ。 */
 function AppPicker({
     apps,
     error,
@@ -230,7 +227,7 @@ export function AppModes({
                     <OptionSelect
                         {...label}
                         className="w-36"
-                        value={input.initial_mode}
+                        value={knownValue(MODES, input.initial_mode, "latin")}
                         options={MODES}
                         onValueChange={(value) => change(() => ({ initial_mode: value }))}
                     />
@@ -246,7 +243,7 @@ export function AppModes({
                         <OptionSelect
                             aria-label={`${name} の最初の入力モード`}
                             className="w-36"
-                            value={rule.mode}
+                            value={knownValue(MODES, rule.mode, "latin")}
                             options={MODES}
                             onValueChange={(value) =>
                                 change((current) => ({

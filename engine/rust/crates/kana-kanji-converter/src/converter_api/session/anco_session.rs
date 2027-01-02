@@ -1,8 +1,3 @@
-//! `ConverterAPI/Session/AncoSession.swift`
-//!
-//! 元の `AncoSession` は `KanaKanjiConverter`（参照型）を共有して持つ。Rust では `AncoSession` が所有し、
-//! `converter()`・`converter_mut()` で取り出す。
-
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -21,7 +16,6 @@ use crate::conversion_algorithms::zenzai::zenz::zenzai_typo_candidate_generator:
 use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::input_management::{ComposingText, InputElement, InputPiece, InputStyle};
 
-/// `AncoSession.InputUserDictionaryItem`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputUserDictionaryItem {
     pub word: String,
@@ -29,7 +23,6 @@ pub struct InputUserDictionaryItem {
     pub hint: Option<String>,
 }
 
-/// `AncoSession.Action`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     CandidatesUpdated,
@@ -42,7 +35,6 @@ pub enum Action {
     NoAction,
 }
 
-/// `AncoSession.ExecutionResult`
 #[derive(Clone, Debug)]
 pub struct ExecutionResult {
     pub action: Action,
@@ -62,14 +54,12 @@ pub struct ExecutionResult {
     pub entropy: Option<f64>,
 }
 
-/// `AncoSession.TypoCorrectionResult`
 #[derive(Clone, Debug)]
 pub struct TypoCorrectionResult {
     pub candidates: Vec<ZenzaiTypoCandidate>,
     pub elapsed_time: f64,
 }
 
-/// `AncoSession.CandidateView`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CandidateView {
     Main,
@@ -93,7 +83,6 @@ impl CandidateView {
     }
 }
 
-/// `AncoSession.SessionError`
 #[derive(Debug)]
 pub enum SessionError {
     InvalidCandidateIndex(isize),
@@ -138,7 +127,6 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-/// `struct AncoSession`
 pub struct AncoSession {
     converter: KanaKanjiConverter,
     request_options_state: ConvertRequestOptions,
@@ -163,7 +151,6 @@ pub struct AncoSession {
 }
 
 impl AncoSession {
-    /// `init(converter:requestOptions:inputStyle:displayTopN:view:debugPossibleNexts:userDictionaryItems:)`
     #[must_use]
     pub fn new(
         converter: KanaKanjiConverter,
@@ -223,10 +210,6 @@ impl AncoSession {
         session
     }
 
-    /// `parseUserDictionaryItems(from:)`
-    ///
-    /// # Errors
-    /// 読めない・JSON として解釈できないとき。
     pub fn parse_user_dictionary_items(
         url: Option<&Path>,
     ) -> Result<Vec<InputUserDictionaryItem>, SessionError> {
@@ -269,80 +252,64 @@ impl AncoSession {
             .map_err(|error| SessionError::UserDictionaryDecodeFailed(url.to_path_buf(), error))
     }
 
-    /// `memoryDirectoryURL`
     #[must_use]
     pub fn memory_directory_url(&self) -> &Path {
         &self.request_options_state.memory_directory_url
     }
 
-    /// 持っている `KanaKanjiConverter`
     #[must_use]
     pub const fn converter(&self) -> &KanaKanjiConverter {
         &self.converter
     }
 
-    /// 持っている `KanaKanjiConverter`
     pub const fn converter_mut(&mut self) -> &mut KanaKanjiConverter {
         &mut self.converter
     }
 
-    /// `composingText`
     #[must_use]
     pub const fn composing_text(&self) -> &ComposingText {
         &self.composing_text
     }
 
-    /// `lastCandidates`
     #[must_use]
     pub fn last_candidates(&self) -> &[Candidate] {
         &self.last_candidates
     }
 
-    /// `lastMainCandidates`
     #[must_use]
     pub fn last_main_candidates(&self) -> &[Candidate] {
         &self.last_main_candidates
     }
 
-    /// `lastPredictionCandidates`
     #[must_use]
     pub fn last_prediction_candidates(&self) -> &[Candidate] {
         &self.last_prediction_candidates
     }
 
-    /// `leftSideContext`
     #[must_use]
     pub fn left_side_context(&self) -> &str {
         &self.left_side_context
     }
 
-    /// `rightSideContext`
     #[must_use]
     pub fn right_side_context(&self) -> &str {
         &self.right_side_context
     }
 
-    /// `page`
     #[must_use]
     pub const fn page(&self) -> isize {
         self.page
     }
 
-    /// `histories`
     #[must_use]
     pub fn histories(&self) -> &[AncoSessionRequest] {
         &self.histories
     }
 
-    /// `recordHistory(_:)`
     pub fn record_history(&mut self, command: AncoSessionRequest) {
         self.histories.push(command);
     }
 
-    /// `execute(_:)`
-    ///
-    /// # Errors
-    /// 候補の添字・設定の鍵や値が不正なとき、履歴を書き出せないとき。
     pub fn execute(
         &mut self,
         submitted_command: AncoSessionRequest,
@@ -682,7 +649,6 @@ impl AncoSession {
         }
     }
 
-    /// `reset()`
     pub fn reset(&mut self) {
         self.composing_text.stop_composition();
         self.converter.stop_composition();
@@ -695,7 +661,6 @@ impl AncoSession {
         self.did_experience_segment_edition = false;
     }
 
-    /// `experimentalRequestTypoCorrection(config:)`
     pub fn experimental_request_typo_correction(
         &mut self,
         config: &ExperimentalTypoCorrectionConfig,
@@ -779,7 +744,6 @@ impl AncoSession {
         let end_index =
             (start_index + self.display_top_n).min(to_isize(self.last_candidates.len()));
         let displayed_candidates = if start_index < end_index {
-            // INFALLIBLE: 元は `lastCandidates[startIndex..<endIndex]`。範囲外なら Swift も停止する。
             super::super::util::slice_or_trap(
                 &self.last_candidates,
                 super::super::util::to_index(start_index),

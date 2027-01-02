@@ -1,5 +1,3 @@
-//! WinHTTP でサポートサービスに JSON を POST する（Windows のプロキシの設定を使う）。
-
 use super::{Request, Response};
 use std::ffi::c_void;
 use std::io;
@@ -23,7 +21,6 @@ struct Base {
     port: u16,
 }
 
-/// 配布版では固定。デバッグビルドだけ、手元の Worker（`http://127.0.0.1:<port>`）に差し替えられる。
 fn base() -> Base {
     #[cfg(debug_assertions)]
     if let Some(port) = std::env::var("KUZUKEY_SUPPORT_BASE_URL")
@@ -195,7 +192,6 @@ pub(super) fn post(request: Request) -> io::Result<Response> {
     }
 }
 
-/// `Windows 10.0.26100` の形。読めなければ送らない。
 pub(super) fn windows_version() -> Option<String> {
     let mut info = OSVERSIONINFOW {
         dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,

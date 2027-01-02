@@ -1,8 +1,3 @@
-//! Swift 6.4.3（Windows）の `Double(String)`、および `Float(String)`・`Double(String)` の `nan(payload)` の実測との照合。
-//! `tests/golden/double_parse.json` は `[入力, bitPattern（nil は null）]`、
-//! `tests/golden/nan_parse.json` は `[入力, Float の bitPattern, Double の bitPattern]`（nil は null）の列。
-//! 生成は `tools/swift-golden` の `probe` モード。
-
 use swift_utils::float_parse::{swift_double, swift_float};
 
 #[test]

@@ -1,5 +1,3 @@
-//! 打っている途中の読みから予測する語（ADR-046）。Swift 版にはない拡張なので、期待値は Rust 側の仕様。
-
 use std::path::{Path, PathBuf};
 
 use kana_kanji_converter::converter_api::convert_request_options::{

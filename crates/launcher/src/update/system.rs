@@ -1,5 +1,3 @@
-//! 昇格・導入先・置き場・インストーラーの起動。
-
 use std::ffi::{c_void, OsString};
 use std::fs::File;
 use std::os::windows::ffi::OsStringExt;
@@ -22,8 +20,6 @@ use windows_sys::Win32::System::RemoteDesktop::{
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
 
-/// 更新の置き場。昇格して、インストール先から動いているときだけ返す（それ以外は、更新を一切しない）。
-/// 利用者が書ける場所は使わないので、環境変数も使わない。
 pub fn update_dir() -> Option<PathBuf> {
     if !is_elevated() || !running_from_install_dir() {
         return None;
@@ -52,7 +48,6 @@ fn is_elevated() -> bool {
     }
 }
 
-/// このセッションにサインインしてからの時間。分からなければ `None`。
 pub fn since_sign_in() -> Option<Duration> {
     let mut buffer = null_mut();
     let mut size = 0u32;
@@ -79,7 +74,6 @@ pub fn since_sign_in() -> Option<Duration> {
     elapsed(logon, current)
 }
 
-/// FILETIME（100 ナノ秒単位）の差。サインインの時刻が無い（0）ときと、時計が戻ったときは `None`。
 fn elapsed(from: i64, to: i64) -> Option<Duration> {
     let ticks = u64::try_from(to.checked_sub(from)?).ok()?;
     (from > 0).then(|| Duration::from_micros(ticks / 10))
@@ -113,7 +107,6 @@ fn program_files() -> Option<PathBuf> {
     }
 }
 
-/// 他の起動分と同時に更新しないための排他。返った File を持っている間だけ有効。
 pub fn lock(dir: &Path) -> Option<File> {
     std::fs::OpenOptions::new()
         .write(true)
@@ -124,7 +117,6 @@ pub fn lock(dir: &Path) -> Option<File> {
         .ok()
 }
 
-/// 読み取りだけを共有して開く（開いている間は、書き換え・改名・削除ができない）。
 pub fn open_protected(path: &Path) -> std::io::Result<File> {
     std::fs::OpenOptions::new()
         .read(true)
@@ -132,7 +124,6 @@ pub fn open_protected(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-/// インストーラーを静かに起動する。終了は待たない（インストーラーが launcher を止めて入れ直す）。
 pub fn spawn_installer(setup: &Path, dir: &Path) -> std::io::Result<()> {
     let temporary = dir.join("tmp");
     std::fs::create_dir_all(&temporary)?;

@@ -31,14 +31,11 @@ jobs:
           [[ "$GITHUB_REF_TYPE" == tag ]] || { echo "::error::タグ以外では署名しない: $GITHUB_REF"; exit 1; }
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::版タグの形ではない: $GITHUB_REF_NAME"; exit 1; }
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          # 軽量タグで、いまもこの commit を指すこと
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type+" "+.object.sha')" == "commit $GITHUB_SHA" ]] \
             || { echo "::error::タグが $GITHUB_SHA を指す軽量タグではない"; exit 1; }
-          # 既定ブランチの祖先であること
           default="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
           cmp="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$default?per_page=1" --jq '.status+" "+(.behind_by|tostring)')"
           [[ "$cmp" == "ahead 0" || "$cmp" == "identical 0" ]] || { echo "::error::$default の祖先ではない ($cmp)"; exit 1; }
-          # 版ファイルとの一致（Inno の版は 0.1.0-alpha.1 のような後ろ書きを許す）
           version="${GITHUB_REF_NAME#v}"
           read_file() { gh api "repos/$GITHUB_REPOSITORY/contents/$1?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw'; }
           tauri="$(read_file frontend/src-tauri/tauri.conf.json | jq -r .version)"
@@ -107,13 +104,11 @@ jobs:
           SIGILUNE_TOTP_URI: ${{ secrets.SIGILUNE_TOTP_URI }}
         run: |
           try {
-            # コンパイルは part の job で済んでいる。Makefile.toml の build の後半（集約・署名・インストーラー）だけを行う。
             foreach ($task in 'post_build', 'sign_binaries', 'build_installer') {
               cargo make $task --release
               if ($LASTEXITCODE -ne 0) { throw "cargo make $task が失敗しました (exit $LASTEXITCODE)" }
             }
           } finally {
-            # ランナー上の Certum セッションを残さない。
             sigilune logout | Out-Null
           }
 
@@ -147,7 +142,6 @@ jobs:
         id: package
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          # publish job はファイル名を版から組み立てる。
           $dist = Join-Path $env:RUNNER_TEMP 'dist'
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
           $name = "kuzukey-setup-$version.exe"
@@ -195,5 +189,4 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $setup = Join-Path $env:RUNNER_TEMP "dist/kuzukey-setup-$version.exe"
-          # 失敗は Publish-R2.ps1 が例外 (throw) で知らせるので、$LASTEXITCODE は見ない。
           ./scripts/Publish-R2.ps1 -Version $version -SetupPath $setup

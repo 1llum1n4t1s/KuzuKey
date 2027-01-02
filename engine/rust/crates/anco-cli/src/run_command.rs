@@ -1,5 +1,3 @@
-//! `Sources/CliTool/Subcommands/RunCommand.swift`
-
 use kana_kanji_converter::converter_api::session::{
     AncoSession, AncoSessionRequest, InputUserDictionaryItem, SessionError,
 };
@@ -13,7 +11,6 @@ use crate::foundation::{FileOperation, absolute_path, bold, localized_descriptio
 use crate::options::SharedConversionOptions;
 use crate::{CliError, Environment, Io};
 
-/// `SessionError.errorDescription`（元はファイルの誤りを `localizedDescription` で出し、パスは `URL.path`）
 #[must_use]
 pub fn session_error_text(error: &SessionError) -> String {
     let path_of = |path: &std::path::Path| absolute_path(&path.to_string_lossy());
@@ -36,7 +33,6 @@ pub fn session_error_text(error: &SessionError) -> String {
     }
 }
 
-/// `SharedConversionOptions.parseUserDictionaryItems()`
 pub fn parse_user_dictionary_items(
     options: &SharedConversionOptions,
 ) -> Result<Vec<InputUserDictionaryItem>, CliError> {

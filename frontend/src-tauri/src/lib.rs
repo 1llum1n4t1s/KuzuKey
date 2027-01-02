@@ -4,6 +4,7 @@ mod dictionary_transfer;
 mod document_import;
 mod fonts;
 mod ipc;
+mod pdf_process;
 mod support;
 mod update;
 
@@ -22,7 +23,6 @@ pub struct AppState {
     page: Mutex<Option<&'static str>>,
 }
 
-/// 設定を読み、無い項目を補って書き戻す。読めないファイルは上書きしない。
 fn load_settings() -> Result<AppConfig, String> {
     let config = AppConfig::try_read()?;
     if !shared::settings_path().is_some_and(|path| file_holds(&path, &config)) {
@@ -33,7 +33,6 @@ fn load_settings() -> Result<AppConfig, String> {
     Ok(config)
 }
 
-/// `path` の中身が、`config` を書いた場合（`AppConfig::try_write` の形式）と同じか。
 fn file_holds(path: &std::path::Path, config: &AppConfig) -> bool {
     std::fs::read_to_string(path).is_ok_and(|current| {
         serde_json::to_string_pretty(config).is_ok_and(|written| written == current)
@@ -49,8 +48,6 @@ impl AppState {
         }
     }
 
-    /// 設定を読み直すよう server に知らせる。動いていなければ、次の起動で読まれる。
-    /// IPC は別のランタイムで待つので、非同期の処理の中で直接待たず、待つ専用のスレッドに任せる。
     async fn notify_server_async(&self) {
         let ipc = self.ipc.clone();
         let sent = tauri::async_runtime::spawn_blocking(move || ipc.clone().update_config()).await;
@@ -62,8 +59,6 @@ impl AppState {
     }
 }
 
-/// 引数で指定されたページ。入力モードのアイコンのメニューから開いたときは server が指定し
-/// （crates/server の settings_app）、更新の後は launcher が `--updated` で開き直す。指定が無ければ `None`。
 fn requested_page(mut arguments: impl Iterator<Item = String>) -> Option<&'static str> {
     arguments.find_map(|argument| match argument.as_str() {
         "--page=dictionary" => Some("/dictionary"),
@@ -72,8 +67,6 @@ fn requested_page(mut arguments: impl Iterator<Item = String>) -> Option<&'stati
     })
 }
 
-/// 起動の引数で指定されたページを置く。取り出される前の指定は、後のものに置き換える。
-/// 指定が無ければ何もせず `false`。
 fn keep_page(page: &Mutex<Option<&'static str>>, arguments: Vec<String>) -> bool {
     let Some(requested) = requested_page(arguments.into_iter()) else {
         return false;
@@ -82,18 +75,15 @@ fn keep_page(page: &Mutex<Option<&'static str>>, arguments: Vec<String>) -> bool
     true
 }
 
-/// 置いてある指定を取り出す。
 fn take_page(page: &Mutex<Option<&'static str>>) -> Option<&'static str> {
     page.lock().unwrap().take()
 }
 
-/// 指定されたページ。画面が起動時と `open-page` の通知で取り出す。起動時の `None` は「入力」。
 #[tauri::command]
 fn initial_page(state: tauri::State<AppState>) -> Option<&'static str> {
     take_page(&state.page)
 }
 
-/// 開いている間にもう一度起動されたときは、今の窓を前に出し、ページの指定があれば画面に移らせる。
 fn show_running_window(app: &tauri::AppHandle, arguments: Vec<String>) {
     let requested = app
         .try_state::<AppState>()
@@ -116,49 +106,47 @@ fn get_config(state: tauri::State<AppState>) -> Result<AppConfig, String> {
     settings.clone()
 }
 
-/// 画面の設定に、ファイルの同期の設定を引き継ぐ。同期の設定を変えるのは同期のコマンドだけで、
-/// 画面の持つ値は古いことがある（ログインの完了と重なると、接続が前の値に戻る）。
 fn keep_dictionary_sync(mut new_config: AppConfig, current: AppConfig) -> AppConfig {
     new_config.dictionary_sync = current.dictionary_sync;
     new_config
 }
 
-/// 設定を保存して、server に読み直させる。書けなかったときは、持っている設定を変えずに理由を返す。
 #[tauri::command]
-async fn update_config(
-    state: tauri::State<'_, AppState>,
-    new_config: AppConfig,
-) -> Result<(), String> {
-    {
+async fn update_config(app: tauri::AppHandle, new_config: AppConfig) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
         let mut settings = state.settings.lock().unwrap();
         let config = keep_dictionary_sync(new_config, AppConfig::try_read()?);
         config.try_write()?;
         *settings = Ok(config);
-    }
-    state.notify_server_async().await;
+        Ok::<_, String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    app.state::<AppState>().notify_server_async().await;
     Ok(())
 }
 
-/// ユーザー辞書の保存先。ユーザー辞書は、必ず `user-dictionary-sync` の `store` を通して読み書きする
-/// （同期の記録と食い違わせないため）。
 fn dictionary_paths() -> Result<Paths, String> {
     Paths::from_env().ok_or_else(|| "ユーザー辞書の保存先が見つかりません".to_string())
 }
 
-/// ユーザー辞書を読む。ファイルが無ければ空。ロックを待つことがあるので、`async`（メインスレッドの外）で動かす。
 #[tauri::command]
 async fn get_user_dictionary() -> Result<shared::user_dictionary::UserDictionary, String> {
-    store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// ユーザー辞書のファイルの更新時刻と大きさ（比べるための文字列。無ければ空）。窓に戻ったときに、一覧を読み直すかを決めるのに使う。
 #[tauri::command]
 fn user_dictionary_modified() -> Result<String, String> {
     let stamp = store::stamp(&dictionary_paths()?.dictionary());
     Ok(stamp.map_or_else(String::new, |(modified, size)| format!("{modified}-{size}")))
 }
 
-/// 1 語を確かめて、整えた形を返す。使えなければ理由を返す。
 #[tauri::command]
 fn check_user_word(
     word: shared::user_dictionary::UserWord,
@@ -166,22 +154,23 @@ fn check_user_word(
     word.sanitized().map_err(str::to_string)
 }
 
-/// ユーザー辞書を 1 つの操作で編集して、server に読み直させる。`remove` の語を消し、`add` の語を足す
-/// （更新は両方）。結果の辞書を返す。server が動いていなくても、保存はできる（次の起動で読まれる）。
-/// 一覧を丸ごと保存しない（同期で取り込んだ語を、古い一覧で上書きして消さないため）。
 #[tauri::command]
 async fn edit_user_dictionary(
     state: tauri::State<'_, AppState>,
     remove: Option<shared::user_dictionary::UserWord>,
     add: Option<shared::user_dictionary::UserWord>,
 ) -> Result<shared::user_dictionary::UserDictionary, String> {
-    let dictionary = store::edit(
-        &dictionary_paths()?,
-        store::now_millis(),
-        remove.as_ref(),
-        add.as_ref(),
-    )
-    .map_err(|e| e.to_string())?;
+    let dictionary = tauri::async_runtime::spawn_blocking(move || {
+        store::edit(
+            &dictionary_paths()?,
+            store::now_millis(),
+            remove.as_ref(),
+            add.as_ref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     state.notify_server_async().await;
     Ok(dictionary)
 }
@@ -207,58 +196,62 @@ fn read_import_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// 取り込むファイルを選んで調べる。辞書は変えない。取り消したら `None`。
-/// ダイアログを開いたまま待つので、`async`（メインスレッドの外）で動かす。
 #[tauri::command]
 async fn read_user_dictionary_import(
     window: tauri::WebviewWindow,
 ) -> Result<Option<dictionary_transfer::ImportPreview>, String> {
-    let picked = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .add_filter("テキスト", &["txt", "tsv"])
-        .blocking_pick_file();
-    let Some(picked) = picked else {
-        return Ok(None);
-    };
-    let (path, name) = chosen(picked)?;
-    let bytes = read_import_file(&path)?;
-    let current = store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())?;
-    dictionary_transfer::preview(name, &bytes, &current.entries).map(Some)
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .add_filter("テキスト", &["txt", "tsv"])
+            .blocking_pick_file();
+        let Some(picked) = picked else {
+            return Ok(None);
+        };
+        let (path, name) = chosen(picked)?;
+        let bytes = read_import_file(&path)?;
+        let current = store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())?;
+        dictionary_transfer::preview(name, &bytes, &current.entries).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// 文書を選んで、ユーザー辞書に足す言葉を探す。辞書は変えない。取り消したら `None`。
-/// 文書はこの PC の中だけで調べる。
 #[tauri::command]
 async fn find_words_in_documents(
     window: tauri::WebviewWindow,
 ) -> Result<Option<document_import::DocumentPreview>, String> {
-    let picked = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .add_filter("文書", document_import::EXTENSIONS)
-        .blocking_pick_files();
-    let Some(picked) = picked else {
-        return Ok(None);
-    };
-    let mut text = String::new();
-    let mut unread = Vec::new();
-    let mut length = 0;
-    for file in picked {
-        let (path, name) = chosen(file)?;
-        let bytes = read_import_file(&path).map_err(|reason| format!("{name}: {reason}"))?;
-        let part = document_import::text(&name, bytes, &mut unread)?;
-        length += part.chars().count() + 1;
-        document_import::check_length(length)?;
-        text.push_str(&part);
-        text.push('\n');
-    }
-    let current = store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())?;
-    let install_dir = shared::install_dir().ok_or("KuzuKey の導入先が見つかりません")?;
-    let dictionary = shared::bundled_dir(&install_dir, "Dictionary");
-    document_import::preview(&text, unread, &current.entries, &dictionary).map(Some)
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .add_filter("文書", document_import::EXTENSIONS)
+            .blocking_pick_files();
+        let Some(picked) = picked else {
+            return Ok(None);
+        };
+        let mut text = String::new();
+        let mut unread = Vec::new();
+        let mut length = 0;
+        for file in picked {
+            let (path, name) = chosen(file)?;
+            let bytes = read_import_file(&path).map_err(|reason| format!("{name}: {reason}"))?;
+            let part = document_import::text(&name, bytes, &mut unread)?;
+            length += part.chars().count() + 1;
+            document_import::check_length(length)?;
+            text.push_str(&part);
+            text.push('\n');
+        }
+        let current = store::read_dictionary(&dictionary_paths()?).map_err(|e| e.to_string())?;
+        let install_dir = shared::install_dir().ok_or("KuzuKey の導入先が見つかりません")?;
+        let dictionary = shared::bundled_dir(&install_dir, "Dictionary");
+        document_import::preview(&text, unread, &current.entries, &dictionary).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(serde::Serialize)]
@@ -269,15 +262,17 @@ struct AddResult {
     over_limit: usize,
 }
 
-/// 今の辞書に語を足して保存する。確かめている間に辞書が変わっていても、上書きしない
-/// （足す操作として、ロックの中で今の辞書に対して行う）。
 #[tauri::command]
 async fn add_user_dictionary_words(
     state: tauri::State<'_, AppState>,
     words: Vec<shared::user_dictionary::UserWord>,
 ) -> Result<AddResult, String> {
-    let (dictionary, summary) = store::add_words(&dictionary_paths()?, store::now_millis(), &words)
-        .map_err(|e| e.to_string())?;
+    let (dictionary, summary) = tauri::async_runtime::spawn_blocking(move || {
+        store::add_words(&dictionary_paths()?, store::now_millis(), &words)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     if summary.added > 0 {
         state.notify_server_async().await;
     }
@@ -296,7 +291,6 @@ struct ExportResult {
     atok_risky: usize,
 }
 
-/// 保存先を選んで、辞書を `format` の形で書き出す。取り消したら `None`。
 #[tauri::command]
 async fn export_user_dictionary(
     window: tauri::WebviewWindow,
@@ -304,42 +298,51 @@ async fn export_user_dictionary(
 ) -> Result<Option<ExportResult>, String> {
     use dictionary_transfer::Format;
 
-    let words = store::read_dictionary(&dictionary_paths()?)
-        .map_err(|e| e.to_string())?
-        .entries;
-    if words.is_empty() {
-        return Err("書き出す単語がありません".to_string());
-    }
-    let product = match format {
-        Format::MicrosoftIme => "MicrosoftIME",
-        Format::Google => "Google",
-        Format::Atok => "ATOK",
-    };
-    let picked = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .add_filter("テキスト", &["txt"])
-        .set_file_name(format!("KuzuKey_ユーザー辞書_{product}.txt"))
-        .blocking_save_file();
-    let Some(picked) = picked else {
-        return Ok(None);
-    };
-    let (path, file_name) = chosen(picked)?;
-    std::fs::write(&path, dictionary_transfer::generate(format, &words))
+    tauri::async_runtime::spawn_blocking(move || {
+        let words = store::read_dictionary(&dictionary_paths()?)
+            .map_err(|e| e.to_string())?
+            .entries;
+        if words.is_empty() {
+            return Err("書き出す単語がありません".to_string());
+        }
+        let product = match format {
+            Format::MicrosoftIme => "MicrosoftIME",
+            Format::Google => "Google",
+            Format::Atok => "ATOK",
+        };
+        let picked = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .add_filter("テキスト", &["txt"])
+            .set_file_name(format!("KuzuKey_ユーザー辞書_{product}.txt"))
+            .blocking_save_file();
+        let Some(picked) = picked else {
+            return Ok(None);
+        };
+        let (path, file_name) = chosen(picked)?;
+        shared::write_via_temporary(
+            &path,
+            &path.with_file_name(format!("~{file_name}.tmp")),
+            &dictionary_transfer::generate(format, &words),
+            false,
+            |from, to| std::fs::rename(from, to),
+        )
         .map_err(|e| e.to_string())?;
-    Ok(Some(ExportResult {
-        file_name,
-        count: words.len(),
-        atok_risky: if format == Format::Atok {
-            dictionary_transfer::atok_risky(&words)
-        } else {
-            0
-        },
-    }))
+        Ok(Some(ExportResult {
+            file_name,
+            count: words.len(),
+            atok_risky: if format == Format::Atok {
+                dictionary_transfer::atok_risky(&words)
+            } else {
+                0
+            },
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// 学習した入力履歴を消す。server に頼むので、server が動いていなければ失敗する。
 #[tauri::command]
 async fn reset_learning(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let mut ipc = state.ipc.clone();
@@ -354,7 +357,6 @@ async fn reset_learning(state: tauri::State<'_, AppState>) -> Result<(), String>
         })
 }
 
-/// 言い換えのモデルの状態。`retry` は、失敗した取得をもう一度始めさせる。
 #[tauri::command]
 async fn rewrite_status(
     state: tauri::State<'_, AppState>,
@@ -366,7 +368,6 @@ async fn rewrite_status(
         .map_err(|error| error.to_string())
 }
 
-/// ニューラル変換のモデルの状態。`retry` は、失敗した取得をもう一度始めさせる。
 #[tauri::command]
 async fn neural_model_status(
     state: tauri::State<'_, AppState>,
@@ -380,10 +381,11 @@ async fn neural_model_status(
 
 #[tauri::command]
 async fn list_fonts() -> Result<Vec<String>, String> {
-    fonts::system_font_families()
+    tauri::async_runtime::spawn_blocking(fonts::system_font_families)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-/// 入力モードを指定できるアプリ（開いているアプリと、スタートメニューのアプリ）。
 #[tauri::command]
 async fn list_apps() -> Result<Vec<apps::AppEntry>, String> {
     tauri::async_runtime::spawn_blocking(apps::list)
@@ -391,7 +393,6 @@ async fn list_apps() -> Result<Vec<apps::AppEntry>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// アプリの exe をファイルから選ぶ。取り消したら `None`。
 #[tauri::command]
 async fn choose_app(window: tauri::WebviewWindow) -> Result<Option<apps::AppEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -487,6 +488,9 @@ fn set_window_theme(window: tauri::WebviewWindow, mode: String, resolved: String
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if pdf_process::run_if_requested() {
+        return;
+    }
     shared::log::init("settings");
     let app_state = AppState::new();
 
@@ -583,17 +587,13 @@ mod tests {
     }
 
     #[test]
-    fn a_requested_page_is_taken_only_once() {
+    fn the_last_requested_page_is_taken_only_once() {
         let page = Mutex::new(None);
         assert!(keep_page(&page, arguments("--page=dictionary")));
         assert!(!keep_page(&page, arguments("")));
         assert_eq!(take_page(&page), Some("/dictionary"));
         assert_eq!(take_page(&page), None);
-    }
 
-    #[test]
-    fn a_later_request_wins() {
-        let page = Mutex::new(None);
         keep_page(&page, arguments("--page=dictionary"));
         keep_page(&page, arguments("--updated"));
         assert_eq!(take_page(&page), Some("/about?updated"));

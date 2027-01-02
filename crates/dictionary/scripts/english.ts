@@ -8,7 +8,6 @@ if (!source || !frequencies || !scowl || !mozc) {
 const root = join(import.meta.dir, "../../..");
 const output = join(import.meta.dir, "../data/english.tsv");
 
-/** 片仮名の子音。母音と長音・促音は比べない */
 const KANA: Record<string, string> = {};
 for (const [sound, letters] of Object.entries({
   k: "カキクケコ", g: "ガギグゲゴ", s: "サシスセソ", z: "ザズゼゾ", j: "ジヂ", t: "タテト", c: "チ", u: "ツヅ",
@@ -16,7 +15,6 @@ for (const [sound, letters] of Object.entries({
   y: "ヤユヨ", r: "ラリルレロ", w: "ワ",
 })) for (const letter of letters) KANA[letter] = sound;
 
-/** 小書きの仮名と組になる音 */
 const PAIRS: [RegExp, string][] = [
   [/シ[ャュェョ]?/g, "S"], [/チ[ャュェョ]?/g, "C"], [/ジ[ャュェョ]?|ヂ/g, "j"],
   [/テ[ィュ]|トゥ/g, "t"], [/デ[ィュ]|ドゥ/g, "d"], [/ツ(?=[ァィェォ])/g, "u"],
@@ -64,7 +62,6 @@ function englishSound(word: string): string {
   return initial + text;
 }
 
-/** 仮名と英語の書き分けが一定しない音は、同じ音にする */
 function fold(sound: string): string {
   return sound
     .replace(/l/g, "r")

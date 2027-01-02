@@ -1,6 +1,3 @@
-//! ユーザー辞書の同期の設定アプリ側。フォルダーを選ぶか Google にログインして設定に保存し、server に知らせる。
-//! 同期先を読み書きして他の PC の変更を取り込むのは server だけ（ここは選んだ場所とログインを確かめるだけ）。
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,7 +6,7 @@ use std::time::{Duration, Instant};
 use google_drive::drive::Drive;
 use google_drive::http::WinHttp;
 use google_drive::{auth, sync, token, Failure};
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use user_dictionary_sync::folder;
@@ -18,28 +15,23 @@ use user_dictionary_sync::store::{self, Paths};
 
 use crate::AppState;
 
-/// 「今すぐ同期」が、server の同期を待つ長さ。
 const SYNC_WAIT: Duration = Duration::from_secs(30);
 
-/// 進行中のログインの取り消しの合図（1 つだけ）。結果を保存する間も持ち、ほかの操作と重ならないようにする。
 static SIGN_IN: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
 fn pending_sign_in() -> MutexGuard<'static, Option<Arc<AtomicBool>>> {
     SIGN_IN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// 進行中のログインを取り消し、その結果を保存させない。
 fn cancel_sign_in() {
     if let Some(cancelled) = pending_sign_in().take() {
         cancelled.store(true, Ordering::SeqCst);
     }
 }
 
-/// 1 回のログイン。終わったら（失敗でも）、進行中ではなくする。
 struct SignIn(Arc<AtomicBool>);
 
 impl SignIn {
-    /// 前のログインは取り消す。
     fn start() -> SignIn {
         cancel_sign_in();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -64,15 +56,12 @@ fn paths() -> Result<Paths, String> {
     Paths::from_env().ok_or_else(|| "同期の保存先が見つかりません".to_string())
 }
 
-/// 同期の置き場にしてはいけない場所（KuzuKey 自身の保存先と導入先）。
 fn forbidden(paths: &Paths) -> Vec<PathBuf> {
     let mut places = vec![paths.data_dir.clone(), paths.local_dir.clone()];
     places.extend(shared::install_dir());
     places
 }
 
-/// 設定ファイルを読み直して `change` を当て、書いて、持っている設定も入れ替える。
-/// 今のファイルが読めない（壊れている）間は、上書きしない。
 fn save_sync_config(
     state: &AppState,
     change: impl FnOnce(&mut shared::DictionarySyncConfig) -> Result<(), String>,
@@ -85,7 +74,6 @@ fn save_sync_config(
     Ok(())
 }
 
-/// この PC に残した Google ドライブの許可・写し・索引を消す。ドライブのファイルと Google の許可は残す。
 async fn forget_google_drive(paths: Paths) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || sync::forget(&paths))
         .await
@@ -93,8 +81,6 @@ async fn forget_google_drive(paths: Paths) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// 前に消せなかった許可・写し・索引を、つないでいなければ消す（起動時）。
-/// 同期のロックを待つことがあるので、画面の外で行う。
 pub fn forget_unused_google_drive() {
     tauri::async_runtime::spawn_blocking(|| {
         let Ok(paths) = paths() else {
@@ -112,57 +98,63 @@ pub fn forget_unused_google_drive() {
     });
 }
 
-/// 同期のフォルダーを選んで、同期を始める。取り消したら `None`、選べたら選んだ（直した）フォルダーを返す。
-/// ダイアログを開いたまま待つので、`async`（メインスレッドの外）で動かす。
 #[tauri::command]
 pub async fn choose_dictionary_sync_folder(
     window: tauri::WebviewWindow,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
-    let picked = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .blocking_pick_folder();
-    let Some(picked) = picked else {
+    let handle = app.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let picked = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .blocking_pick_folder();
+        let Some(picked) = picked else {
+            return Ok(None);
+        };
+        let picked = picked.into_path().map_err(|e| e.to_string())?;
+        let paths = paths()?;
+        let base =
+            folder::normalize_choice(&picked, &forbidden(&paths)).map_err(|e| e.to_string())?;
+        folder::prepare(&base).map_err(|e| e.to_string())?;
+        let chosen = base
+            .to_str()
+            .ok_or("このフォルダーの名前は使えません")?
+            .to_string();
+        cancel_sign_in();
+        let current = shared::AppConfig::try_read()?.dictionary_sync;
+        if current.folder != chosen || !current.drive_connection.is_empty() {
+            store::forget_folder(&paths).map_err(|e| e.to_string())?;
+        }
+        let mut connected = false;
+        save_sync_config(&handle.state::<AppState>(), |config| {
+            connected = !config.drive_connection.is_empty();
+            config.enable = true;
+            config.folder = chosen.clone();
+            config.drive_account.clear();
+            config.drive_connection.clear();
+            Ok(())
+        })?;
+        Ok::<_, String>(Some((chosen, paths, connected)))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let Some((chosen, paths, connected)) = saved else {
         return Ok(None);
     };
-    let picked = picked.into_path().map_err(|e| e.to_string())?;
-    let paths = paths()?;
-    let base = folder::normalize_choice(&picked, &forbidden(&paths)).map_err(|e| e.to_string())?;
-    folder::prepare(&base).map_err(|e| e.to_string())?;
-    let chosen = base
-        .to_str()
-        .ok_or("このフォルダーの名前は使えません")?
-        .to_string();
-    cancel_sign_in();
-    let current = shared::AppConfig::try_read()?.dictionary_sync;
-    if current.folder != chosen || !current.drive_connection.is_empty() {
-        store::forget_folder(&paths).map_err(|e| e.to_string())?;
-    }
-    let mut connected = false;
-    save_sync_config(&state, |config| {
-        connected = !config.drive_connection.is_empty();
-        config.enable = true;
-        config.folder = chosen.clone();
-        config.drive_account.clear();
-        config.drive_connection.clear();
-        Ok(())
-    })?;
     if connected && forget_google_drive(paths).await.is_err() {
         shared::log_error!("Failed to remove the Google Drive data");
     }
-    state.notify_server_async().await;
+    app.state::<AppState>().notify_server_async().await;
     Ok(Some(chosen))
 }
 
-/// このビルドで Google ドライブを使えるか。使えなければ、画面はログインのボタンを出さない。
 #[tauri::command]
 pub fn google_drive_available() -> bool {
     auth::client_secret().is_some()
 }
 
-/// ログインの途中か（画面を開き直しても分かるように）。
 #[tauri::command]
 pub fn google_drive_signing_in() -> bool {
     pending_sign_in().is_some()
@@ -173,7 +165,6 @@ pub fn cancel_google_drive_sign_in() {
     cancel_sign_in();
 }
 
-/// ブラウザーが戻るのを待って、許可とアカウントを返す。取り消した・断った・時間切れなら `None`。
 fn sign_in(
     attempt: &auth::Attempt,
     secret: &str,
@@ -189,8 +180,6 @@ fn sign_in(
     Ok(Some((token, account)))
 }
 
-/// Google にログインして、Google ドライブで同期を始める（アカウントの変更・もう一度ログインも同じ）。
-/// 始めたら `true`。取り消した・断った・時間切れ・途中でほかの操作をしたときは、何も保存せず `false`。
 #[tauri::command]
 pub async fn connect_google_drive(
     app: tauri::AppHandle,
@@ -236,7 +225,6 @@ pub async fn connect_google_drive(
     Ok(true)
 }
 
-/// ログインのときに取れなかったアカウントの名前を取り直す。取れたら `true`。
 #[tauri::command]
 pub async fn refresh_google_drive_account(state: State<'_, AppState>) -> Result<bool, String> {
     let config = shared::AppConfig::try_read()?.dictionary_sync;
@@ -266,7 +254,6 @@ pub async fn refresh_google_drive_account(state: State<'_, AppState>) -> Result<
     Ok(saved)
 }
 
-/// 止めていた同期を、同じフォルダーで再開する。
 #[tauri::command]
 pub async fn resume_dictionary_sync(state: State<'_, AppState>) -> Result<(), String> {
     cancel_sign_in();
@@ -281,8 +268,6 @@ pub async fn resume_dictionary_sync(state: State<'_, AppState>) -> Result<(), St
     Ok(())
 }
 
-/// 同期を止める。同期先（フォルダー・Google ドライブ）のファイルは消さない。
-/// 止めたが、この PC に残した許可と写しを消せなかったら `false`（次の起動で消す）。
 #[tauri::command]
 pub async fn stop_dictionary_sync(state: State<'_, AppState>) -> Result<bool, String> {
     let paths = paths()?;
@@ -300,14 +285,11 @@ pub async fn stop_dictionary_sync(state: State<'_, AppState>) -> Result<bool, St
     Ok(forgotten)
 }
 
-/// 同期の状態（server が書く）。まだ一度も動いていなければ `None`。
 #[tauri::command]
 pub fn get_dictionary_sync_status() -> Result<Option<Status>, String> {
     Ok(status::read(&paths()?))
 }
 
-/// server に同期を頼み、終わるのを待つ（最大 30 秒）。結果は `get_dictionary_sync_status` で読む。
-/// server に頼めないときは、理由を返す。
 #[tauri::command]
 pub async fn sync_dictionary_now(state: State<'_, AppState>) -> Result<(), String> {
     let paths = paths()?;

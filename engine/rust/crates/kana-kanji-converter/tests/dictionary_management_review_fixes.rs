@@ -1,8 +1,3 @@
-//! 独立審査の指摘を固定するテスト。
-//!
-//! 1. 日付を表せない時計、読めないファイル、壊れた行で、学習や語を失わず panic しない。
-//! 2. `get_mm_value` は、合成した添字 `former * midCount + latter` だけを範囲検査する。
-//! 3. `moving_toward_prefix_search` が返す識別子は、最初に入れた元の文字列のまま。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データ・一時フォルダーの操作で、失敗したらテストが失敗してよい"
@@ -29,7 +24,6 @@ use swift_utils::{Character, characters};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// 一時フォルダー（Drop で消す）。
 struct TmpDir(PathBuf);
 
 impl TmpDir {
@@ -64,7 +58,6 @@ fn config(memory_url: &Path) -> LearningConfig {
     }
 }
 
-/// 2021-12-01 00:00:00 UTC（日付を表せる 2022-01-08 UTC より前）の時計で作る。
 fn manager_in_2021() -> LearningManager {
     manager_at(1_638_316_800.0)
 }
@@ -73,7 +66,6 @@ fn manager_at(seconds: f64) -> LearningManager {
     LearningManager::with_clock(&resource_url(), Arc::new(move || seconds))
 }
 
-/// 正しい時計で「テスト」を覚えて保存する。
 fn save_one_word(memory_url: &Path) {
     let mut manager = manager_at(1_735_689_600.0);
     let _ = manager.update_config(config(memory_url));
@@ -81,7 +73,6 @@ fn save_one_word(memory_url: &Path) {
     assert!(manager.save().expect("save"));
 }
 
-/// 日付と回数の書いてあるファイル
 fn metadata_of(memory_url: &Path) -> Vec<u8> {
     fs::read(memory_url.join("memory.memorymetadata")).expect("metadata")
 }
@@ -98,7 +89,6 @@ fn noun(word: &str, ruby: &str) -> DicdataElement {
     )
 }
 
-/// 日付を表せない時計（2022-01-08 より前、2149-06-07 以降）では、何も覚えない（ADR-060）。
 #[test]
 fn test_update_with_an_unrepresentable_date_learns_nothing() {
     for seconds in [1_638_316_800.0, 5_680_000_000.0, f64::NAN] {
@@ -114,7 +104,6 @@ fn test_update_with_an_unrepresentable_date_learns_nothing() {
     }
 }
 
-/// 日付を表せない時計でも、忘却と中断した保存の復旧は動き、残る語の日付と回数は変わらない。
 #[test]
 fn test_forget_and_recovery_work_with_an_unrepresentable_date() {
     let dir = TmpDir::new("ReviewFixToday");
@@ -149,7 +138,6 @@ fn test_get_mm_value_checks_only_the_combined_index() {
     assert_eq!(store.get_mm_value(1, -1), store.get_mm_value(0, 501));
 }
 
-/// 先読みした LOUDS は、後でファイルが無くなっても引ける（読み直さない）。
 #[test]
 fn test_preloaded_louds_is_not_read_again() {
     let dir = TmpDir::new("ReviewFixPreload");
@@ -216,7 +204,6 @@ fn test_prefix_search_returns_original_first_key() {
     assert_eq!(keys, vec![decomposed]);
 }
 
-/// ほかのプロセスが掴んでいるのと同じ状態にする（共有を一切許さずに開く）
 #[cfg(windows)]
 fn lock_file(path: &Path) -> fs::File {
     use std::os::windows::fs::OpenOptionsExt;
@@ -227,7 +214,6 @@ fn lock_file(path: &Path) -> fs::File {
         .expect("lock")
 }
 
-/// フォルダーの中の、拡張子が `extension` のファイルを全部掴む
 #[cfg(windows)]
 fn lock_all(directory: &Path, extension: &str) -> Vec<fs::File> {
     let locks: Vec<fs::File> = fs::read_dir(directory)
@@ -240,7 +226,6 @@ fn lock_all(directory: &Path, extension: &str) -> Vec<fs::File> {
     locks
 }
 
-/// `ガ`・`ク` だけの文字表と、標準の辞書（`words`）を持つ辞書のフォルダー
 fn small_dictionary(dir: &Path, words: &[DicdataElement]) -> HashMap<Character, u8> {
     let louds_dir = dir.join("louds");
     fs::create_dir_all(&louds_dir).expect("create louds dir");
@@ -251,7 +236,6 @@ fn small_dictionary(dir: &Path, words: &[DicdataElement]) -> HashMap<Character, 
     char2_u8
 }
 
-/// 掴まれていて読めなかった辞書は「無い」と覚えず、離されたら引ける。
 #[cfg(windows)]
 #[test]
 fn test_unreadable_louds_is_read_again() {
@@ -299,7 +283,6 @@ fn test_unreadable_louds_is_read_again() {
     }
 }
 
-/// 標準の辞書を読めなかったときの空の予測は覚えない。
 #[cfg(windows)]
 #[test]
 fn test_unreadable_dictionary_does_not_cache_empty_predictions() {
@@ -324,7 +307,6 @@ fn test_unreadable_dictionary_does_not_cache_empty_predictions() {
     }
 }
 
-/// 掴まれていて読めなかった品詞の連接は、離されたら読む。
 #[cfg(windows)]
 #[test]
 fn test_unreadable_cc_line_is_read_again() {
@@ -342,7 +324,6 @@ fn test_unreadable_cc_line_is_read_again() {
     assert_eq!(store.get_cc_value(10, 5), -3.0);
 }
 
-/// 起動時に 1 回だけ読むファイルは、少しの間掴まれていても読み直して読む。
 #[cfg(windows)]
 #[test]
 fn test_startup_files_are_read_again_while_locked() {
@@ -359,7 +340,6 @@ fn test_startup_files_are_read_again_while_locked() {
     assert_eq!(store.character2char_id(&ga), 1);
 }
 
-/// 範囲外の品詞・意味の ID を持つ学習・ユーザー辞書の行は捨てる（点を引くときに panic しない）。
 #[test]
 fn test_rows_with_out_of_range_ids_are_dropped() {
     let dir = TmpDir::new("ReviewFixIds");
@@ -413,7 +393,6 @@ fn test_rows_with_out_of_range_ids_are_dropped() {
     }
 }
 
-/// ユーザー辞書・学習の LOUDS があるときは、同じ名前の標準の辞書のシャードを混ぜない。
 #[test]
 fn test_standard_shards_with_the_same_name_are_not_mixed_in() {
     let dir = TmpDir::new("ReviewFixShadow");

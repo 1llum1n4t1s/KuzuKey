@@ -1,5 +1,3 @@
-//! `Sources/KanaKanjiConverterModule/ConverterAPI/`
-
 pub mod candidate;
 pub mod conversion_result;
 pub mod convert_request_options;

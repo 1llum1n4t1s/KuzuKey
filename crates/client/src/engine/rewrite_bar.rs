@@ -1,53 +1,35 @@
-//! 選択した文章の上に出す「言い換え」ボタンの、状態と位置の計算。
-//!
-//! 窓や TSF には触れない。世代は、変化・表示・非表示のたびに進めて、古いタイマー・通知・クリックを捨てる。
-
 use windows::Win32::Foundation::RECT;
 
-/// 選択が変わってから、ボタンを出すまで待つ時間
 pub const DELAY_MILLIS: u32 = 400;
-/// ドラッグ中などで、出すのを延ばす時間。位置が取れないときのやり直しの間隔も同じ
 pub const DEFER_MILLIS: u32 = 100;
-/// 出している間の見張りの間隔
 pub const WATCH_MILLIS: u32 = 250;
-/// 位置が取れないときにやり直す回数
 const MAX_RETRIES: u8 = 5;
 
-/// 新しい選択の通知が、何を指すか。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Selected {
     Empty,
-    /// 前に見た範囲のまま
     Same,
     New,
 }
 
-/// 選択の通知を受けた後にすること。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Change {
     Nothing,
-    /// 出していれば隠す
     Hide,
-    /// 隠して、待ち時間を数え直す
     Restart,
 }
 
-/// 待ち時間が終わったときにすること。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Delayed {
     Ignore,
     Defer,
-    /// この世代として、選択と位置を読む
     Read(u32),
 }
 
-/// 見張りで位置を読んだ後にすること。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Watched {
     Keep,
-    /// 動き始めたので、いったん消す
     Conceal,
-    /// 落ち着いたので、出し直す
     Show,
 }
 
@@ -62,7 +44,6 @@ enum Phase {
         retries: u8,
     },
     Shown(RECT),
-    /// 動いている間。直前に読んだ位置
     Settling(RECT),
 }
 
@@ -81,12 +62,10 @@ impl Machine {
         self.phase == Phase::Idle
     }
 
-    /// ボタンを出しているか（`generation` のもの）。クリックを受け付ける条件
     pub fn is_shown(&self, generation: u32) -> bool {
         self.generation == generation && matches!(self.phase, Phase::Shown(_))
     }
 
-    /// 出しているか、動いていて一時的に消しているか。見張りを続ける条件
     pub fn is_watching(&self) -> bool {
         matches!(self.phase, Phase::Shown(_) | Phase::Settling(_))
     }
@@ -96,7 +75,6 @@ impl Machine {
         self.phase = phase;
     }
 
-    /// 消す。`false` は、もともと何も待っていない。
     pub fn hide(&mut self) -> bool {
         if self.is_idle() {
             return false;
@@ -122,7 +100,6 @@ impl Machine {
         }
     }
 
-    /// `pressed` は、マウスのボタンか Shift が押されている。
     pub fn delayed(&mut self, pressed: bool) -> Delayed {
         let Phase::Delaying { retries } = self.phase else {
             return Delayed::Ignore;
@@ -134,7 +111,6 @@ impl Machine {
         Delayed::Read(self.generation)
     }
 
-    /// 位置がまだ取れない。`true` なら、少し待ってやり直す。
     pub fn retry(&mut self, generation: u32) -> bool {
         match self.phase {
             Phase::Reading { retries }
@@ -149,7 +125,6 @@ impl Machine {
         }
     }
 
-    /// 読んだ位置に出してよければ、出していることにする。
     pub fn show(&mut self, generation: u32, rect: RECT) -> bool {
         if generation != self.generation || !matches!(self.phase, Phase::Reading { .. }) {
             return false;
@@ -177,7 +152,6 @@ impl Machine {
     }
 }
 
-/// 2 点の順を問わない矩形にする。
 fn normalized(rect: RECT) -> RECT {
     RECT {
         left: rect.left.min(rect.right),
@@ -200,9 +174,6 @@ fn intersect(a: RECT, b: RECT) -> Option<RECT> {
         .then_some(rect)
 }
 
-/// ボタンの左上。選択の上に出し、入らなければ下、それも入らなければ出さない。物理 px。
-///
-/// `selection` は文字の範囲、`app` はアプリの窓、`work` は作業領域、`size` はボタンの (幅, 高さ)。
 pub fn place(
     selection: RECT,
     app: RECT,

@@ -1,8 +1,3 @@
-//! `ConverterAPI/Candidate.swift`
-//!
-//! `ClauseDataUnit`・`CandidateData`・`CompleteAction`・`Candidate` と、`ComposingCount` の `==`。
-//! `ComposingCount` の型そのものは `input_management::composing_text` にある（そこで使われるため仮置きのまま）。
-
 use swift_utils::{characters, nfc};
 
 use super::template_data::{DateTemplateLiteral, RandomTemplateLiteral, TemplateLiteralProtocol};
@@ -13,19 +8,12 @@ use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::input_management::ComposingCount;
 
-/// `struct ClauseDataUnit`: Data of clause.
 #[derive(Clone, Debug)]
 pub struct ClauseDataUnit {
-    /// The MID of the clause.
     pub mid: i64,
-    /// The LCID in the next clause.
     pub next_lcid: i64,
-    /// The text of the unit.
     pub text: String,
-    /// The range of the unit in input text.
     pub ranges: Vec<LatticeRange>,
-    /// The last index (inclusive) into `CandidateData.data` that composes this clause.
-    /// -1 means unset (no words have been appended yet).
     pub data_end_index: isize,
 }
 
@@ -36,7 +24,6 @@ impl Default for ClauseDataUnit {
 }
 
 impl ClauseDataUnit {
-    /// `init()`
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -48,7 +35,6 @@ impl ClauseDataUnit {
         }
     }
 
-    /// `merge(with:)`: Merge the given unit to this unit.
     pub fn merge(&mut self, unit: &Self) {
         self.text.push_str(&unit.text);
         self.ranges.extend_from_slice(&unit.ranges);
@@ -56,7 +42,6 @@ impl ClauseDataUnit {
     }
 }
 
-/// `Equatable`: `dataEndIndex` は比べない。`text` は正規等価で比べる。
 impl PartialEq for ClauseDataUnit {
     fn eq(&self, other: &Self) -> bool {
         self.mid == other.mid
@@ -66,18 +51,14 @@ impl PartialEq for ClauseDataUnit {
     }
 }
 
-/// `struct CandidateData`
 #[derive(Clone, Debug)]
 pub struct CandidateData {
-    /// `ClausesUnit = (clause: ClauseDataUnit, value: PValue)` の列
     pub clauses: Vec<(ClauseDataUnit, PValue)>,
     pub data: Vec<DicdataElement>,
-    /// 最初の語の左にある内容語（本家に無い。ADR-038・ADR-039）
     pub left_words: LeftWords,
 }
 
 impl CandidateData {
-    /// `init(clauses:data:)`
     #[must_use]
     pub fn new(clauses: Vec<(ClauseDataUnit, PValue)>, data: Vec<DicdataElement>) -> Self {
         Self {
@@ -87,27 +68,22 @@ impl CandidateData {
         }
     }
 
-    /// `lastClause`
     #[must_use]
     pub fn last_clause(&self) -> Option<&ClauseDataUnit> {
         self.clauses.last().map(|(clause, _)| clause)
     }
 
-    /// `isEmpty`
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.clauses.is_empty()
     }
 }
 
-/// `enum CompleteAction`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompleteAction {
-    /// カーソルを調整する
     MoveCursor(isize),
 }
 
-/// `ComposingCount` の `==`: 連結を平らにして比べる（`flatten`）。
 impl PartialEq for ComposingCount {
     fn eq(&self, other: &Self) -> bool {
         flatten(self) == flatten(other)
@@ -122,10 +98,8 @@ enum FlatKind {
     Surface,
 }
 
-/// `FlatComposingCount`
 type Flat = (FlatKind, isize);
 
-/// `private var flatten`
 fn flatten(count: &ComposingCount) -> Vec<Flat> {
     match count {
         ComposingCount::InputCount(value) => {
@@ -158,7 +132,6 @@ fn flatten(count: &ComposingCount) -> Vec<Flat> {
     }
 }
 
-/// `lFlatten.dropLast() + [merged] + rFlatten.dropFirst()`
 fn merged(l_flatten: &[Flat], r_flatten: &[Flat], merged: Flat) -> Vec<Flat> {
     l_flatten
         .iter()
@@ -173,31 +146,20 @@ fn same_string(a: &str, b: &str) -> bool {
     a == b || nfc(a) == nfc(b)
 }
 
-/// `struct Candidate`: 変換候補のデータ（仮置き: `parseTemplate` などは無い）
 #[derive(Clone, Debug)]
 pub struct Candidate {
-    /// 入力を結果として得た文字列
     pub text: String,
-    /// 評価値
     pub value: PValue,
-    /// composingText の `input` / `convertTarget` において対応する文字数
     pub composing_count: ComposingCount,
-    /// 最後のmid（予測変換に利用）
     pub last_mid: i64,
-    /// 変換候補のデータ
     pub data: Vec<DicdataElement>,
-    /// 変換として選択した際に実行する `action`
     pub actions: Vec<CompleteAction>,
-    /// 入力できるものか
     pub inputable: bool,
-    /// 入力される文字数（初期化時の `data` の読みの文字数の合計。`data` を後で変えても更新しない）
     pub ruby_count: usize,
-    /// 学習の対象かどうか
     pub is_learning_target: bool,
 }
 
 impl Candidate {
-    /// `init(text:value:composingCount:lastMid:data:actions:inputable:isLearningTarget:)` の `actions` なし
     #[must_use]
     pub fn new(
         text: impl Into<String>,
@@ -225,7 +187,6 @@ impl Candidate {
         }
     }
 
-    /// `init(text:value:composingCount:lastMid:data:)`: `actions` なし、`inputable`・`isLearningTarget` は既定値（`true`）
     #[must_use]
     pub fn simple(
         text: impl Into<String>,
@@ -237,13 +198,11 @@ impl Candidate {
         Self::new(text, value, composing_count, last_mid, data, true, true)
     }
 
-    /// `withActions(_:)`: 後から`action`を追加した形を生成する関数
     pub fn with_actions(&mut self, actions: Vec<CompleteAction>) {
         self.actions = actions;
     }
 }
 
-/// `.` が一致しない文字（ICU の行末）
 fn is_line_terminator(c: char) -> bool {
     matches!(
         c,
@@ -251,7 +210,6 @@ fn is_line_terminator(c: char) -> bool {
     )
 }
 
-/// `segments[idx]` が `pos` から始まるか
 fn starts_with_at(text: &[char], pos: usize, literal: &str) -> Option<usize> {
     let mut at = pos;
     for expected in literal.chars() {
@@ -263,7 +221,6 @@ fn starts_with_at(text: &[char], pos: usize, literal: &str) -> Option<usize> {
     Some(at)
 }
 
-/// `segments[idx...]` を、間を `.*?`（最短・行末を含まない）でつないだ正規表現として `pos` から照合する。
 fn match_segments(text: &[char], segments: &[&str], idx: usize, pos: usize) -> Option<usize> {
     let Some(literal) = segments.get(idx) else {
         return Some(pos);
@@ -283,7 +240,6 @@ fn match_segments(text: &[char], segments: &[&str], idx: usize, pos: usize) -> O
     }
 }
 
-/// `range(of: pattern, options: .regularExpression)`: 最も左の一致の（開始, 終了）
 fn find_template(text: &[char], segments: &[&str]) -> Option<(usize, usize)> {
     let first = segments.first()?;
     for start in 0..text.len() {
@@ -296,7 +252,6 @@ fn find_template(text: &[char], segments: &[&str]) -> Option<(usize, usize)> {
     None
 }
 
-/// `dateExpression`
 const DATE_EXPRESSION: [&str; 6] = [
     "<date format=\"",
     "\" type=\"",
@@ -305,10 +260,8 @@ const DATE_EXPRESSION: [&str; 6] = [
     "\" deltaunit=\"",
     "\">",
 ];
-/// `randomExpression`
 const RANDOM_EXPRESSION: [&str; 3] = ["<random type=\"", "\" value=\"", "\">"];
 
-/// `preview` が `None` のタグ（不正な値）は、そのまま残す
 fn replace_templates(
     text: &str,
     segments: &[&str],
@@ -335,7 +288,6 @@ fn replace_templates(
 }
 
 impl Candidate {
-    /// `parseTemplate(_:)`: テンプレートをパースして、変換候補のテキストを生成する。
     #[must_use]
     pub fn parse_template_text(text: &str) -> String {
         if !text.contains('<') {
@@ -349,7 +301,6 @@ impl Candidate {
         })
     }
 
-    /// `parseTemplate()`: テンプレートをパースして、変換候補のテキストを生成し、反映する。
     pub fn parse_template(&mut self) {
         let new_text = Self::parse_template_text(&self.text);
         if !same_string(&self.text, &new_text) {
@@ -358,7 +309,6 @@ impl Candidate {
         }
     }
 
-    /// `makePrefixClauseCandidate(data:)`: 入力を文としたとき、prefixになる文節に対応するCandidateを作る
     #[must_use]
     pub fn make_prefix_clause_candidate(data: &[DicdataElement]) -> Self {
         let mut text = String::new();
@@ -388,7 +338,6 @@ impl Candidate {
     }
 }
 
-/// `Equatable`（保持するプロパティを全部比べる。`text` は正規等価、`value` は `Float` の `==`）
 impl PartialEq for Candidate {
     fn eq(&self, other: &Self) -> bool {
         same_string(&self.text, &other.text)

@@ -1,9 +1,3 @@
-//! `InputManagement/InputTables/`: 既定の入力方式（ローマ字・AZIK・JIS かな・US かな）の表。
-//!
-//! 表のデータは元のソースと同じ内容・順序（`data.rs`）。
-//! `InputPiece`・`KeyElement`・`ValueElement`・`InputTableMap` は `InputManagement/` の別ファイルへ移した。
-//! wave 0 のコードとテストが `input_tables::` から参照しているので、ここから再公開する。
-
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -14,12 +8,6 @@ pub use super::input_table::{DuplicateKeyError, InputTableMap, KeyElement, Value
 
 mod data;
 
-/// `InputTables.Helper.constructPieceMap`
-///
-/// `base` の文字列キーは 1 文字（書記素クラスタ）ごとの `.piece(.character(_))` の列に、値は `.character(_)` の列にする。
-///
-/// # Errors
-/// `base` の中で（正規等価も含めて）同じキーが 2 度出てきたとき。
 pub fn construct_piece_map(
     base: &[(&str, &str)],
     additional_mapping: Vec<(Vec<KeyElement>, Vec<ValueElement>)>,
@@ -68,31 +56,26 @@ fn build(
         .expect("built-in input table has no duplicate keys")
 }
 
-/// 元の `defaultAzik` の表（キーと値の文字列の対。元の順序）。
 #[must_use]
 pub fn default_azik_map() -> &'static [(&'static str, &'static str)] {
     &data::DEFAULT_AZIK
 }
 
-/// 元の `defaultKanaJIS` の表（キーと値の文字列の対。元の順序）。
 #[must_use]
 pub fn default_kana_jis_map() -> &'static [(&'static str, &'static str)] {
     &data::DEFAULT_KANA_JIS
 }
 
-/// 元の `defaultKanaUS` の表（キーと値の文字列の対。元の順序）。
 #[must_use]
 pub fn default_kana_us_map() -> &'static [(&'static str, &'static str)] {
     &data::DEFAULT_KANA_US
 }
 
-/// 元の `defaultRomanToKanaMap`（private）の中身。入力は文字列の対のまま。
 #[must_use]
 pub fn default_roman_to_kana_map() -> &'static [(&'static str, &'static str)] {
     &data::DEFAULT_ROMAN_TO_KANA
 }
 
-/// `InputTables.defaultRomanToKanaPieceMap`（末尾の規則を含む）
 #[must_use]
 pub fn default_roman_to_kana_piece_map() -> &'static InputTableMap {
     static MAP: OnceLock<InputTableMap> = OnceLock::new();
@@ -114,14 +97,12 @@ pub fn default_roman_to_kana_piece_map() -> &'static InputTableMap {
     })
 }
 
-/// `InputTables.defaultAzikPieceMap`
 #[must_use]
 pub fn default_azik_piece_map() -> &'static InputTableMap {
     static MAP: OnceLock<InputTableMap> = OnceLock::new();
     MAP.get_or_init(|| build(&data::DEFAULT_AZIK, vec![(vec![separator()], vec![])]))
 }
 
-/// `InputTables.defaultKanaJISPieceMap`
 #[must_use]
 pub fn default_kana_jis_piece_map() -> &'static InputTableMap {
     static MAP: OnceLock<InputTableMap> = OnceLock::new();
@@ -143,7 +124,6 @@ pub fn default_kana_jis_piece_map() -> &'static InputTableMap {
     })
 }
 
-/// `InputTables.defaultKanaUSPieceMap`
 #[must_use]
 pub fn default_kana_us_piece_map() -> &'static InputTableMap {
     static MAP: OnceLock<InputTableMap> = OnceLock::new();

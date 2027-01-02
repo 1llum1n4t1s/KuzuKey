@@ -1,12 +1,9 @@
-//! ユーザー辞書（`shared::user_dictionary`）を、エンジンの動的ユーザー辞書の形にする。
-
 use kana_kanji_converter::dictionary_management::entry::{
     CIDData, DicdataElement, DicdataElementMetadata, MIDData,
 };
 use shared::user_dictionary::{UserDictionary, UserWord};
 use swift_utils::StringUtils;
 
-/// 辞書の単語に付ける評価値。小さいほど選ばれにくく、0 に近いほど選ばれやすい。
 const VALUE: f32 = -5.0;
 
 fn element(word: &UserWord, cid: CIDData, mid: MIDData) -> DicdataElement {
@@ -21,7 +18,6 @@ fn element(word: &UserWord, cid: CIDData, mid: MIDData) -> DicdataElement {
     )
 }
 
-/// (通常の単語, 短縮よみ)
 pub fn elements(dictionary: &UserDictionary) -> (Vec<DicdataElement>, Vec<DicdataElement>) {
     let mut words = Vec::new();
     let mut shortcuts = Vec::new();

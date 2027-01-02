@@ -1,14 +1,8 @@
-//! ユーザー辞書のインポートとエクスポート。Microsoft IME・Google 日本語入力（Mozc）・ATOK の
-//! タブ区切りのテキスト（読み・語句・品詞・コメント）を読み書きする。
-//!
-//! ここはファイルにもダイアログにも触れない。ファイルの選択と読み書きは lib.rs のコマンドが行う。
-
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use shared::user_dictionary::{UserWord, MAX_ENTRIES};
 
-/// 読み込むファイルの上限。最大の長さの 10 万語を書き出した大きさ（形式と文字によって約 80〜106 MB）が入る値にする。
 pub const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,7 +25,6 @@ pub enum TextEncoding {
     ShiftJis,
 }
 
-/// 書き出す品詞名。(KuzuKey の品詞, Microsoft IME, Google, ATOK)
 const POS_NAMES: [(&str, &str, &str, &str); 8] = [
     ("noun", "名詞", "名詞", "名詞"),
     ("proper-noun", "固有名詞", "固有名詞", "固有一般"),
@@ -43,15 +36,11 @@ const POS_NAMES: [(&str, &str, &str, &str); 8] = [
     ("short-reading", "短縮よみ", "短縮よみ", "短縮読み"),
 ];
 
-/// 取り込む品詞名の扱い。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PosMatch {
     Mapped(&'static str),
-    /// KuzuKey に同じ品詞が無いので、名詞にする。
     AsNoun,
-    /// 抑制単語など。名詞にすると逆の働きになる。
     Special,
-    /// 動詞・形容詞など、名詞にできない品詞。
     Unsupported,
     Unknown,
 }
@@ -65,7 +54,6 @@ fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
-/// BOM、UTF-8、Shift_JIS（CP932）の順に判定する。判別できなければ `None`。
 pub fn decode(bytes: &[u8]) -> Option<(String, TextEncoding)> {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
         let text = std::str::from_utf8(rest).ok()?;
@@ -88,11 +76,9 @@ pub fn decode(bytes: &[u8]) -> Option<(String, TextEncoding)> {
         .map(|text| (text.into_owned(), TextEncoding::ShiftJis))
 }
 
-/// 半角カナ（U+FF66〜U+FF9D）に対応する全角カナ。
 const WIDE_KANA: &str =
     "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン";
 
-/// 濁点（`voiced`）か半濁点の付いた字が、元の字から何番目にあるか。付かない字は 0。
 fn mark_step(kana: char, voiced: bool) -> u32 {
     const VOICEABLE: &str =
         "かきくけこさしすせそたちつてとはひふへほカキクケコサシスセソタチツテトハヒフヘホ";
@@ -110,8 +96,6 @@ fn mark_step(kana: char, voiced: bool) -> u32 {
     }
 }
 
-/// 半角カナと半角の中黒を全角にする。濁点と半濁点（半角・全角・結合文字）は前のかなと合わせる。
-/// Shift_JIS には「ゔ」が無いので、ATOK などの辞書は読みを「う゛」と書く。
 fn widen_kana(text: &str) -> String {
     let mut wide = String::with_capacity(text.len());
     for c in text.chars() {
@@ -136,7 +120,6 @@ fn widen_kana(text: &str) -> String {
     wide
 }
 
-/// Mozc と同じ整え方。全角英数を半角に、半角カナを全角にし、`:` から後ろと末尾の `$`・`*` を外す。
 fn normalize_pos(raw: &str) -> String {
     let narrow: String = widen_kana(raw.trim())
         .chars()
@@ -149,7 +132,6 @@ fn normalize_pos(raw: &str) -> String {
     name.trim_end_matches(['$', '*']).trim().to_string()
 }
 
-/// ATOK の品詞番号。
 fn atok_number(number: u32) -> PosMatch {
     match number {
         1 => PosMatch::Mapped("noun"),
@@ -166,7 +148,6 @@ fn atok_number(number: u32) -> PosMatch {
     }
 }
 
-/// 3 製品の品詞名（ATOK と判定したファイルでは品詞番号も）を KuzuKey の品詞にする。
 fn map_pos(raw: &str, numeric: bool) -> PosMatch {
     let name = normalize_pos(raw);
     if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
@@ -248,23 +229,17 @@ fn map_pos(raw: &str, numeric: bool) -> PosMatch {
 
 type Key = (String, String, String);
 
-/// 同じ（読み, 語句, 品詞）は同じ語。
 fn key(word: &UserWord) -> Key {
     (word.reading.clone(), word.word.clone(), word.pos.clone())
 }
 
 #[derive(Debug, Default)]
 pub struct Parsed {
-    /// 見出しから分かった形式。見出しが無ければ `None`。
     pub detected: Option<Format>,
-    /// 2 列以上ある行の数。
     pub data_lines: usize,
-    /// 使える語。ファイル内の重複は除いてある。
     pub words: Vec<UserWord>,
-    /// `words` のうち、品詞を名詞に変えた語。
     as_noun: HashSet<Key>,
     pub duplicates: usize,
-    /// 除いた行の、理由ごとの数。
     pub excluded: BTreeMap<&'static str, usize>,
 }
 
@@ -279,7 +254,6 @@ fn detect(first_line: &str) -> Option<Format> {
     }
 }
 
-/// 1 行を語にする。使えなければ理由を返す。語と、品詞を名詞に変えたかを返す。
 fn parse_line(columns: &[&str], numeric: bool) -> Result<(UserWord, bool), &'static str> {
     let &[reading, word, ..] = columns else {
         return Err("列が足りない");
@@ -304,7 +278,6 @@ fn parse_line(columns: &[&str], numeric: bool) -> Result<(UserWord, bool), &'sta
     Ok((word, as_noun))
 }
 
-/// `!` か `#` で始まる行は、どの形式でも見出しかコメント（読みはこの 2 つで始まらない）。
 pub fn parse(text: &str) -> Parsed {
     let lines = || text.split(['\r', '\n']);
     let mut parsed = Parsed {
@@ -340,14 +313,12 @@ pub fn parse(text: &str) -> Parsed {
 
 #[derive(Debug)]
 pub struct Merge {
-    /// 今の辞書の後ろに、追加する語を足したもの。
     pub entries: Vec<UserWord>,
     pub added: usize,
     pub already_registered: usize,
     pub over_limit: usize,
 }
 
-/// 今の辞書に無い語を、上限まで後ろに足す。今の語の位置は変えない。
 pub fn merge(current: &[UserWord], incoming: &[UserWord]) -> Merge {
     let mut entries = current.to_vec();
     let mut seen: HashSet<Key> = current.iter().map(key).collect();
@@ -376,25 +347,20 @@ pub struct Excluded {
     pub count: usize,
 }
 
-/// 追加する前に、画面で確かめる内容。
 #[derive(Debug, Serialize)]
 pub struct ImportPreview {
     pub file_name: String,
     pub format: Option<Format>,
     pub encoding: TextEncoding,
-    /// 追加する語。
     pub words: Vec<UserWord>,
-    /// `words` のうち、品詞を名詞に変えた語の数。
     pub as_noun: usize,
     pub already_registered: usize,
     pub duplicates: usize,
     pub over_limit: usize,
     pub excluded: Vec<Excluded>,
-    /// 辞書に登録できる語の数。
     pub max: usize,
 }
 
-/// ファイルの中身を読み、今の辞書に追加する内容を調べる。
 pub fn preview(
     file_name: String,
     bytes: &[u8],
@@ -462,7 +428,6 @@ fn pos_name(format: Format, pos: &str) -> &'static str {
     }
 }
 
-/// 各製品が取り込める形にする。Microsoft IME と ATOK は BOM 付きの UTF-16LE、Google は BOM 付きの UTF-8。
 pub fn generate(format: Format, words: &[UserWord]) -> Vec<u8> {
     let mut text = String::from(match format {
         Format::MicrosoftIme => {
@@ -493,8 +458,6 @@ pub fn generate(format: Format, words: &[UserWord]) -> Vec<u8> {
     }
 }
 
-/// ATOK が登録できない恐れのある読みの語の数。読みは 32 文字まで（濁点・半濁点の付く字は 2 文字）で、
-/// 長音では始められない。
 pub fn atok_risky(words: &[UserWord]) -> usize {
     const VOICED: &str = "がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽゔ";
     words

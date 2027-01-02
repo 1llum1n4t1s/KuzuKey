@@ -1,5 +1,3 @@
-//! 打ち間違いの補正を、実際の辞書で通す。`KUZUKEY_MODEL` があれば Zenzai ありで確かめる。
-
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -8,8 +6,6 @@ use shared::proto::edit_clauses_request::Action;
 
 mod common;
 
-/// モデルはプロセスで共有し、前の打鍵の計算を使い回す。ほかのテストの入力が挟まると、点がほぼ同じ候補の順が
-/// 変わるので、1 つずつ動かす。
 fn alone() -> MutexGuard<'static, ()> {
     static ALONE: Mutex<()> = Mutex::new(());
     ALONE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -18,12 +14,11 @@ fn alone() -> MutexGuard<'static, ()> {
 fn engine(enable: bool) -> common::TempEngine {
     let model = std::env::var("KUZUKEY_MODEL").unwrap_or_default();
     let json = format!(
-        r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}}}}"#,
+        r#"{{"zenzai":{{"enable":{},"profile":""}},"learning":{{"enable":false}},"input":{{"typo_correction":{enable}}}}}"#,
         !model.is_empty()
     );
     let mut engine = common::Home::new(&format!("typo-test-{enable}"), &json).into_engine(model);
     engine.load_config();
-    // 大きいモデルを途中から使い始めると、同じ打鍵でも候補が変わる
     #[cfg(feature = "zenzai")]
     if let Some(model) = engine.sentence_model() {
         model.wait();
@@ -31,7 +26,6 @@ fn engine(enable: bool) -> common::TempEngine {
     engine
 }
 
-/// 1 字ずつ打ち、先頭 2 件と、いちばん遅かった打鍵の秒数を返す。
 fn typed(engine: &mut Engine, romaji: &str) -> (Vec<String>, f64) {
     engine.clear_text();
     let mut slowest = 0.0_f64;
@@ -50,7 +44,6 @@ fn typed(engine: &mut Engine, romaji: &str) -> (Vec<String>, f64) {
     (top, slowest)
 }
 
-/// 1 字ずつ打ち、打鍵ごとの候補の一覧（文字列と残り）を返す。`forget` なら、打つたびに覚えた変換を捨てる。
 fn listed(engine: &mut Engine, romaji: &str, forget: bool) -> Vec<Vec<String>> {
     engine.clear_text();
     romaji
@@ -214,7 +207,6 @@ fn corrects_only_mistyped_input() {
     assert_eq!(clauses.concat(), "今日はいい天気ですね");
 }
 
-/// よく使う語（「フォト」）を覚えても、打鍵が 1 つ違いの正しい入力（「ごとに」）は直さない。
 #[test]
 fn learned_words_do_not_correct_correct_input() {
     let _alone = alone();

@@ -1,12 +1,8 @@
-//! PowerPoint（pptx）のスライドを文章にする。
-
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
 use crate::ooxml::{numeric_reference, Package};
 
-/// スライドの段落を、順に 1 行ずつにして返す。表のマス目も段落ごと。
-/// ノートと、図表（SmartArt・グラフ）の中の文字は入らない。
 pub fn text(bytes: &[u8]) -> Result<String, String> {
     let mut package = Package::open(bytes, "PowerPoint のファイル")?;
     let main = package.main_part("ppt/presentation.xml");

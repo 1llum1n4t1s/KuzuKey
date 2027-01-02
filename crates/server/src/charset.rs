@@ -1,34 +1,22 @@
-//! 変換候補に使う文字の範囲（`candidates.charset`）。
-
 use encoding_rs::SHIFT_JIS;
 
-/// 変換候補に使う文字の範囲。下へ行くほど狭い。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Charset {
     All,
-    /// 異体字セレクターの付いた字を除く
     #[default]
     NoIvs,
-    /// サロゲート ペアの字（U+10000 以降。異体字セレクターも）を除く
     NoSurrogate,
-    /// Windows の Shift_JIS（CP932）にある字だけ
     ShiftJis,
-    /// JIS X 0208 にある字だけ
     JisX0208,
-    /// JIS X 0208 のうち、印刷標準字体でない字を除き、印刷標準字体の字を足したもの
     PrintStandard,
 }
 
-/// 表外漢字字体表の印刷標準字体のうち、JIS X 0208 に無い字。
 const STANDARD_OUTSIDE_JIS_X_0208: &str =
     "俠俱剝吞啞噓嚙囊塡姸屛屢幷搔摑攢潑瀆焰瘦禱簞繡繫萊蔣蟬蠟軀鄧醬醱頰顚驒鷗鹼麴麵﨟𠮟";
 
-/// JIS X 0208 の字のうち、印刷標準字体が別の字として定まっているもの。常用漢字・人名用漢字は入れない。
-/// 「叱」は、印刷標準字体（𠮟）の語が辞書にほとんど無く、常用漢字表も同字とみなすので入れない。
 const NOT_STANDARD: &str = "唖焔鴬鴎噛侠躯鹸麹屡繋蝋掻箪掴填顛涜嚢溌醗頬莱蒋醤騨攅呑倶剥嘘妍屏并蝉薮篭竃鯵梼涛迩蛎靭賎壷撹繍頴弯桝蝿諌頚潅侭欝渊畴潴筝餠麪盖葢蕚韭纒讎廐廏鈬鎗";
 
 impl Charset {
-    /// 設定ファイルの値。知らない値は None。
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "all" => Self::All,
@@ -41,7 +29,6 @@ impl Charset {
         })
     }
 
-    /// `text` のすべての字が範囲に入るか。かなと ASCII は、どの範囲でも使える。
     pub fn allows(self, text: &str) -> bool {
         text.chars().all(|c| self.allows_char(c))
     }
@@ -64,12 +51,10 @@ impl Charset {
     }
 }
 
-/// 13 区（NEC 特殊文字）と 89 区から後（IBM 拡張文字）は、CP932 だけにある。
 fn in_jis_x_0208(c: char) -> bool {
     row(c).is_some_and(|row| row <= 84 && row != 13)
 }
 
-/// CP932 の全角の字の区。無い字は None。
 fn row(c: char) -> Option<u32> {
     if matches!(c, '〜' | '‖' | '—' | '−' | '¢' | '£' | '¬') {
         return Some(1);
@@ -124,7 +109,6 @@ mod tests {
         }
     }
 
-    /// 除く字は、どれも JIS X 0208 の字（書き間違いを見つける）。
     #[test]
     fn tables_agree_with_jis_x_0208() {
         assert!(NOT_STANDARD.chars().all(in_jis_x_0208));

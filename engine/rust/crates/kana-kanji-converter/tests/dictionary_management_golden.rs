@@ -1,13 +1,3 @@
-//! Swift 6.4.3（Windows）で元の LearningMemory・DicdataStore の静的な部分・JapaneseNumber を動かして採取した値との照合。
-//! `tests/golden/memory.json`・`tests/golden/dicdata.json` は `tools/swift-golden` の `memory`・`dicdata` モードが書いたもの。
-//!
-//! - `memory.json`: 学習のファイル形式（`memory.louds`・`memory.loudschars2`・`memory.memorymetadata`・`memory{N}.loudstxt3`、
-//!   一時の `.2`・`.pause`）の往復。41 通りの操作列を Rust で実行して、1 操作ごとに
-//!   フォルダーの全ファイルがバイト単位で Swift と同じか、読み戻した状態が同じかを確かめる（Swift が書いたものと Rust が書いたものが同一）。
-//!   さらに「tail」の直前に Swift が書いたファイルをそのまま置いて tail を Rust で実行し、Swift の結果と同じになることを確かめる
-//!   （Rust が Swift のファイルを読める）。逆向き（Swift が Rust のファイルを読める）は、Rust が書いた tail 直前のファイルが
-//!   Swift のものとバイト単位で同一であることと、`memory-cross` モードの実行（README 参照）で確かめる。
-//! - `dicdata.json`: 品詞IDの表・数字の綴り・全角半角の表・JapaneseNumber。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データ・一時フォルダーの操作で、失敗したらテストが失敗してよい"
@@ -128,7 +118,6 @@ fn unbase64(text: &str) -> Vec<u8> {
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// 一時フォルダー（Drop で消す）。
 struct TmpDir(PathBuf);
 
 impl TmpDir {
@@ -293,7 +282,6 @@ impl MemoryRunner {
         .unwrap_or_default()
     }
 
-    /// 1 操作を実行する。戻り値は `save`・`config` の結果。
     fn run(&mut self, op: &MOp) -> Option<bool> {
         match op.op.as_str() {
             "clock" => {
@@ -410,7 +398,6 @@ impl MemoryRunner {
         }
     }
 
-    /// 学習フォルダーの全ファイル（名前の UTF-8 順）。
     fn list_files(&self) -> Vec<(String, Vec<u8>)> {
         let dir = self.url(Some(&self.cur_dir));
         let mut names: Vec<String> = fs::read_dir(&dir)
@@ -551,7 +538,6 @@ fn assert_step(scenario: &str, expected: &MStep, actual: &MStep) {
     assert_eq!(expected.temp, actual.temp, "{scenario} op {op}: temp");
 }
 
-/// (a) 同じ操作列で、Rust が書くファイルが Swift とバイト単位で同じ（41 通り、全操作）。
 #[test]
 fn memory_golden_replay_writes_identical_files() {
     let scenarios = load_scenarios();
@@ -594,7 +580,6 @@ fn memory_golden_replay_writes_identical_files() {
     assert!(steps_total > 700, "steps={steps_total}");
 }
 
-/// (b) Swift が書いたファイルを Rust が読んで、同じ状態に達する（tail を Swift のファイルから実行）。
 #[test]
 fn memory_golden_rust_reads_files_written_by_swift() {
     let scenarios = load_scenarios();
@@ -715,7 +700,6 @@ fn dicdata_golden_static_tables() {
     assert_eq!(clause_count, golden.is_clause_true_count);
 }
 
-/// 全角・半角の表は、実測した変換結果を 1 文字ずつ対応させたもの（`getWiseDicdata` の記号変換で見える）。
 #[test]
 fn dicdata_golden_width_conversion_through_wise_dicdata() {
     let golden = dicdata_golden();

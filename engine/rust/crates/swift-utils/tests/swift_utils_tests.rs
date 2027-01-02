@@ -1,6 +1,3 @@
-//! `Tests/SwiftUtilsTests` の移植。入力と期待値は元のまま。
-//! 対応表は engine/rust/MAP.md の「テスト対応表」。
-
 use swift_utils::StringUtils;
 
 mod string_tests {

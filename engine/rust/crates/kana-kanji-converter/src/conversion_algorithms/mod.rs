@@ -1,7 +1,3 @@
-//! `Sources/KanaKanjiConverterModule/ConversionAlgorithms/`（`Zenzai/` を除く）
-//!
-//! `Zenzai/` は別の担当。`zenzai` モジュールには `Kana2Kanji` の変換が使う `PrefixConstraint` だけを仮置きしている。
-
 mod core;
 pub mod kana2kanji;
 pub mod lattice;

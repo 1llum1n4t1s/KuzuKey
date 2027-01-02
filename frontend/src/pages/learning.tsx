@@ -42,6 +42,8 @@ export const Learning = () => {
         );
     }
 
+    const threshold = Math.min(10, Math.max(1, config.learning.threshold));
+
     return (
         <Page>
             <Section title="変換の学習">
@@ -63,8 +65,8 @@ export const Learning = () => {
                                 {...label}
                                 className="w-56"
                                 disabled={!config.learning.enable}
-                                value={String(config.learning.threshold)}
-                                options={thresholdOptions(config.learning.threshold)}
+                                value={String(threshold)}
+                                options={thresholdOptions(threshold)}
                                 onValueChange={(value) =>
                                     change("learning", { threshold: Number(value) })
                                 }

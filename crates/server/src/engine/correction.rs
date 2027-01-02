@@ -1,37 +1,20 @@
-//! 打ち間違いの補正。
-//!
-//! 読みの途中にアルファベットが残った入力（`correct_letters`）と、全部かなになる入力
-//! （`correct_kana`。「arigatoi」→「ありがとい」）を直す。どちらも、打鍵の近くを 1 か所直した
-//! 読みを何通りか変換し、辞書の点数がいちばん自然なものを選ぶ。点数は読みが長いほど悪くなるので、
-//! 読みの長さで補正して比べる。
-
 use super::*;
 
-/// 打ち間違いの補正で、変換して比べる読みの数の上限。
 const CORRECTION_LIMIT: usize = 24;
-/// 補正した読みを採る、1 文字あたりの辞書の点数の下限。
 const MINIMUM_VALUE_PER_CHARACTER: f32 = -3.5;
-/// 全部かなになる打ち間違いで、いちばん点数の悪い語の前後に何打ぶんまで直すか。
 const MARGIN: usize = 2;
-/// 読み全体を点数だけで変換した結果を、覚えておく読みの数の上限。
 const SCORED_LIMIT: usize = 256;
-/// 補正した候補を先頭に置いたときの説明。
 const NOTE: &str = "打ち間違いの補正";
-/// 英字が 2 か所に残るときに、1 か所直した読みのうち、続けて直すものの数の上限。
 const PARTIAL_LIMIT: usize = 10;
-/// 英字が残る入力で、変換して比べる直した読みの数の上限。
 const READING_LIMIT: usize = 24;
-/// 英字が 2 か所に残るとき、1 か所直した読み 1 つから続けて直した読みのうち、変換して比べる数の上限。
 const PER_PARTIAL_LIMIT: usize = 6;
 
-/// ローマ字をかなにする。
 fn kana(keys: &str) -> String {
     let mut composing_text = ComposingText::default();
     composing_text.insert_str_at_cursor_position(keys, &InputStyle::Roman2Kana);
     composing_text.convert_target().to_string()
 }
 
-/// 打鍵 `keys` の読み（アルファベットが残ってもよい）。打ちかけが `pending` と同じでなければ None。
 fn letters_reading(keys: &str, pending: &str) -> Option<String> {
     let mut kana = kana(keys);
     if pending.is_empty() && kana.ends_with('n') {
@@ -42,7 +25,6 @@ fn letters_reading(keys: &str, pending: &str) -> Option<String> {
     (kana.strip_prefix(fixed) == Some(pending) && !fixed.is_empty()).then_some(kana)
 }
 
-/// 打鍵を 1 つずつ打ったときの、かなの文字数。
 fn kana_lengths(keys: &str) -> Vec<usize> {
     let mut composing_text = ComposingText::default();
     keys.chars()
@@ -53,12 +35,10 @@ fn kana_lengths(keys: &str) -> Vec<usize> {
         .collect()
 }
 
-/// 読み（打ちかけを除く）を長さで補正した変換の点数。大きいほど自然。
 fn adjusted(candidate: &Candidate, body: &str, tuning: &typo::Tuning) -> f32 {
     candidate.value + tuning.length_bonus * character_count(body) as f32
 }
 
-/// 打ったとおりの変換の、読みに収まる語の範囲（読みの文字の位置の、始まりと終わり）。
 fn word_ranges(candidate: &Candidate, length: usize) -> Vec<(usize, usize)> {
     let mut at = 0;
     candidate
@@ -73,8 +53,6 @@ fn word_ranges(candidate: &Candidate, length: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// 点数を比べる範囲。読みの文字 `from..to` にかかる語と、その前後の語を合わせた範囲を返す。
-/// 読み全体を変換すると長い文で遅いので、直す場所の近くだけを変換して比べる。
 fn region(ranges: &[(usize, usize)], from: usize, to: usize) -> Option<(usize, usize)> {
     let first = ranges.iter().position(|&(_, end)| end > from)?;
     let last = ranges
@@ -86,13 +64,10 @@ fn region(ranges: &[(usize, usize)], from: usize, to: usize) -> Option<(usize, u
     Some((start, end))
 }
 
-/// 読みの文字（`chars`）の `from..to`。
 fn slice(chars: &[char], from: usize, to: usize) -> String {
     chars.get(from..to).unwrap_or_default().iter().collect()
 }
 
-/// 読み `typed` を `fixed` に直したとき、`typed` の `start..end` に当たる `fixed` の範囲。
-/// 直した場所が `start..end` に収まらなければ None。
 fn edit_region(typed: &[char], fixed: &[char], start: usize, end: usize) -> Option<(usize, usize)> {
     let head = typed.iter().zip(fixed).take_while(|(a, b)| a == b).count();
     let tail = typed
@@ -110,7 +85,6 @@ fn edit_region(typed: &[char], fixed: &[char], start: usize, end: usize) -> Opti
     (fixed_end >= start && fixed_end <= fixed.len()).then_some((start, fixed_end))
 }
 
-/// 直した打鍵、その読み、読みの文字、点数を比べる範囲（読みの文字の位置）。
 type Variant = (String, String, Vec<char>, (usize, usize));
 
 #[derive(Clone)]
@@ -118,13 +92,10 @@ pub(super) struct Correction {
     pub(super) text: String,
     pub(super) reading: String,
     pub(super) candidate: Candidate,
-    /// 全部かなになる打ち間違いを確かな点数の差で直した。先頭に置く
     pub(super) confident: bool,
 }
 
 impl Engine {
-    /// 打ち間違いを直した候補を足す。打ったとおりの候補にアルファベットが残るとき、または確かな点数の差で
-    /// 直せたときは先頭に（説明を添える）、そうでなければ 2 番目に置く。打ったとおりの候補はそのまま残る。
     pub(super) fn add_correction(
         &mut self,
         keys: &str,
@@ -192,7 +163,6 @@ impl Engine {
         }
     }
 
-    /// 打ち間違いの疑いがあれば、直した読みのうち、いちばん自然に変換できるものを返す。
     pub(super) fn correct(&mut self, keys: &str, reading: &str) -> Option<Correction> {
         self.typo_trace = typo::Trace::default();
         if typo::is_suspicious(keys, reading) {
@@ -201,7 +171,6 @@ impl Engine {
         self.correct_kana(keys, reading)
     }
 
-    /// 辞書だけで、直前の文の続きとしてではなく変換する設定。
     fn plain_options(&self) -> ConvertRequestOptions {
         let mut options = self.display_options();
         options.zenzai_mode = ZenzaiMode::off();
@@ -209,8 +178,6 @@ impl Engine {
         options
     }
 
-    /// 点数だけを見る変換の設定。日付・メールなどの特別な候補と、英字・全角・半角の候補を作らない
-    /// （作らない分だけ速い。変換の時間の 2〜5 割）。
     fn scoring_options(&self) -> ConvertRequestOptions {
         let mut options = self.plain_options();
         options.special_candidate_providers = Vec::new();
@@ -220,7 +187,6 @@ impl Engine {
         options
     }
 
-    /// 直した読みを表示するときの設定（ほかの候補と同じ、モデルか左の文を使う）。
     fn display_options(&self) -> ConvertRequestOptions {
         let mut options = self.sentence_options();
         options.require_japanese_prediction = PredictionMode::Disabled;
@@ -228,8 +194,6 @@ impl Engine {
         options
     }
 
-    /// 直した読み `kana`（打ちかけを含む）の候補を作る。表示する文字列は、ほかの候補と同じ設定
-    /// （モデルか左の文）で変換する。
     fn correction_of(
         &mut self,
         kana: String,
@@ -240,7 +204,7 @@ impl Engine {
         let fixed = typo::body(&kana);
         if display {
             let options = self.display_options();
-            if self.uses_zenzai() || !options.left_words.is_empty() {
+            if self.has_model() || !options.left_words.is_empty() {
                 candidate = self.convert_whole(fixed, &options).unwrap_or(candidate);
             }
         }
@@ -252,9 +216,6 @@ impl Engine {
         }
     }
 
-    /// 読みの途中にアルファベットが残る入力を直す。
-    ///
-    /// 打つたびに探し直す（打つほど文脈が増えて、直し方を選びやすくなるので、前の直し方は使わない）。
     fn correct_letters(&mut self, keys: &str, reading: &str) -> Option<Correction> {
         let tuning = self.typo_tuning;
         let pending = reading
@@ -310,9 +271,6 @@ impl Engine {
         Some(self.correction_of(kana, candidate, false, true))
     }
 
-    /// `keys` の、最初にアルファベットが残る打鍵の近くを 1 か所直した読みのうち、アルファベットが
-    /// 残らないもの（打鍵と読み）。アルファベットが `stuck_letters` より減ったが残るものは `partial`
-    /// に足す（打鍵で）。
     fn fixed_readings(
         &mut self,
         keys: &str,
@@ -350,11 +308,6 @@ impl Engine {
         readings
     }
 
-    /// 全部かなになる打ち間違い（「arigatoi」→「ありがとい」）を、辞書の点数で見分けて直す。
-    ///
-    /// 打ったとおりの変換の 1 字あたりの点が悪いときだけ、いちばん点の悪い語の前後の打鍵を 1 か所
-    /// 直した読みを変換して比べる。長さで補正した点数が `adopt` 以上よくなる読みを採り、
-    /// `adopt_first` 以上なら先頭に置く。採った直し方は、前の打鍵が変わらない間は後の打鍵にも当てる。
     fn correct_kana(&mut self, keys: &str, reading: &str) -> Option<Correction> {
         let body = typo::body(reading);
         let pending = reading.strip_prefix(body).unwrap_or_default();
@@ -412,8 +365,6 @@ impl Engine {
         found
     }
 
-    /// 前に採った直し方 `edit` を `keys` に当てた読みを、点数がまだ十分よければ返す。
-    /// 続きを打って、直した場所が覚えた語 (`top`) になったら当てない。
     fn keep_edit(
         &mut self,
         edit: &typo::Edit,
@@ -474,8 +425,6 @@ impl Engine {
         Some(self.correction_of(kana, whole, confident, confident))
     }
 
-    /// 打鍵の `keys` の、いちばん点の悪い語の前後を 1 か所直して、点数がよくなる読みを探す。
-    /// その範囲を前に探し終えていて何もしなかったら、`repeated` を真にする。
     fn search_edit(
         &mut self,
         keys: &str,
@@ -599,11 +548,6 @@ impl Engine {
         Some(self.correction_of(kana, whole, confident, confident))
     }
 
-    /// 読み `typed` の `start..end` を変換した点数（長さで補正する）。`learned` なら学習した語も使う。
-    ///
-    /// 直した読みの点数には学習を使わない。学習の加点は点数の差の閾値より大きく、よく使う語
-    /// （「フォト」）があると、正しく打った読み（「ごとに」）まで直してしまうため。打ったとおりの読みの
-    /// 点数には使う（覚えた語は直さない）。
     fn local_score(
         &mut self,
         chars: &[char],
@@ -622,7 +566,6 @@ impl Engine {
         Some(adjusted(&candidate, &text, &tuning))
     }
 
-    /// 直す前の読み `typed` と直した読み `fixed` の、`start..end`（直す前の位置）の点数の差。
     fn local_delta(
         &mut self,
         typed: &[char],
@@ -636,7 +579,6 @@ impl Engine {
         Some(after - before)
     }
 
-    /// 打鍵 `keys` の読み。打ちかけが `pending` で、読みの残りにアルファベットがなければ Some。
     fn typed_reading(&self, keys: &str, pending: &str) -> Option<String> {
         let kana = kana(keys);
         let fixed = typo::body(&kana);
@@ -646,10 +588,6 @@ impl Engine {
         .then_some(kana)
     }
 
-    /// 読み `reading` 全体を、点数だけで（`plain_options`）変換した候補。
-    ///
-    /// 打つたびに、直した読みを全文から変換し直すと、入力が長いほど遅い。結果は読みだけで決まり、
-    /// 子音だけを打つ間は読みが変わらないので、読みごとに覚える（辞書・学習・設定が変わるまで）。
     fn scored_whole(&mut self, reading: &str) -> Option<Candidate> {
         if let Some(found) = self.scored_readings.get(reading) {
             return found.clone();
@@ -664,7 +602,6 @@ impl Engine {
         found
     }
 
-    /// `reading` を別のセッションで変換し、全体を読む候補を返す。
     pub(super) fn convert_whole(
         &mut self,
         reading: &str,
@@ -675,12 +612,10 @@ impl Engine {
             .find(|candidate| reads_as(candidate, reading))
     }
 
-    /// 直前の打ち間違いの補正の探索の記録（計測用）。
     pub fn typo_trace(&self) -> typo::Trace {
         self.typo_trace.clone()
     }
 
-    /// 打ち間違いの補正の点数の設定を替える（計測用）。
     pub fn set_typo_tuning(&mut self, tuning: typo::Tuning) {
         self.typo_tuning = tuning;
         self.correction = None;

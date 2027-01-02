@@ -1,5 +1,3 @@
-//! モデルの取得。`.part` に続きから取り、全体の SHA-256 を照合してから置き換えて、検証済みの印を書く。
-
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -10,9 +8,7 @@ use std::time::{Duration, Instant};
 use crate::http;
 use crate::model::{self, Spec};
 
-/// 受信が進まないまま通信の失敗が続いたとき、続きから取り直す回数。
 const RETRIES: u32 = 3;
-/// 取得する分に加えて、空けておく容量。
 const SPARE: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,16 +16,13 @@ pub enum FetchError {
     Cancelled,
     Network,
     DiskFull,
-    /// 取得したファイルが違う（自動ではやり直さない）。
     Corrupt,
     Storage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
-    /// この長さの続きを要求する（まだ何も受け取っていない）
     Resuming(u64),
-    /// 受け取って、この長さになった
     Downloading(u64),
     Verifying,
 }
@@ -61,7 +54,6 @@ fn free_space(directory: &Path) -> io::Result<u64> {
     }
 }
 
-/// `directory` に正しいファイルがあるか。検証済みの印が無ければハッシュを照合し、正しければ印を書き、違えば消す。
 pub fn verify(
     spec: &Spec,
     directory: &Path,
@@ -92,7 +84,6 @@ pub fn verify(
     }
 }
 
-/// `spec` の検証済みのファイルを `directory` に用意する。
 pub fn fetch(
     spec: &Spec,
     directory: &Path,
@@ -177,7 +168,6 @@ pub fn fetch(
     }
 }
 
-/// 取り消されないか確かめながら `duration` 待つ。
 fn wait(duration: Duration, cancelled: &dyn Fn() -> bool) -> Result<(), FetchError> {
     let until = Instant::now() + duration;
     loop {
@@ -192,8 +182,6 @@ fn wait(duration: Duration, cancelled: &dyn Fn() -> bool) -> Result<(), FetchErr
     }
 }
 
-/// `file` の続きを 1 回の要求で受け取る。`spec.size` まで受け取れたら成功。
-/// 続きを残すために長さの無い 200 を受け取らなかったら、`part_kept` を立てる。
 fn receive(
     spec: &Spec,
     file: &mut File,
@@ -238,7 +226,6 @@ fn receive(
     result
 }
 
-/// 応答の本文を、`received` の位置から `file` に書く。
 fn read_body(
     spec: &Spec,
     file: &mut File,
@@ -290,7 +277,6 @@ mod tests {
         hex.leak()
     }
 
-    /// 要求ごとに、`responses` を順に返す。受けた `Range` を記録して返す。
     fn serve(responses: Vec<Vec<u8>>) -> (Spec, std::thread::JoinHandle<Vec<Option<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/model", listener.local_addr().unwrap());
@@ -405,7 +391,6 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    /// 認証前の公衆無線などが返す、短い別の内容の 200。
     const PORTAL: &[u8] = b"<html>";
 
     #[test]
@@ -422,7 +407,6 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    /// `Content-Length` を書かずに、閉じて終わる 200。
     fn no_length(body: &[u8]) -> Vec<u8> {
         [b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", body].concat()
     }

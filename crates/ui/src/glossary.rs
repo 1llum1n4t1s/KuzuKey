@@ -1,8 +1,3 @@
-//! 候補ウィンドウに出す語釈。
-//!
-//! 辞書は exe の隣の `Gloss\gloss.bin`（`crates/gloss` の `gloss-build` が作ったもの）。
-//! 最初に必要になったときに読み、無い・壊れているときは語釈を出さない（候補の表示には影響しない）。
-
 use std::path::{Path, PathBuf};
 
 use gloss::Gloss;
@@ -20,10 +15,6 @@ impl Glossary {
         }
     }
 
-    /// 候補ごとの語釈（`品詞<TAB>語釈` の行を並べた文章。載っていなければ空）。辞書が無ければ空の一覧。
-    /// 活用した形・助詞つきの形（`言った`）を見出しの形（`言う`）に戻して引いたときは、先頭に `@言う` の行を付ける。
-    ///
-    /// `readings` は候補と同じ順の読み（ひらがな。足りない・空なら不明）。同じ表記の別の語を取り違えないために使う。
     pub fn lookup_all(&mut self, candidates: &[String], readings: &[String]) -> Vec<String> {
         if !self.loaded {
             self.loaded = true;
@@ -66,7 +57,6 @@ impl Glossary {
     }
 }
 
-/// exe のあるフォルダー `base` の語釈の辞書。
 fn gloss_path(base: &Path) -> PathBuf {
     shared::bundled_dir(base, "Gloss").join("gloss.bin")
 }

@@ -1,8 +1,5 @@
-//! 記事の冒頭から題名の読みを取り出す。
-
 use unicode_normalization::UnicodeNormalization;
 
-/// 題名の末尾の曖昧さ回避 ` (…)` を除き、NFC にする。
 pub fn base_title(title: &str) -> String {
     let base = match title.strip_suffix(')').and_then(|t| t.rfind(" (")) {
         Some(start) if start > 0 => &title[..start],
@@ -15,12 +12,10 @@ fn is_kana(c: char) -> bool {
     matches!(c, 'ぁ'..='ゖ' | 'ゝ' | 'ゞ' | 'ァ'..='ヺ' | 'ー' | 'ヽ' | 'ヾ' | 'ｦ'..='ﾟ')
 }
 
-/// 漢字・英数字などを一つも含まない（かなと記号だけ）。
 pub fn is_kana_only(surface: &str) -> bool {
     surface.chars().all(|c| is_kana(c) || !c.is_alphanumeric())
 }
 
-/// 表記の比較用の鍵（NFKC、小文字、空白なし）。
 fn key(text: &str) -> String {
     text.nfkc()
         .filter(|c| !c.is_whitespace())
@@ -28,7 +23,6 @@ fn key(text: &str) -> String {
         .collect()
 }
 
-/// 読みの候補をカタカナにする。かな以外が混じるものは読みではない。
 fn katakana_reading(raw: &str) -> Option<String> {
     let mut out = String::new();
     for c in raw.nfc() {
@@ -43,7 +37,6 @@ fn katakana_reading(raw: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// XML の実体参照を戻し、コメントと脚注を除く。
 pub fn clean(xml_text: &str) -> String {
     let text = xml_text
         .replace("&lt;", "<")
@@ -84,7 +77,6 @@ fn remove_between(text: &str, open: &str, close: &str) -> String {
     out
 }
 
-/// `{{` の直後から始まるテンプレートを、最上位の `|` で分ける。
 fn template_parts(body: &str) -> Vec<&str> {
     let bytes = body.as_bytes();
     let mut parts = Vec::new();
@@ -116,7 +108,6 @@ fn template_parts(body: &str) -> Vec<&str> {
     Vec::new()
 }
 
-/// リンクと強調の記号を外す。
 fn plain(markup: &str) -> String {
     let mut out = String::new();
     let mut rest = markup;
@@ -133,7 +124,6 @@ fn plain(markup: &str) -> String {
     out.replace("'''", "").replace("''", "")
 }
 
-/// `{{読み仮名|表記|よみ}}` 系。表記が題名と同じものだけ使う。
 fn from_template(wanted: &str, lead: &str) -> Option<String> {
     for (start, _) in lead.match_indices("{{") {
         let body = &lead[start + 2..];
@@ -154,7 +144,6 @@ fn from_template(wanted: &str, lead: &str) -> Option<String> {
     None
 }
 
-/// `'''題名'''（よみ、…）`
 fn from_bold(wanted: &str, lead: &str) -> Option<String> {
     let marks: Vec<usize> = lead.match_indices("'''").map(|(i, _)| i).collect();
     for pair in marks.windows(2) {
@@ -182,7 +171,6 @@ fn from_bold(wanted: &str, lead: &str) -> Option<String> {
     None
 }
 
-/// 冒頭の wikitext（[`clean`] 済み）から、題名（[`base_title`] 済み）の読みを取る。
 pub fn extract(base: &str, lead: &str) -> Option<String> {
     let wanted = key(base);
     from_template(&wanted, lead).or_else(|| from_bold(&wanted, lead))

@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/Prediction.swift`: 変換中の予測変換に関する実装
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -27,19 +25,16 @@ fn same_string(a: &str, b: &str) -> bool {
     a == b || nfc(a) == nfc(b)
 }
 
-/// `String.dropLast(_:)`（`Character` 単位。個数は 0 以上）
 fn drop_last(string: &str, count: usize) -> String {
     let chars = characters(string);
     join(sub(&chars, 0..chars.len().saturating_sub(count)))
 }
 
-/// `String.dropFirst(_:)`
 fn drop_first(string: &str, count: usize) -> String {
     let chars = characters(string);
     join(sub(&chars, count.min(chars.len())..chars.len()))
 }
 
-/// `PredictiveInputCacheContext`
 #[derive(Clone, Debug)]
 pub struct PredictiveInputCacheContext {
     pub left_side_context: String,
@@ -57,7 +52,6 @@ impl PartialEq for PredictiveInputCacheContext {
     }
 }
 
-/// `PredictiveInputCacheEntry`
 #[derive(Clone, Debug)]
 pub struct PredictiveInputCacheEntry {
     pub context: PredictiveInputCacheContext,
@@ -79,7 +73,6 @@ impl PartialEq for PredictiveInputCacheEntry {
 }
 
 impl PredictiveInputCacheEntry {
-    /// `remainingPrediction(currentConvertTarget:count:)`
     #[must_use]
     pub fn remaining_prediction(
         &self,
@@ -122,7 +115,6 @@ impl PredictiveInputCacheEntry {
     }
 }
 
-/// `StablePredictionCandidateCacheEntry`
 #[derive(Clone, Debug)]
 pub struct StablePredictionCandidateCacheEntry {
     pub original_convert_target: String,
@@ -131,7 +123,6 @@ pub struct StablePredictionCandidateCacheEntry {
 }
 
 impl StablePredictionCandidateCacheEntry {
-    /// `compatibleCandidates(currentConvertTarget:baseConvertTarget:possibleNexts:)`
     #[must_use]
     pub fn compatible_candidates(
         &self,
@@ -186,7 +177,6 @@ impl StablePredictionCandidateCacheEntry {
     }
 }
 
-/// `PredictiveInputSource`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PredictiveInputSource {
     pub base_convert_target: String,
@@ -194,7 +184,6 @@ pub struct PredictiveInputSource {
     pub dropped_suffix_count: usize,
 }
 
-/// `romanSuffixAndPossibleNexts` の戻り値
 struct RomanSuffixInfo {
     base_convert_target: String,
     possible_nexts: Vec<String>,
@@ -205,7 +194,6 @@ pub(crate) fn is_roman_character(character: &Character) -> bool {
 }
 
 impl Kana2Kanji {
-    /// `resolvePredictiveInputSource(composingText:inputStyle:)`
     #[must_use]
     pub fn resolve_predictive_input_source(
         &self,
@@ -266,13 +254,6 @@ impl Kana2Kanji {
         })
     }
 
-    /// `getPredictionCandidates(composingText:prepart:lastClause:N_best:dicdataStoreState:)`:
-    /// CandidateDataの状態から予測変換候補を取得する関数。
-    ///
-    /// - `prepart`: CandidateDataで、予測変換候補に至る前の部分。例えば「これはき」の「き」の部分から予測をする場合「これは」の部分がprepart。
-    /// - `last_clause`: 「これはき」の「き」の部分
-    ///
-    /// 「これはき」から「これは今日」に対応する候補などを作って返す。この関数の役割は意味連接の考慮にある。
     pub fn get_prediction_candidates(
         &mut self,
         composing_text: &ComposingText,

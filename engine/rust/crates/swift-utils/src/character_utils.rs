@@ -1,17 +1,10 @@
-//! `CharacterUtils.swift`: 小書き・濁点・半濁点の変換。
-//!
-//! Swift の `switch character { case "あ": ... }` は `Character` の正規等価で比べる。
-//! ここでも NFC 形で表を引く。表に無い文字は元の `Character` をそのまま返す。
-
 use crate::character::Character;
 
-/// 小書きのかなカナ集合
 const KOGAKI_KANA: [&str; 24] = [
     "ぁ", "ぃ", "ぅ", "ぇ", "ぉ", "ゕ", "ゖ", "っ", "ゃ", "ゅ", "ょ", "ゎ", "ァ", "ィ", "ゥ", "ェ",
     "ォ", "ヵ", "ヶ", "ッ", "ャ", "ュ", "ョ", "ヮ",
 ];
 
-/// 濁点付きのかなカナ集合
 const DAKUTEN_KANA: [&str; 42] = [
     "ゔ", "が", "ぎ", "ぐ", "げ", "ご", "ざ", "じ", "ず", "ぜ", "ぞ", "だ", "ぢ", "づ", "で", "ど",
     "ば", "び", "ぶ", "べ", "ぼ", "ヴ", "ガ", "ギ", "グ", "ゲ", "ゴ", "ザ", "ジ", "ズ", "ゼ", "ゾ",
@@ -20,7 +13,6 @@ const DAKUTEN_KANA: [&str; 42] = [
 
 const HANDAKUTEN_KANA: [&str; 10] = ["ぱ", "ぴ", "ぷ", "ぺ", "ぽ", "パ", "ピ", "プ", "ペ", "ポ"];
 
-/// `kogaki`（大書き -> 小書き）
 const KOGAKI: [(&str, &str); 24] = [
     ("あ", "ぁ"),
     ("い", "ぃ"),
@@ -48,7 +40,6 @@ const KOGAKI: [(&str, &str); 24] = [
     ("ワ", "ヮ"),
 ];
 
-/// `ogaki`（小書き -> 大書き）。`KOGAKI` の逆向き。
 const OGAKI: [(&str, &str); 24] = [
     ("ぁ", "あ"),
     ("ぃ", "い"),
@@ -197,7 +188,6 @@ fn contains(set: &[&str], character: &Character) -> bool {
     set.iter().any(|item| *item == key)
 }
 
-/// 表を引く。見つからなければ元の `Character` を返す（Swift の `default: return character`）。
 fn convert(table: &[(&str, &str)], character: &Character) -> Character {
     let key = character.nfc();
     for (from, to) in table {
@@ -208,65 +198,54 @@ fn convert(table: &[(&str, &str)], character: &Character) -> Character {
     character.clone()
 }
 
-/// `enum CharacterUtils`（名前空間）。
 pub struct CharacterUtils;
 
 impl CharacterUtils {
-    /// 小書きかなか否か
     #[must_use]
     pub fn is_kogana(character: &Character) -> bool {
         contains(&KOGAKI_KANA, character)
     }
 
-    /// 自分が小書きであれば該当する文字を返す。
     #[must_use]
     pub fn kogaki(character: &Character) -> Character {
         convert(&KOGAKI, character)
     }
 
-    /// 小書きから大書きを返す
     #[must_use]
     pub fn ogaki(character: &Character) -> Character {
         convert(&OGAKI, character)
     }
 
-    /// 濁点付きか否か
     #[must_use]
     pub fn is_dakuten(character: &Character) -> bool {
         contains(&DAKUTEN_KANA, character)
     }
 
-    /// 濁点をつけて返す
     #[must_use]
     pub fn dakuten(character: &Character) -> Character {
         convert(&DAKUTEN, character)
     }
 
-    /// 濁点を外して返す
     #[must_use]
     pub fn mudakuten(character: &Character) -> Character {
         convert(&MUDAKUTEN, character)
     }
 
-    /// 半濁点かどうか
     #[must_use]
     pub fn is_handakuten(character: &Character) -> bool {
         contains(&HANDAKUTEN_KANA, character)
     }
 
-    /// 半濁点をつけて返す
     #[must_use]
     pub fn handakuten(character: &Character) -> Character {
         convert(&HANDAKUTEN, character)
     }
 
-    /// 半濁点を外して返す
     #[must_use]
     pub fn muhandakuten(character: &Character) -> Character {
         convert(&MUHANDAKUTEN, character)
     }
 
-    /// 濁点、小書き、半濁点などを相互に変換する関数。
     #[must_use]
     pub fn request_change(character: &Character) -> String {
         if character.is_lowercase() {

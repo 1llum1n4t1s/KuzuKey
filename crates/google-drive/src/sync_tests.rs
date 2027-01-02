@@ -6,7 +6,6 @@ use shared::user_dictionary::UserWord;
 use super::*;
 use crate::fake::FakeDrive;
 
-/// 1 台の PC。
 struct Pc {
     directory: tempfile::TempDir,
     paths: Paths,

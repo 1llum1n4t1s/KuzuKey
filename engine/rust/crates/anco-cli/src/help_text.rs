@@ -1,5 +1,3 @@
-//! 元の `anco` の `--help` の出力（幅 80。`CliTool.exe` の実出力から生成した）。
-
 pub const ROOT: &str = r#"OVERVIEW: Anco is A(zooKey) Kana-Ka(n)ji (co)nverter
 
 USAGE: anco <subcommand>
@@ -252,7 +250,6 @@ pub const NGRAM: &str = include_str!("assets/help_ngram.txt");
 pub const NGRAM_TRAIN: &str = include_str!("assets/help_ngram_train.txt");
 pub const NGRAM_INFERENCE: &str = include_str!("assets/help_ngram_inference.txt");
 
-/// `--experimental-dump-help` の JSON（コマンドの並びごと）
 pub const DUMP_ROOT: &str = include_str!("assets/dump_root.json");
 pub const DUMP_HELP: &str = include_str!("assets/dump_help.json");
 pub const DUMP_RUN: &str = include_str!("assets/dump_run.json");
@@ -266,7 +263,6 @@ pub const DUMP_NGRAM: &str = include_str!("assets/dump_ngram.json");
 pub const DUMP_NGRAM_TRAIN: &str = include_str!("assets/dump_ngram_train.json");
 pub const DUMP_NGRAM_INFERENCE: &str = include_str!("assets/dump_ngram_inference.json");
 
-/// `--generate-completion-script` のスクリプト
 pub const COMPLETION_BASH: &str = include_str!("assets/completion_bash.txt");
 pub const COMPLETION_ZSH: &str = include_str!("assets/completion_zsh.txt");
 pub const COMPLETION_FISH: &str = include_str!("assets/completion_fish.txt");

@@ -1,19 +1,14 @@
-//! 配布するものと同じ辞書を使うための共通部分。
-
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use kuzukey_server::engine::{Engine, EnginePaths};
 
-/// 設定と学習データを置く一時フォルダー。終わったら消す。
-/// 使う Engine やサービスより先に変数を宣言する（先に落としてから、フォルダーを消すため）。
 #[allow(dead_code)]
 pub struct Home(PathBuf);
 
 #[allow(dead_code)]
 impl Home {
-    /// `settings` は settings.json の中身。
     pub fn new(name: &str, settings: &str) -> Self {
         static SERIAL: AtomicUsize = AtomicUsize::new(0);
         let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -38,7 +33,6 @@ impl Home {
         Engine::new(paths("", Some(self.settings_file()))).unwrap()
     }
 
-    /// `model`（モデルのフォルダー）を指定した、このフォルダーを持つ Engine。
     pub fn into_engine(self, model: impl Into<PathBuf>) -> TempEngine {
         let engine = Engine::new(paths(model, Some(self.settings_file()))).unwrap();
         TempEngine { engine, home: self }
@@ -51,7 +45,6 @@ impl Drop for Home {
     }
 }
 
-/// 一時フォルダーの設定を使う Engine。欄の順に、Engine を落としてからフォルダーを消す。
 #[allow(dead_code)]
 pub struct TempEngine {
     engine: Engine,
@@ -72,7 +65,6 @@ impl DerefMut for TempEngine {
     }
 }
 
-/// リポジトリのフォルダー。別の PC で測るときは、必要なファイルを同じ配置で置いた場所を `KUZUKEY_TEST_ROOT` で渡す。
 pub fn root() -> PathBuf {
     std::env::var_os("KUZUKEY_TEST_ROOT").map_or_else(
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
@@ -80,7 +72,6 @@ pub fn root() -> PathBuf {
     )
 }
 
-/// `scripts/Build-Dictionary.ps1` が作った辞書。
 pub fn dictionary_directory() -> PathBuf {
     let directory = root().join("target/dictionary/Dictionary");
     assert!(

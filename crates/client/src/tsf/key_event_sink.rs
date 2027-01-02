@@ -13,18 +13,12 @@ use crate::engine::composition::swallows_failed_key;
 use super::factory::TextServiceFactory_Impl;
 
 impl TextServiceFactory_Impl {
-    /// 言い換えの対象と別の context のキーなら、言い換えをやめてから扱う。
     fn leave_rewrite_elsewhere(&self, pic: Option<&ITfContext>) {
         if pic.is_some_and(|context| self.is_outside_rewrite(context)) {
             self.leave_rewrite();
         }
     }
 
-    /// 押されたキーを `handle` で扱う。戻り値は、キーを処理したことにするか。
-    ///
-    /// 言い換え中は文章を選んだままなので、アプリに渡したキーが文章を消すことがある。失敗しても渡さず、
-    /// 言い換えを終わらせたキーの押し続け（自動の繰り返し）も飲む。入力中の失敗も渡さない
-    /// （`swallows_failed_key`）。
     fn on_key(
         &self,
         context: Option<&ITfContext>,

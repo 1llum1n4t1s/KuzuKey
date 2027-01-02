@@ -1,14 +1,9 @@
-//! 文字入力に応えるプロセス（server・ui）の優先度。
-
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
     HIGH_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
 };
 
-/// 自分の優先度を「高」にし、省電力のために遅くされないようにする。ほかのアプリが CPU を使い切っていても
-/// 入力に応えるため（Windows 標準の入力部品 ctfmon・TextInputHost も「高」で動く）。
-/// 「高」は子プロセスに引き継がれない。失敗しても、元の優先度のまま動く。
 pub fn raise_for_input() {
     let state = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,

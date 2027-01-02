@@ -11,6 +11,7 @@
 #include <cstring>
 #include <functional>
 #include <mutex>
+#include <exception>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -237,8 +238,13 @@ struct FastThreadPool {
     explicit FastThreadPool(int nt) : n_threads(std::max(1, nt)) {
         workers.reserve((size_t)(n_threads - 1));
         for (int tid = 1; tid < n_threads; ++tid) {
-            workers.emplace_back([this, tid]() { worker_loop(tid); });
+            try {
+                workers.emplace_back([this, tid]() { worker_loop(tid); });
+            } catch (const std::exception &) {
+                break;
+            }
         }
+        n_threads = (int)workers.size() + 1;
     }
 
     ~FastThreadPool() {

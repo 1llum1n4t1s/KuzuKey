@@ -1,8 +1,5 @@
-//! 配布版でも、警告とエラーを `shared::log`（`client.log`）に残す。
-
 use std::sync::Once;
 
-/// プロセスで最初の 1 回だけ設定する。ローダーロックの中（`DllMain`）からは呼ばない。
 pub fn setup() {
     static SETUP: Once = Once::new();
     SETUP.call_once(|| {

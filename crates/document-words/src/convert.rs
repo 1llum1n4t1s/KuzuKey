@@ -1,5 +1,3 @@
-//! 読みを実際に変換して、登録しなくてもその表記が出るかを確かめる。
-
 use std::path::{Path, PathBuf};
 
 use kana_kanji_converter::converter_api::convert_request_options::{RequestQuery, ZenzaiMode};
@@ -47,7 +45,6 @@ impl Converter {
         }
     }
 
-    /// 読みを変換した先頭の候補が `word` か
     pub fn gives(&mut self, reading: &str, word: &str) -> bool {
         let mut text = ComposingText::default();
         text.insert_str_at_cursor_position(&to_hiragana(reading), &InputStyle::Direct);

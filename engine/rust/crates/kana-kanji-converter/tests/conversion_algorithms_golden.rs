@@ -1,12 +1,3 @@
-//! Swift 6.4.3（Windows）で元の `ConversionAlgorithms`（Kana2Kanji と Core の各 Processing、Prediction）を実辞書で動かして採取した値との照合。
-//! `tests/golden/conversion_algorithms.json` は `tools/swift-golden/converter` の `ConverterGolden` が書いたもの。
-//! 入力は `tests/golden/conversion_inputs.json`（Swift と共通）。
-//!
-//! 比べ方:
-//! - 候補の一覧は、まず値の降順の安定ソート（`KanaKanjiConverter` が最終的に行う並べ替えと同じ）にし、値が完全に等しい
-//!   候補を 1 つのグループにする。グループの並びは順序込み、グループの中は順不同で比べる（同点候補の順は ADR-010 の既知の差）。
-//! - 最後（値が最小）のグループは、N_best の切れ目で同点の候補のどれが残るかが Swift の実行ごとに変わりうるので、値と件数だけ比べる。
-//! - ラティスのノードは順序を問わない集合で比べる。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -66,7 +57,6 @@ struct InputJ {
     style: String,
 }
 
-/// 一覧の要約（Swift 側の `ListJ`）。全件を保存すると 1 GB 近くになるので、件数・値の列のハッシュ・先頭 20 件だけ持つ。
 #[derive(Deserialize, Serialize, Clone, Debug)]
 struct ListJ<T> {
     count: usize,
@@ -85,7 +75,6 @@ impl<T> Default for ListJ<T> {
 }
 
 const TOP_LIMIT: usize = 8;
-/// 1 文字ずつの入力の各ステップは先頭 3 件だけ残す（Swift 側と同じ）
 const STEP_TOP_LIMIT: usize = 3;
 
 fn fnv_values(values: &[u32]) -> String {
@@ -99,7 +88,6 @@ fn fnv_values(values: &[u32]) -> String {
     format!("{h:x}")
 }
 
-/// 値の降順（同点は元の順）に並べて要約する。
 fn shape<T: Clone>(items: &[T], value: impl Fn(&T) -> u32) -> ListJ<T> {
     let mut sorted: Vec<&T> = items.iter().collect();
     sorted.sort_by(|a, b| {
@@ -278,7 +266,6 @@ fn lattice_strings(l: &Lattice) -> ListJ<String> {
     }
 }
 
-/// Swift の `ConverterGolden/main.swift` と同じ手順で 1 入力を処理する。
 #[expect(
     clippy::too_many_lines,
     reason = "Swift の main.swift と手順を 1 対 1 に並べるため"
@@ -469,7 +456,6 @@ fn run_input(
     record
 }
 
-/// 一覧の比較。差があれば説明を返す。件数・値の列のハッシュは厳密に、先頭 20 件は値のグループごとに比べる。
 fn compare_list<T: Clone + Serialize>(
     swift: &ListJ<T>,
     rust: &ListJ<T>,

@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/ConverterTests/ConverterSessionTests.swift` の移植（3 件）。期待値は元のまま。
-//!
-//! 元の `KanaKanjiConverter.withDefaultDictionary()` は標準辞書の場所を直接渡して再現する。
-
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。作ったばかりのセッションで、失敗したらテストが失敗してよい"
@@ -51,7 +47,6 @@ fn request_options() -> ConvertRequestOptions {
     )
 }
 
-/// 打ちかけの打鍵で前の予測候補が残るのは、そのセッションに前の打鍵の状態があるときだけ。
 const STABLE_PREDICTION: &str = "あいうえおかきくけこ";
 
 fn prediction_options() -> ConvertRequestOptions {
@@ -73,7 +68,6 @@ fn type_keys(converter: &mut KanaKanjiConverter, text: &mut ComposingText, keys:
     found
 }
 
-/// 予測候補が出るところまで打ったセッション
 fn typed_session(converter: &mut KanaKanjiConverter) -> (ConversionSessionID, ComposingText) {
     let session = converter.create_session();
     let mut text = ComposingText::default();
@@ -86,7 +80,6 @@ fn typed_session(converter: &mut KanaKanjiConverter) -> (ConversionSessionID, Co
     (session, text)
 }
 
-/// 続けて `k` を打っても、前の予測候補が残るか
 fn keeps_prediction(
     converter: &mut KanaKanjiConverter,
     (session, mut text): (ConversionSessionID, ComposingText),

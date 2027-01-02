@@ -1,5 +1,3 @@
-//! `DictionaryManagement/Entry/`: 辞書項目（`DicdataElement`）と、よく使う品詞・意味 ID。
-
 mod cid_data;
 mod dicdata_element;
 mod mid_data;

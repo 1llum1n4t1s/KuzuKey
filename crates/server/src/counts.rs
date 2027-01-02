@@ -1,21 +1,14 @@
-//! 回数つきの (読み, 語) の表を JSON のファイル（`[[読み, 語, 回数], …]`。新しいものほど後ろ）に残す。
-//! 入力の履歴（`history`）、覚えるまでの確定の回数（`selections`）、選び直した表記（`choices`）が使う。
-
 use std::path::PathBuf;
 
 #[derive(Default)]
 pub(crate) struct Counts {
     path: Option<PathBuf>,
-    /// ログに出すファイルの呼び名
     name: &'static str,
-    /// 覚えておく件数
     capacity: usize,
     pub entries: Vec<(String, String, u32)>,
     loaded: bool,
     pub unsaved: bool,
-    /// 読めない状態が続いている（ログは続きにつき 1 回）
     unreadable: bool,
-    /// 読めない間に忘れた (読み, 語)。None は、どの読み・どの語でも。読めたときに戻さない
     forgotten: Vec<(Option<String>, Option<String>)>,
 }
 
@@ -29,8 +22,6 @@ impl Counts {
         }
     }
 
-    /// ファイルは最初に使うときに読む。壊れているときは、空から覚え直す。
-    /// 読めないときは未読込のままにして、次に使うときに読み直す（その間は保存しない）。
     pub fn load(&mut self) {
         if self.loaded {
             return;
@@ -55,7 +46,6 @@ impl Counts {
         self.forgotten.clear();
     }
 
-    /// ファイルの中身を、読めなかった間に数えた分の前に置く。両方にある件は、回数を足して後ろに残す。
     fn merge(&mut self, mut entries: Vec<(String, String, u32)>) {
         let before = entries.len();
         entries.retain(|(r, w, _)| {
@@ -78,18 +68,15 @@ impl Counts {
         self.truncate();
     }
 
-    /// 容量を超えた分を、古いものから捨てる。
     pub fn truncate(&mut self) {
         let excess = self.entries.len().saturating_sub(self.capacity);
         self.entries.drain(..excess);
     }
 
-    /// 語を消す。`reading` が None なら、読みによらず消す。無ければ false。
     pub fn forget(&mut self, reading: Option<&str>, word: &str) -> bool {
         self.forget_matching(reading, Some(word))
     }
 
-    /// 読み `reading` の語を全部消す。無ければ false。
     pub fn forget_reading(&mut self, reading: &str) -> bool {
         self.forget_matching(Some(reading), None)
     }
@@ -132,7 +119,6 @@ impl Counts {
         }
     }
 
-    /// 全部消す。ファイルを消せなければ、最初の失敗を返す（残りも消す）。
     pub fn clear(&mut self) -> std::io::Result<()> {
         self.entries.clear();
         self.loaded = true;

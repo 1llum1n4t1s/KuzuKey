@@ -1,28 +1,23 @@
-//! 確定済みの文字列（再変換の対象）を、文節ごとの表記と読みに分ける。
-
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use swift_utils::character_count;
 use swift_utils::string_utils::StringUtils;
 use unicode_normalization::UnicodeNormalization;
 use windows::core::HSTRING;
 use windows::Globalization::JapanesePhoneticAnalyzer;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
 
-/// `JapanesePhoneticAnalyzer` が扱える上限（UTF-16 の単位数）。超えると空が返る
 const MAX_LENGTH: usize = 99;
-/// 推定を待つ時間。通常は初回で 0.1 秒ほど
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-/// 文節。`text` は元の文字列の部分、`reading` はひらがなの読み。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Segment {
     pub text: String,
     pub reading: String,
 }
 
-/// 推定した語。
 struct Word {
     display: String,
     yomi: String,
@@ -31,8 +26,6 @@ struct Word {
 
 type Request = (String, Sender<Option<Vec<Word>>>);
 
-/// `text` を文節に分ける。変換できないときは None。
-/// 推定が終わるまで呼んだスレッドを止めるので、非同期の処理からは `spawn_blocking` の中で呼ぶ。
 pub fn analyze(text: &str) -> Option<Vec<Segment>> {
     if text.is_empty()
         || text.encode_utf16().count() > MAX_LENGTH
@@ -43,7 +36,6 @@ pub fn analyze(text: &str) -> Option<Vec<Segment>> {
     segments(text, &words(text)?)
 }
 
-/// 推定のスレッドに依頼して、語の列を受け取る。
 fn words(text: &str) -> Option<Vec<Word>> {
     static ANALYZER: Mutex<Option<Sender<Request>>> = Mutex::new(None);
     let sender = {
@@ -65,8 +57,6 @@ fn words(text: &str) -> Option<Vec<Word>> {
     answer?
 }
 
-/// 推定のスレッドを作る。推定は MTA（tokio のスレッド）では失敗するので、STA の専用のスレッドで行う。
-/// エラーのログには、利用者の文書の文字列を入れない。
 fn start_analyzer() -> Option<Sender<Request>> {
     let (sender, requests) = mpsc::channel::<Request>();
     let spawned = std::thread::Builder::new()
@@ -106,8 +96,6 @@ fn get_words(text: &str) -> windows::core::Result<Vec<Word>> {
         .collect()
 }
 
-/// 語の列を文節にまとめる。元の文字列と対応が取れなければ、全体を 1 文節にする。
-/// 読みの無い文節があれば None。
 fn segments(text: &str, words: &[Word]) -> Option<Vec<Segment>> {
     let mut segments = phrases(text, words).unwrap_or_else(|| {
         vec![Segment {
@@ -124,19 +112,20 @@ fn segments(text: &str, words: &[Word]) -> Option<Vec<Segment>> {
         .then_some(segments)
 }
 
-/// 語の表記（`DisplayText`）は全角にそろうなど元と違うことがあるので、元の文字列を先頭から、
-/// NFKC が語の表記の NFKC と同じになる最短の長さずつ切り分ける。切り分けられなければ None。
 fn phrases(text: &str, words: &[Word]) -> Option<Vec<Segment>> {
     let mut rest = text;
     let mut segments: Vec<Segment> = Vec::new();
+    let length = character_count(text);
     for word in words {
+        let inside_character =
+            character_count(&text[..text.len() - rest.len()]) + character_count(rest) != length;
         let target: String = word.display.nfkc().collect();
         let (surface, after) = rest
             .char_indices()
             .map(|(start, c)| rest.split_at(start + c.len_utf8()))
             .find(|(head, _)| head.nfkc().eq(target.chars()))?;
         match segments.last_mut() {
-            Some(last) if !word.phrase_start => {
+            Some(last) if !word.phrase_start || inside_character => {
                 last.text.push_str(surface);
                 last.reading.push_str(&word.yomi);
             }
@@ -150,7 +139,6 @@ fn phrases(text: &str, words: &[Word]) -> Option<Vec<Segment>> {
     rest.is_empty().then_some(segments)
 }
 
-/// 読みを、入力中の読みの形（ひらがなと半角の英数字）にする。
 fn typed_form(yomi: &str) -> String {
     yomi.to_hiragana()
         .chars()
@@ -161,4 +149,29 @@ fn typed_form(yomi: &str) -> String {
             _ => c,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grapheme_is_not_split_into_segments() {
+        let word = |display: &str, yomi: &str| Word {
+            display: display.to_string(),
+            yomi: yomi.to_string(),
+            phrase_start: true,
+        };
+        let words = [
+            word("👍", "👍"),
+            word("\u{1F3FB}", "\u{1F3FB}"),
+            word("好き", "すき"),
+        ];
+        let segments = segments("👍\u{1F3FB}好き", &words).unwrap();
+        let pairs: Vec<_> = segments
+            .iter()
+            .map(|segment| (segment.text.as_str(), segment.reading.as_str()))
+            .collect();
+        assert_eq!(pairs, [("👍\u{1F3FB}", "👍\u{1F3FB}"), ("好き", "すき")]);
+    }
 }

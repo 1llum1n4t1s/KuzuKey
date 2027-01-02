@@ -1,10 +1,6 @@
-//! 読みに残った英字の幅。続けて打った「w」（笑い）は全角を先頭にし、英字だけの読みには全角の候補も足す。
-
 use super::*;
 
 impl Engine {
-    /// 続けて打った「w」を全角にし、先頭の候補は半角のものも次に残す。それ以外の英字だけの読みには、
-    /// 全角の候補を 2 番目に足す。
     pub(super) fn add_wide_letters(
         &mut self,
         reading: &str,
@@ -38,7 +34,6 @@ impl Engine {
             }
             let changed = suggestions.first().is_some_and(|s| s.text != text);
             self.reordered |= changed;
-            // 学習した全角の候補が先頭のときも、半角を選べるようにする
             other = half_laughs(&text);
         } else if first.text != text || !is_letters(&text) {
             return;
@@ -66,7 +61,6 @@ impl Engine {
 }
 
 impl Unit {
-    /// 英字だけの読みの文節に、全角の候補を足す。
     pub(super) fn add_wide_letters(&mut self) {
         if !is_letters(&self.reading) {
             return;
@@ -96,7 +90,6 @@ fn is_letters(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphabetic())
 }
 
-/// 英字を全角にしたもの。
 fn widened(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -106,7 +99,6 @@ fn widened(text: &str) -> String {
         .collect()
 }
 
-/// 2 つ以上続く半角の「w」を全角にしたもの。ほかの半角の文字に続くもの（「www.」など）は変えない。
 fn wide_laughs(text: &str) -> String {
     let mut result = String::new();
     for run in text
@@ -124,7 +116,6 @@ fn half_laughs(text: &str) -> String {
     text.replace('ｗ', "w")
 }
 
-/// `candidate` の表記の幅を `convert` で変えたもの。`convert` は字数を変えない。
 fn with_words(candidate: &Candidate, convert: impl Fn(&str) -> String) -> Candidate {
     let mut candidate = candidate.clone();
     let joined: String = candidate.data.iter().map(|e| e.word.as_str()).collect();

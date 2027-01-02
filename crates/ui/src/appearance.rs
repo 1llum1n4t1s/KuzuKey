@@ -1,29 +1,16 @@
-//! 候補ウィンドウと入力モード表示のフォント・文字の大きさ。
-//!
-//! 設定（`%APPDATA%\KuzuKey\settings.json` の `appearance`）は、候補ウィンドウを出すたびに読み直す（入力モード表示にも同時に当てる）。
-//! 設定アプリが保存した直後の変更が、ui の再起動なしで反映されるようにするため。
-//! 同梱の IBM Plex Sans JP は exe の隣の `fonts` フォルダーにあり、独自スキームの `kuzukey://` で WebView に渡す。
-//! フォルダーが無いとき（開発ビルド）は、システムのフォントで表示する。
-
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use shared::AppearanceConfig;
 use wry::http::{header, Request, Response, StatusCode};
 
-/// WebView から同梱フォントを読むための、独自スキームの名前。
 pub const FONT_SCHEME: &str = "kuzukey";
-/// Windows では、独自スキームは `http://<scheme>.localhost/` として WebView2 に見える。
 pub const FONT_ORIGIN: &str = "http://kuzukey.localhost";
-/// 同梱フォントの CSS 上のファミリー名。
 pub const BUNDLED_FAMILY: &str = "IBM Plex Sans JP";
 
-/// 候補ウィンドウの下端に出すアプリのアイコン。
 const APP_ICON: &[u8] = include_bytes!("../../../frontend/src-tauri/icons/64x64.png");
-/// 配信してよい同梱フォントのファイル名（アイコンとこれら以外は 404 にする）。
 const FONT_FILES: [&str; 2] = ["IBMPlexSansJP-Regular.woff2", "IBMPlexSansJP-Bold.woff2"];
 
-/// 候補ウィンドウと入力モード表示に共通の頭。各ページは、続けて固有の `<style>`・`<script>` を書き、`</head>` を閉じる。
 pub const PAGE_HEAD: &str = concat!(
     r#"<!DOCTYPE html>
 <html lang="ja">
@@ -42,8 +29,6 @@ fn fonts_dir() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join("fonts"))
 }
 
-/// 設定ファイルの `appearance` を読む。ファイルが無い・壊れている・項目が欠けているときは既定値で補う（書き戻さない）。
-/// 一時的に読めないときは `None`（呼び出し側は今の外観を保つ。既定値にすると見た目が勝手に戻る）。
 pub fn load() -> Option<AppearanceConfig> {
     let Some(path) = shared::settings_path() else {
         return Some(AppearanceConfig::default());
@@ -65,12 +50,10 @@ pub fn parse(json: &[u8]) -> AppearanceConfig {
         .sanitized()
 }
 
-/// ページの作成時に入れる初期値（DOMContentLoaded で `setAppearance` が使う）。
 pub fn initialization_script(config: &AppearanceConfig) -> String {
     format!("window.__appearance = {};", json(config))
 }
 
-/// 表示中のページに設定を反映する。
 pub fn apply_script(config: &AppearanceConfig) -> String {
     format!("setAppearance({})", json(config))
 }
@@ -79,7 +62,6 @@ fn json(config: &AppearanceConfig) -> String {
     serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme, "bold": config.bold, "gloss": config.show_gloss }).to_string()
 }
 
-/// 同梱物の配信。`kuzukey://` 経由で、アプリのアイコンと、`fonts` フォルダーの許可したファイルだけを返す。
 pub fn asset_protocol(
     _id: wry::WebViewId,
     request: Request<Vec<u8>>,

@@ -3,7 +3,7 @@ import { Command, Globe, TextSelect, WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ModelStatus, useModelStatus } from "@/components/model-status";
-import { OptionSelect } from "@/components/option-select";
+import { knownValue, OptionSelect } from "@/components/option-select";
 import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
 import { useConfig } from "@/lib/config";
 
@@ -22,7 +22,6 @@ const REWRITE_KEYS = [
     { value: "none", label: "なし" },
 ];
 
-/** 文章の言い換えと翻訳。オンにすると server がモデルをダウンロードする。 */
 export const Rewrite = () => {
     const { config, error, reload, change } = useConfig();
     const { status, retry } = useModelStatus("rewrite_status");
@@ -114,7 +113,7 @@ export const Rewrite = () => {
                                 {...label}
                                 className="w-56"
                                 disabled={!enable}
-                                value={config.keys.rewrite}
+                                value={knownValue(REWRITE_KEYS, config.keys.rewrite, "ctrl-henkan")}
                                 options={REWRITE_KEYS}
                                 onValueChange={(rewrite) => change("keys", { rewrite })}
                             />
@@ -133,11 +132,7 @@ export const Rewrite = () => {
                                 {...label}
                                 className="w-56"
                                 disabled={!enable}
-                                value={
-                                    LANGUAGES.some(({ value }) => value === config.rewrite.translate_to)
-                                        ? config.rewrite.translate_to
-                                        : "english"
-                                }
+                                value={knownValue(LANGUAGES, config.rewrite.translate_to, "english")}
                                 options={LANGUAGES}
                                 onValueChange={(value) =>
                                     change("rewrite", { translate_to: value })

@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/InputManagement/InputTableExportTests.swift`
-//!
-//! 期待値は元のまま。Swift の `Dictionary` リテラルは、書いた順のペアの列で渡す。
-
 use std::collections::{BTreeSet, HashSet};
 use std::error::Error;
 

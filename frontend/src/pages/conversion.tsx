@@ -1,6 +1,6 @@
 import { CaseSensitive, Check, Hash, Highlighter, ListFilter, Sparkles, SpellCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { OptionSelect } from "@/components/option-select";
+import { knownValue, OptionSelect } from "@/components/option-select";
 import { LoadState, Page, Section, SettingCard, SettingRow, SwitchRow } from "@/components/page";
 import { ZenzaiSettings } from "@/components/zenzai-settings";
 import { useConfig } from "@/lib/config";
@@ -104,7 +104,7 @@ export const Conversion = () => {
                             <OptionSelect
                                 {...label}
                                 className="w-56"
-                                value={config.candidates.number_width}
+                                value={knownValue(NUMBER_WIDTHS, config.candidates.number_width, "typed")}
                                 options={NUMBER_WIDTHS}
                                 onValueChange={(value) =>
                                     change("candidates", { number_width: value })
@@ -121,7 +121,7 @@ export const Conversion = () => {
                             <OptionSelect
                                 {...label}
                                 className="w-56"
-                                value={config.candidates.charset}
+                                value={knownValue(CHARSETS, config.candidates.charset, "no-ivs")}
                                 options={CHARSETS}
                                 onValueChange={(value) =>
                                     change("candidates", { charset: value })

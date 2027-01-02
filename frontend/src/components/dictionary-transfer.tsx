@@ -42,7 +42,6 @@ const FORMATS: { value: Format; label: string }[] = [
 const formatLabel = (value: Format | null) =>
     FORMATS.find((format) => format.value === value)?.label ?? "タブ区切りテキスト";
 
-/** 追加する前に確かめる内容。追加しない語は、理由ごとの数を出す。 */
 function ImportSummary({ preview }: { preview: ImportPreview }) {
     const { words, as_noun, already_registered, duplicates, over_limit, excluded, max } = preview;
     return (
@@ -77,7 +76,6 @@ function ImportSummary({ preview }: { preview: ImportPreview }) {
     );
 }
 
-/** ユーザー辞書の一覧の「インポート」と「エクスポート」。 */
 export function DictionaryTransfer({ count, onImported }: { count: number; onImported: (entries: Word[]) => void }) {
     const [preview, setPreview] = useState<ImportPreview | null>(null);
     const [confirming, setConfirming] = useState(false);

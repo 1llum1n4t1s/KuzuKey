@@ -1,11 +1,3 @@
-//! Swift 6.4.3（Windows）で元の DataStructure（LOUDS・DictionaryBuilder）を動かして採取した値との照合。
-//! `tests/golden/dictionary.json` は `tools/swift-golden` の `dictionary` モードが書いたもの。
-//!
-//! - 合成した入力を DictionaryBuilder に通したファイルが、Swift のものとバイト単位で同じか。
-//! - 実辞書（`azooKey_dictionary_storage/Dictionary`）の全ファイルを読み戻して作り直したファイルが、
-//!   Swift のものとバイト単位で同じか。
-//! - 実辞書の全ファイル（LOUDS・loudstxt3）を引いた結果（子の範囲・完全一致・前方一致・解析した全項目）が
-//!   Swift のハッシュと一致するか。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データ・一時フォルダーの操作で、失敗したらテストが失敗してよい"
@@ -93,9 +85,7 @@ struct Golden {
     real_build: Vec<RealBuild>,
     real: Vec<RealLouds>,
     missing_load_is_nil: bool,
-    /// `[文字列, 書記素の数, スカラー列, 各書記素のスカラー列...]`
     graphemes: Vec<Vec<String>>,
-    /// `[文字列, "1"（タブを含む）か "0"]`
     contains_tab: Vec<Vec<String>>,
 }
 
@@ -103,7 +93,6 @@ fn golden() -> Golden {
     serde_json::from_str(include_str!("golden/dictionary.json")).expect("dictionary.json")
 }
 
-/// FNV-1a 64。Swift 側の `FnvHasher` と同じ並べ方。
 struct Fnv(u64);
 
 impl Fnv {
@@ -204,7 +193,6 @@ fn sorted_file_names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// 書き出したフォルダーのファイルを golden と突き合わせる。違いを文字列で返す。
 fn compare_files(label: &str, dir: &Path, expected: &[FileJson], failures: &mut Vec<String>) {
     let names = sorted_file_names(dir);
     let expected_names: Vec<&str> = expected.iter().map(|f| f.name.as_str()).collect();
@@ -244,7 +232,6 @@ fn load_char_ids(louds_dir: &Path) -> HashMap<Character, u8> {
     DictionaryBuilder::char_id_map(&String::from_utf8(bytes).expect("utf-8"))
 }
 
-/// 識別子 `id` の loudstxt3 を、分割の番号の順に全部読む。
 fn shard_files(louds_dir: &Path, id: &str) -> Vec<Vec<u8>> {
     let mut shards = Vec::new();
     loop {
@@ -349,7 +336,6 @@ fn rebuilding_real_dictionary_matches_swift() {
     );
 }
 
-/// Swift の `analyze` と同じ手順で 1 つの識別子を調べる。
 fn analyze(id: &str, dict_dir: &Path, char_ids: &HashMap<Character, u8>) -> RealLouds {
     let louds_dir = dict_dir.join("louds");
     let louds = Louds::load(id, dict_dir).expect("load");

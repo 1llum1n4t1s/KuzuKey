@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/EmailAddress.swift`
-
 use swift_utils::{Character, StringUtils, characters};
 
 use super::super::util::{element, has_prefix_string, join, to_isize};
@@ -34,7 +32,6 @@ const DOMAINS: [&str; 21] = [
 ];
 
 impl KanaKanjiConverter {
-    /// `toEmailAddressCandidates(_:)`: 入力が@で終わる場合に、メアドのような候補を追加する関数
     #[must_use]
     pub fn to_email_address_candidates(&self, input_data: &ComposingText) -> Vec<Candidate> {
         let convert_target: Vec<Character> = characters(input_data.convert_target());

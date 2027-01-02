@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/CommaSeparatedNumber.swift`
-
 use swift_utils::{Character, StringUtils, characters};
 
 use super::super::util::{element, is_ascii_digit_character, join, split_characters, to_isize};
@@ -9,7 +7,6 @@ use crate::input_management::ComposingCount;
 use crate::input_management::ComposingText;
 
 impl KanaKanjiConverter {
-    /// `commaSeparatedNumberCandidates(_:)`
     #[must_use]
     pub fn comma_separated_number_candidates(&self, input_data: &ComposingText) -> Vec<Candidate> {
         let mut text: Vec<Character> = characters(input_data.convert_target());

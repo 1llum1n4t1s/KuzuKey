@@ -1,14 +1,8 @@
-//! 配布する辞書（`Dictionary`）を作る道具の共通部分。
-//!
-//! - `dictionary-build`: Mozc の辞書と azooKey の辞書を混ぜる（ADR-035）
-//! - `affinity-build`: 文章から、単語どうしの相性と単語の点数の表を作る（ADR-036・ADR-037）
-
 pub mod format {
     use std::error::Error;
     use std::fs;
     use std::path::Path;
 
-    /// 辞書の1行
     pub struct Row {
         pub ruby: String,
         pub word: String,
@@ -18,7 +12,6 @@ pub mod format {
         pub value: f32,
     }
 
-    /// 単語の点数に足す値の表（`words.bin`）で使う鍵
     pub fn word_key(word: &str, lcid: i64, rcid: i64) -> (u32, u32) {
         let mut hash = 2_166_136_261_u32;
         for byte in word.bytes() {
@@ -42,7 +35,6 @@ pub mod format {
         Ok(u32::from_le_bytes(array(bytes, at)?))
     }
 
-    /// 辞書のフォルダーの `loudstxt3` を全部読む。順番はファイル名と中の並びで決まる
     pub fn read_rows(dictionary: &Path) -> Result<Vec<Row>, Box<dyn Error>> {
         let mut files = fs::read_dir(dictionary.join("louds"))?
             .map(|entry| entry.map(|entry| entry.path()))
@@ -89,7 +81,6 @@ pub mod format {
         Ok(rows)
     }
 
-    /// 接続表の1行（左の語の `rcid` の行）を、`size` 個の点数に広げて読む
     pub fn read_connection(
         dictionary: &Path,
         rcid: usize,
@@ -112,7 +103,6 @@ pub mod format {
         Ok(line)
     }
 
-    /// `read_connection` で読める形にする。いちばん多い点数を省く
     #[must_use]
     pub fn connection_bytes(line: &[f32]) -> Vec<u8> {
         let mut counts = std::collections::BTreeMap::<u32, usize>::new();

@@ -1,5 +1,3 @@
-//! 入力中の予測候補と入力の履歴。同梱する辞書を使う。
-
 use std::time::Instant;
 
 use kuzukey_server::engine::Engine;
@@ -26,7 +24,6 @@ fn texts(suggestions: &[Suggestion]) -> Vec<&str> {
     suggestions.iter().map(|s| s.text.as_str()).collect()
 }
 
-/// 新しい入力を始めて `keys` を 1 字ずつ打つ
 fn start(engine: &mut Engine, keys: &str, private: bool) -> ComposingText {
     engine.set_client(true, private);
     engine.commit_text("", 0);
@@ -41,14 +38,12 @@ fn type_keys(engine: &mut Engine, keys: &str) -> ComposingText {
     response
 }
 
-/// 一覧の `index` 番目で入力全体を確定する
 fn commit(engine: &mut Engine, response: &ComposingText, index: usize) -> String {
     let text = response.suggestions[index].text.clone();
     engine.commit_text(&text, i32::try_from(index).unwrap());
     text
 }
 
-/// 先頭の候補（入力中に表示する候補）で確定する
 fn commit_live(engine: &mut Engine, response: &ComposingText) -> String {
     commit(
         engine,
@@ -62,7 +57,6 @@ fn type_and_commit(engine: &mut Engine, keys: &str, private: bool) -> String {
     commit_live(engine, &response)
 }
 
-/// 「げ」の予測のうち、入力の履歴から出たもの（覚えた語の印が付く）
 fn remembered(engine: &mut Engine, keys: &str) -> Vec<String> {
     predictions(&start(engine, keys, false))
         .iter()
@@ -389,7 +383,6 @@ fn forgetting_a_single_word_also_forgets_its_learning() {
     }
 }
 
-/// 文節の一覧（Space の後の Delete）で忘れた語は、入力の履歴からも消える。
 #[test]
 fn forgetting_in_a_clause_also_forgets_the_history() {
     let home = Home::new("forget-clause", "{}");
@@ -414,7 +407,6 @@ fn forgetting_in_a_clause_also_forgets_the_history() {
     assert_eq!(remembered(&mut engine, "ge"), [""; 0]);
 }
 
-/// 更新前から開いているアプリは、記憶を消した候補を一覧から外せず、そのまま確定する。
 #[test]
 fn a_forgotten_candidate_committed_in_the_same_input_is_not_remembered() {
     let home = Home::new("forget-commit", "{}");
@@ -494,7 +486,6 @@ fn a_forgotten_clause_committed_in_the_same_input_is_not_remembered() {
     assert_eq!(remembered(&mut engine, "ge"), [""; 0]);
 }
 
-/// 消した文を文節に分けて確定しても、中の語を覚え直さない。
 #[test]
 fn the_words_of_a_forgotten_sentence_are_not_remembered_by_clauses() {
     for whole in [true, false] {
@@ -531,7 +522,6 @@ fn the_words_of_a_forgotten_sentence_are_not_remembered_by_clauses() {
     }
 }
 
-/// 全角で打った数字を含む履歴を忘れると、半角で覚えた学習も消える。
 #[test]
 fn forgetting_a_history_item_with_wide_digits_forgets_the_learning() {
     let home = Home::new("forget-digits", "{}");
@@ -559,7 +549,6 @@ fn forgetting_a_history_item_with_wide_digits_forgets_the_learning() {
     }
 }
 
-/// `text` の行を忘れて、変換し直しても出ないものだけが一覧から外れることを確かめる。返すのは外れたか。
 fn forget_and_remove(engine: &mut Engine, keys: &str, text: &str) -> bool {
     let response = start(engine, keys, false);
     let shown = texts(&response.suggestions);
@@ -604,7 +593,6 @@ fn keeps_a_forgotten_candidate_of_the_dictionary() {
     assert!(!forget_and_remove(&mut engine, "gennin", "原因"));
 }
 
-/// 記憶だけの先頭を外すと、それを直した校正の候補も外れ、残った先頭のまま文節に分けられる。
 #[test]
 fn removes_the_correction_of_a_forgotten_first_candidate() {
     let home = Home::new("remove-first", "{}");
@@ -633,7 +621,6 @@ fn removes_the_correction_of_a_forgotten_first_candidate() {
     assert_eq!(text, shown[at + 2]);
 }
 
-/// 文節の一覧でも、辞書から出る語は残り、記憶だけから出ていた語は外れる。
 #[test]
 fn removes_a_forgotten_choice_of_a_clause() {
     let home = Home::new("remove-choice", "{}");
@@ -657,7 +644,6 @@ fn removes_a_forgotten_choice_of_a_clause() {
     assert!(usize::try_from(after.selection).unwrap() < count - 1);
 }
 
-/// 一覧を外せない古い client と ui には、外さずに返す。
 #[tokio::test]
 async fn the_service_removes_only_when_asked() {
     for remove in [false, true] {
@@ -681,7 +667,6 @@ async fn the_service_removes_only_when_asked() {
     }
 }
 
-/// 履歴の 1 件を忘れても、読みの違う同じ表記の学習は残る。
 #[test]
 fn forgetting_a_history_item_keeps_other_readings() {
     let home = Home::new("forget-reading", "{}");
@@ -741,7 +726,6 @@ async fn service_passes_the_client_flags() {
     assert!(response.prediction_count > 0);
 }
 
-/// 予測にかかる時間を表示する。`cargo test --release --test predictions -- --ignored --nocapture`
 #[test]
 #[ignore = "時間の計測"]
 fn measures_latency() {

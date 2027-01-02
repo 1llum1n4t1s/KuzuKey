@@ -1,5 +1,3 @@
-//! `Zenz/ZenzInputTextGenerator.swift`
-
 use std::collections::HashMap;
 
 use swift_utils::array_utils::has_prefix;
@@ -11,11 +9,9 @@ use super::zenz_context::ZenzContext;
 use super::zenz_prompt_builder::ZenzPromptBuilder;
 use crate::converter_api::convert_request_options::ZenzaiVersionDependentMode;
 
-/// `struct ZenzInputTextGenerator`
 pub struct ZenzInputTextGenerator;
 
 impl ZenzInputTextGenerator {
-    /// `generate(context:leftSideContext:composingText:count:minLength:maxEntropy:versionDependentConfig:possibleNexts:)`
     #[must_use]
     #[expect(
         clippy::too_many_arguments,
@@ -66,7 +62,6 @@ impl ZenzInputTextGenerator {
         let mut predicted_text = String::new();
 
         for _ in 0..count {
-            // INFALLIBLE: プロンプトは BOS を含むので 1 トークン以上ある。
             let start_offset = prompt_tokens.len() - 1;
             let Some(logits) = context.input_prediction_logits(&prompt_tokens, start_offset) else {
                 swift_utils::debug!("logits unavailable");
@@ -87,11 +82,9 @@ impl ZenzInputTextGenerator {
             let mut best_character: Option<Character> = None;
             let mut best_next_text = String::new();
             for index in start_index..end_index {
-                // INFALLIBLE: 語彙数は Int32 に収まる。
                 let token = NeuralToken::try_from(index - start_index).unwrap_or(NeuralToken::MAX);
                 let repeat_penalty: f32 =
                     1.0 + token_to_penalty_weight.get(&token).copied().unwrap_or(0.0);
-                // INFALLIBLE: `inputPredictionLogits` は語彙数の行を 1 つ返す。範囲外なら Swift も停止する。
                 let value = *super::super::super::trap::at_ref(&logits, index) / repeat_penalty;
                 let exp_value = value.exp();
                 sumexp += exp_value;

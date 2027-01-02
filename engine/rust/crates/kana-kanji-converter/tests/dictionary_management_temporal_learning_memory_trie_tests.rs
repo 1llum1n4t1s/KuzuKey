@@ -1,4 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/DictionaryManagement/TemporalLearningMemoryTrieTests.swift` の移植（5 件のうち、2 回覚える 1 件は回数の確認にまとめた）。期待値は元のまま。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの操作で、失敗したらテストが失敗してよい"
@@ -16,7 +15,6 @@ use kana_kanji_converter::dictionary_management::learning_memory::{
     LearningManager, TemporalLearningMemoryTrie,
 };
 
-/// 元は `LearningManager.today`（実際の時刻）から読む。ここでは固定の日を渡す。
 const DAY: u16 = 1000;
 
 fn load_char_map() -> std::collections::HashMap<swift_utils::Character, u8> {
@@ -133,7 +131,6 @@ fn test_coarse_forget() {
     assert!(trie.perfect_match(&char_ids).is_empty());
 }
 
-/// 足した品詞（ADR-035）は、前の版でも読める元の品詞で覚える。もう一度覚えても同じ語として数える。
 #[test]
 fn test_memorize_stores_the_original_part_of_speech() {
     let mut trie = TemporalLearningMemoryTrie::new();

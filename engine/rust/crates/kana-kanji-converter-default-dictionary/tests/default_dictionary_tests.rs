@@ -1,10 +1,3 @@
-//! `KanaKanjiConverterModuleWithDefaultDictionary` の移植の確認（Swift に対応するテストは無い。
-//! 元の Swift のテストは `withDefaultDictionary` の結果を使うだけで、その解決そのものは試さない）。
-//!
-//! 資源バンドルの探し方は、Swift 6.4.3 の Windows で `Bundle.module` を実測した結果（MAP.md）と合わせる。
-//! 実測は `tools/swift-golden/converter` の `BundleGolden`（`resolve`）。
-//!
-//! 辞書を使う確認は、既存のテストと同じく実辞書を直接指して、`*_with_dictionary_directory` の形で行う。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。一時フォルダーの作成や同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -47,7 +40,6 @@ fn emoji_file() -> PathBuf {
     storage("azooKey_emoji_dictionary_storage/EmojiDictionary/emoji_all_E16.0.txt")
 }
 
-/// テストごとに別の一時フォルダー（並列実行で競合しない）。終わったら `Drop` で消す。
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -73,8 +65,6 @@ impl Drop for TempDir {
     }
 }
 
-/// 実測 B: 実行ファイルの隣に `.bundle` があれば採用し、辞書は `<バンドル>/Dictionary`、
-/// 絵文字は `<バンドル>/EmojiDictionary/emoji_all_E16.0.txt`。
 #[test]
 fn locates_bundle_next_to_main_bundle_directory() {
     let temp = TempDir::new("b");
@@ -92,8 +82,6 @@ fn locates_bundle_next_to_main_bundle_directory() {
     );
 }
 
-/// 実測 A（実行ファイルだけでバンドルが無い）: 見つからない。作業フォルダーにバンドルがあっても探さない
-/// （探す場所は実行ファイルのあるフォルダーだけ）。
 #[test]
 fn missing_bundle_is_an_error_and_lists_searched_directories() {
     let temp = TempDir::new("a");
@@ -110,7 +98,6 @@ fn missing_bundle_is_an_error_and_lists_searched_directories() {
     assert!(message.contains(RESOURCE_BUNDLE_NAME), "{message}");
 }
 
-/// 実測 C: 空の `.bundle` フォルダーでも採用される（中身は見ない）。辞書のフォルダーは存在しなくてよい。
 #[test]
 fn empty_bundle_directory_is_accepted_without_checking_contents() {
     let temp = TempDir::new("c");
@@ -120,7 +107,6 @@ fn empty_bundle_directory_is_accepted_without_checking_contents() {
     assert!(!found.emoji_dictionary_file().exists());
 }
 
-/// 実測 D: `.bundle` という名前のファイルは採用されない。
 #[test]
 fn bundle_name_that_is_a_file_is_rejected() {
     let temp = TempDir::new("d");
@@ -131,7 +117,6 @@ fn bundle_name_that_is_a_file_is_rejected() {
     ));
 }
 
-/// 探す場所は先頭から順で、フォルダーである最初のバンドルを採用する（元の `candidates` の順）。
 #[test]
 fn candidates_are_searched_in_order() {
     let first = TempDir::new("first");
@@ -148,7 +133,6 @@ fn candidates_are_searched_in_order() {
     assert_eq!(found.root(), second.path().join(RESOURCE_BUNDLE_NAME));
 }
 
-/// テストの実行ファイルの隣には資源バンドルが無い。Swift なら `fatalError` で止まる所が、Rust ではエラーになる。
 #[test]
 fn default_resolution_returns_errors_instead_of_aborting() {
     assert!(matches!(
@@ -188,7 +172,6 @@ fn request_options() -> ConvertRequestOptions {
     )
 }
 
-/// `ConverterTests.testFullConversion` の最初の入力を、`converter_with_dictionary_directory`（読み込み済みの形も）で行う。
 #[test]
 fn converter_with_dictionary_directory_converts() {
     for preload in [false, true] {
@@ -210,7 +193,6 @@ fn converter_with_dictionary_directory_converts() {
     }
 }
 
-/// `TextReplacerTests.testEmojiTextReplacer` と同じ確認を、`text_replacer_with_emoji_dictionary_file` で行う。
 #[test]
 fn text_replacer_with_emoji_dictionary_file_finds_emoji() {
     let text_replacer = text_replacer_with_emoji_dictionary_file(emoji_file());
@@ -221,15 +203,12 @@ fn text_replacer_with_emoji_dictionary_file_finds_emoji() {
     assert_eq!(search_result[0].text, "🦀");
 }
 
-/// 絵文字辞書のファイルが無いときは、元と同じく空の `TextReplacer`（エラーにも停止にもならない）。
 #[test]
 fn text_replacer_with_missing_emoji_file_is_empty() {
     let temp = TempDir::new("emoji");
     assert!(text_replacer_with_emoji_dictionary_file(temp.path().join("none.txt")).is_empty());
 }
 
-/// `AncoSession(defaultDictionaryRequestOptions:)` を、`anco_session_with_dictionary_directory` で行う
-/// （`ScenarioTests` の入力の一部）。
 #[test]
 fn anco_session_with_dictionary_directory_converts() {
     let mut session = anco_session_with_dictionary_directory(

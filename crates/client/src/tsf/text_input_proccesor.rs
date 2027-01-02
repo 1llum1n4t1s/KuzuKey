@@ -99,8 +99,6 @@ impl TextServiceFactory_Impl {
         Ok(())
     }
 
-    /// `Activate` で登録したものを外す。途中で失敗した `Activate` からも呼ぶので、
-    /// 登録が無いものがあってもよく、1 つが失敗しても残りを続ける。
     fn release(&self) {
         let unadvised = self
             .borrow_mut()

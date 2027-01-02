@@ -1,31 +1,21 @@
-//! 入力中の予測候補。候補の一覧の先頭に、入力の履歴と辞書の語を足す。
-//!
-//! 一覧の index が予測の数より小さければ予測、それ以外は予測の数を引いた位置の `last_candidates` を指す。
-
 use super::learning::NotForgotten;
 use std::collections::HashSet;
 
 use super::*;
 use crate::clauses::learned;
 
-/// 予測に出す数と、そのうち入力の履歴の数
 const LIMIT: usize = 5;
 const HISTORY_LIMIT: usize = 3;
-/// 辞書から引く数（使えない文字の語と重なる語を除くので、多めに引く）
 const DICTIONARY_LIMIT: usize = 16;
 
-/// 一覧に出した予測。
 pub(super) struct Prediction {
     pub(super) text: String,
-    /// 語の全部の読み（ひらがな）
     pub(super) reading: String,
     pub(super) candidate: Candidate,
-    /// 入力の履歴から出したか
     pub(super) history: bool,
 }
 
 impl Engine {
-    /// 打鍵への応答に予測を足す。
     pub(super) fn with_predictions(
         &mut self,
         mut response: proto::ComposingText,
@@ -120,7 +110,6 @@ impl Engine {
         response
     }
 
-    /// 1 字の読みの辞書の予測を先に引いて、覚えさせる（最初の打鍵を待たせない）。
     pub fn warm_prediction(&mut self, reading: &str) {
         if !self.settings.prediction {
             return;
@@ -133,7 +122,6 @@ impl Engine {
             .request_word_predictions(&composing_text, &options, 1);
     }
 
-    /// 入力の履歴の 1 件を忘れる。学習の記憶にある同じ文や語も忘れる（残すと、同じ表記がまた予測の先頭に出る）。
     pub(super) fn forget_history(
         &mut self,
         reading: &str,

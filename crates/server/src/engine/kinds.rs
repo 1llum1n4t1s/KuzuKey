@@ -1,11 +1,8 @@
-//! 読みをそのまま書いた候補（ひらがな・全角カタカナ・半角カタカナ・ローマ字）の出し入れ。
-
 use kana_kanji_converter::converter_api::width_transform::fullwidth_to_halfwidth;
 
 use super::*;
 
 impl Engine {
-    /// 候補に使えない文字を含むものと、英単語の切れ目がおかしいものを除く。
     pub(super) fn usable(&self, mut candidates: Vec<Candidate>) -> Vec<Candidate> {
         let charset = self.settings.charset;
         candidates.retain(|candidate| {
@@ -18,7 +15,6 @@ impl Engine {
         candidates
     }
 
-    /// 設定で出さないことにした、読みのままの候補か。
     pub(super) fn is_hidden_kana(&self, text: &str, reading: &str) -> bool {
         let settings = &self.settings;
         if (settings.hiragana && settings.katakana && settings.half_katakana) || !has_kana(reading)
@@ -30,7 +26,6 @@ impl Engine {
             || (!self.settings.half_katakana && text == half_katakana(reading))
     }
 
-    /// 出さない種類の候補を除き、ローマ字の候補を足す。先頭の候補は、入力の表示になるので除かない。
     pub(super) fn apply_kinds(
         &mut self,
         keys: &str,
@@ -84,12 +79,10 @@ impl Engine {
     }
 }
 
-/// 読みをそのまま、ひらがなかカタカナ（半角も）で書いたものか。
 pub(super) fn is_kana(text: &str, reading: &str) -> bool {
     text == reading || text == reading.to_katakana() || text == half_katakana(reading)
 }
 
-/// かなを含む読みか（数字や記号だけの読みは、かなの候補として扱わない）。
 pub(super) fn has_kana(reading: &str) -> bool {
     reading.to_hiragana() != reading.to_katakana()
 }
@@ -98,7 +91,6 @@ pub(super) fn half_katakana(reading: &str) -> String {
     fullwidth_to_halfwidth(&reading.to_katakana(), false)
 }
 
-/// 打った文字。全角で届く記号と数字は、打ったキーの半角に戻す。
 pub(super) fn romaji(keys: &str) -> String {
     keys.chars()
         .map(|c| match c {

@@ -2,7 +2,7 @@
 
 AppContainer のアプリに読み込まれた client は `%APPDATA%\KuzuKey\settings.json` を読めないため、client が使う設定は server に尋ねる。
 
-- client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねる。結果は 2 秒使い回し、尋ねられなければファイル、読めなければ既定値を使う。server は、設定ファイルが無い・壊れているときは既定値を返し、あるのに読めないときはエラーを返す（既定値を返すと client がそれを使うので、尋ね直させる）。
+- client のキー設定（`keys`）とライブ変換（`input.live_conversion`）は、`crates/client/src/engine/settings.rs` が server に `GetClientConfig` で尋ねる。結果は 2 秒使い回し、尋ねられなければファイル、ファイルも読めなければ最後に得た値、それも無ければ既定値を使う。server は、設定ファイルが無い・壊れているときは既定値を返し、あるのに読めないときはエラーを返す（既定値を返すと client がそれを使うので、尋ね直させる）。
 - 同じ応答の `context_at_start` が true のとき（Zenzai を使わないとき）は、server が前後の文章を入力の始まりでしか使わない（直前に確定した文の続きかを確かめる。ADR-038）ので、client は入力を始めるときだけ文書から読んで `SetContext` を送る。尋ねられないときや項目の無い応答では毎回送る。読めないアプリでは空の文章を送る。候補に無い文字列（F6〜F10 の表示など）を確定したときは、`ClearTextRequest.unknown_text` で知らせ、server は前に確定した単語を続きに使わない。server はこの条件が切り替わったら、持っている文脈を空にする。
 - 学習（`learning.enable`）とユーザー辞書（`shared::user_dictionary`）は server が読み、client は確定した候補を `ShrinkText`・`ClearText` で server に伝える。ユーザー辞書を書くのは設定アプリと server（他の PC との同期）で、どちらも `user-dictionary-sync` の `store` を通す（[docs/agents/dictionary-sync.md](dictionary-sync.md)）。同期の設定（`dictionary_sync`）は server だけが読み、client は使わない。
 - server が `settings.json` かユーザー辞書を一時的に読めなかったとき（ほかのプロセスが掴んでいるなど。無いファイルと壊れた内容は除く）は、今の状態を変えず、同期のスレッドが後で読み直す。起動から設定を一度も読めていない間は、学習も履歴の記録もしない（オフにした利用者の入力を残さないため）。

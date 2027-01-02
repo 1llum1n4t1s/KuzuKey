@@ -1,18 +1,9 @@
-//! `DateFormatter`（ICU の日付パターン）の、`TemplateData` が使う範囲の自前実装。
-//!
-//! 元の `DateTemplateLiteral.previewString()` は `Date()` と Foundation の `DateFormatter`・`Calendar` を使う。
-//! ここでは時刻（UNIX 秒）と UTC との差（秒）を引数に取る形にして、Swift の実測（`tools/swift-golden/converter` の
-//! `template` モード）と照合できるようにした。対応するのは ja_JP・en_US の gregorian と japanese の暦で、
-//! パターンの文字は G y M L d E a h H K k m s S と引用符。
-
-/// `Calendar.Identifier`（使う 2 つ）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalendarIdentifier {
     Gregorian,
     Japanese,
 }
 
-/// `Locale`（使う 2 つ）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocaleIdentifier {
     EnUS,
@@ -21,7 +12,6 @@ pub enum LocaleIdentifier {
 
 use super::era_table::JAPANESE_ERAS;
 
-/// 西暦の日付と時刻
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Civil {
     year: i64,
@@ -31,16 +21,12 @@ struct Civil {
     minute: i64,
     second: i64,
     millisecond: i64,
-    /// 0 = 日曜
     weekday: i64,
-    /// 1970-01-01 からの日数
     days: i64,
 }
 
-/// グレゴリオ改暦（1582-10-15）の 1970-01-01 からの日数
 const GREGORIAN_CUTOVER_DAYS: i64 = -141_427;
 
-/// 1970-01-01 からの日数を（年, 月, 日）にする。改暦より前はユリウス暦（ICU の `GregorianCalendar` の既定）
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     if days < GREGORIAN_CUTOVER_DAYS {
         let c = days + 2_440_588 + 32_082;
@@ -85,7 +71,6 @@ fn civil_at(unix_seconds: f64, utc_offset: i64) -> Civil {
     }
 }
 
-/// `(元号の添字, 元号の年)`
 fn japanese_era(civil: &Civil) -> Option<(usize, i64)> {
     let mut found = Some((0, civil.year - 644));
     for (index, &(start_days, _, _, _)) in JAPANESE_ERAS.iter().enumerate().skip(1) {
@@ -151,7 +136,6 @@ fn at<'a>(table: &[&'a str], index: i64) -> &'a str {
         .unwrap_or("")
 }
 
-/// `DateFormatter`
 #[derive(Clone, Debug)]
 pub struct DateFormatter {
     pub locale: LocaleIdentifier,
@@ -160,7 +144,6 @@ pub struct DateFormatter {
 }
 
 impl DateFormatter {
-    /// `init()` 後に `locale`・`calendar`・`dateFormat` を設定した状態
     #[must_use]
     pub fn new(
         locale: LocaleIdentifier,
@@ -174,7 +157,6 @@ impl DateFormatter {
         }
     }
 
-    /// `string(from:)`: `unix_seconds` は 1970-01-01T00:00:00Z からの秒、`utc_offset` は時間帯の UTC との差（秒）。
     #[must_use]
     pub fn string(&self, unix_seconds: f64, utc_offset: i64) -> String {
         let civil = civil_at(unix_seconds, utc_offset);
@@ -220,7 +202,6 @@ impl DateFormatter {
         out
     }
 
-    /// ICU の `fHasHanYearChar`: `y` の連なりの直後が `年`
     fn has_han_year_char(&self, pattern: &[char]) -> bool {
         let mut in_quote = false;
         let mut i = 0;
@@ -337,7 +318,6 @@ impl DateFormatter {
         }
     }
 
-    /// `(元号の添字, 元号の年)`。西暦は添字 1（西暦）または 0（紀元前）
     fn era_and_year(&self, civil: &Civil) -> (usize, i64) {
         match self.calendar {
             CalendarIdentifier::Gregorian => {

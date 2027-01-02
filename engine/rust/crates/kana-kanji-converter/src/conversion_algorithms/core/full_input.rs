@@ -1,5 +1,3 @@
-//! `ConversionAlgorithms/Core/FullInputProcessing.swift`
-
 use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{DualIndex, Lattice, LatticeDualIndexMap, LatticeNodeArray};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
@@ -10,8 +8,6 @@ use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
 use crate::input_management::ComposingText;
 
 impl Kana2Kanji {
-    /// `dicdataStore.lookupDicdata(composingText:inputRange:surfaceRange:needTypoCorrection:state:)` を、
-    /// ラティスの添字（input 添字・surface 添字）から呼ぶ（元は各関数に同じ形で書いてある）。
     pub(super) fn lookup_dicdata_for_index(
         &mut self,
         input_data: &ComposingText,
@@ -31,18 +27,6 @@ impl Kana2Kanji {
         )
     }
 
-    /// カナを漢字に変換する関数, 前提はなくかな列が与えられた場合。
-    ///
-    /// ### 実装状況
-    /// (0)多用する変数の宣言。
-    ///
-    /// (1)まず、追加された一文字に繋がるノードを列挙する。
-    ///
-    /// (2)次に、計算済みノードから、(1)で求めたノードにつながるようにregisterして、N_bestを求めていく。
-    ///
-    /// (3)(1)のregisterされた結果をresultノードに追加していく。この際EOSとの連接計算を行っておく。
-    ///
-    /// (4)ノードをアップデートした上で返却する。
     pub fn kana2lattice_all(
         &mut self,
         input_data: &ComposingText,
@@ -113,7 +97,6 @@ impl Kana2Kanji {
         (result, lattice)
     }
 
-    /// `updateResultNode(with:resultNode:)`
     pub fn update_result_node(&mut self, node: &LatticeNodeRef, result_node: &LatticeNodeRef) {
         let mut node = node.lock();
         for index in 0..node.prevs.len() {
@@ -126,7 +109,6 @@ impl Kana2Kanji {
         }
     }
 
-    /// `updateNextNodes(with:nextNodes:nBest:)`: N-Best計算を高速に実行しつつ、遷移先ノードを更新する
     pub fn update_next_nodes(
         &mut self,
         node: &LatticeNodeRef,

@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/ScenarioTests/ScenarioTests.swift` の移植（3 件）。期待値は元のまま。
-//!
-//! 元の `AncoSession(defaultDictionaryRequestOptions:)`・`TextReplacer.withDefaultEmojiDictionary()` は、
-//! 標準辞書・絵文字辞書（Windows では `emoji_all_E16.0.txt`）の場所を直接渡して再現する。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"

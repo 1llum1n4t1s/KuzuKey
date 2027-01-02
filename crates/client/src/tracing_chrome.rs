@@ -110,36 +110,16 @@ where
         }
     }
 
-    /// Set the file to which to output the trace.
-    ///
-    /// Defaults to `./trace-{unix epoch in micros}.json`.
-    ///
-    /// # Panics
-    ///
-    /// If `file` could not be opened/created. To handle errors,
-    /// open a file and pass it to [`writer`](crate::ChromeLayerBuilder::writer) instead.
     pub fn file(mut self, file: File) -> Self {
         self.out_writer = Some(file);
         self
     }
 
-    /// Include arguments in each trace entry.
-    ///
-    /// Defaults to `false`.
-    ///
-    /// Includes the arguments used when creating a span/event
-    /// in the "args" section of the trace entry.
     pub fn include_args(mut self, include: bool) -> Self {
         self.include_args = include;
         self
     }
 
-    /// Include file+line with each trace entry.
-    ///
-    /// Defaults to `true`.
-    ///
-    /// This can add quite a bit of data to the output so turning
-    /// it off might be helpful when collecting larger traces.
     pub fn include_locations(mut self, include: bool) -> Self {
         self.include_locations = include;
         self

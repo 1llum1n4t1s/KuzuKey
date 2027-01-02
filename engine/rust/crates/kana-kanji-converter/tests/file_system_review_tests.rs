@@ -1,5 +1,3 @@
-//! 保存処理の審査で見つかった差の確認（Swift 6.4.3 の `JSONDecoder`・Foundation の実測に合わせたもの）。
-
 use std::fs;
 use std::path::PathBuf;
 

@@ -1,11 +1,3 @@
-//! 文章から、今の変換では出ない言葉を拾って読みを付ける。
-//!
-//! 辞書の単語と接続で文章を区切り、続いた名詞を 1 つの言葉にまとめる。読みは、文章に書いてある読み
-//! （「葛餅（くずもち）」）か、区切った単語の読みをつないだもの。その読みを実際に変換して、先頭に
-//! その表記が出る言葉は、登録しなくてよいので除く。特定の言葉を名指しした表は持たない。
-//!
-//! ここはファイルにもダイアログにも触れない（辞書は読む）。
-
 mod convert;
 pub mod docx;
 mod ooxml;
@@ -21,29 +13,20 @@ use std::path::Path;
 use convert::Converter;
 use segment::{Kind, Segmenter, Token};
 
-/// 読みの長さの上限。ユーザー辞書に登録できる長さより短く、言葉とは呼べない長い並びを除く
 const MAX_READING: usize = 30;
 const MIN_READING: usize = 3;
-/// 括弧の中のかなを読みとみなす、区切りから求めた読みとの違いの上限（長さに対する割合）
 const MAX_DIFFERENCE: f64 = 0.4;
 
-/// 読みが書いてあるかを調べる、括弧の前と中の単語の数。閉じない括弧や区切りの無い文章で、遅くしない
 const MAX_TOKENS: usize = 30;
 
-/// 読みの書いてある英語の言葉の、単語の数の上限。超えたら言葉ではなく文とみなす
 const MAX_LATIN_WORDS: usize = 4;
-/// 語句の長さの上限。ユーザー辞書に登録できる長さと同じ
 const MAX_WORD: usize = 100;
 
-/// 拾った言葉
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundWord {
     pub word: String,
-    /// ひらがな
     pub reading: String,
-    /// 文章に出てきた回数
     pub count: usize,
-    /// 読みを推定していて、違う読みもありえる
     pub uncertain: bool,
 }
 
@@ -52,18 +35,15 @@ pub struct Finder {
     converter: Converter,
 }
 
-/// 読みの出どころ。後ろほど確か
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Source {
     Guess,
-    /// 書いてあるが、読みではなく説明かもしれない
     Doubtful,
     Sure,
     Written,
 }
 
 impl Finder {
-    /// 配布する変換辞書（`Dictionary`）を読む
     pub fn load(dictionary: &Path) -> Result<Self, Box<dyn Error>> {
         Ok(Self {
             segmenter: Segmenter::load(dictionary)?,
@@ -71,8 +51,6 @@ impl Finder {
         })
     }
 
-    /// 言葉を、出てきた回数の多い順に `limit` 個まで返す。同じ回数なら、先に出てきた順。
-    /// `wanted` が偽を返す言葉は除く
     pub fn find(
         &mut self,
         text: &str,
@@ -145,16 +123,13 @@ impl Finder {
     }
 }
 
-/// 文章に出てきた言葉
 #[derive(Default)]
 struct Term {
     word: String,
     count: usize,
-    /// 片仮名の読み
     reading: Option<(String, Source)>,
 }
 
-/// 全角の英数字と空白を半角にする
 fn normalize(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -185,8 +160,6 @@ fn to_katakana(text: &str) -> String {
         .collect()
 }
 
-/// 2 つの単語が、1 つの言葉として続くか。辞書には「を提供」のように助詞から始まる名詞もあるので、
-/// 仮名で始まって漢字か片仮名が続く単語の前では切る
 fn continues(left: &Token, right: &Token) -> bool {
     let mut chars = right.text.chars();
     let phrase = chars.next().is_some_and(|c| ('ぁ'..='ゖ').contains(&c))
@@ -194,7 +167,6 @@ fn continues(left: &Token, right: &Token) -> bool {
     left.kind.is_noun() && right.kind.is_noun() && !phrase
 }
 
-/// 言葉の先頭にならない接尾と、末尾にならない接頭を外す。名詞が残らなければ `None`
 fn trim<'a, 'b>(run: &'b [Token<'a>]) -> Option<&'b [Token<'a>]> {
     let start = run.iter().position(|t| t.kind != Kind::Suffix)?;
     let end = run.iter().rposition(|t| t.kind != Kind::Prefix)? + 1;
@@ -206,7 +178,6 @@ fn trim<'a, 'b>(run: &'b [Token<'a>]) -> Option<&'b [Token<'a>]> {
     .then_some(term)
 }
 
-/// 区切った単語の読みをつなぐ。読みの分からない字があれば `None`
 fn guess(term: &[Token]) -> Option<(String, Source)> {
     let mut reading = String::new();
     let mut sure = true;
@@ -217,7 +188,6 @@ fn guess(term: &[Token]) -> Option<(String, Source)> {
     Some((reading, if sure { Source::Sure } else { Source::Guess }))
 }
 
-/// 「葛餅（くずもち）」のように、すぐ後ろの括弧に読みが書いてある言葉
 fn written_readings(tokens: &[Token]) -> Vec<(String, String, Source)> {
     let mut found = Vec::new();
     for (open, _) in tokens
@@ -297,7 +267,6 @@ fn written_readings(tokens: &[Token]) -> Vec<(String, String, Source)> {
     found
 }
 
-/// 1 文字の足し引きと置き換えの回数を、長いほうの長さで割った値
 fn difference(a: &str, b: &str) -> f64 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut row: Vec<usize> = (0..=b.len()).collect();

@@ -1,6 +1,3 @@
-//! 文を丸ごと変換するモデルの結果を、辞書の語の列に直す（ADR-068。本家に無い）。
-//! モデルの代わりに、決めた文を返すものを使う。
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -30,10 +27,8 @@ fn converter() -> (Kana2Kanji, DicdataStoreState) {
     (Kana2Kanji::new(dicdata_store), state)
 }
 
-/// 左の文章・読み・利用者の語・明示的に求めた変換か
 type Asked = (String, String, Vec<UserWord>, bool);
 
-/// 決めた文を返し、受け取った内容を残す
 #[derive(Debug, Default)]
 struct Fixed {
     sentences: Vec<Sentence>,
@@ -128,7 +123,6 @@ fn texts(candidates: &[Candidate]) -> Vec<&str> {
     candidates.iter().map(|c| c.text.as_str()).collect()
 }
 
-/// 語の列が、文の表記と読みの全体を覆うか
 fn covers(candidate: &Candidate, ruby: &str) -> bool {
     let words: String = candidate.data.iter().map(|e| e.word.as_str()).collect();
     let rubies: String = candidate.data.iter().map(|e| e.ruby.as_str()).collect();
@@ -249,7 +243,6 @@ fn test_registered_words_reach_the_model() {
     );
 }
 
-/// モデルが前の打鍵でだけ文を返しても、次の打鍵の候補は、辞書だけで初めから変換したものと同じになる
 #[test]
 fn test_a_failure_after_a_success_converts_with_the_dictionary() {
     let model = model(&[&[("きょう", "今日"), ("は", "は"), ("あめ", "雨")]]);
@@ -282,7 +275,49 @@ fn test_a_failure_after_a_success_converts_with_the_dictionary() {
     }
 }
 
-/// 変換できなければ、空の候補と空のキャッシュにする（この crate は `unwrap` を禁じている）
+#[test]
+fn test_turning_the_model_off_converts_with_the_dictionary() {
+    let model = model(&[&[("きょう", "今日"), ("は", "は"), ("あめ", "雨")]]);
+    let mut on = mode(1, false);
+    on.sentence_model = Some(SentenceModelRef(model as Arc<dyn SentenceModel>));
+    let convert = |converter: &mut KanaKanjiConverter, keys: &str, zenzai_mode: &ZenzaiMode| {
+        let options = ConvertRequestOptions {
+            zenzai_mode: zenzai_mode.clone(),
+            ..ConvertRequestOptions::default_options()
+        };
+        converter
+            .request_candidates(&typed(keys), &options)
+            .main_results
+            .iter()
+            .map(|candidate| candidate.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let off = ZenzaiMode::off();
+    for keys in ["kyouhaame", "kyouhaamega", "kyouha"] {
+        let mut converter = KanaKanjiConverter::with_dictionary_url(&dictionary(), false);
+        convert(&mut converter, "kyouhaame", &on);
+        let mut fresh = KanaKanjiConverter::with_dictionary_url(&dictionary(), false);
+        assert_eq!(
+            convert(&mut converter, keys, &off),
+            convert(&mut fresh, keys, &off),
+            "{keys}"
+        );
+    }
+}
+
+#[test]
+fn test_a_sentence_split_inside_a_grapheme_is_ignored() {
+    let mut converter = converter();
+    let mut input = ComposingText::default();
+    input.insert_str_at_cursor_position("❤\u{fe0f}すき", &InputStyle::Direct);
+    let split = model(&[&[("❤", "❤"), ("\u{fe0f}", "\u{fe0f}"), ("すき", "好き")]]);
+    assert!(convert(&mut converter, &input, &split, &mode(1, false), None).is_none());
+    let whole = model(&[&[("❤\u{fe0f}", "❤\u{fe0f}"), ("すき", "好き")]]);
+    let result = convert(&mut converter, &input, &whole, &mode(1, false), None);
+    let (candidates, _) = result.unwrap_or_default_for_test();
+    assert_eq!(texts(&candidates), ["❤\u{fe0f}好き"]);
+}
+
 trait OrEmpty {
     fn unwrap_or_default_for_test(self) -> (Vec<Candidate>, ZenzaiCache);
 }

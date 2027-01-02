@@ -1,7 +1,3 @@
-//! 選択の変化の検知。選択した文章の上の「言い換え」ボタンに使う。
-//!
-//! 打鍵のたびに呼ばれるので、選択が空なら何もしない。
-
 use windows::{
     core::{Interface as _, Ref},
     Win32::UI::TextServices::{

@@ -96,22 +96,17 @@ unsafe fn set_selection(
     result
 }
 
-/// 書き換える前に選択されているはずのもの。
 struct Replacing<'a> {
     original: &'a str,
-    /// `original` の末尾から、置き換えずに残す長さ（UTF-16）
     keep: usize,
-    /// 選択がこの範囲のままであること
     target: Option<ITfRange>,
 }
 
-/// 末尾に続く改行。段落記号を守り、全選択で空の段落が増えないように、置き換えの範囲から外す。
 fn trailing_breaks(text: &str) -> &str {
     let body = text.trim_end_matches(is_break);
     text.get(body.len()..).unwrap_or_default()
 }
 
-/// `original` を `text` に置き換えるときに書く文字列と、残す長さ（UTF-16）。末尾の改行が違えば `None`。
 fn body_to_write<'a>(original: &str, text: &'a str) -> Option<(&'a str, usize)> {
     let tail = trailing_breaks(original);
     (trailing_breaks(text) == tail)
@@ -120,12 +115,6 @@ fn body_to_write<'a>(original: &str, text: &'a str) -> Option<(&'a str, usize)> 
         .map(|body| (body, tail.encode_utf16().count()))
 }
 
-/// 入力中の文字列を書き（`write`）、確定分を composition から外し（`detach`）、表示属性・カーソル・選択を
-/// 整える（`decorate`）。戻り値が `true` なら、呼び出し側は入力を終える。
-///
-/// 確定分が無ければ、`write` の失敗だけを返す。整える失敗を返すと、composition を始める書き込みでは
-/// 文字が文書に残ったままアプリが同じキーを処理して、二重になる。
-/// 確定分（`has_committed`）を外せないまま入力を続けると、次の書き込みが確定分を消すので、入力を終える。
 fn write_stages(
     has_committed: bool,
     write: impl FnOnce() -> windows::core::Result<()>,
@@ -145,10 +134,6 @@ fn write_stages(
     Ok(false)
 }
 
-/// `shift_start` の段を順に行う。戻り値が `true` なら、呼び出し側は入力を終える。
-///
-/// 確定分を外せなければ（`detach`）、打った文字が消えないように全体を書いて（`write_all`）終える。
-/// 外せたら残りを書き（`write_rest`）、整える（`decorate`）。
 fn shift_stages(
     detach: impl FnOnce() -> windows::core::Result<()>,
     write_rest: impl FnOnce() -> windows::core::Result<()>,
@@ -165,8 +150,6 @@ fn shift_stages(
     Ok(false)
 }
 
-/// composition の先頭から `length`（UTF-16 の単位）を外す。文書の文字には触れない。
-///
 /// # Safety
 /// `cookie` は、`composition` の context への書き込みロックを持つ edit session のものであること。
 unsafe fn shift_composition_start(
@@ -184,11 +167,6 @@ unsafe fn shift_composition_start(
     composition.ShiftStart(cookie, &start)
 }
 
-/// 確定分を外せなかった composition を、文書の文字に触れずに終える。
-///
-/// `deferred`（呼び出し元へ戻った後の実行）なら、`OnCompositionTerminated` と同じく入力も終える。
-/// そうでなければ、呼び出し元の `run_actions` が終わりで終える。
-///
 /// # Safety
 /// `cookie` は、`context` への書き込みロックを持つ edit session のものであること。
 unsafe fn finish_composition(
@@ -214,8 +192,6 @@ unsafe fn finish_composition(
     Ok(())
 }
 
-/// `range` の画面上の位置。取れなければ、始点に畳んだ範囲で取り直す。
-///
 /// # Safety
 /// `text_rect` と同じ。
 pub(super) unsafe fn target_rect(
@@ -230,11 +206,6 @@ pub(super) unsafe fn target_rect(
     })
 }
 
-/// `range` の画面上の位置を物理 px で返す。
-///
-/// DPI に非対応のアプリ（Unreal Engine のゲームなど）は拡大前の座標を返すが、ui は物理 px で窓を置くので、
-/// そのまま渡すと左上にずれて入力中の文字に重なる。
-///
 /// # Safety
 /// `cookie` は、`view` の context への読み取りロックを持つ edit session のものであること。
 pub(super) unsafe fn text_rect(
@@ -268,7 +239,6 @@ pub(super) unsafe fn text_rect(
     })
 }
 
-/// `from` の中の位置を、`to` の対応する位置へ移す。
 fn map_rect(rect: RECT, from: RECT, to: RECT) -> RECT {
     let map = |value: i32, from_start: i32, from_end: i32, to_start: i32, to_end: i32| {
         let length = i64::from(from_end) - i64::from(from_start);
@@ -301,11 +271,6 @@ impl<T: 'static> ITfEditSession_Impl for EditSession_Impl<T> {
 }
 
 impl TextServiceFactory {
-    /// 次の書き込み（`write_composition`）で composition を始める。
-    ///
-    /// ここでは文書に触れない。文字列を選んだまま composition だけを先に始めると、Chromium は選んだ
-    /// 文字列を入力中の文字列として扱い、選択を自分で消すエディターでは、後ろの文字を置き換えてしまう。
-    /// 開始と最初の文字列を 1 回の書き換えで行えば、選択の置き換えとして扱われる。
     #[tracing::instrument(skip(self))]
     pub fn start_composition(&self) -> Result<()> {
         self.close_rewrite_bar();
@@ -377,14 +342,10 @@ impl TextServiceFactory {
         )
     }
 
-    /// 再変換を取り消して元の文字列に書き戻す。
-    /// 文書の本文なので、記録（`instrument`）しない
     pub fn restore_text(&self, original: &str) -> Result<()> {
         self.write_composition(&[(original, Some(GUID_DISPLAY_ATTRIBUTE))], None, "", None)
     }
 
-    /// `committed` の分を確定して、残りを `text` と `subtext` にする。`set_clauses_after` と同じく
-    /// 1 回の書き換えで行う。
     #[tracing::instrument(skip(self))]
     pub fn set_text_after(&self, committed: &str, text: &str, subtext: &str) -> Result<()> {
         self.write_composition(
@@ -395,7 +356,6 @@ impl TextServiceFactory {
         )
     }
 
-    /// 読みを表示し、カーソルを先頭から `caret`（UTF-16 の単位）の位置に置く。
     #[tracing::instrument(skip(self))]
     pub fn set_reading(&self, text: &str, caret: i32) -> Result<()> {
         self.write_composition(
@@ -406,11 +366,6 @@ impl TextServiceFactory {
         )
     }
 
-    /// 文節を並べて表示する。注目文節は太い下線にし、カーソルはその終わりに置く。
-    /// `decided` が true の文節は下線を付けない。
-    /// `committed` は、今の文字列の先頭から確定して外す分（無ければ空）。同じキーの中で開始位置を
-    /// ずらした後にもう一度書き換えると、確定した文字列が消えるアプリがある（RichEdit）ので、
-    /// 1 回の書き換えで行う。
     #[tracing::instrument(skip(self))]
     pub fn set_clauses(
         &self,
@@ -423,8 +378,6 @@ impl TextServiceFactory {
         self.write_clauses(clauses, decided, focus, highlight, committed, None)
     }
 
-    /// 選択している `original` の上で composition を始めて、文節を並べる。選択が `original` で
-    /// なくなっていれば、文書に触れずに失敗する。文書の本文なので、記録（`instrument`）しない
     pub fn start_clauses_over(
         &self,
         original: &str,
@@ -440,8 +393,6 @@ impl TextServiceFactory {
         self.write_clauses(clauses, &[], focus, true, "", Some(replacing))
     }
 
-    /// 言い換えの対象を `text` に置き換えて確定する。開始と書き込みは 1 回の edit session で行う。
-    /// 選択か文章が変わっていれば、文書に触れずに失敗する。文書の本文なので、記録（`instrument`）しない
     pub fn replace_selection(&self, original: &str, text: &str) -> Result<()> {
         if original == text {
             return Ok(());
@@ -465,13 +416,11 @@ impl TextServiceFactory {
         self.end_composition()
     }
 
-    /// 選択を末尾に畳む。畳めたことを確かめられれば `true`。
     pub fn collapse_selection(&self) -> Result<bool> {
         let (tid, context) = {
             let text_service = self.borrow()?;
             (text_service.tid, text_service.context::<ITfContext>()?)
         };
-        // Chromium は、IME が変えた選択を画面に反映しないのに、読み直すと畳めたと答える
         if is_chromium(&context) {
             return Ok(false);
         }
@@ -533,8 +482,6 @@ impl TextServiceFactory {
         self.write_composition(&spans, Some(caret), committed, replacing)
     }
 
-    /// 入力中の文字列を書き換える。`spans` は (文字列, 表示属性)。`caret` が無ければ末尾に置く。
-    /// `replacing` は、composition を始めるときに選択されているはずのもの。
     fn write_composition(
         &self,
         spans: &[(&str, Option<GUID>)],
@@ -715,7 +662,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// `committed` の分を入力中の文字列から外して確定し、残りを `text` と `subtext` に書き換える。
     #[tracing::instrument(skip_all)]
     pub fn shift_start(&self, committed: &str, text: &str, subtext: &str) -> Result<()> {
         let text_service = self.borrow()?;
@@ -793,9 +739,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// アプリが composition を終わらせたとき（と `finish_composition`）の後始末。文書の文字列には触れない。
-    ///
-    /// 自分のものでなければ何もせず `false` を返す。
     pub fn drop_terminated_composition(
         &self,
         cookie: u32,
@@ -839,7 +782,6 @@ impl TextServiceFactory {
         Ok(true)
     }
 
-    /// composition を作らずに、`context` の選択範囲の位置を ui に伝える（入力モードの表示に使う）。
     pub fn update_pos_at_selection(&self, context: ITfContext) -> Result<()> {
         let tid = self.borrow()?.tid;
 

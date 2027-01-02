@@ -1,5 +1,3 @@
-//! `ConverterAPI/SpecialConversion/Unicode.swift`
-
 use swift_utils::StringUtils;
 
 use super::super::util::{drop_first, element, has_prefix_string, parse_int_radix16, to_isize};
@@ -9,7 +7,6 @@ use crate::input_management::ComposingCount;
 use crate::input_management::ComposingText;
 
 impl KanaKanjiConverter {
-    /// `unicodeCandidates(_:)`: unicode文字列`"uxxxx, Uxxxx, u+xxxx, U+xxxx"`を対応する記号に変換する関数
     #[must_use]
     pub fn unicode_candidates(&self, input_data: &ComposingText) -> Vec<Candidate> {
         let value0: crate::PValue = -10.0;

@@ -1,11 +1,7 @@
-//! `ConverterAPI/SpecialConversion/SpecialCandidateProvider.swift`
-
 use super::super::{Candidate, ConvertRequestOptions, KanaKanjiConverter};
 use crate::input_management::ComposingText;
 
-/// `protocol SpecialCandidateProvider`
 pub trait SpecialCandidateProvider: Send + Sync {
-    /// `provideCandidates(converter:inputData:options:)`
     fn provide_candidates(
         &self,
         converter: &KanaKanjiConverter,
@@ -14,7 +10,6 @@ pub trait SpecialCandidateProvider: Send + Sync {
     ) -> Vec<Candidate>;
 }
 
-/// `CalendarSpecialCandidateProvider`
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CalendarSpecialCandidateProvider;
 
@@ -31,7 +26,6 @@ impl SpecialCandidateProvider for CalendarSpecialCandidateProvider {
     }
 }
 
-/// `EmailAddressSpecialCandidateProvider`
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EmailAddressSpecialCandidateProvider;
 
@@ -46,7 +40,6 @@ impl SpecialCandidateProvider for EmailAddressSpecialCandidateProvider {
     }
 }
 
-/// `TypographySpecialCandidateProvider`
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TypographySpecialCandidateProvider;
 
@@ -61,7 +54,6 @@ impl SpecialCandidateProvider for TypographySpecialCandidateProvider {
     }
 }
 
-/// `UnicodeSpecialCandidateProvider`
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UnicodeSpecialCandidateProvider;
 
@@ -76,7 +68,6 @@ impl SpecialCandidateProvider for UnicodeSpecialCandidateProvider {
     }
 }
 
-/// `VersionSpecialCandidateProvider`
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VersionSpecialCandidateProvider;
 
@@ -91,7 +82,6 @@ impl SpecialCandidateProvider for VersionSpecialCandidateProvider {
     }
 }
 
-/// `TimeExpressionSpecialCandidateProvider`
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TimeExpressionSpecialCandidateProvider;
 
@@ -106,7 +96,6 @@ impl SpecialCandidateProvider for TimeExpressionSpecialCandidateProvider {
     }
 }
 
-/// `CommaSeparatedNumberSpecialCandidateProvider`
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommaSeparatedNumberSpecialCandidateProvider;
 

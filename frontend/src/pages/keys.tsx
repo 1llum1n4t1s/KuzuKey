@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { SlidersHorizontal, SquareStack } from "lucide-react";
-import { OptionSelect } from "@/components/option-select";
+import { knownValue, OptionSelect } from "@/components/option-select";
 import { LoadState, Page, Section, SettingCard, SettingRow, SubRow, SwitchRow } from "@/components/page";
 import { useConfig } from "@/lib/config";
 
@@ -30,12 +30,13 @@ const ON_OFF = [
 
 type Assignment = "muhenkan" | "henkan" | "ctrl_space" | "shift_space";
 
-const ASSIGNMENTS: { key: Assignment; label: string; options: { value: string; label: string }[] }[] = [
-    { key: "muhenkan", label: "無変換キー", options: ON_OFF },
-    { key: "henkan", label: "変換キー", options: ON_OFF },
+const ASSIGNMENTS: { key: Assignment; label: string; fallback: string; options: { value: string; label: string }[] }[] = [
+    { key: "muhenkan", label: "無変換キー", fallback: "ime-off", options: ON_OFF },
+    { key: "henkan", label: "変換キー", fallback: "ime-on", options: ON_OFF },
     {
         key: "ctrl_space",
         label: "Ctrl + Space",
+        fallback: "none",
         options: [
             { value: "none", label: "なし" },
             { value: "ime-toggle", label: "IME-オン/オフ" },
@@ -44,6 +45,7 @@ const ASSIGNMENTS: { key: Assignment; label: string; options: { value: string; l
     {
         key: "shift_space",
         label: "Shift + Space",
+        fallback: "other-width-space",
         options: [
             { value: "other-width-space", label: "別幅スペース" },
             { value: "ime-toggle", label: "IME-オン/オフ" },
@@ -64,6 +66,7 @@ export const Keys = () => {
         );
     }
     const keys = config.keys;
+    const template = knownValue(TEMPLATES, keys.template, "ms-ime");
 
     return (
         <Page note="変更は、数秒以内に反映されます">
@@ -78,7 +81,7 @@ export const Keys = () => {
                             <OptionSelect
                                 {...label}
                                 className="w-56"
-                                value={keys.template}
+                                value={template}
                                 options={TEMPLATES}
                                 onValueChange={(template) => change("keys", { template })}
                             />
@@ -97,11 +100,11 @@ export const Keys = () => {
                                             key={t.value}
                                             className={
                                                 "py-1 font-medium " +
-                                                (keys.template === t.value ? "font-bold text-foreground" : "")
+                                                (template === t.value ? "font-bold text-foreground" : "")
                                             }
                                         >
                                             {t.label}
-                                            {keys.template === t.value && "（選択中）"}
+                                            {template === t.value && "（選択中）"}
                                         </th>
                                     ))}
                                 </tr>
@@ -149,7 +152,7 @@ export const Keys = () => {
                                 <OptionSelect
                                     aria-labelledby={`${id}-${assignment.key}`}
                                     className="w-56"
-                                    value={keys[assignment.key]}
+                                    value={knownValue(assignment.options, keys[assignment.key], assignment.fallback)}
                                     options={assignment.options}
                                     onValueChange={(value) => change("keys", { [assignment.key]: value })}
                                 />

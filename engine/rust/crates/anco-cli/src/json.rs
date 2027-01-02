@@ -1,8 +1,5 @@
-//! `JSONEncoder`（`.prettyPrinted` + `.sortedKeys`）と `JSONDecoder` の、`anco evaluate` が使う範囲。
-
 use swift_utils::number_description::double_description;
 
-/// 出力する JSON の値
 #[derive(Clone, Debug)]
 pub enum Json {
     Object(Vec<(String, Json)>),
@@ -12,7 +9,6 @@ pub enum Json {
     Double(f64),
 }
 
-/// エンコードできない値（`EncodingError.invalidValue`）
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodingFailure(pub String);
 
@@ -103,17 +99,12 @@ fn write_value(value: &Json, indent: usize, out: &mut String) -> Result<(), Enco
     Ok(())
 }
 
-/// `JSONEncoder().encode(_:)`（`.prettyPrinted`, `.sortedKeys`）
-///
-/// # Errors
-/// 有限でない `Double` があるとき。
 pub fn encode(value: &Json) -> Result<String, EncodingFailure> {
     let mut out = String::new();
     write_value(value, 0, &mut out)?;
     Ok(out)
 }
 
-/// `EvaluationInputItem`
 #[derive(Clone, Debug, PartialEq)]
 pub struct EvaluationInputItem {
     pub query: String,
@@ -123,7 +114,6 @@ pub struct EvaluationInputItem {
     pub user_dictionary: Option<Vec<InputUserDictionaryItem>>,
 }
 
-/// `InputUserDictionaryItem`（`Subcommands`）
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputUserDictionaryItem {
     pub word: String,
@@ -271,10 +261,6 @@ fn decode_item(value: &serde_json::Value, path: &[String]) -> Result<EvaluationI
     })
 }
 
-/// `JSONDecoder().decode([EvaluationInputItem].self, from: data)`
-///
-/// # Errors
-/// 読めないとき。メッセージは `Error: ` の後ろに出す形（`DecodingError.…`）。
 pub fn decode_evaluation_items(data: &[u8]) -> Result<Vec<EvaluationInputItem>, String> {
     let bytes =
         kana_kanji_converter::file_system::decode_json_bytes(data).map_err(|_| data_corrupted())?;

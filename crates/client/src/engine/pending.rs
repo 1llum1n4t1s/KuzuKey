@@ -1,8 +1,3 @@
-//! server の応答が遅い間の入力。
-//!
-//! 応答の期限が切れても、打った文字をアプリに渡さない（ローマ字のまま文書に入る）。入力中の文字として手元に
-//! ためて表示し、server が応答するようになったら、ためた分をまとめて送って変換の続きに戻る。
-
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -29,19 +24,13 @@ use super::{
     user_action::UserAction,
 };
 
-/// 応答しない server を待ち続ける時間。超えたら、動いていないものとして扱う
 pub const PATIENCE: Duration = Duration::from_secs(30);
-/// 送り直しを試す間隔。打鍵のたびに待たせない
 const RETRY: Duration = Duration::from_millis(700);
 
-/// server に送れていない文字。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pending {
-    /// 打った文字。先に送れた分は `Composition::raw_input` にある
     pub tail: String,
-    /// `tail` の前に表示している文字列
     pub shown: String,
-    /// 確定を一度待たせた。続けて押されたら、表示しているまま確定する
     refused: bool,
     last_try: Instant,
 }
@@ -61,18 +50,15 @@ impl Pending {
     }
 }
 
-/// ためている間のキーの扱い。
 #[derive(Debug, PartialEq)]
 enum PendingKey {
     Type(String),
     Erase,
     Cancel,
     Commit,
-    /// アプリにも渡さず、何もしない
     Ignore,
 }
 
-/// `None` ならアプリに渡す。
 fn pending_key(
     action: Option<UserAction>,
     wide_digit: bool,
@@ -91,7 +77,6 @@ fn pending_key(
     })
 }
 
-/// 打った文字で入力を始める操作なら、その文字。
 pub fn starts_typing(actions: &[ClientAction]) -> Option<&str> {
     match actions {
         [ClientAction::StartComposition, ClientAction::AppendText(text)] => Some(text),
@@ -99,7 +84,6 @@ pub fn starts_typing(actions: &[ClientAction]) -> Option<&str> {
     }
 }
 
-/// 入力モードを切り替えるだけの操作なら、そのモード。
 pub fn switches_mode(actions: &[ClientAction]) -> Option<&InputMode> {
     match actions {
         [ClientAction::SetIMEMode(mode)] => Some(mode),
@@ -107,7 +91,6 @@ pub fn switches_mode(actions: &[ClientAction]) -> Option<&InputMode> {
     }
 }
 
-/// 失敗した操作の、打った文字。次の入力としてためる。
 pub fn typed_text(actions: &[ClientAction]) -> Option<&str> {
     actions.iter().find_map(|action| match action {
         ClientAction::AppendText(text)
@@ -121,7 +104,6 @@ pub fn typed_text(actions: &[ClientAction]) -> Option<&str> {
     })
 }
 
-/// 入力の末尾に足すだけの操作なら、表示を残したまま、足す文字をためる。
 pub fn continues_typing(
     composition: &Composition,
     mode: &InputMode,
@@ -144,7 +126,6 @@ pub fn continues_typing(
     })
 }
 
-/// server が動いていて、応答が遅いだけか。
 fn is_slow() -> bool {
     IMEState::get().is_ok_and(|state| state.is_slow(Instant::now()))
 }
@@ -171,12 +152,10 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 接続が無くても、ためる入力を始められるか。
     pub(crate) fn can_start_pending(&self) -> bool {
         is_slow()
     }
 
-    /// 接続が無くても、入力モードを切り替える。切り替えられたら `true`。
     pub(crate) fn switch_mode_while_slow(&self, mode: &InputMode) -> Result<bool> {
         if !is_slow() {
             return Ok(false);
@@ -190,7 +169,6 @@ impl TextServiceFactory {
         Ok(true)
     }
 
-    /// 打った `text` をためて、入力を始める。始められたら `true`。
     pub(crate) fn start_pending(&self, text: &str) -> bool {
         if !is_slow() {
             return false;
@@ -198,6 +176,7 @@ impl TextServiceFactory {
         let mode = IMEState::get().map_or(InputMode::Kana, |state| state.input_mode.clone());
         let pending = Pending::new(String::new(), typed(&mode, text));
         let shown = pending.text();
+        warn_on_error("read the surrounding text", self.update_context());
         let started = self
             .start_composition()
             .and_then(|()| self.set_text(&shown, ""));
@@ -218,7 +197,6 @@ impl TextServiceFactory {
         ok
     }
 
-    /// `pending` を入力中の状態として残し、送り直しを始める。
     pub(crate) fn store_pending(&self, pending: Pending) -> Result<()> {
         {
             let text_service = self.borrow()?;
@@ -236,20 +214,17 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// 打たなくても続きに戻れるように、時々送り直す。
     pub(crate) fn on_pending_timer(&self, hwnd: HWND) {
         if !self.is_pending() || !is_slow() {
             kill_timer(hwnd, TIMER_PENDING);
             return;
         }
-        // server の変換中の入力は全アプリで 1 つなので、ほかのアプリに移っている間は送らない
         let focused = !unsafe { GetFocus() }.is_invalid();
         if focused && !self.is_busy() && self.sync_pending(Wait::Short, RETRY / 2) {
             kill_timer(hwnd, TIMER_PENDING);
         }
     }
 
-    /// ためた分を送って、変換の続きに戻る。戻れたら `true`。
     fn sync_pending(&self, wait: Wait, interval: Duration) -> bool {
         let Some(pending) = self.pending() else {
             return true;
@@ -295,12 +270,10 @@ impl TextServiceFactory {
         Ok(pending_key(action, wide_digit, &mode))
     }
 
-    /// ためている間のキーを、アプリに渡さず扱うか。
     pub(crate) fn takes_pending_key(&self, wparam: WPARAM) -> Result<bool> {
         Ok(self.pending_key(wparam)?.is_some())
     }
 
-    /// ためている間のキーを扱う。`None` なら、続きに戻れたので、いつもどおり扱う。
     pub(crate) fn handle_pending_key(&self, wparam: WPARAM) -> Result<Option<bool>> {
         let Some(key) = self.pending_key(wparam)? else {
             return Ok(Some(false));
@@ -342,7 +315,6 @@ impl TextServiceFactory {
         self.set_text(&text.unwrap_or_default(), "")
     }
 
-    /// 表示しているまま、入力を終える。
     fn finish_pending(&self) {
         self.abandon_input(None);
         warn_on_error("close the candidate window", close_candidate_window());

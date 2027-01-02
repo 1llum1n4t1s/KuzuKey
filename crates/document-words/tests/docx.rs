@@ -25,7 +25,6 @@ fn zipped(entries: &[(&str, &str)]) -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
-/// 本文の部品を `target` と指す `_rels/.rels`
 fn relationships(namespace: &str, target: &str) -> String {
     format!(
         r#"<Relationships><Relationship Id="rId2" Type="{namespace}/metadata" Target="docProps/app.xml"/><Relationship Id="rId1" Type="{namespace}/officeDocument" Target="{target}"/></Relationships>"#

@@ -1,5 +1,3 @@
-//! `ConverterAPI/KanaKanjiConverter.swift` の候補を作る関数（重複除去・英語・予測・付加的な候補）
-
 use std::collections::{HashMap, HashSet};
 
 use swift_utils::character::swift_uppercased;
@@ -19,7 +17,6 @@ use crate::conversion_algorithms::post_composition_prediction_candidate::PostCom
 use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::input_management::{ComposingCount, ComposingText, InputPiece, InputStyle};
 
-/// `String` の `<`（正規化した上でのコードポイント順）
 fn string_less(a: &str, b: &str) -> bool {
     nfc(a) < nfc(b)
 }
@@ -35,14 +32,12 @@ fn ruby_of_characters(input_data: &ComposingText) -> String {
         .collect()
 }
 
-/// `Character.isASCII`
 pub(crate) fn is_ascii_character(character: &Character) -> bool {
     let text = character.as_str();
     text == "\r\n" || (text.len() == 1 && text.is_ascii())
 }
 
 impl KanaKanjiConverter {
-    /// `getSpecialCandidate(_:options:)`: 賢い変換候補を生成する関数。
     pub(crate) fn get_special_candidate(
         &self,
         input_data: &ComposingText,
@@ -55,7 +50,6 @@ impl KanaKanjiConverter {
             .collect()
     }
 
-    /// `getUniqueCandidate(_:seenCandidates:)`: 変換候補の重複を除去する関数。
     pub(crate) fn get_unique_candidate(
         candidates: impl IntoIterator<Item = Candidate>,
         seen_candidates: &HashSet<String>,
@@ -83,12 +77,10 @@ impl KanaKanjiConverter {
         result
     }
 
-    /// `Set(candidates.map(\.text))`
     pub(crate) fn text_set<'a>(texts: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
         texts.into_iter().map(key_of).collect()
     }
 
-    /// `getUniquePostCompositionPredictionCandidate(_:seenCandidates:)`
     pub(crate) fn get_unique_post_composition_prediction_candidate(
         candidates: impl IntoIterator<Item = PostCompositionPredictionCandidate>,
         seen_candidates: &HashSet<String>,
@@ -113,7 +105,6 @@ impl KanaKanjiConverter {
         result
     }
 
-    /// `mergeStableCandidates(stableCandidates:otherCandidates:limit:)`
     pub(crate) fn merge_stable_candidates(
         stable_candidates: &[Candidate],
         other_candidates: &[Candidate],
@@ -140,7 +131,6 @@ impl KanaKanjiConverter {
         unique_stable_candidates
     }
 
-    /// `getEnglishDictionaryCandidates(ruby:inputCount:penalty:)`: 英字readingを持つ辞書候補を取得する。
     pub fn get_english_dictionary_candidates(
         &mut self,
         ruby: &str,
@@ -180,7 +170,6 @@ impl KanaKanjiConverter {
         )
     }
 
-    /// `getForeignPredictionCandidate(inputData:language:penalty:)`: 外国語への予測変換候補を生成する関数
     pub(crate) fn get_foreign_prediction_candidate(
         &mut self,
         input_data: &ComposingText,
@@ -281,7 +270,6 @@ impl KanaKanjiConverter {
         )
     }
 
-    /// `getPredictionCandidate(_:composingText:options:prefixText:)`: 予測変換候補を生成する関数
     pub(crate) fn get_prediction_candidate(
         &mut self,
         best_candidate_data_for_prediction: CandidateData,
@@ -418,7 +406,6 @@ impl KanaKanjiConverter {
         vec![first_candidate]
     }
 
-    /// `getTopLevelAdditionalCandidate(_:options:)`: トップレベルに追加する付加的な変換候補を生成する関数
     pub(crate) fn get_top_level_additional_candidate(
         &mut self,
         input_data: &ComposingText,
@@ -439,7 +426,6 @@ impl KanaKanjiConverter {
         candidates
     }
 
-    /// `getKatakanaScore(_:)`: 部分がカタカナである可能性を調べる。小さいほどよい。
     pub(crate) fn get_katakana_score(katakana: &str) -> PValue {
         let mut score: PValue = 1.0;
         for c in characters(katakana) {
@@ -454,7 +440,6 @@ impl KanaKanjiConverter {
         score
     }
 
-    /// `getAdditionalCandidate(_:options:)`: 付加的な変換候補を生成する関数
     pub(crate) fn get_additional_candidate(
         input_data: &ComposingText,
         options: &ConvertRequestOptions,
@@ -551,7 +536,6 @@ impl KanaKanjiConverter {
         candidates
     }
 
-    /// `prefixText(of:)`: `Candidate.text` がテンプレート展開済みでも、辞書内の表記を使って制約できるようにする。
     pub(crate) fn prefix_text_of(candidate: &Candidate) -> String {
         let dictionary_text: String = candidate
             .data
@@ -565,7 +549,6 @@ impl KanaKanjiConverter {
         }
     }
 
-    /// `candidates(_:matchingPrefix:)`
     pub(crate) fn candidates_matching_prefix(
         candidates: Vec<Candidate>,
         prefix_text: Option<&str>,
@@ -579,7 +562,6 @@ impl KanaKanjiConverter {
             .collect()
     }
 
-    /// `prepareCandidateForResult(_:prefixCandidate:)`: 確定済みのテンプレート部分は再展開せず、その表示を維持して残りだけを展開する。
     pub(crate) fn prepare_candidate_for_result(
         &self,
         candidate: &mut Candidate,
@@ -599,13 +581,11 @@ impl KanaKanjiConverter {
         candidate.parse_template();
     }
 
-    /// `result.data` の読みを連結する（`checkRuby` 用）
     pub(crate) fn ruby_of_data(data: &[DicdataElement]) -> String {
         data.iter().map(|element| element.ruby.as_str()).collect()
     }
 }
 
-/// `"..." .contains(c)`: `String.contains(Character)`（書記素単位で一致）
 fn character_in(character: &Character, set: &str) -> bool {
     characters(set).iter().any(|c| c == character)
 }

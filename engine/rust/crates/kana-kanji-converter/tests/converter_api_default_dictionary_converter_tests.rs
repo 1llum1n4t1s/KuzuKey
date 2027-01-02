@@ -1,8 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/ConverterTests/ConverterTests.swift` の移植（16 件）。期待値は元のまま。
-//!
-//! 元の `KanaKanjiConverter.withDefaultDictionary()` は標準辞書の場所を直接渡して再現する。
-//! `testMozcEvaluationData` は元が macOS/iOS 系限定（`#if os(macOS) || ...`）で、ネットワークから評価データを取るため移していない。
-//! `MozcCommand` は `converter_api_mozc_command_tests.rs` にある。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -916,7 +911,6 @@ fn test_verbal_accuracy() {
     accuracy_run("test_verbal_accuracy", VERBAL_CASES, false);
 }
 
-/// MIDベースの文節単位計算でどれだけ同音異義語の判断が向上しているか確認する。
 #[test]
 fn test_meaning_based_conversion_accuracy() {
     let mut score = 0.0_f64;

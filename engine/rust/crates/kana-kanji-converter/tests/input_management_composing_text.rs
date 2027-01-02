@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/InputManagement/ComposingTextTests.swift`
-//!
-//! 期待値は元のまま。Swift の `Dictionary` リテラルは、書いた順のペアの列で渡す。
-
 use std::error::Error;
 
 use kana_kanji_converter::input_management::{
@@ -28,7 +24,6 @@ fn vc(s: &str) -> ValueElement {
     ValueElement::Character(ch(s))
 }
 
-/// `ComposingText.InputElement(character:inputStyle:)`
 fn el(s: &str, style: &InputStyle) -> InputElement {
     InputElement::from_character(ch(s), style.clone())
 }

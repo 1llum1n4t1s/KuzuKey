@@ -63,7 +63,6 @@ fn a_missing_shared_string_table_is_not_an_error_but_a_broken_one_is() {
     assert!(xlsx::text(&zipped(&broken), 100).is_err());
 }
 
-/// 1 枚のシートに `cells` を置いたブック。`shared` は共有の文字列の表
 fn workbook(shared: Option<&str>, cells: &str) -> Vec<u8> {
     let sheet = format!("<worksheet><sheetData><row>{cells}</row></sheetData></worksheet>");
     let mut entries = vec![
@@ -117,7 +116,6 @@ fn numeric_references_and_cdata_are_text() {
     );
 }
 
-/// 関係の種類の末尾と、指す先の一覧から作る `.rels`
 fn relationships(targets: &[(&str, &str)]) -> String {
     let body: String = targets
         .iter()

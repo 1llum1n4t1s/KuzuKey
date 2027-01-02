@@ -19,7 +19,6 @@ use crate::engine::{ipc_service::is_timeout, state::IMEState};
 
 use super::{edit_session::edit_session, factory::TextServiceFactory};
 
-/// 入力を履歴にも学習にも残さない欄の種類
 const PRIVATE_SCOPES: [InputScope; 6] = [
     IS_PASSWORD,
     IS_PRIVATE,
@@ -29,7 +28,6 @@ const PRIVATE_SCOPES: [InputScope; 6] = [
     IS_ALPHANUMERIC_PIN_SET,
 ];
 
-/// `range` の欄がパスワードなどか。欄の種類を読めなければ、普通の欄とみなす。
 pub(super) unsafe fn is_private_field(context: &ITfContext, cookie: u32, range: &ITfRange) -> bool {
     let read = || -> windows::core::Result<bool> {
         let property = context.GetAppProperty(&GUID_PROP_INPUTSCOPE)?;
@@ -50,7 +48,6 @@ pub(super) unsafe fn is_private_field(context: &ITfContext, cookie: u32, range: 
     read().unwrap_or(false)
 }
 
-/// server に送る (後ろの文, 私的な欄か)。`saved` は入力中に保存してある値（入力中でなければ `None`）。
 fn context_to_send(
     saved: Option<&(String, bool)>,
     read_following: String,
@@ -62,7 +59,6 @@ fn context_to_send(
     }
 }
 
-/// 文章の切れ端を読む。切り口で割れたサロゲートは捨てる。
 fn decode_surrounding(units: &[u16]) -> String {
     char::decode_utf16(units.iter().copied())
         .filter_map(Result::ok)

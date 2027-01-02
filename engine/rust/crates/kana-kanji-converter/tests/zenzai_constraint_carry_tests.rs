@@ -1,5 +1,3 @@
-//! 前の打鍵で選んだ候補を、次の変換の制約へ引き継ぐ範囲（ADR-032。本家と違う挙動）
-
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::zenz_candidate_evaluator::KeptKatakanaWord;
 use kana_kanji_converter::conversion_algorithms::zenzai::{
     PrefixConstraint, ZenzaiCache, word_split_by_model,
@@ -56,7 +54,6 @@ fn displayed(cache: &ZenzaiCache, convert_target: &str) -> String {
     String::from_utf8_lossy(&cache.get_display_constraint(&next).constraint).into_owned()
 }
 
-/// ローマ字の打ちかけの間は、最後の語も残して前の先頭の候補を見せる（ADR-051）
 #[test]
 fn test_display_constraint_keeps_the_last_word() {
     let words = [("今日", "キョウ"), ("は", "ハ"), ("いい", "イイ")];
@@ -72,7 +69,6 @@ fn test_display_constraint_keeps_the_last_word() {
     assert_eq!(displayed(&cache, "きょうk"), "今日");
 }
 
-/// `draft` の語に戻した表記（切っていないなら `None`）
 fn kept(
     draft: &[(&str, &str)],
     carried: &[(&str, &str)],
@@ -135,8 +131,6 @@ fn test_latin_word_must_not_split_kanji_word() {
     assert_eq!(kept(&runtime, &pieces, none), None);
 }
 
-/// 最後の語は、比べる相手の語の終わりより先に終われないので、切り直しにならない。
-/// `all_zenzai` は、最後の語だけが英字・読みのままのカタカナのときは、制約なしの変換を作らない（ADR-051）
 #[test]
 fn test_last_word_never_splits_a_word() {
     let none = DicdataElementMetadata::EMPTY;

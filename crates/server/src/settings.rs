@@ -1,7 +1,3 @@
-//! `%APPDATA%\KuzuKey\settings.json` のうち、server が使う項目を読む。
-//!
-//! 読むだけで、書き戻さない。`shared::AppConfig` は 1 項目でも読めないと全体を捨てるので使わない。
-
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -13,30 +9,19 @@ use crate::charset::Charset;
 pub struct ZenzaiSettings {
     pub enable: bool,
     pub profile: String,
-    /// 入力履歴の学習（`learning.enable`）。設定が無いときは有効。
     pub learning: bool,
-    /// 何回確定したら覚えるか（`learning.threshold`。1〜10）。設定が無いときは 1。
     pub learning_threshold: u32,
-    /// 訂正の記録（`learning.record_corrections`）。設定が無いときは無効。
     pub record_corrections: bool,
-    /// ライブ変換（`input.live_conversion`）。設定が無いときは有効。
     pub live_conversion: bool,
-    /// ローマ字立ち直り（`input.roman_recovery`）。設定が無いときは有効。
     pub roman_recovery: bool,
-    /// 打ち間違いの補正（`input.typo_correction`）。設定が無いときは有効。
     pub typo_correction: bool,
-    /// 校正支援（`input.proofreading`）。設定が無いときは有効。
     pub proofreading: bool,
-    /// 読みをそのまま書いた候補を、種類ごとに出すか（`candidates`）。設定が無いときはローマ字だけ出さない。
     pub hiragana: bool,
     pub katakana: bool,
     pub half_katakana: bool,
     pub romaji: bool,
-    /// 候補に使う文字の範囲（`candidates.charset`）。
     pub charset: Charset,
-    /// 入力中の予測候補（`candidates.prediction`）。設定が無いときは有効。
     pub prediction: bool,
-    /// 変換候補の数字を、打った幅にかかわらず半角にする（`candidates.number_width` が `half`）。
     pub half_numbers: bool,
 }
 
@@ -64,7 +49,6 @@ impl Default for ZenzaiSettings {
 }
 
 impl ZenzaiSettings {
-    /// 読めた項目だけを上書きする。欠けた項目や壊れた JSON では、今の値を保つ。
     pub fn apply_json(&mut self, json: &[u8]) {
         let value: Value = match serde_json::from_slice(shared::strip_bom(json)) {
             Ok(value) => value,
@@ -114,17 +98,14 @@ impl ZenzaiSettings {
                 *item = show;
             }
         }
-        if let Some(charset) = candidates["charset"].as_str().and_then(Charset::parse) {
-            self.charset = charset;
+        if let Some(charset) = candidates["charset"].as_str() {
+            self.charset = Charset::parse(charset).unwrap_or_default();
         }
-        match candidates["number_width"].as_str() {
-            Some("half") => self.half_numbers = true,
-            Some("typed") => self.half_numbers = false,
-            _ => {}
+        if let Some(width) = candidates["number_width"].as_str() {
+            self.half_numbers = width == "half";
         }
     }
 
-    /// ファイルがあるのに読めなかったときは `false`（今の値を保つ。後で読み直す）。
     pub fn load(&mut self, path: &Path) -> bool {
         match std::fs::read(path) {
             Ok(json) => self.apply_json(&json),
@@ -137,19 +118,13 @@ impl ZenzaiSettings {
     }
 }
 
-/// client が使う設定。
 #[derive(Debug, PartialEq, Eq)]
 pub struct ClientSettings {
     pub live_conversion: bool,
-    /// `keys` の JSON
     pub keys_json: String,
-    /// このアプリの最初の入力モードが「ひらがな」
     pub start_in_kana: bool,
-    /// 文章を選択したとき「言い換え」ボタンを出す（言い換えが使えるかは含まない）
     pub rewrite_button: bool,
-    /// 日本語の文章の翻訳先（`rewrite.translate_to`）。無い・知らない値は英語
     pub translate_to: RewriteStyle,
-    /// 「外観」のテーマ・フォントの名前と太字。候補ウィンドウと同じ読み方をする
     pub theme: String,
     pub font_family: String,
     pub bold: bool,
@@ -171,10 +146,6 @@ impl Default for ClientSettings {
     }
 }
 
-/// `app`（exe の名前）で読み込まれた client が使う設定。ファイルが無い・壊れているときは既定値。
-///
-/// # Errors
-/// ファイルがあるのに読めないとき。既定値を返すと client がそれを使い続けるので、尋ね直させる。
 pub fn client_settings(path: Option<&Path>, app: &str) -> std::io::Result<ClientSettings> {
     let Some(path) = path else {
         return Ok(ClientSettings::default());
@@ -222,17 +193,13 @@ pub fn client_settings(path: Option<&Path>, app: &str) -> std::io::Result<Client
     })
 }
 
-/// ユーザー辞書の同期の設定（`dictionary_sync`）。項目ごとに読み、無い項目・型が違う項目は無効（既定）にする。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DictionarySyncSettings {
     pub enable: bool,
-    /// 利用者が選んだフォルダー（`KuzuKey\UserDictionary` を付ける前）。
     pub folder: String,
-    /// Google ドライブの接続の番号。空でなければ Google ドライブ、空なら `folder`。
     pub drive_connection: String,
 }
 
-/// ファイルが無い・壊れているときは無効（既定）。ファイルがあるのに読めないときは `None`（今の状態を変えない）。
 pub fn dictionary_sync_settings(path: Option<&Path>) -> Option<DictionarySyncSettings> {
     let Some(path) = path else {
         return Some(DictionarySyncSettings::default());
@@ -261,18 +228,14 @@ fn dictionary_sync_settings_from(bytes: &[u8]) -> DictionarySyncSettings {
     }
 }
 
-/// 言い換えがオンか（`rewrite.enable`）。読み方は `enabled`。
 pub fn rewrite_enabled(path: Option<&Path>) -> Option<bool> {
     enabled(path, "rewrite")
 }
 
-/// ニューラル変換が有効か（`zenzai.enable`）。読み方は `enabled`。
 pub fn neural_enabled(path: Option<&Path>) -> Option<bool> {
     enabled(path, "zenzai")
 }
 
-/// `section` の `enable`。ファイルや項目が無い・型が違う・壊れているときはオフ。
-/// ファイルがあるのに読めないときは `None`（今の状態を変えない）。
 fn enabled(path: Option<&Path>, section: &str) -> Option<bool> {
     let Some(path) = path else {
         return Some(false);
@@ -292,7 +255,6 @@ pub fn default_settings_path() -> Option<PathBuf> {
     shared::settings_path()
 }
 
-/// 入力の履歴の場所（`%LOCALAPPDATA%\KuzuKey\history.json`）。
 pub fn default_history_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(|local| PathBuf::from(local).join("KuzuKey").join("history.json"))
@@ -441,17 +403,12 @@ mod tests {
         assert_eq!(settings.charset, Charset::ShiftJis);
         settings.apply_json(br#"{"candidates":{"katakana":false,"charset":"x"}}"#);
         assert_eq!(kinds(&settings), (false, false, false, true));
-        assert_eq!(settings.charset, Charset::ShiftJis);
-    }
-
-    #[test]
-    fn reads_candidate_number_width() {
-        let mut settings = ZenzaiSettings::default();
+        assert_eq!(settings.charset, Charset::NoIvs);
         assert!(!settings.half_numbers);
         settings.apply_json(br#"{"candidates":{"number_width":"half"}}"#);
         assert!(settings.half_numbers);
         settings.apply_json(br#"{"candidates":{"number_width":"x"}}"#);
-        assert!(settings.half_numbers);
+        assert!(!settings.half_numbers);
         settings.apply_json(br#"{"candidates":{"number_width":"typed"}}"#);
         assert!(!settings.half_numbers);
     }

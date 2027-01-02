@@ -1,15 +1,9 @@
-//! `anco`: the pure Rust build of the original `anco` CLI (lifted from the front door).
-//!
-//! Hands the raw arguments to `anco-cli`, prints what it prints and exits with its code.
-
 use std::io::{BufReader, stderr, stdin, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anco_cli::{Environment, Io, Outcome};
 
-/// Where the original's dictionary bundle is: `RUST_ANYTHING_DICTIONARY_BUNDLE` if set, else the
-/// release build of the original next to this repository (ADR-020 passes the folder in).
 fn bundle_directory() -> PathBuf {
     if let Some(path) = std::env::var_os("RUST_ANYTHING_DICTIONARY_BUNDLE") {
         return PathBuf::from(path);

@@ -39,50 +39,38 @@ pub mod utils;
 
 #[derive(Debug)]
 pub enum UserEvent {
-    /// 候補ページが測った内容の大きさ（CSS px）と、そのとき描いていた内容の番号。
     Resize {
         width: f64,
         height: f64,
-        /// 語釈の面を出したときに増える分。位置を決めるときだけ見込む。
         extra: LogicalSize<f64>,
         seq: u64,
     },
-    /// 候補ページの読み込みが終わった。
     Ready,
-    /// 入力モード表示のページの読み込みが終わった。
     IndicatorReady,
-    /// 入力モード表示を出してから時間がたった。値は出したときの世代。
     HideIndicator(u64),
-    /// パイプの待ち受けが終わった。
     PipeClosed,
     WindowAction(WindowAction),
-    /// ×を押した。
     Forget {
         index: i32,
         text: String,
     },
-    /// ×を知らせてから `FORGET_TIMEOUT` が過ぎた。
     ForgetUnanswered {
         number: u32,
         index: i32,
         text: String,
     },
-    /// ×を押した候補の記憶を消し終えた（消せなかったときも）。
     ForgetFinished {
         index: i32,
         text: String,
         response: shared::proto::ForgetCandidateResponse,
     },
-    /// WebView2 のプロセスが落ちた。
     WebViewFailed(recovery::Page),
-    /// 候補の行をクリックした。`choice` はページに渡した番号。
     Choose {
         choice: u64,
         index: i32,
     },
 }
 
-/// 候補ページ（JS）が `window.ipc.postMessage` で送るメッセージ。
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum PageMessage {
@@ -105,25 +93,17 @@ enum PageMessage {
     },
 }
 
-/// ×を知らせてから、一覧の送り直しを待つ時間。client が server を待つ 3 秒より長くする。
 const FORGET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// 上に出す側を決めるときに見込む、一覧の高さ（CSS px。案の箱の高さの上限）。箱が出て伸びても、
-/// 決めた側を変えないため。
 const ABOVE_RESERVED_HEIGHT: f64 = 300.0;
 
-/// クリックで選べる一覧の状態。
 #[derive(Default)]
 struct ChoiceState {
-    /// 今の一覧の番号と、知らせる先。
     current: Option<(u64, Choice)>,
-    /// 最後に振った番号。
     last_id: u64,
 }
 
 impl ChoiceState {
-    /// 知らせる先が変わったら番号を振り直して、ページへ送るスクリプトを返す。client の世代は別の
-    /// アプリと重なり得るので、ページとのやり取りにはこの番号を使う。
     fn set(&mut self, choice: Option<Choice>) -> Option<String> {
         if self.current.map(|(_, current)| current) == choice {
             return None;
@@ -142,7 +122,6 @@ impl ChoiceState {
         }
     }
 
-    /// ページが送った番号が今の一覧なら、知らせる先を返す。
     fn target(&self, id: u64) -> Option<Choice> {
         self.current
             .filter(|(current, _)| *current == id)
@@ -150,8 +129,6 @@ impl ChoiceState {
     }
 }
 
-/// 候補をクリックしたことを、client の窓へ知らせる。`message` が 0（登録の失敗）なら何もしない。
-/// 返すのは、知らせたか。
 fn post_choice(message: u32, choice: Choice, index: i32) -> bool {
     if message == 0 {
         return false;
@@ -175,7 +152,6 @@ fn post_choice(message: u32, choice: Choice, index: i32) -> bool {
     true
 }
 
-/// 入力モード表示を出したり隠したりした世代。隠す予約は、そのあと世代が進んでいれば無効。
 #[derive(Default)]
 struct IndicatorGeneration(u64);
 
@@ -190,56 +166,31 @@ impl IndicatorGeneration {
     }
 }
 
-/// 候補ウィンドウの状態。
 #[derive(Default)]
 struct CandidateState {
-    /// client から Show が来て、まだ Hide が来ていない。
     show_requested: bool,
-    /// 候補の件数。
     count: usize,
-    /// 最新の候補（JSON）。ページの読み込み後に送り直す。
     candidates: String,
-    /// 各候補が学習で覚えた語を含むか（JSON）。
     learned: String,
-    /// 各候補の語釈（JSON。載っている候補が無ければ空の配列）。
     glosses: String,
-    /// 語釈を最後に引いたときの読み。
     readings: Vec<String>,
-    /// 語釈を最後に引いたときの、語釈を出す設定。
     show_gloss: bool,
-    /// 各候補に添える、校正支援の説明（JSON。どの候補にも無ければ空の配列）。
     notes: String,
-    /// 最新の選択位置。負の値は、選択モードではない。
     selection: i32,
-    /// 候補一覧を横に広げている。
     expanded: bool,
-    /// 最後にページへ送った内容の番号。
     sent_seq: u64,
-    /// 窓の大きさに反映した内容の番号。
     applied_seq: u64,
-    /// 最後の入力位置（物理 px）。
     caret: Option<RECT>,
-    /// 一覧を入力位置の上に出す（言い換え）。
     above: bool,
-    /// 上に出す一覧で決めた側（上なら true）。窓を隠すまで保つ。
     side: Option<bool>,
-    /// クリックで選べる一覧の状態。
     choice: ChoiceState,
-    /// ×を押したことを知らせる先。無ければ、server に直接頼む。
     forget: Option<Choice>,
-    /// ×を知らせた回数。
     forgets: u32,
-    /// ×を知らせて、一覧の送り直しを待っている間は、その番号。同じ一覧が届いても描き直す（ページは押した×を消している）。
     awaiting: Option<u32>,
-    /// 一覧の右に出す箱（JSON。無ければ null）。
     detail: String,
-    /// 内容の大きさ（CSS px）。
     size: LogicalSize<f64>,
-    /// 位置を決めるときに、大きさに足して見込む分。
     extra: LogicalSize<f64>,
-    /// 入力位置のモニターの作業領域の幅（CSS px）。
     max_width: f64,
-    /// Windows の「テキストのサイズ」の倍率。WebView2 はモニターの拡大率にこれを掛けて描く。
     text_scale: f64,
 }
 
@@ -249,7 +200,6 @@ impl CandidateState {
         self.sent_seq
     }
 
-    /// 最新の一覧の `index` 番目が `text` か。
     fn lists(&self, index: i32, text: &str) -> bool {
         let candidates: Vec<String> = serde_json::from_str(&self.candidates).unwrap_or_default();
         usize::try_from(index)
@@ -258,7 +208,6 @@ impl CandidateState {
             .is_some_and(|shown| shown == text)
     }
 
-    /// 最新の内容をページへ送り直すスクリプト。
     fn content_script(&self) -> String {
         let seq = self.sent_seq;
         let mut script = format!(
@@ -273,7 +222,6 @@ impl CandidateState {
         script
     }
 
-    /// 出すのは、大きさを最新の内容に合わせてから（古い大きさのまま一瞬出ないようにする）。
     fn sync_visibility(&self, window: &Window) {
         let hwnd = HWND(window.hwnd() as *mut std::ffi::c_void);
         if !self.show_requested || self.count == 0 {
@@ -283,13 +231,10 @@ impl CandidateState {
         }
     }
 
-    /// 窓の大きさが、出している最新の内容に合っている。
     fn settled(&self) -> bool {
         self.show_requested && self.count > 0 && self.applied_seq >= self.sent_seq
     }
 
-    /// 上に出す一覧の側（上なら true）。覚えて動かさなくするのは、大きさが内容に合ってから
-    /// （前の内容や空の一覧の高さで決めると、入らない側に出したままになる）。
     fn side(&mut self, work: &RECT, caret: &RECT, scale: f64) -> Option<bool> {
         if !self.above || self.side.is_some() {
             return self.side;
@@ -303,7 +248,6 @@ impl CandidateState {
         side
     }
 
-    /// 入力位置と大きさから、位置と大きさを適用する。
     fn place(&mut self, window: &Window) {
         let window_size = window_size(self.size, self.text_scale);
         if let Some(caret) = self.caret {
@@ -323,12 +267,10 @@ impl CandidateState {
     }
 }
 
-/// 内容の大きさ（CSS px）を、窓の大きさ（論理 px）にする。
 fn window_size(content: LogicalSize<f64>, text_scale: f64) -> LogicalSize<f64> {
     LogicalSize::new(content.width * text_scale, content.height * text_scale)
 }
 
-/// 物理 px の幅を、ページの CSS px にする。
 fn css_width(physical: f64, monitor_scale: f64, text_scale: f64) -> f64 {
     physical / (monitor_scale * text_scale)
 }
@@ -397,8 +339,6 @@ fn build_indicator_webview(
     Ok(webview)
 }
 
-/// `caret` のあるモニターの拡大率。位置を決めるモニター（`work_area`）と必ず同じにする
-/// （モニターの境目では、`caret` の角の点が別のモニターに入ることがある）。
 fn scale_factor_at(window: &Window, caret: &RECT) -> f64 {
     let work = work_area(caret);
     window

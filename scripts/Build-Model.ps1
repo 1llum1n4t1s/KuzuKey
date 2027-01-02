@@ -1,8 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-# テストと測定に使う変換モデル（Mitsume v1）を target/model に取得する（docs/agents/mitsume-model.md）。
-# 取得するものは crates/server/src/neural_model.rs の FILES と合わせる。
 $output = Join-Path (Split-Path $PSScriptRoot -Parent) 'target/model'
 $nano = 'https://huggingface.co/sizumita/mitsume-v1-nano/resolve/439969321d08f1a198bb0ce77cb933d98b35bd3f'
 $medium = 'https://huggingface.co/sizumita/mitsume-v1-medium/resolve/45bda2ec1a10bc71b407940744a03b692f7b5fe8'

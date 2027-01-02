@@ -7,10 +7,8 @@ import { Section, SettingCard, SettingRow, SubRow } from "@/components/page";
 import { useFlushOnClose } from "@/lib/close";
 import type { AppConfig } from "@/lib/config";
 
-/** 入力が止まってから保存するまでの時間 */
 const SAVE_DELAY_MS = 600;
 
-/** 「変換」の、ニューラル変換を使うかどうかと変換プロファイル。 */
 export function ZenzaiSettings({
     config,
     save,

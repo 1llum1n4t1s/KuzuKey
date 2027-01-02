@@ -1,4 +1,3 @@
-//! 標準入力の英単語（1 行に 1 語）を、`単語<TAB>片仮名の読み` にして出す。
 
 use std::io::{BufRead as _, Write as _};
 

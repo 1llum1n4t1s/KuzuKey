@@ -51,13 +51,11 @@ pub const DISPLAY_ATTRIBUTE: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
     bAttr: TF_ATTR_TARGET_CONVERTED,
 };
 
-/// 注目文節は太い下線にする
 pub const DISPLAY_ATTRIBUTE_TARGET: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
     fBoldLine: TRUE,
     ..DISPLAY_ATTRIBUTE
 };
 
-/// `bAttr` を見て描くアプリが、注目文節と区別できるようにする
 pub const DISPLAY_ATTRIBUTE_CONVERTED: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE {
     bAttr: TF_ATTR_CONVERTED,
     ..DISPLAY_ATTRIBUTE
@@ -65,13 +63,11 @@ pub const DISPLAY_ATTRIBUTE_CONVERTED: TF_DISPLAYATTRIBUTE = TF_DISPLAYATTRIBUTE
 
 pub const TEXTSERVICE_LANGBARITEMSINK_COOKIE: u32 = 0;
 
-/// この DLL の HMODULE。ポインターは `Sync` でないので、整数で持つ
 static DLL_INSTANCE: OnceLock<usize> = OnceLock::new();
 
 pub struct DllModule;
 
 impl DllModule {
-    /// `DllMain` の attach で 1 度だけ呼ぶ。
     pub fn set(hinst: HMODULE) -> Result<()> {
         DLL_INSTANCE
             .set(hinst.0 as usize)

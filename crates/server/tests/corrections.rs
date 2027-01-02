@@ -1,5 +1,3 @@
-//! 訂正の記録（`corrections.jsonl`）。同梱する辞書を使う。
-
 use std::path::PathBuf;
 
 use kuzukey_server::engine::Engine;
@@ -15,14 +13,12 @@ use common::Home;
 const ON: &str =
     r#"{"learning":{"enable":false,"record_corrections":true},"candidates":{"prediction":false}}"#;
 
-/// 設定を置いた一時フォルダーと、それを使う Engine
 fn setup(name: &str, settings: &str) -> (Home, Engine) {
     let home = Home::new(name, settings);
     let engine = home.engine();
     (home, engine)
 }
 
-/// 一時フォルダーの訂正の記録
 trait Records {
     fn file(&self) -> PathBuf;
     fn records(&self, engine: &mut Engine) -> Vec<Value>;
@@ -33,7 +29,6 @@ impl Records for Home {
         self.path().join("corrections.jsonl")
     }
 
-    /// 保存して、記録を古い順に読む
     fn records(&self, engine: &mut Engine) -> Vec<Value> {
         engine.save_learning();
         std::fs::read_to_string(self.file())
@@ -53,7 +48,6 @@ fn start(engine: &mut Engine, keys: &str, private: bool) -> Vec<Suggestion> {
         .unwrap()
 }
 
-/// 先頭と違い、読み全体を使う候補
 fn other(suggestions: &[Suggestion]) -> (usize, &Suggestion) {
     suggestions
         .iter()
@@ -63,7 +57,6 @@ fn other(suggestions: &[Suggestion]) -> (usize, &Suggestion) {
         .unwrap()
 }
 
-/// 「紙」以外を選んで確定する
 fn correct(engine: &mut Engine, private: bool) -> (String, String, usize) {
     let suggestions = start(engine, "kami", private);
     let (index, chosen) = other(&suggestions);

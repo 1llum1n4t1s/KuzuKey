@@ -1,5 +1,3 @@
-//! 単語どうしの相性の表（ADR-036・ADR-037・ADR-039）。
-
 use std::fs;
 
 use kana_kanji_converter::dictionary_management::affinity::{
@@ -14,7 +12,6 @@ const WEIGHTS: Weights = Weights {
     far_cap: 2.5,
 };
 
-/// 単語が並んだ後の、左の内容語
 fn after(roles: &[Role]) -> LeftWords {
     roles
         .iter()

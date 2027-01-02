@@ -1,7 +1,3 @@
-//! Google ドライブを使う許可。KuzuKey が作ったファイルだけを読み書きできる範囲を求める。
-//!
-//! 既定のブラウザーでログインし、`http://127.0.0.1:<空きポート>/` に戻してもらう（PKCE と state）。
-
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,18 +9,14 @@ use sha2::{Digest, Sha256};
 use crate::http::{Request, Transport};
 use crate::Failure;
 
-/// 公開してよい番号。
 pub const CLIENT_ID: &str =
     "354658507380-ln2a3gln23jdt8s74f94dlq62r121ntj.apps.googleusercontent.com";
 pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
-/// ログインを待つ長さ。
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const MAX_CALLBACK_BYTES: usize = 16 * 1024;
 
-/// ビルド時に埋める値。無いビルド（手元・フォーク）では、Google ドライブを使えない。
-/// 値はログにもエラーにも出さない。
 pub fn client_secret() -> Option<&'static str> {
     option_env!("KUZUKEY_GOOGLE_CLIENT_SECRET").filter(|secret| !secret.is_empty())
 }
@@ -122,7 +114,6 @@ pub(crate) fn request_token(
     }
 }
 
-/// 1 回のログイン。
 pub struct Attempt {
     verifier: String,
     state: String,
@@ -131,10 +122,6 @@ pub struct Attempt {
 }
 
 impl Attempt {
-    /// 戻り先（127.0.0.1 の空きポート）を開いて待てるようにする。
-    ///
-    /// # Errors
-    /// 開けないとき。
     pub fn new() -> io::Result<Attempt> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
@@ -146,7 +133,6 @@ impl Attempt {
         })
     }
 
-    /// ブラウザーで開く URL。
     pub fn url(&self) -> String {
         let challenge = base64_url(&Sha256::digest(self.verifier.as_bytes()));
         format!(
@@ -164,11 +150,6 @@ impl Attempt {
         )
     }
 
-    /// ブラウザーが戻るのを待って、認可コードを返す。関係ない要求や state の違う要求では終わらせない。
-    /// 取り消した・許可の画面で断った・時間切れのときは `None`。
-    ///
-    /// # Errors
-    /// Google がコードを返さなかったとき（`SignInRequired`）。
     pub fn wait(
         &self,
         cancelled: &AtomicBool,
@@ -234,10 +215,6 @@ impl Attempt {
         Some(value("code").map(Some).ok_or(Failure::SignInRequired))
     }
 
-    /// 認可コードを、保存する許可（リフレッシュトークン）に換える。
-    ///
-    /// # Errors
-    /// 換えられない・ドライブの範囲が許可されていないとき。
     pub fn finish(
         &self,
         transport: &dyn Transport,

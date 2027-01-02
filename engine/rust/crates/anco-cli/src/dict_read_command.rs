@@ -1,8 +1,3 @@
-//! `Sources/CliTool/Subcommands/DictCommands/ReadCommand.swift`（`anco dict read`）。
-//!
-//! 辞書の 1 ファイル（LOUDS）の全項目を読み、`--ruby`・`--word` の正規表現（`wholeMatch`）で絞って並べて出す。
-//! 正規表現は `fancy-regex`（`research/swift-regex.md`）。Swift の `Regex` と構文が同じではない（ADR-025）。
-
 use std::path::Path;
 use std::time::Instant;
 
@@ -19,7 +14,6 @@ use crate::foundation::bold;
 use crate::swift_sort::sort_by;
 use crate::{CliError, Environment, Io};
 
-/// POSIX の文字クラス（`[:alpha:]` など）の Unicode 版。Swift の `Regex` は Unicode で解釈し、`fancy-regex` は ASCII。
 fn posix_class(name: &str) -> Option<&'static str> {
     Some(match name {
         "alpha" => r"\p{Alphabetic}",
@@ -34,11 +28,6 @@ fn posix_class(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Swift の `Regex` の構文を `fancy-regex` の構文に寄せる（ADR-025）。
-///
-/// - `\Q...\E` は文字どおりに直す。`\X` は「基底文字 + 結合文字列」に直す（書記素クラスタの近似）。
-/// - `[:alpha:]` などの POSIX クラスは Unicode にする。
-/// - 後方先読み（`(?<=`・`(?<!`）は Swift が「サポートしない」誤りにするので、同じく誤りにする。
 fn translate_pattern(pattern: &str) -> Result<String, CliError> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::new();
@@ -106,7 +95,6 @@ fn translate_pattern(pattern: &str) -> Result<String, CliError> {
     Ok(out)
 }
 
-/// 下限が上限より大きい繰り返しを探す
 fn reversed_repeat(expr: &Expr) -> Option<(usize, usize)> {
     match expr {
         Expr::Repeat { lo, hi, .. } if lo > hi => Some((*lo, *hi)),
@@ -114,7 +102,6 @@ fn reversed_repeat(expr: &Expr) -> Option<(usize, usize)> {
     }
 }
 
-/// `wholeMatch(of:)` に当たる、全体に一致する正規表現
 fn whole_match_regex(pattern: &str) -> Result<Regex, CliError> {
     let pattern = translate_pattern(pattern)?;
     let pattern = pattern.as_str();
@@ -146,7 +133,6 @@ fn is_whole_match(regex: &Regex, text: &str) -> bool {
     regex.is_match(text).unwrap_or(false)
 }
 
-/// Swift の `String` の `<`（正規化した Unicode スカラー値の辞書順）
 fn string_less(a: &str, b: &str) -> bool {
     nfc(a) < nfc(b)
 }

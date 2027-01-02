@@ -1,6 +1,3 @@
-//! `Entry/MIDData.swift`
-
-/// `enum MIDData`: よく使う意味 ID。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MIDData {
     Bos,
@@ -17,10 +14,8 @@ pub enum MIDData {
 }
 
 impl MIDData {
-    /// `static var totalCount`
     pub const TOTAL_COUNT: i64 = 503;
 
-    /// `var mid`
     #[must_use]
     pub const fn mid(self) -> i64 {
         match self {

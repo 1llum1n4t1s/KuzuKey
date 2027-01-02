@@ -1,8 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/InputManagement/InputStyleManagerTests.swift`
-//!
-//! Swift のテストは同じ一時ファイル名 `custom.tsv` を使い回す（XCTest は順に実行する）。
-//! Rust のテストは並列に走るので、テストごとに別のファイル名にする。
-
 use std::error::Error;
 use std::path::PathBuf;
 

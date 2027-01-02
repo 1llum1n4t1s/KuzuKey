@@ -1,10 +1,5 @@
-//! `DataUtils.swift`: `Data.toArray(of:)`。
-
-/// バイト列をネイティブのバイト順で読み取れる数値型。
 pub trait FromNativeBytes: Sized {
-    /// 1 要素のバイト数（`MemoryLayout<T>.size`）。
     const SIZE: usize;
-    /// ちょうど `SIZE` バイトから 1 要素を作る。
     fn from_ne_slice(bytes: &[u8]) -> Option<Self>;
 }
 
@@ -21,10 +16,6 @@ macro_rules! impl_from_native_bytes {
 
 impl_from_native_bytes!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
 
-/// `Data.toArray(of:)`: バイト列を `T` の配列として読む。
-///
-/// 端数のバイト（`count / size` で切り捨てた残り）は捨てる。空のデータは空の配列になる
-/// （Swift で実測: `Data().toArray(of: UInt32.self)` は `[]`）。
 #[must_use]
 pub fn to_array<T: FromNativeBytes>(data: &[u8]) -> Vec<T> {
     data.chunks_exact(T::SIZE)

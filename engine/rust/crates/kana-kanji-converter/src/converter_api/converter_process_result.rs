@@ -1,5 +1,3 @@
-//! `ConverterAPI/KanaKanjiConverter.swift` の `processResult`・`convertToLattice`・`requestCandidates` など
-
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -38,7 +36,6 @@ fn less_by_ruby_count_then_value(a: &Candidate, b: &Candidate) -> bool {
 }
 
 impl KanaKanjiConverter {
-    /// `DicdataStoreState.updateIfRequired(options:)`
     fn update_if_required(&mut self, options: &ConvertRequestOptions) {
         self.dicdata_store_state
             .update_weak_one_off_katakana(options.weak_one_off_katakana);
@@ -55,7 +52,6 @@ impl KanaKanjiConverter {
             });
     }
 
-    /// `processResult(inputData:result:options:)`: ラティスを処理し変換候補の形にまとめる関数
     #[expect(clippy::too_many_lines, reason = "Swift の processResult と同じ構成")]
     fn process_result(
         &mut self,
@@ -448,8 +444,6 @@ impl KanaKanjiConverter {
         )
     }
 
-    /// `convertToLattice(_:N_best:zenzaiMode:needTypoCorrection:)`: 入力からラティスを構築する関数。
-    /// 2 つ目は Zenzai で変換したか（有効でも、モデルを読めなければ使わない）
     fn convert_to_lattice(
         &mut self,
         input_data: &ComposingText,
@@ -480,7 +474,6 @@ impl KanaKanjiConverter {
                 });
                 return Some(((result, nodes), true));
             }
-            // モデルで変換したラティスには途中の経路が残っていないので、差分の計算に使わず、辞書だけで作り直す
             self.update_current_session_state(|state| {
                 state.previous_input_data = None;
                 state.completed_data = None;
@@ -512,6 +505,15 @@ impl KanaKanjiConverter {
                 state.zenzai_cache = Some(cache);
             });
             return Some(((result, nodes), true));
+        } else if self
+            .current_session_state()
+            .is_some_and(|state| state.zenzai_cache.is_some())
+        {
+            self.update_current_session_state(|state| {
+                state.previous_input_data = None;
+                state.completed_data = None;
+                state.zenzai_cache = None;
+            });
         }
 
         let Some(previous_input_data) = self
@@ -584,8 +586,6 @@ impl KanaKanjiConverter {
         Some((result, false))
     }
 
-    /// 入力中の読みから予測する語を、点の高い順に `limit` 件まで返す（ADR-046。本家に無い）。
-    /// 打ちかけのローマ字は、続きうるかなに広げて引く。文の変換の状態（ラティス）には触れない
     pub fn request_word_predictions(
         &mut self,
         input_data: &ComposingText,
@@ -633,7 +633,6 @@ impl KanaKanjiConverter {
             .collect()
     }
 
-    /// 予測を引く読み（カタカナ）と、読みがちょうど同じ語も含めるか
     fn word_prediction_keys(input_data: &ComposingText) -> (Vec<String>, bool) {
         let reading = input_data.convert_target().to_katakana();
         let style = input_data
@@ -670,7 +669,6 @@ impl KanaKanjiConverter {
         (keys, true)
     }
 
-    /// `requestCandidates(_:options:)`: 外部から呼ばれる変換候補を要求する関数。
     pub fn request_candidates(
         &mut self,
         input_data: &ComposingText,
@@ -720,7 +718,6 @@ impl KanaKanjiConverter {
         result
     }
 
-    /// 左の文が前の変換と違えば、前の変換の途中結果を使い回さない（先頭の単語の点数が変わるため）
     fn discard_result_for_other_left(&mut self) {
         let left = self.converter.dicdata_store.left();
         self.update_current_session_state(|state| {
@@ -739,7 +736,6 @@ impl KanaKanjiConverter {
         });
     }
 
-    /// `isClassicTypoCorrectionEnabled(_:)`（iOS 以外では `automatic` は無効）
     fn is_classic_typo_correction_enabled(options: &ConvertRequestOptions) -> bool {
         match options.typo_correction_mode {
             TypoCorrectionMode::Enabled => true,
@@ -747,7 +743,6 @@ impl KanaKanjiConverter {
         }
     }
 
-    /// `requestPostCompositionPredictionCandidates(leftSideCandidate:options:)`: 変換確定後の予測変換候補を要求する関数
     pub fn request_post_composition_prediction_candidates(
         &mut self,
         left_side_candidate: &Candidate,

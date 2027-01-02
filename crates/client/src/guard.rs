@@ -1,8 +1,3 @@
-//! panic を DLL の外へ出さないための包み。
-//!
-//! この DLL は全アプリに読み込まれるので、panic がホストアプリを巻き込まないよう、
-//! COM の入口で受けて記録し、失敗として返す（`macros::anyhow` も同じ方針）。
-
 use std::{
     any::Any,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -20,7 +15,6 @@ fn message(payload: &(dyn Any + Send)) -> String {
     }
 }
 
-/// `f` が panic したら記録して `None` を返す。
 fn run<T>(f: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(value) => Some(value),
@@ -31,17 +25,14 @@ fn run<T>(f: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
-/// 失敗を返せない入口（窓プロシージャ）用。panic したら `fallback`。
 pub fn value<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     run(f).unwrap_or(fallback)
 }
 
-/// `windows::core::Result` を返す入口用。panic したら `E_FAIL`。
 pub fn result<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
     run(f).unwrap_or_else(|| Err(E_FAIL.into()))
 }
 
-/// `HRESULT` を返す入口用。panic したら `E_FAIL`。
 pub fn hresult(f: impl FnOnce() -> HRESULT) -> HRESULT {
     run(f).unwrap_or(E_FAIL)
 }

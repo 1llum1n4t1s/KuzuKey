@@ -1,8 +1,3 @@
-//! 同期の中身（純粋な計算）。ファイルにも時計にも触れない。
-//!
-//! 語は（読み, 語句, 品詞）で見分け、値はコメントと「削除された印（墓石）」。端末ごとの時計（HLC）の
-//! 刻印（`Stamp`）が大きい記録が勝つ。合成は可換・冪等・結合的で、どの順に取り込んでも同じ状態になる。
-
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -11,14 +6,10 @@ use shared::user_dictionary::{UserDictionary, UserWord, MAX_ENTRIES};
 
 use crate::format::{MAX_STAMP_AT, MAX_STAMP_SEQ};
 
-/// 残す墓石の上限。超えたら刻印の古いものから落とす。
 pub const MAX_TOMBSTONES: usize = 100_000;
 
-/// これより先の時刻（西暦 2200 年）の刻印には、時計を合わせない。端末の時計の狂いではなく壊れた値とみなす
-/// （合わせると、この PC の刻印も使えない値になる）。iPhone 版の `maxObserved` と同じ。
 pub(crate) const MAX_OBSERVED_AT: u64 = 7_258_118_400_000;
 
-/// 語の同一性。同じ（読み, 語句, 品詞）は同じ語。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
     pub reading: String,
@@ -36,7 +27,6 @@ impl Key {
     }
 }
 
-/// 記録の新しさ。（時刻のミリ秒, 同じ時刻の中の連番, 書いた端末）の辞書順で比べる。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Stamp {
     pub at: u64,
@@ -44,7 +34,6 @@ pub struct Stamp {
     pub by: String,
 }
 
-/// 1 語の値。墓石（`deleted`）のコメントは常に空。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub comment: String,
@@ -53,20 +42,17 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// 合成で勝つか。刻印が同じ（端末 ID の衝突など）ときも、内容で決めて順序によらないようにする。
     fn beats(&self, other: &Entry) -> bool {
         (&self.stamp, self.deleted, &self.comment) > (&other.stamp, other.deleted, &other.comment)
     }
 }
 
-/// 端末ファイルの 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub key: Key,
     pub entry: Entry,
 }
 
-/// 端末ごとの時計（HLC）。見た最大の刻印を持ち、新しい刻印はそれより必ず大きい。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Clock {
@@ -75,8 +61,6 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// 他の端末の記録を見たら、時計を見た最大まで進める。未来の刻印も受け入れるが、西暦 2200 年より先の
-    /// 時刻には合わせない。
     pub fn observe(&mut self, stamp: &Stamp) {
         if stamp.at <= MAX_OBSERVED_AT && (stamp.at, stamp.seq) > (self.at, self.seq) {
             self.at = stamp.at;
@@ -84,8 +68,6 @@ impl Clock {
         }
     }
 
-    /// 新しい刻印。時刻は `now` と時計の大きいほうで、同じ時刻なら連番を 1 つ進める
-    /// （PC の時計が戻っても、前の刻印より大きくなる）。連番が上限なら、次の時刻の 0 にする。
     pub fn next(&mut self, now: u64, by: &str) -> Stamp {
         if now > self.at {
             (self.at, self.seq) = (now, 0);
@@ -102,14 +84,10 @@ impl Clock {
     }
 }
 
-/// 編集できなかった理由。画面にそのまま出せる文を持つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
-    /// 消す・更新する語が、辞書に無い。
     NotRegistered,
-    /// 足す語が、すでにある。
     AlreadyRegistered,
-    /// 登録できる数の上限。
     LimitReached,
 }
 
@@ -127,7 +105,6 @@ impl fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
-/// 語を足した結果の数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AddSummary {
     pub added: usize,
@@ -135,7 +112,6 @@ pub struct AddSummary {
     pub over_limit: usize,
 }
 
-/// 同期の状態。全部の記録（生きている語と墓石）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
     entries: BTreeMap<Key, Entry>,
@@ -166,7 +142,6 @@ impl State {
         self.entries.values().filter(|entry| !entry.deleted).count()
     }
 
-    /// 1 件を取り込む。状態が変わったら true。
     pub fn merge_record(&mut self, key: Key, mut entry: Entry) -> bool {
         if entry.deleted {
             entry.comment.clear();
@@ -180,7 +155,6 @@ impl State {
         }
     }
 
-    /// 別の状態を合成する。状態が変わったら true。
     pub fn merge(&mut self, other: &State) -> bool {
         let mut changed = false;
         for (key, entry) in &other.entries {
@@ -197,7 +171,6 @@ impl State {
         state
     }
 
-    /// 同一性キーの順の記録。同じ状態なら同じ並びになる。
     pub fn records(&self) -> Vec<Record> {
         self.entries
             .iter()
@@ -212,12 +185,10 @@ impl State {
         self.entries.iter()
     }
 
-    /// いちばん新しい刻印。
     pub fn max_stamp(&self) -> Option<&Stamp> {
         self.entries.values().map(|entry| &entry.stamp).max()
     }
 
-    /// 墓石が `max` を超えていたら、刻印の古いものから落とす。落とした数を返す。
     pub fn prune_tombstones(&mut self, max: usize) -> usize {
         let mut tombstones: Vec<(&Stamp, &Key)> = self
             .entries
@@ -241,8 +212,6 @@ impl State {
         doomed.len()
     }
 
-    /// この PC の編集の刻印。今の記録より新しくして、時計を合わせなかった先すぎる時刻の記録も上書きできる
-    /// ようにする。受理できる上限に達した記録は、上書きしない。
     fn stamp_for(&self, clock: &mut Clock, device: &str, now: u64, key: &Key) -> Stamp {
         let stamp = clock.next(now, device);
         let Some(old) = self.entries.get(key).map(|entry| &entry.stamp) else {
@@ -263,7 +232,6 @@ impl State {
         }
     }
 
-    /// この PC の編集として、語を生きた状態にする（コメントの更新も）。
     fn put(&mut self, clock: &mut Clock, device: &str, now: u64, key: Key, comment: &str) {
         let stamp = self.stamp_for(clock, device, now, &key);
         self.merge_record(
@@ -288,12 +256,6 @@ impl State {
         );
     }
 
-    /// 1 つの操作として、`remove` の語を消し、`add` の語を足す（更新は両方）。
-    /// 読み・語句・品詞が変わる更新は、古いキーの墓石と新しいキーの追加（連続した刻印）になる。
-    /// 語は整えてあること。変わったら true。
-    ///
-    /// # Errors
-    /// 消す語が無い・足す語がすでにある・上限を超えるとき。何も変えない。
     pub fn edit(
         &mut self,
         clock: &mut Clock,
@@ -343,7 +305,6 @@ impl State {
         Ok(changed)
     }
 
-    /// 語を足す。すでにある語と、上限を超える語は足さない。語は整えてあること。
     pub fn add_words(
         &mut self,
         clock: &mut Clock,
@@ -368,11 +329,6 @@ impl State {
         summary
     }
 
-    /// 食い違いの解消と初回合流。`words`（`user_dictionary.json` の語）のうち、状態で生きていない語を、
-    /// この PC の追加として新しい刻印で足す。状態にだけある生きた語は残し、削除は推測しない。
-    /// iPhone 版が連絡先などから流した語と同じ語があれば、iPhone 側で流すのをやめても消えないように、
-    /// この PC の語として書き直す。
-    /// 足した数を返す。
     pub fn reconcile(
         &mut self,
         clock: &mut Clock,
@@ -398,7 +354,6 @@ impl State {
         added
     }
 
-    /// 生きている語から、`user_dictionary.json` の形の辞書を作り直す。キーの順で、整えて上限までにする。
     pub fn rebuild(&self) -> UserDictionary {
         UserDictionary {
             entries: self
@@ -417,11 +372,8 @@ impl State {
     }
 }
 
-/// iPhone 版が、連絡先と iOS のユーザ辞書から流した語に付けるコメント
-/// （iPhone 版の `DictionarySyncSource.comment` と同じ文字列）。
 const IMPORTED_COMMENTS: [&str; 2] = ["連絡先から同期", "iOSのユーザ辞書から同期"];
 
-/// 利用者がこの PC で足した語にする。流された語の印を外し、iPhone 側でやめても消えないようにする。
 pub(crate) fn owned(mut word: UserWord) -> UserWord {
     if IMPORTED_COMMENTS.contains(&word.comment.as_str()) {
         word.comment.clear();
@@ -486,7 +438,6 @@ mod tests {
         state
     }
 
-    /// 3 台がそれぞれ違う編集をした状態。同じ語への編集（コメントの競合・削除と更新）を含む。
     fn three_devices() -> (State, State, State) {
         let mut a = State::new();
         let mut clock_a = Clock::default();

@@ -1,27 +1,16 @@
-//! 「言い換え・翻訳」ボタンの配色。候補ウィンドウのテーマ（crates/ui の `palette.css`）に合わせる。
-//!
-//! 色の正本は `palette.css` で、ここには DLL の中で描くのに要る値だけを写す（ずれはテストで見つける）。
-
-/// 1 つのテーマの色（`0xRRGGBB`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub surface: u32,
     pub label: u32,
     pub border: u32,
-    /// マウスを重ねたときの面と文字
     pub accent: u32,
     pub on_accent: u32,
-    /// 面とアクセントを左から右へ変える色。無ければ単色
     pub gradient: Option<Gradient>,
-    /// 枠の太さ（DIP）
     pub frame: i32,
-    /// 上の角と下の角の半径（DIP）
     pub radii: [i32; 2],
-    /// 影の色と、不透明度（百分率）
     pub shadow: (u32, u32),
 }
 
-/// 左端・中央・右端の色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gradient {
     pub surface: [u32; 3],
@@ -48,7 +37,6 @@ const fn flat(
 const LIGHT: Palette = flat([0xFFFFFF, 0x1D1D1F, 0xE6E6E6, 0x0071E3, 0xFFFFFF], (0, 20));
 const DARK: Palette = flat([0x1C1C1E, 0xF5F5F7, 0x373739, 0x0A6CFF, 0xFFFFFF], (0, 55));
 
-/// `theme` は `shared::THEMES` の名前。`auto` と知らない名前は、Windows の明暗（`dark`）で決める。
 pub fn palette(theme: &str, dark: impl FnOnce() -> bool) -> Palette {
     match theme {
         "light" => LIGHT,
@@ -82,7 +70,6 @@ pub fn palette(theme: &str, dark: impl FnOnce() -> bool) -> Palette {
     }
 }
 
-/// 左端・中央・右端の色を `width` に並べたときの、`x` の色。
 pub fn blend([left, middle, right]: [u32; 3], x: i32, width: i32) -> u32 {
     let doubled = x.saturating_mul(2);
     let (from, to, at) = if doubled < width {
@@ -105,7 +92,6 @@ mod tests {
 
     const CSS: &str = include_str!("../../../ui/src/palette.css");
 
-    /// `theme` の `name` の値。明暗は `light-dark(明, 暗)` から取る。
     fn css(theme: &str, name: &str) -> Option<String> {
         let block = match theme {
             "light" | "dark" => CSS,

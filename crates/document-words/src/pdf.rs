@@ -1,21 +1,16 @@
-//! PDF の本文を文章にする。
-
 use pdf_oxide::PdfDocument;
 
 #[derive(Debug)]
 pub struct PdfText {
     pub text: String,
-    /// 読めなかったページ（1 から）。画像だけのページは含まない
     pub unread: Vec<usize>,
 }
 
-/// ページの順に、本文を返す。`max_chars` 字を超えたら、そこでやめる
-/// （超えた分を含むので、呼ぶ側で長さを確かめられる）。画像だけのページの文字は読まない。
 pub fn text(bytes: Vec<u8>, max_chars: usize) -> Result<PdfText, String> {
     std::panic::catch_unwind(|| read(bytes, max_chars)).unwrap_or_else(|_| Err(broken()))
 }
 
-fn broken() -> String {
+pub fn broken() -> String {
     "PDF を読めませんでした。壊れているか、パスワードが付いています".to_string()
 }
 
@@ -59,7 +54,6 @@ fn read(bytes: Vec<u8>, max_chars: usize) -> Result<PdfText, String> {
     Ok(PdfText { text, unread })
 }
 
-/// ひと続きに描かれた文字と、その位置。座標は左下が原点。
 struct Piece<'a> {
     text: &'a str,
     x: f32,
@@ -68,7 +62,6 @@ struct Piece<'a> {
     height: f32,
 }
 
-/// 同じ行で続いているまとまりをつないだもの
 struct Part {
     text: String,
     x: f32,
@@ -86,7 +79,6 @@ impl Part {
         self.text.chars().nth(1).is_none()
     }
 
-    /// `below` が、この 1 字の真下の 1 字（縦書き）
     fn above_in_column(&self, below: &Part) -> bool {
         self.single()
             && below.single()
@@ -95,7 +87,6 @@ impl Part {
             && self.y - below.y < self.height * 2.0
     }
 
-    /// `next` が、この縦書きの列を折り返した左の列の先頭。`bottom` は縦書きの下端
     fn wraps_to_left(&self, next: &Part, bottom: f32) -> bool {
         self.single()
             && next.single()
@@ -105,8 +96,6 @@ impl Part {
             && self.y < bottom + self.height * 1.5
     }
 
-    /// `next` が、この行を折り返した続き。`edge` は段の本文の右端を調べる（全部のまとまりを
-    /// 見るので、ほかの条件が通ったときだけ呼ぶ）
     fn wraps_to(&self, next: &Part, edge: impl FnOnce() -> f32) -> bool {
         let drop = self.y - next.y;
         drop > 0.0
@@ -118,15 +107,9 @@ impl Part {
     }
 }
 
-/// マス目や段の間とみなす、行の高さに対する間の広さ。
-/// 罫線のある表のマス目の間は、12 ポイントの文字で 5 ポイントほどになる
 const CELL_GAP: f32 = 0.3;
-/// 折り返した行とみなす、行の高さに対する長さの下限。短い行は見出しや箇条書き
 const MIN_WRAPPED: f32 = 10.0;
 
-/// 描かれた順のまとまりから、ページの文章を組み立てる。離れたまとまりはタブ、行は改行で区切り、
-/// 言葉が切れないように、折り返した段落と縦書きはつなぐ。表や段組みのように、まとまりが
-/// 横に並ぶ行は、折り返しとみなさない。
 fn page_text(pieces: &[Piece]) -> String {
     let mut parts: Vec<Part> = Vec::new();
     for piece in pieces.iter().filter(|piece| !piece.text.trim().is_empty()) {
@@ -190,7 +173,6 @@ fn page_text(pieces: &[Piece]) -> String {
     text
 }
 
-/// 英単語どうしがつながらないように、間に空白を入れる
 fn space_between_latin(text: &mut String, next: &str) {
     if text.ends_with(|last: char| last.is_ascii_alphanumeric())
         && next.starts_with(|first: char| first.is_ascii_alphanumeric())
@@ -203,7 +185,6 @@ fn space_between_latin(text: &mut String, next: &str) {
 mod tests {
     use super::{page_text, Piece};
 
-    /// 高さ 11 の文字のまとまり。幅は 1 字 11
     fn piece(text: &str, x: f32, y: f32) -> Piece<'_> {
         Piece {
             text,

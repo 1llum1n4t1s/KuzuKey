@@ -1,5 +1,3 @@
-//! Swift 6.4.3（swift-tokenizers）で実測した ID 列・decode 結果との照合。
-//! `tests/golden/tokenizer.json` は ZenzTokenizer を実行して採取した。
 #![expect(
     clippy::expect_used,
     reason = "テストの補助関数。固定の入力・同梱データの読み込みで、失敗したらテストが失敗してよい"
@@ -11,13 +9,10 @@ use swift_utils::characters;
 
 #[derive(Deserialize)]
 struct Golden {
-    /// [入力, 全文 encode, 高速経路 encode]
     enc: Vec<(String, Vec<i64>, Vec<i64>)>,
-    /// [ID 列, decode 結果]
     dec: Vec<(Vec<i64>, String)>,
     #[serde(rename = "vocabDecode")]
     vocab_decode: Vec<String>,
-    /// 全 Unicode スカラー（サロゲートを除く）を 256 個ずつ。各行 `"<cp>:<ids,..>\n"` の FNV-1a 64 を 16 進で
     #[serde(rename = "blockHashes")]
     block_hashes: Vec<String>,
     #[serde(rename = "startTokenID")]
@@ -93,7 +88,6 @@ fn special_ids_match_swift() {
     assert_eq!(tokenizer.vocab_size(), g.vocab_size);
 }
 
-/// 全 Unicode スカラーの高速経路の ID 列が Swift と同じ。
 #[test]
 fn per_scalar_encoding_of_every_unicode_scalar_matches_swift() {
     let g = golden();
@@ -129,8 +123,6 @@ fn per_scalar_encoding_of_every_unicode_scalar_matches_swift() {
     );
 }
 
-/// 全文 encode（正規表現による分割・added token の切り出し）を、空白・アポストロフィ・数字・結合文字・added token を
-/// 含む 215 個の入力で Swift と照合する。値は `"id,id,..."`（空は ""）。
 #[test]
 fn whole_text_encoding_of_tricky_inputs_matches_swift() {
     let cases: Vec<(String, String)> =

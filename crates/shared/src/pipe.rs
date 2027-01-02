@@ -1,5 +1,3 @@
-//! server と ui の名前付きパイプ。サインインしているセッションごとに分ける。
-
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
@@ -11,8 +9,6 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerSessionId;
 
-/// このセッションのパイプに接続する。他のクライアントが使っている間（`ERROR_PIPE_BUSY`）は 50ms ごとに
-/// 約 1 秒まで待ち、超えたらそのエラーを返す。
 #[cfg(feature = "pipe-client")]
 pub async fn connect(
     base: &str,
@@ -47,17 +43,13 @@ mod server;
 #[cfg(feature = "pipe-server")]
 pub use server::{Caller, TonicNamedPipeServer};
 
-/// 変換サーバーのパイプの基底名。
 pub const SERVER: &str = "kuzukey_server";
-/// 候補ウィンドウ（ui）のパイプの基底名。
 pub const UI: &str = "kuzukey_ui";
 
-/// `session` のパイプのパス。
 pub fn path(base: &str, session: u32) -> String {
     format!(r"\\.\pipe\{base}_{session}")
 }
 
-/// このプロセスのセッション。
 pub fn session_id() -> io::Result<u32> {
     let token = -4isize as HANDLE;
     let mut session = 0u32;
@@ -78,8 +70,6 @@ pub fn session_id() -> io::Result<u32> {
     Ok(session)
 }
 
-/// このセッションのパイプを開く。非同期（overlapped）で使うハンドルを返す。
-/// 別のセッションのプロセスが作ったパイプ（名前の先取り）には、何も送らず `PermissionDenied` を返す。
 pub fn open(base: &str) -> io::Result<File> {
     let session = session_id()?;
     let pipe = OpenOptions::new()

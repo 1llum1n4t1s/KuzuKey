@@ -1,5 +1,3 @@
-//! 「〜にしよう」が「〜に使用」にならないこと。
-
 use kuzukey_server::engine::Engine;
 use shared::proto::edit_clauses_request::Action;
 
@@ -38,7 +36,6 @@ fn a_particle_and_shiyou_ends_as_kana() {
     assert_eq!(first(&mut engine, "しよう"), "使用");
 }
 
-/// Zenzai を使わないときも、左の文章に合わせて「になった」と「担った」を選ぶ。
 #[test]
 fn becoming_and_carrying_follow_the_left_text() {
     let home = common::Home::new("becoming", r#"{"learning":{"enable":true,"threshold":1}}"#);
@@ -66,7 +63,17 @@ fn becoming_and_carrying_follow_the_left_text() {
     assert_eq!(first(&mut engine, "になった"), "担った");
 }
 
-/// 読みを打って、`text` の候補を確定する。
+#[test]
+fn a_model_that_cannot_be_read_leaves_the_left_text_to_the_dictionary() {
+    let home = common::Home::new("unreadable-model", r#"{"zenzai":{"enable":true}}"#);
+    let model = home.path().join("model");
+    std::fs::create_dir(&model).unwrap();
+    let mut engine = home.into_engine(model);
+    engine.load_config();
+    engine.set_context("大変なこと", "");
+    assert_eq!(first(&mut engine, "になった"), "になった");
+}
+
 fn commit(engine: &mut Engine, reading: &str, text: &str) {
     engine.clear_text();
     let composing = engine.append_text(reading);

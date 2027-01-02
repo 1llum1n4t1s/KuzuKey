@@ -1,7 +1,5 @@
 name: Build cache
 
-# 版タグの run は main で保存したキャッシュしか読めず、7 日使われないと消えるので、
-# 依存が変わったときと定期的に main で作っておく。
 on:
   push:
     branches: [main]

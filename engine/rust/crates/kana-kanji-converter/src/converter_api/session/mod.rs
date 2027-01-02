@@ -1,5 +1,3 @@
-//! `ConverterAPI/Session/`
-
 pub mod anco_session;
 pub mod anco_session_request;
 

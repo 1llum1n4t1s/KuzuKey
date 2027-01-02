@@ -1,7 +1,3 @@
-//! Swift 6.4.3 で全 Unicode スカラーを実測した表（`tools/swift-golden` の `GoldenGen unicode` から
-//! `gen-rust-tables.ts` で生成）。手で編集しない。Rust の Unicode データの版が Swift と違っても、これで Swift に合わせる。
-
-/// `Character.isLowercase` が真の 1 スカラー
 pub(crate) static LOWERCASE: [(u32, u32); 686] = [
     (0x61, 0x7A),
     (0xAA, 0xAA),
@@ -691,7 +687,6 @@ pub(crate) static LOWERCASE: [(u32, u32); 686] = [
     (0x1F170, 0x1F189),
 ];
 
-/// `Character.isUppercase` が真の 1 スカラー
 pub(crate) static UPPERCASE: [(u32, u32); 702] = [
     (0x41, 0x5A),
     (0xAA, 0xAA),
@@ -1397,7 +1392,6 @@ pub(crate) static UPPERCASE: [(u32, u32); 702] = [
     (0x1F170, 0x1F189),
 ];
 
-/// ICU の正規表現 `\p{L}`
 pub(crate) static ICU_LETTER: [(u32, u32); 677] = [
     (0x41, 0x5A),
     (0x61, 0x7A),
@@ -2078,7 +2072,6 @@ pub(crate) static ICU_LETTER: [(u32, u32); 677] = [
     (0x31350, 0x323AF),
 ];
 
-/// ICU の正規表現 `\p{N}`
 pub(crate) static ICU_NUMBER: [(u32, u32); 144] = [
     (0x30, 0x39),
     (0xB2, 0xB3),
@@ -2226,7 +2219,6 @@ pub(crate) static ICU_NUMBER: [(u32, u32); 144] = [
     (0x1FBF0, 0x1FBF9),
 ];
 
-/// ICU の正規表現 `\p{Z}`
 pub(crate) static ICU_SEPARATOR: [(u32, u32); 8] = [
     (0x20, 0x20),
     (0xA0, 0xA0),
@@ -2238,7 +2230,6 @@ pub(crate) static ICU_SEPARATOR: [(u32, u32); 8] = [
     (0x3000, 0x3000),
 ];
 
-/// ICU の正規表現 `\s`
 pub(crate) static ICU_SPACE: [(u32, u32); 10] = [
     (0x9, 0xD),
     (0x20, 0x20),
@@ -2252,7 +2243,6 @@ pub(crate) static ICU_SPACE: [(u32, u32); 10] = [
     (0x3000, 0x3000),
 ];
 
-/// 直後に有ると Foundation の `replacingOccurrences` の一致を止めるスカラー
 pub(crate) static REPLACE_STOP: [(u32, u32); 364] = [
     (0x300, 0x36F),
     (0x483, 0x489),
@@ -2620,7 +2610,6 @@ pub(crate) static REPLACE_STOP: [(u32, u32); 364] = [
     (0xE0100, 0xE01EF),
 ];
 
-/// `String(scalar).lowercased()`（変わるスカラーだけ。昇順）
 pub(crate) static LOWERCASE_MAP: [(u32, &str); 1488] = [
     (0x41, "\u{61}"),
     (0x42, "\u{62}"),
@@ -4112,7 +4101,6 @@ pub(crate) static LOWERCASE_MAP: [(u32, &str); 1488] = [
     (0x1E921, "\u{1E943}"),
 ];
 
-/// `String(scalar).uppercased()`（変わるスカラーだけ。昇順）
 pub(crate) static UPPERCASE_MAP: [(u32, &str); 1580] = [
     (0x61, "\u{41}"),
     (0x62, "\u{42}"),

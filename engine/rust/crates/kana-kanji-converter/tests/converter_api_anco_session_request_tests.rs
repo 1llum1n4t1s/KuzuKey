@@ -1,5 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleWithDefaultDictionaryTests/ConverterTests/AncoSessionRequestTests.swift` の移植（3 件）。期待値は元のまま。
-
 use kana_kanji_converter::converter_api::session::{
     AncoSessionRequest, SpecialInput, TypoCorrection,
 };

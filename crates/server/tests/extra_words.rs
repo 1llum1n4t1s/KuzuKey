@@ -1,10 +1,7 @@
-//! 辞書に足した語（`crates/dictionary/data/extra-words.tsv`）の変換。
-
 use kuzukey_server::engine::Engine;
 
 mod common;
 
-/// 読みを最後まで打つと、その表記が先頭の候補になる。
 #[test]
 fn extra_words_are_converted_first() {
     let mut engine = Engine::new(common::paths("", None)).unwrap();

@@ -1,15 +1,8 @@
-//! 読み全体の、ほかの区切り方・表記の候補。
-//!
-//! モデルはよい順に数個の文しか返さないので、ほかの区切り（「統括良すぎて」に対する「透過強すぎて」）の文が
-//! 候補に出ないことがある。辞書だけで変換した上位の文を足して、選べるようにする。
-
 use kana_kanji_converter::converter_api::RequestQuery;
 
 use super::*;
 
 impl Engine {
-    /// 辞書だけで変換した上位の文（`n_best` 件まで）を、エンジンが返した文の候補のすぐ後ろに足す。
-    /// 同じ文が後ろにあれば、足す代わりに前へ動かす。先頭は変えない。
     pub(super) fn add_alternatives(
         &mut self,
         reading: &str,
@@ -94,7 +87,6 @@ impl Engine {
         }
     }
 
-    /// 先頭が文の一部だけの候補なら、読み全体の最初の文を先頭へ動かす。
     pub(super) fn lead_with_a_sentence(
         &mut self,
         reading: &str,
@@ -112,13 +104,11 @@ impl Engine {
         }
     }
 
-    /// 前の変換の計算を捨てる。学習や辞書が変わったときに呼ぶ。
     pub(super) fn stop_composition(&mut self) {
         self.converter.stop_composition();
         self.forget_alternatives();
     }
 
-    /// ほかの区切り方の候補の、前の変換の計算を捨てる。
     pub(super) fn forget_alternatives(&mut self) {
         if let Some(session) = self.alternatives_session.take() {
             self.converter.remove_session(&session);
@@ -126,7 +116,6 @@ impl Engine {
     }
 }
 
-/// 先頭から続く、読み全体を変換した候補の数。2 番目以降の、かなのままの候補の手前で止める。
 fn leading_sentences(reading: &str, suggestions: &[proto::Suggestion]) -> usize {
     suggestions
         .iter()

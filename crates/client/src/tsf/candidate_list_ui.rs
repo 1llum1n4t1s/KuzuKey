@@ -1,8 +1,3 @@
-//! 候補一覧の TSF UIElement。スクリーンリーダーや、候補を自分で描くアプリに候補を渡す。
-//!
-//! 言語バーの `ITfLangBarItem::Show` と名前が重なるのと、`BeginUIElement`・`UpdateUIElement` の
-//! 最中に sink が読み返すため、TextService とは別の COM オブジェクトに内容の写しを持たせる。
-
 use std::cell::{RefCell, RefMut};
 
 use anyhow::Result;
@@ -30,14 +25,12 @@ use crate::{
 
 use super::{factory::TextServiceFactory, thread_bound::ThreadBound};
 
-/// 中身（候補の文字列）が変わったときの変更フラグ。
 const CONTENT_FLAGS: u32 = TF_CLUIE_COUNT
     | TF_CLUIE_STRING
     | TF_CLUIE_SELECTION
     | TF_CLUIE_PAGEINDEX
     | TF_CLUIE_CURRENTPAGE;
 
-/// 前に渡した内容との差を `TF_CLUIE_*` で表す。
 fn updated_flags(
     old_texts: &[String],
     old_selection: u32,
@@ -64,7 +57,6 @@ struct Snapshot {
     updated_flags: u32,
     doc_mgr: Option<ITfDocumentMgr>,
     shown: bool,
-    /// `EndUIElement` の後は、ui の窓を触らない
     active: bool,
 }
 
@@ -105,7 +97,6 @@ impl CandidateListUIElement {
         self.read(|snapshot| snapshot.shown).unwrap_or(false)
     }
 
-    /// 別のスレッドからの呼び出しも、借りられないときと同じく E_FAIL にする。
     fn read<T>(&self, f: impl FnOnce(&Snapshot) -> T) -> windows::core::Result<T> {
         let snapshot = self.snapshot.get().ok().and_then(|s| s.try_borrow().ok());
         match snapshot {
@@ -214,21 +205,18 @@ impl ITfCandidateListUIElement_Impl for CandidateListUIElement_Impl {
     }
 }
 
-/// `BeginUIElement` から `EndUIElement` までの間の UIElement。
 #[derive(Debug, Clone)]
 pub struct ActiveCandidateUi {
     element: ComObject<CandidateListUIElement>,
     id: u32,
 }
 
-/// IMEState のロックを持ったままにしないよう、ipc は複製して使う。
 fn ipc() -> Result<IPCService> {
     let ipc_service = IMEState::get()?.ipc_service.clone();
     ipc_service.ok_or_else(|| anyhow::anyhow!("ipc_service is None"))
 }
 
 impl TextServiceFactory {
-    /// 候補一覧を開く。開いていれば内容を更新する。
     pub fn candidate_ui_open(&self, texts: &[String], selection: i32) -> Result<()> {
         let active = self.borrow()?.candidate_ui.clone();
         let show = if let Some(active) = active {
@@ -249,7 +237,6 @@ impl TextServiceFactory {
         Ok(())
     }
 
-    /// UIElement を始める。戻り値は、ui の窓を出すかどうか。
     fn begin_candidate_ui_element(&self, texts: &[String], selection: i32) -> Result<bool> {
         let (thread_mgr, context) = {
             let text_service = self.borrow()?;
@@ -292,7 +279,6 @@ impl TextServiceFactory {
         Ok(element.is_shown())
     }
 
-    /// 開いている候補一覧の内容を更新する。開いていなければ何もしない。
     pub fn candidate_ui_update(&self, texts: &[String], selection: i32) {
         let result = (|| -> Result<()> {
             let (active, thread_mgr) = {
@@ -318,7 +304,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 開いている UIElement を終わらせる。失敗しても呼び出し元は止めない。
     pub fn end_candidate_ui_element(&self) {
         let result = (|| -> Result<()> {
             let (active, thread_mgr) = {
@@ -342,7 +327,6 @@ impl TextServiceFactory {
         }
     }
 
-    /// 候補一覧を閉じて、ui の窓を隠す。
     pub fn candidate_ui_close(&self) -> Result<()> {
         self.end_candidate_ui_element();
         ipc()?.hide_window()

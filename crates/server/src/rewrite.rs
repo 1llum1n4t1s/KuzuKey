@@ -1,7 +1,3 @@
-//! 選択した文章の言い換え。推論は子プロセス（この server を `--rewrite-worker` で起動したもの）が行い、ここでは
-//! その起動・停止と、モデルを取得する専用スレッドを扱う。変換エンジンのロックと要求の列には入らない。
-//! 入力した文章と案は、ログにもエラーにも書かない。
-
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -22,16 +18,11 @@ use tonic::Status;
 use crate::model_fetch::ModelFetch;
 use crate::settings::rewrite_enabled;
 
-/// 子プロセスを待つ時間。
 #[derive(Clone, Copy)]
 pub struct Limits {
-    /// 1 要求の期限。過ぎたら要求を失敗にして取り消す（届いた案は残る）。子は終えずに残す。
     pub request: Duration,
-    /// 取り消してから、この時間内に応答が無ければ子プロセスを終える。
     pub response: Duration,
-    /// モデルを読み終える前の子は応答できないので、こちらを使う（読み込みを無駄にしないため）。
     pub load: Duration,
-    /// 要求が無いまま、この時間が過ぎたら子プロセスを終えてメモリを返す。
     pub idle: Duration,
 }
 
@@ -41,7 +32,6 @@ const LIMITS: Limits = Limits {
     load: Duration::from_secs(120),
     idle: Duration::from_secs(60),
 };
-/// 起動した子プロセス。
 pub struct Process {
     pub input: Box<dyn Write + Send>,
     pub output: Box<dyn Read + Send>,
@@ -60,7 +50,6 @@ enum Command {
         updates: Updates,
     },
     Cancel(u64),
-    /// `child` 番目の子プロセスの出力の 1 行。`None` は出力の終わり。
     Output {
         child: u64,
         line: Option<String>,
@@ -68,7 +57,6 @@ enum Command {
     Stop,
 }
 
-/// この server の実行ファイルを、推論の子プロセスとして起動する。
 pub fn launch_worker() -> io::Result<Process> {
     use std::os::windows::process::CommandExt as _;
     use std::process::{Command, Stdio};
@@ -95,14 +83,12 @@ pub fn launch_worker() -> io::Result<Process> {
     })
 }
 
-/// 子プロセスを持つスレッドへの窓口。
 pub struct Supervisor {
     commands: mpsc::Sender<Command>,
     next_id: AtomicU64,
 }
 
 impl Supervisor {
-    /// `load_failed` は、子プロセスがモデルを読めなかったときに呼ぶ。
     pub fn new(launch: Launch, limits: Limits, load_failed: impl Fn() + Send + 'static) -> Self {
         let (commands, received) = mpsc::channel();
         let manager = Manager {
@@ -128,7 +114,6 @@ impl Supervisor {
         }
     }
 
-    /// `text` の言い換えを始める。実行中の要求は取り消す。返した stream を捨てると取り消す。
     pub fn start(&self, text: &str, style: Style) -> RewriteStream {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (updates, received) = updates::unbounded_channel();
@@ -145,7 +130,6 @@ impl Supervisor {
         }
     }
 
-    /// 子プロセスを終える。
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
     }
@@ -175,13 +159,11 @@ struct Running {
     number: u64,
     input: Box<dyn Write + Send>,
     kill: Box<dyn FnOnce() + Send>,
-    /// モデルを読み終えた
     loaded: bool,
 }
 
 struct Active {
     id: u64,
-    /// 入力の前後の空白。子には本文だけを渡し、案に戻す
     prefix: String,
     body: String,
     suffix: String,
@@ -198,7 +180,6 @@ struct Manager {
     child: Option<Running>,
     children: u64,
     active: Option<Active>,
-    /// 取り消しを送った子が、この時刻までに応答しなければ固まったとみなす
     owes: Option<Instant>,
     idle_until: Option<Instant>,
 }
@@ -241,7 +222,6 @@ impl Manager {
         self.kill();
     }
 
-    /// 無操作で子を終える時刻。要求の実行中と、応答を待っている間は数えない。
     fn idle(&self) -> Option<Instant> {
         self.idle_until
             .filter(|_| self.active.is_none() && self.owes.is_none())
@@ -264,7 +244,6 @@ impl Manager {
         }
     }
 
-    /// 子に取り消しを送り、応答を待ち始める。
     fn cancel_child(&mut self, id: u64) {
         let Some(loaded) = self.child.as_ref().map(|child| child.loaded) else {
             return;
@@ -278,7 +257,6 @@ impl Manager {
         self.send(&Request::Cancel { cancel: id });
     }
 
-    /// 子を終え、実行中の要求があれば新しい子に送り直す。
     fn restart(&mut self) {
         self.kill();
         let request = self.active.as_ref().map(|active| Request::Rewrite {
@@ -324,7 +302,6 @@ impl Manager {
         }
     }
 
-    /// 子プロセス（無ければ起動する）に 1 行送る。取り消しは、子が無ければ送らない。
     fn send(&mut self, request: &Request) -> bool {
         if self.child.is_none() {
             if matches!(request, Request::Cancel { .. }) {
@@ -357,13 +334,7 @@ impl Manager {
         let number = self.children;
         let commands = self.commands.clone();
         let output = process.output;
-        self.child = Some(Running {
-            number,
-            input: process.input,
-            kill: process.kill,
-            loaded: false,
-        });
-        std::thread::Builder::new()
+        let reader = std::thread::Builder::new()
             .name("rewrite-output".to_string())
             .spawn(move || {
                 let mut lines = BufReader::new(output).lines();
@@ -380,7 +351,17 @@ impl Manager {
                     child: number,
                     line: None,
                 });
-            })?;
+            });
+        if let Err(error) = reader {
+            (process.kill)();
+            return Err(error);
+        }
+        self.child = Some(Running {
+            number,
+            input: process.input,
+            kill: process.kill,
+            loaded: false,
+        });
         Ok(())
     }
 
@@ -393,14 +374,12 @@ impl Manager {
         }
     }
 
-    /// 実行中の要求を失敗にする。
     fn fail(&mut self, status: Status) {
         if let Some(active) = self.active.take() {
             let _ = active.updates.send(Err(status));
         }
     }
 
-    /// 実行中の要求が終わったので、無操作の時間を数え始める。
     fn finish(&mut self) {
         self.active = None;
         self.idle_until = Some(Instant::now() + self.limits.idle);
@@ -466,7 +445,6 @@ impl Manager {
     }
 }
 
-/// 設定を読んで反映する。オフなら子プロセスを終える。
 fn apply_setting(model: &ModelFetch, supervisor: &Supervisor, file: Option<&Path>) {
     model.apply_setting(|| {
         let enabled = rewrite_enabled(file);
@@ -484,7 +462,6 @@ pub struct Rewriter {
 }
 
 impl Rewriter {
-    /// 取得のスレッドを始める。オンならすぐ、モデルを確かめて、無ければ取得する。
     pub fn start(settings_file: Option<PathBuf>) -> Self {
         let enabled = rewrite_enabled(settings_file.as_deref()).unwrap_or(false);
         let model = Arc::new(ModelFetch::new("rewrite", MODEL.size, enabled));
@@ -531,24 +508,19 @@ impl Rewriter {
         }
     }
 
-    /// 設定が変わったかもしれない。オフなら取得をやめて、子プロセスを終える。
     pub fn config_changed(&self) {
         apply_setting(&self.model, &self.supervisor, self.settings_file.as_deref());
         self.model.wake();
     }
 
-    /// 言い換えが使える。
     pub fn ready(&self) -> bool {
         rewrite::supported() && self.model.ready()
     }
 
-    /// `retry` は、失敗した取得をもう一度始める。
     pub fn status(&self, retry: bool) -> GetRewriteStatusResponse {
         self.model.status(rewrite::supported(), retry)
     }
 
-    /// # Errors
-    /// 使えない状態と、言い換えられない入力。
     #[allow(clippy::result_large_err)]
     pub fn rewrite(&self, request: &RewriteRequest) -> Result<RewriteStream, Status> {
         let text = &request.text;
@@ -579,7 +551,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    /// 子プロセスの代わり。要求を 1 行ずつ `script` に渡し、返した行を出力する。`None` で終わる。
     fn fake(
         script: impl Fn(Request) -> Option<Vec<Reply>> + Clone + Send + 'static,
         kills: Arc<AtomicUsize>,
@@ -661,7 +632,6 @@ mod tests {
         })
     }
 
-    /// 実時間の期限と競う場面を、間に合うまでやり直す（正しければ、いつかの回で `true` になる）。
     fn eventually(scenario: impl Fn() -> bool) {
         let start = Instant::now();
         while !scenario() {

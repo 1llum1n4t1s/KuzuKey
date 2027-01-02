@@ -1,5 +1,3 @@
-//! `ConverterAPI/ConvertRequestOptions.swift`
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,7 +9,6 @@ use crate::conversion_algorithms::zenzai::SentenceModelRef;
 use crate::dictionary_management::entry::DicdataElement;
 use crate::dictionary_management::learning_type::LearningType;
 
-/// `ConvertRequestOptions.PredictionMode`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PredictionMode {
     AutoMix,
@@ -20,38 +17,30 @@ pub enum PredictionMode {
 }
 
 impl PredictionMode {
-    /// `isEnabled`
     #[must_use]
     pub fn is_enabled(self) -> bool {
         self != Self::Disabled
     }
 
-    /// `shouldMix`
     #[must_use]
     pub fn should_mix(self) -> bool {
         self == Self::AutoMix
     }
 }
 
-/// 通常の変換リクエストで classic typo correction をどう扱うかの設定。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TypoCorrectionMode {
-    /// プラットフォーム既定に従います。
     Automatic,
-    /// classic typo correction を常に有効にします。
     Enabled,
-    /// typo correction を無効にします。
     Disabled,
 }
 
-/// `ConvertRequestOptions.Metadata`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Metadata {
     pub version_string: String,
 }
 
 impl Metadata {
-    /// `init(versionString:)`
     #[must_use]
     pub fn new(version_string: impl Into<String>) -> Self {
         Self {
@@ -59,7 +48,6 @@ impl Metadata {
         }
     }
 
-    /// `init(appVersionString:)`（非推奨）
     #[must_use]
     pub fn from_app_version_string(app_version_string: &str) -> Self {
         Self {
@@ -69,33 +57,25 @@ impl Metadata {
 }
 
 impl Default for Metadata {
-    /// `init(versionString: String = "Powererd by AzooKeyKanaKanjiConverter")`（綴りも元のまま）
     fn default() -> Self {
         Self::new("Powererd by AzooKeyKanaKanjiConverter")
     }
 }
 
-/// `ConvertRequestOptions.RequestQuery`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestQuery {
     Default,
-    /// `.完全一致`
     PerfectMatch,
 }
 
-/// Swift の `String?` の `==`（正規等価）の比較用の鍵。
 fn opt_key(value: &Option<String>) -> Option<String> {
     value.as_deref().map(|v| swift_utils::nfc(v).into_owned())
 }
 
-/// `ConvertRequestOptions.ZenzaiV2DependentMode`。`String` の比較・ハッシュは元と同じ正規等価。
 #[derive(Clone, Debug, Eq, Default)]
 pub struct ZenzaiV2DependentMode {
-    /// プロフィールコンテクスト
     pub profile: Option<String>,
-    /// 左側の文字列を文脈として与える
     pub left_side_context: Option<String>,
-    /// 文脈の最大長を制約する
     pub max_left_side_context_length: Option<isize>,
 }
 
@@ -115,7 +95,6 @@ impl std::hash::Hash for ZenzaiV2DependentMode {
     }
 }
 
-/// `ConvertRequestOptions.ZenzaiV3DependentMode`。`String` の比較・ハッシュは元と同じ正規等価。
 #[derive(Clone, Debug, Eq, Default)]
 pub struct ZenzaiV3DependentMode {
     pub profile: Option<String>,
@@ -157,14 +136,12 @@ impl std::hash::Hash for ZenzaiV3DependentMode {
     }
 }
 
-/// `ConvertRequestOptions.ZenzaiVersionDependentMode`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ZenzaiVersionDependentMode {
     V2(ZenzaiV2DependentMode),
     V3(ZenzaiV3DependentMode),
 }
 
-/// `ConvertRequestOptions.ZenzaiMode.PersonalizationMode`
 #[derive(Clone, Debug, PartialEq)]
 pub struct PersonalizationMode {
     pub n: isize,
@@ -175,7 +152,6 @@ pub struct PersonalizationMode {
 }
 
 impl PersonalizationMode {
-    /// `init(baseNgramLanguageModel:personalNgramLanguageModel:n:d:alpha:)`（既定値 n: 5, d: 0.75, alpha: 0.5）
     #[must_use]
     pub fn new(
         base_ngram_language_model: impl Into<String>,
@@ -194,25 +170,19 @@ impl PersonalizationMode {
     }
 }
 
-/// `ConvertRequestOptions.ZenzaiMode`
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZenzaiMode {
     pub enabled: bool,
     pub weight_url: PathBuf,
     pub inference_limit: isize,
     pub request_rich_candidates: bool,
-    /// ローマ字の打ちかけが残る入力で、打ちかけを除いた読みが前に推論した打鍵の読みと同じなら、
-    /// モデルの推論を省き、前の打鍵の先頭の候補を表示に使って結果をそのまま引き継ぐ（本家に無い。ADR-051）。
-    /// 打鍵ごとの変換だけで立てる。利用者が明示的に変換するときは立てない。既定は false
     pub defer_pending_input: bool,
     pub personalization_mode: Option<PersonalizationMode>,
     pub version_dependent_mode: ZenzaiVersionDependentMode,
-    /// 文を丸ごと変換するモデル（本家に無い。ADR-068）。あれば `weight_url` のモデルの代わりに使う。既定は無し
     pub sentence_model: Option<SentenceModelRef>,
 }
 
 impl ZenzaiMode {
-    /// `static let off`
     #[must_use]
     pub fn off() -> Self {
         Self {
@@ -227,7 +197,6 @@ impl ZenzaiMode {
         }
     }
 
-    /// `static func on(weight:inferenceLimit:requestRichCandidates:personalizationMode:versionDependentMode:)`
     #[must_use]
     pub fn on(
         weight: PathBuf,
@@ -249,10 +218,8 @@ impl ZenzaiMode {
     }
 }
 
-/// `struct ConvertRequestOptions`: 変換リクエストに必要な設定データ
 #[derive(Clone)]
 pub struct ConvertRequestOptions {
-    /// 変換候補の数。上位`N`件までの言語モデル上の妥当性を保証します。
     pub n_best: usize,
     pub require_japanese_prediction: PredictionMode,
     pub require_english_prediction: PredictionMode,
@@ -263,29 +230,18 @@ pub struct ConvertRequestOptions {
     pub learning_type: LearningType,
     pub max_memory_count: i64,
     pub should_reset_memory: bool,
-    /// 変換用
     pub text_replacer: TextReplacer,
     pub memory_directory_url: PathBuf,
     pub shared_container_url: PathBuf,
-    /// providers to generate "special" candidates such as Unicode conversion.
     pub special_candidate_providers: Vec<Arc<dyn SpecialCandidateProvider>>,
     pub zenzai_mode: ZenzaiMode,
     pub preload_dictionary: bool,
-    /// Enable experimental predictive input for Zenzai fallback candidates.
     pub experimental_zenzai_predictive_input: bool,
-    /// 通常の変換リクエストで classic typo correction をどう扱うかの設定。
     pub typo_correction_mode: TypoCorrectionMode,
     pub metadata: Option<Metadata>,
-    /// プライベートAPI
     pub request_query: RequestQuery,
-    /// 変換する読みのすぐ左に確定した単語（本家に無い。ADR-038）。空なら文頭から始まるとみなす。
-    /// Zenzai で変換するときは使わない
     pub left_words: Vec<DicdataElement>,
-    /// 1 度しか覚えさせていないカタカナを弱く扱うか（本家に無い。ADR-040。既定は真）。
-    /// 決めた回数に届くまで覚えさせない使い方では、偽にする
     pub weak_one_off_katakana: bool,
-    /// この変換で学習の記憶を参照しないか（本家に無い。既定は偽）。`LearningType::Nothing` と違い、
-    /// まだ保存していない学習は消えない
     pub ignore_learning_memory: bool,
 }
 
@@ -299,9 +255,6 @@ impl std::fmt::Debug for ConvertRequestOptions {
 }
 
 impl ConvertRequestOptions {
-    /// `init(N_best:requireJapanesePrediction:...:metadata:)`
-    ///
-    /// 引数は Swift の `init` と同じ順。`specialCandidateProviders` が nil のときは既定の一覧。
     #[must_use]
     #[expect(
         clippy::too_many_arguments,
@@ -361,9 +314,6 @@ impl ConvertRequestOptions {
         }
     }
 
-    /// `static var default`
-    ///
-    /// 保存先は「動かないダミー」。元は `libraryDirectory`、無ければ `Bundle.main.bundleURL`（Windows では実行ファイルのある場所）。
     #[must_use]
     pub fn default_options() -> Self {
         let bundle_url = std::env::current_exe()

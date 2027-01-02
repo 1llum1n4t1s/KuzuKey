@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>KuzuKey</title>
     <script>
-      // 描画前に前回の配色を当てて、起動直後のちらつきを避ける
       (function () {
         var t = localStorage.getItem("kuzukey-theme");
         var light = t === "light" || t === "xp" || (t || "").indexOf("pastel-") === 0;

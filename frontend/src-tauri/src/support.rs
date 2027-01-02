@@ -1,8 +1,3 @@
-//! お問い合わせ（Kagayoi Support）。API の契約は Kagayoi.Support の `contracts/openapi.yaml` で、
-//! 入力の上限と、確認コード・送り直しの扱いは同じリポジトリの .NET クライアントに合わせる。
-//! 送るのは入力された内容と、アプリと Windows の版。ログは利用者が添付を選んだときだけ送る。
-//! 画面の Origin はサービスが受け付けないので、通信は Rust 側で行う。
-
 mod http;
 mod logs;
 
@@ -46,7 +41,6 @@ struct Request<'a> {
     body: Value,
 }
 
-/// 返った状態コードと本体。
 type Response = (u32, Vec<u8>);
 type Send<'a> = dyn FnMut(Request) -> std::io::Result<Response> + 'a;
 
@@ -78,7 +72,6 @@ fn valid_email(email: &str) -> bool {
         && domain.contains('.')
 }
 
-/// 件名の欄は無いので、内容の先頭 80 文字を 1 行にする。
 fn subject(content: &str) -> String {
     const MAX: usize = 80;
     let line = content.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -125,7 +118,6 @@ fn request_code(session: &mut Session, http: &mut Send, email: &str) -> Result<(
     }
 }
 
-/// 確認コードで認証して、問い合わせを登録する。受付番号を返す。
 fn submit(
     session: &mut Session,
     http: &mut Send,
@@ -231,7 +223,6 @@ fn new_key() -> Result<String, String> {
         .map_err(|error| format!("送信の準備ができませんでした（{error}）"))
 }
 
-/// 通信を待つ間は画面を止めないよう、別のスレッドで動かす。2 重に押されても 1 つずつ扱う。
 async fn with_session<T: std::marker::Send + 'static>(
     support: Support,
     action: impl FnOnce(&mut Session) -> Result<T, String> + std::marker::Send + 'static,
@@ -243,7 +234,6 @@ async fn with_session<T: std::marker::Send + 'static>(
     .map_err(|error| format!("送信できませんでした（{error}）"))?
 }
 
-/// メールアドレスの本人確認のコードを送る。
 #[tauri::command]
 pub async fn request_support_code(
     support: tauri::State<'_, Support>,
@@ -255,7 +245,6 @@ pub async fn request_support_code(
     .await
 }
 
-/// 添付するログを読む。無ければ空。
 #[tauri::command]
 pub async fn read_support_logs() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -267,7 +256,6 @@ pub async fn read_support_logs() -> Result<String, String> {
     .map_err(|error| format!("ログを読めませんでした（{error}）"))
 }
 
-/// 確認コードで認証して問い合わせを送る。受付番号を返す。
 #[tauri::command]
 pub async fn submit_support_inquiry(
     app: tauri::AppHandle,
@@ -303,7 +291,6 @@ mod tests {
         }
     }
 
-    /// 順に `replies` を返し、送った内容を残す。
     fn server<'a>(
         replies: Vec<(u32, &'static str)>,
         log: &'a mut Vec<(&'static str, Option<String>, Value)>,

@@ -1,9 +1,3 @@
-//! 同期 1 回分。server の専用スレッドが、起こされるたび（と 60 秒ごと）に呼ぶ。
-//!
-//! 流れ: (1) 同期のロックを試す (2) 列挙が前回と同じなら終わる (3) 変わったファイルをロックの外で読む
-//! (4) 書き込みのロックの中で、辞書と同期の記録を読み、合成して書く (5) ロックの外で公開する
-//! (6) 再びロックして公開済みを記録する。辞書が変わったら、呼び出し側が変換エンジンに読み直させる。
-
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -15,22 +9,17 @@ use crate::model::MAX_TOMBSTONES;
 use crate::status::ErrorKind;
 use crate::store::{self, Paths, RecordState, Stamp, StoreError, WriteLock};
 
-/// 1 日（ミリ秒）。全読み直しと再公開の間隔、未来の刻印の警告の境。
 pub const DAY_MS: u64 = 24 * 60 * 60 * 1000;
-/// 自分のファイルを読めないときに、状態に出さずにやり直す回数（server の `BUSY_RETRIES` と同じ）。
 const OWN_UNREADABLE_RETRIES: u32 = 3;
 
 pub struct Context<'a> {
     pub paths: &'a Paths,
-    /// 利用者が選んだフォルダー（`KuzuKey\UserDictionary` を付ける前）。
     pub base: &'a Path,
-    /// 今の時刻（UNIX 時刻のミリ秒）。
     pub now: u64,
     pub computer: &'a str,
     pub app_version: &'a str,
 }
 
-/// 前の回で分かったこと。同じ状態なら、読まずに終えるために持つ。
 #[derive(Debug, Default)]
 pub struct Memory {
     folder: Option<PathBuf>,
@@ -41,12 +30,10 @@ pub struct Memory {
     devices: u32,
     newer_version: bool,
     future_stamp: bool,
-    /// 公開した記録が無いまま、自分のファイルを続けて読めなかった回数。
     own_unreadable: u32,
 }
 
 impl Memory {
-    /// 全部忘れる（同期を止めたとき、次の回は全部読み直す）。
     pub fn reset(&mut self) {
         *self = Memory::default();
     }
@@ -54,15 +41,10 @@ impl Memory {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Outcome {
-    /// 別の同期が動いていた（または状況が変わった）ので、何もしなかった。すぐにやり直してよい。
     pub busy: bool,
-    /// 列挙も同期の記録も前の回と同じで、何も読まなかった。
     pub unchanged: bool,
-    /// `user_dictionary.json` を書き換えた。変換エンジンに読み直させる。
     pub dictionary_changed: bool,
-    /// 自分のファイルを書いた。
     pub published: bool,
-    /// 見つかった PC の数（この PC を含む）。
     pub devices: u32,
     pub newer_version: bool,
     pub future_stamp: bool,
@@ -87,11 +69,7 @@ fn kind_of(error: &StoreError) -> ErrorKind {
 
 enum Load {
     File(Box<DeviceFile>),
-    /// 使えないファイル（JSON でない・別の形式・大きすぎるなど）。大きさか更新時刻が変わるまで読み直さない。
-    Unusable {
-        newer: bool,
-    },
-    /// 読めなかった（開けないなど）。次の回で、もう一度読む。
+    Unusable { newer: bool },
     Retry,
 }
 
@@ -128,7 +106,6 @@ fn count_devices(seen: &BTreeMap<String, Seen>) -> u32 {
     u32::try_from(devices.len()).unwrap_or(u32::MAX)
 }
 
-/// 同期を 1 回行う。失敗は `Outcome.error` に種別で返す。
 pub fn run_once(context: &Context<'_>, memory: &mut Memory) -> Outcome {
     let guard = match store::try_acquire(&context.paths.sync_lock()) {
         Ok(Some(guard)) => guard,
@@ -411,7 +388,6 @@ fn run_locked(context: &Context<'_>, memory: &mut Memory) -> Outcome {
     outcome
 }
 
-/// 同期の記録と辞書のファイルの、更新時刻と大きさ。
 fn stamps(paths: &Paths) -> (Option<Stamp>, Option<Stamp>) {
     (
         store::stamp(&paths.sync_record()),
@@ -419,21 +395,14 @@ fn stamps(paths: &Paths) -> (Option<Stamp>, Option<Stamp>) {
     )
 }
 
-/// 読んだファイルを取り込んで分かったこと。
 struct Taken {
-    /// 見たファイルの他に、記録（合成した状態や見出しの項目）が変わった。
     changed: bool,
-    /// 自分の名前のファイルを、別の PC が書いていた。
     collision: bool,
-    /// 自分のファイルが、前に公開した内容に戻っていた。公開し直す。
     stale: bool,
-    /// 読めなかったファイルがある。
     retry: bool,
-    /// 読んだ自分のファイルの指紋。
     own: Option<String>,
 }
 
-/// 読んだファイルを記録に取り込む。
 fn take_in(record: &mut SyncRecord, loaded: &[Loaded], own_name: &str) -> Taken {
     let mut taken = Taken {
         changed: false,
@@ -509,16 +478,11 @@ fn take_in(record: &mut SyncRecord, loaded: &[Loaded], own_name: &str) -> Taken 
 
 #[derive(Debug, PartialEq, Eq)]
 enum Decision {
-    /// 公開しない。
     Skip,
-    /// フォルダーにある内容と同じなので、書かずに公開済みにする。
     MarkPublished,
-    /// 自分のファイルを書く。
     Write,
 }
 
-/// 公開するかを決める。`digest` は今の状態の指紋を作る（公開しないときは作らず、空を返す）。`stale` は、
-/// 自分のファイルが前に公開した内容に戻っていたこと。
 fn decide_publish(
     record: &SyncRecord,
     own_name: &str,
@@ -553,7 +517,6 @@ fn decide_publish(
     (decision, digest)
 }
 
-/// 公開済みの記録を `next` に置き換える。前の指紋と保留は、以前の指紋として残す。
 fn succeed(previous: Option<Published>, next: &Published) -> Published {
     let mut next = next.clone();
     let Some(previous) = previous else {
@@ -570,7 +533,6 @@ fn succeed(previous: Option<Published>, next: &Published) -> Published {
     next
 }
 
-/// 以前の指紋を、重複なく末尾に入れる。`MAX_HISTORY` を超えた分は古いものから落とす。
 fn remember(history: &mut Vec<String>, digest: String) {
     history.retain(|kept| *kept != digest);
     history.push(digest);
@@ -578,14 +540,11 @@ fn remember(history: &mut Vec<String>, digest: String) {
     history.drain(..excess);
 }
 
-/// 自分のファイルを書けた後に分かったこと。
 struct Sent {
     own_stat: Option<Listed>,
-    /// 公開済みの記録の結果（`confirm_published`）。
     confirmation: Result<Option<Confirmation>, StoreError>,
 }
 
-/// ロックの外で公開して、公開済みを記録する。書けなければ、記録せずに失敗を返す（次の回でやり直す）。
 fn publish_and_confirm(
     paths: &Paths,
     directory: &Path,
@@ -604,8 +563,6 @@ fn publish_and_confirm(
     })
 }
 
-/// 列挙にあるのに、読んでもおらず、記録の `seen` にも（同じ大きさと更新時刻で）無いファイルがあるか。
-/// あるなら、読んでから記録を読むまでの間に記録が変わっているので、この回はやめる。
 fn has_unread(listing: &[Listed], loaded: &[Loaded], seen: &BTreeMap<String, Seen>) -> bool {
     let attempted: HashSet<&str> = loaded
         .iter()
@@ -617,7 +574,6 @@ fn has_unread(listing: &[Listed], loaded: &[Loaded], seen: &BTreeMap<String, See
     })
 }
 
-/// 何もせずに、すぐやり直してよい結果を返す。次の回は、前の回と同じ状態とみなさない。
 fn retry_later(memory: &mut Memory) -> Outcome {
     memory.listing = None;
     Outcome {
@@ -626,8 +582,6 @@ fn retry_later(memory: &mut Memory) -> Outcome {
     }
 }
 
-/// 自分のファイルを読めるまで何も変えない。やり直し（busy）の回は画面の状態が変わらないので、続くなら
-/// 失敗にして知らせる。
 fn wait_for_own_file(memory: &mut Memory) -> Outcome {
     memory.own_unreadable = memory.own_unreadable.saturating_add(1);
     let outcome = retry_later(memory);
@@ -639,17 +593,12 @@ fn wait_for_own_file(memory: &mut Memory) -> Outcome {
 }
 
 enum Recovery {
-    /// 自分のファイルを元に作り直した記録。
     Recovered(Box<SyncRecord>),
-    /// 元にできる自分のファイルが無い。記録なしと同じに、初回合流から始める。
     Fresh,
-    /// 自分のファイルを読めなかった。何も変えず、次の回でやり直す。
     Retry,
     Failed(ErrorKind),
 }
 
-/// 壊れた同期の記録を、フォルダーの自分のファイル（`<端末 ID>.json`）を元に作り直す。壊れた記録は
-/// `.broken` に写して残す（1 世代だけ）。元の場所には、作り直した記録を書くまで残す。
 fn recover_record(
     lock: &WriteLock<'_>,
     loaded: &[Loaded],
@@ -693,9 +642,6 @@ fn recover_record(
     Recovery::Recovered(Box::new(record))
 }
 
-/// 公開できたことを記録する。記録の `published` が、この公開の前に書いた保留（`pending`）に今の指紋を
-/// 含むときだけ書く（フォルダーの変更などで記録が変わっていれば、前のフォルダーへの公開を済みにしない）。
-/// 公開している間の編集があっても、公開した分は記録して、`edited` で知らせる。
 fn confirm_published(
     paths: &Paths,
     published: &Published,
@@ -734,13 +680,10 @@ fn confirm_published(
     }))
 }
 
-/// 公開済みを記録できたときに分かったこと。
 #[derive(Debug)]
 struct Confirmation {
     devices: u32,
-    /// 公開している間に、この PC の辞書が編集された。
     edited: bool,
-    /// ロックの中で読んだ、同期の記録の更新時刻と大きさ。
     record_stamp: Option<Stamp>,
 }
 
@@ -754,7 +697,6 @@ mod tests {
     const OTHER: &str = "0123456789abcdef0123456789abcdef";
 
     thread_local! {
-        /// 公開した後、公開済みを記録する前に 1 回だけ行う操作。
         static BEFORE_CONFIRM: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = Default::default();
     }
 
@@ -808,7 +750,6 @@ mod tests {
         assert!(pc.sync(base.path(), 1300).unchanged);
     }
 
-    /// 1 台の PC（自分用の保存先と同期の状態を持つ）。
     struct Pc {
         _directory: tempfile::TempDir,
         paths: Paths,
@@ -1477,7 +1418,6 @@ mod tests {
         assert_eq!(pc.words().len(), 2);
     }
 
-    /// 読めるが置き換えられないように、自分のファイルを開いたままにする。
     fn hold_own_file(pc: &Pc, base: &Path) -> std::fs::File {
         use std::os::windows::fs::OpenOptionsExt as _;
 
@@ -1546,7 +1486,6 @@ mod tests {
         drop(held);
     }
 
-    /// 読むことも置き換えることもできないように、自分のファイルを開いたままにする。
     fn lock_own_file(pc: &Pc, base: &Path) -> std::fs::File {
         use std::os::windows::fs::OpenOptionsExt as _;
 

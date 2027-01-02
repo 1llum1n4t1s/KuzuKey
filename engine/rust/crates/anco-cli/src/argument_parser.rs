@@ -1,15 +1,7 @@
-//! swift-argument-parser（`ArgumentParser`）のうち anco が使う部分の移植。
-//!
-//! 元は `SplitArguments.swift`・`ArgumentSet.swift`（`LenientParser`）・`CommandParser.swift`・
-//! `MessageInfo.swift`・`UsageGenerator.swift`（`ErrorMessageGenerator`）・`StringExtensions.swift`。
-//! anco の引数は `@Option`（既定の解析戦略）・`@Flag`（真偽）・`@Argument`（1 個）だけなので、その範囲を忠実に移す。
-//! 解析の途中で起きる誤りの順序と文言も ArgumentParser と同じにする（記録した 577 件で確かめている）。
-
 use std::collections::BTreeSet;
 
 use swift_utils::{characters, nfc};
 
-/// `Name`
 #[derive(Clone, Debug)]
 pub enum Name {
     Long(String),
@@ -18,7 +10,6 @@ pub enum Name {
 }
 
 impl Name {
-    /// `Name.init(_ baseName: Substring)`（`baseName` は `-` で始まる）
     fn from_base(base: &str) -> Self {
         if let Some(rest) = base.strip_prefix("--") {
             return Self::Long(rest.to_owned());
@@ -46,7 +37,6 @@ impl Name {
         }
     }
 
-    /// `synopsisString`
     #[must_use]
     pub fn synopsis(&self) -> String {
         match self {
@@ -61,7 +51,6 @@ impl Name {
 }
 
 impl PartialEq for Name {
-    /// Swift の `String` / `Character` の `==`（正規等価）
     fn eq(&self, other: &Self) -> bool {
         self.kind() == other.kind() && nfc(self.text()) == nfc(other.text())
     }
@@ -69,7 +58,6 @@ impl PartialEq for Name {
 
 impl Eq for Name {}
 
-/// `ParsedArgument`
 #[derive(Clone, Debug)]
 pub struct ParsedArgument {
     pub name: Name,
@@ -77,7 +65,6 @@ pub struct ParsedArgument {
 }
 
 impl ParsedArgument {
-    /// `description`
     fn description(&self) -> String {
         match &self.value {
             None => self.name.synopsis(),
@@ -85,7 +72,6 @@ impl ParsedArgument {
         }
     }
 
-    /// `subarguments`（`-abc` を `-a -b -c` に分けたもの）
     fn subarguments(&self) -> Vec<(usize, ParsedArgument)> {
         if self.value.is_some() {
             return Vec::new();
@@ -109,14 +95,12 @@ impl ParsedArgument {
     }
 }
 
-/// `SplitArguments.SubIndex`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SubIndex {
     Complete,
     Sub(usize),
 }
 
-/// `SplitArguments.Index`
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Index {
     pub input: usize,
@@ -155,7 +139,6 @@ impl Element {
     }
 }
 
-/// `ParserError`（anco の引数で起きうるもの）
 #[derive(Clone, Debug)]
 pub enum ParserError {
     UnknownOption(Name),
@@ -174,14 +157,12 @@ pub enum ParserError {
     },
 }
 
-/// `SplitArguments`
 #[derive(Clone, Debug)]
 pub struct SplitArguments {
     elements: Vec<Element>,
     original_input: Vec<String>,
 }
 
-/// `parseIndividualArg(_:at:)`
 fn parse_individual_arg(arg: &str, position: usize) -> Result<Vec<Element>, ParserError> {
     let index = Index {
         input: position,
@@ -279,7 +260,6 @@ fn parse_individual_arg(arg: &str, position: usize) -> Result<Vec<Element>, Pars
     }
 }
 
-/// `ParsedArgument.init(longArgRemainder:makeName:)`
 fn long_arg_remainder(
     remainder: &str,
     make_name: impl Fn(&str) -> Name,
@@ -301,10 +281,6 @@ fn long_arg_remainder(
 }
 
 impl SplitArguments {
-    /// `init(arguments:)`
-    ///
-    /// # Errors
-    /// `---x` のように、オプションとして読めない引数があるとき。
     pub fn new(arguments: &[String]) -> Result<Self, ParserError> {
         let mut elements = Vec::new();
         let mut position = 0;
@@ -338,7 +314,6 @@ impl SplitArguments {
         self.elements.is_empty()
     }
 
-    /// `containsNonTerminatorArguments`
     fn contains_non_terminator_arguments(&self) -> bool {
         match self.elements.as_slice() {
             [] => false,
@@ -354,19 +329,16 @@ impl SplitArguments {
             .unwrap_or_default()
     }
 
-    /// `position(after:)`
     fn position_after(&self, origin: Index) -> Option<usize> {
         self.elements.iter().position(|e| e.index > origin)
     }
 
-    /// `hasTerminatorBetween`
     fn has_terminator_between(&self, current: Index, target: Index) -> bool {
         self.elements.iter().any(|e| {
             e.is_terminator() && e.index.input > current.input && e.index.input < target.input
         })
     }
 
-    /// `popNextElementIfValue(after:)`
     fn pop_next_element_if_value_after(&mut self, origin: Index) -> Option<(Index, String)> {
         let start = self.position_after(origin)?;
         let element_index = self
@@ -389,7 +361,6 @@ impl SplitArguments {
         Some((target, value))
     }
 
-    /// `popNext()`
     fn pop_next(&mut self) -> Option<Element> {
         if self.elements.is_empty() {
             None
@@ -398,7 +369,6 @@ impl SplitArguments {
         }
     }
 
-    /// `remove(at position: Index)`
     fn remove_index(&mut self, position: Index) {
         if self.is_empty() {
             return;
@@ -446,14 +416,12 @@ impl SplitArguments {
         }
     }
 
-    /// `removeAll(in:)`
     fn remove_all(&mut self, origins: &BTreeSet<Index>) {
         for origin in origins {
             self.remove_index(*origin);
         }
     }
 
-    /// `coalescedExtraElements()`
     fn coalesced_extra_elements(&self) -> Vec<String> {
         let complete_inputs: Vec<usize> = self
             .elements
@@ -482,13 +450,11 @@ impl SplitArguments {
             .collect()
     }
 
-    /// 名前が `--<name>` のオプションがあるか
     #[must_use]
     pub fn contains_long(&self, name: &str) -> bool {
         self.contains_any_of(&[Name::Long(name.to_owned())])
     }
 
-    /// 残りがすべて値のときだけ、その列
     #[must_use]
     pub fn values_only(&self) -> Option<Vec<String>> {
         self.elements
@@ -497,7 +463,6 @@ impl SplitArguments {
             .collect()
     }
 
-    /// `contains(anyOf:)`
     fn contains_any_of(&self, names: &[Name]) -> bool {
         self.elements.iter().any(|e| match &e.value {
             ElementValue::Option(option) => names.contains(&option.name),
@@ -506,28 +471,23 @@ impl SplitArguments {
     }
 }
 
-/// 値の型
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValueType {
     String,
     Int,
     Double,
     Float,
-    /// `ExpressibleByArgument` の列挙型（`rawValue` のどれか）
     OneOf(&'static [&'static str]),
 }
 
-/// 引数の種類
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Option(ValueType),
     Flag,
     Positional,
-    /// `@Argument var x: [String]`（残りの値を全部受ける）
     PositionalArray,
 }
 
-/// `ArgumentDefinition`
 #[derive(Clone, Debug)]
 pub struct ArgumentDefinition {
     pub key: &'static str,
@@ -592,7 +552,6 @@ impl ArgumentDefinition {
     }
 }
 
-/// 解析した値
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Flag,
@@ -603,7 +562,6 @@ pub enum Value {
     Strs(Vec<String>),
 }
 
-/// `ParsedValues`
 #[derive(Clone, Debug, Default)]
 pub struct ParsedValues {
     values: Vec<(&'static str, Value)>,
@@ -622,13 +580,11 @@ impl ParsedValues {
         self.values.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
 
-    /// `@Flag` の値
     #[must_use]
     pub fn flag(&self, key: &str) -> bool {
         matches!(self.get(key), Some(Value::Flag))
     }
 
-    /// `String` の `@Option` / `@Argument`
     #[must_use]
     pub fn string(&self, key: &str) -> Option<&str> {
         match self.get(key) {
@@ -637,7 +593,6 @@ impl ParsedValues {
         }
     }
 
-    /// `[String]` の `@Argument`
     #[must_use]
     pub fn strings(&self, key: &str) -> Vec<String> {
         match self.get(key) {
@@ -690,7 +645,6 @@ fn first_matching<'a>(
     set.iter().find(|d| d.names.contains(name))
 }
 
-/// `errorForMissingValue`
 fn error_for_missing_value(
     input: &SplitArguments,
     origin: Index,
@@ -706,10 +660,6 @@ fn error_for_missing_value(
     ParserError::MissingValueForOption(parsed.name.clone())
 }
 
-/// `LenientParser.parse()`: 解析した値と、使った入力の位置。
-///
-/// # Errors
-/// 値が足りない・読めない・フラグに値が付いているとき。
 pub fn lenient_parse(
     set: &[ArgumentDefinition],
     split: &SplitArguments,
@@ -805,7 +755,6 @@ pub fn lenient_parse(
     Ok((result, all_used))
 }
 
-/// `CommandParser.checkForBuiltInFlags` の結果
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltInFlag {
     None,
@@ -813,7 +762,6 @@ pub enum BuiltInFlag {
     DumpHelp,
 }
 
-/// `checkForBuiltInFlags(_:requireSoloArgument:)`
 #[must_use]
 pub fn check_for_built_in_flags(
     split: &SplitArguments,
@@ -844,7 +792,6 @@ pub fn check_for_built_in_flags(
     BuiltInFlag::None
 }
 
-/// `consumeNextCommand` のための、先頭の値。
 #[must_use]
 pub fn peek_first_value(split: &SplitArguments) -> Option<String> {
     let first = split.elements.first()?;
@@ -855,17 +802,12 @@ pub fn peek_first_value(split: &SplitArguments) -> Option<String> {
     }
 }
 
-/// 先頭の値を取り除く（`popNextValue()`）。
 pub fn pop_first_value(split: &mut SplitArguments) {
     if let Some(position) = split.elements.iter().position(Element::is_value) {
         split.elements.remove(position);
     }
 }
 
-/// `extractLastParsedValue` の「使い切っていない」ときの誤り。
-///
-/// # Errors
-/// 残りがあるとき。
 pub fn check_leftover(split: &SplitArguments) -> Result<(), ParserError> {
     if !split.contains_non_terminator_arguments() {
         return Ok(());
@@ -880,12 +822,10 @@ pub fn check_leftover(split: &SplitArguments) -> Result<(), ParserError> {
     ))
 }
 
-/// 解析した後に、使った入力を取り除く（`split.removeAll(in: decoder.usedOrigins)`）。
 pub fn remove_used(split: &mut SplitArguments, used: &BTreeSet<Index>) {
     split.remove_all(used);
 }
 
-/// `String.editDistance(to:)`（レーベンシュタイン距離。`Character` 単位）
 fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<String> = characters(a)
         .iter()
@@ -912,7 +852,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
     previous.last().copied().unwrap_or(0)
 }
 
-/// `unknownOptionMessage`
 fn unknown_option_message(set: &[ArgumentDefinition], name: &Name) -> String {
     if name.is_short() {
         return format!("Unknown option '{}'", name.synopsis());
@@ -962,7 +901,6 @@ fn missing_value_message(set: &[ArgumentDefinition], name: &Name) -> String {
     }
 }
 
-/// `ErrorMessageGenerator.makeErrorMessage()`
 #[must_use]
 pub fn error_message(set: &[ArgumentDefinition], error: &ParserError) -> String {
     match error {
@@ -1005,7 +943,6 @@ pub fn error_message(set: &[ArgumentDefinition], error: &ParserError) -> String 
     }
 }
 
-/// `ErrorMessageGenerator.makeHelpMessage()`
 #[must_use]
 pub fn help_message(set: &[ArgumentDefinition], error: &ParserError) -> String {
     match error {
@@ -1038,7 +975,6 @@ pub fn help_message(set: &[ArgumentDefinition], error: &ParserError) -> String {
     }
 }
 
-/// `MessageInfo.fullText` の `.validation`（`Error: ...\nHelp:  ...\nUsage: ...`）
 #[must_use]
 pub fn validation_text(message: &str, help: &str, usage: &str) -> String {
     let help_line = if help.is_empty() {
@@ -1054,7 +990,6 @@ pub fn validation_text(message: &str, help: &str, usage: &str) -> String {
     format!("{error_line}{help_line}{usage}")
 }
 
-/// `usageMessage()` + `See '<コマンド> --help' for more information.`
 #[must_use]
 pub fn usage_with_see(usage_line: &str, command_names: &str) -> String {
     format!("Usage: {usage_line}\n  See '{command_names} --help' for more information.")

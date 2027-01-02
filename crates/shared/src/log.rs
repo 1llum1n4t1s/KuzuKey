@@ -1,11 +1,3 @@
-//! 不具合を後から追うためのログ。`%APPDATA%\KuzuKey\logs\<部品>.log` に書く。
-//!
-//! IME なので、入力した文字や変換候補は書かない。エラーの文は引用符の中を伏せ、panic は場所だけを書く。
-//! 呼び出し側も、入力した文字を引用符なしで本文に入れない。
-//!
-//! 昇格している（SYSTEM を含む）プロセスは書かない。利用者が書き換えられる場所なので、リンクを置かれると
-//! 管理者の権限で別のファイルに書いてしまう。サンドボックス内のアプリは書けずに黙って終わる。
-
 use std::fmt::Display;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -19,15 +11,11 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// 1 ファイルの上限。超える前に `<部品>.old.log` へ移す（部品ごとに 2 ファイルまで）。
 const LIMIT: u64 = 256 * 1024;
-/// 1 件の本文の上限（文字数）。
 const MESSAGE_LIMIT: usize = 500;
 
 static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
-/// 書き出し先を決め、panic した場所を記録するようにする。2 回目以降は何もしない。
-/// これを呼ぶまで（テストなど）はファイルに書かない。
 pub fn init(component: &str) {
     PATH.get_or_init(|| {
         if elevated() {
@@ -48,26 +36,22 @@ pub fn init(component: &str) {
     });
 }
 
-/// [`init`] して、起動を記録する。
 pub fn start(component: &str) {
     init(component);
     write("INFO", &"start");
 }
 
-/// ファイルに 1 件書く。書けなくても何もしない。
 pub fn write(level: &str, message: &dyn Display) {
     if let Some(Some(path)) = PATH.get() {
         record(path, level, message);
     }
 }
 
-/// 標準エラーとファイルにエラーを書く。[`log_error!`](crate::log_error) から使う。
 pub fn error(message: &dyn Display) {
     let _ = writeln!(io::stderr(), "{message}");
     write("ERROR", message);
 }
 
-/// `eprintln!` と同じ書き方で、ログファイルにも残す。
 #[macro_export]
 macro_rules! log_error {
     ($($arg:tt)*) => {
@@ -75,7 +59,6 @@ macro_rules! log_error {
     };
 }
 
-/// 今の時刻（`2026-01-02 03:04:05`。この PC の時間帯）。
 pub fn local_time() -> String {
     let mut time = SYSTEMTIME::default();
     // SAFETY: time は呼び出しの間生きている。
@@ -86,7 +69,6 @@ pub fn local_time() -> String {
     )
 }
 
-/// 今日の (年, 月, 日)（この PC の時間帯）。
 pub fn local_date() -> (i64, i64, i64) {
     let mut time = SYSTEMTIME::default();
     // SAFETY: time は呼び出しの間生きている。
@@ -105,8 +87,6 @@ fn record(path: &Path, level: &str, message: &dyn Display) {
     let _ = append(path, &line, LIMIT);
 }
 
-/// 引用符と `` ` `` で囲まれた中身を伏せ、1 行にする。解析の失敗などの文には、読んだ値（入力した語）が
-/// 引用されることがある。
 fn redact(message: &str) -> String {
     let mut redacted = String::new();
     let mut quote = None;
@@ -146,7 +126,6 @@ fn append(path: &Path, line: &str, limit: u64) -> io::Result<()> {
         .write_all(line.as_bytes())
 }
 
-/// 調べられないときも昇格しているとみなす。
 fn elevated() -> bool {
     // SAFETY: 自分のプロセスの擬似ハンドルと、呼び出しの間生きている出力先を渡し、得たトークンは閉じる。
     unsafe {

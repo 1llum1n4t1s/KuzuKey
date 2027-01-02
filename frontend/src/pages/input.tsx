@@ -1,5 +1,5 @@
 import { Hash, RotateCcw, Space, Zap } from "lucide-react";
-import { OptionSelect } from "@/components/option-select";
+import { knownValue, OptionSelect } from "@/components/option-select";
 import { AppModes } from "@/components/app-modes";
 import { LoadState, Page, Section, SettingCard, SettingRow, SwitchRow } from "@/components/page";
 import { useConfig } from "@/lib/config";
@@ -8,6 +8,9 @@ const WIDTHS = [
     { value: "full", label: "常に全角" },
     { value: "half", label: "常に半角" },
 ];
+
+const SPACE_WIDTHS = [{ value: "auto", label: "自動（全角）" }, ...WIDTHS];
+const NUMBER_WIDTHS = [{ value: "auto", label: "自動" }, ...WIDTHS];
 
 export const InputSettings = () => {
     const { config, error, reload, save, change } = useConfig();
@@ -51,8 +54,8 @@ export const InputSettings = () => {
                             <OptionSelect
                                 {...label}
                                 className="w-56"
-                                value={config.keys.space_width}
-                                options={[{ value: "auto", label: "自動（全角）" }, ...WIDTHS]}
+                                value={knownValue(SPACE_WIDTHS, config.keys.space_width, "auto")}
+                                options={SPACE_WIDTHS}
                                 onValueChange={(space_width) => change("keys", { space_width })}
                             />
                         )}
@@ -66,8 +69,8 @@ export const InputSettings = () => {
                             <OptionSelect
                                 {...label}
                                 className="w-56"
-                                value={config.keys.number_width}
-                                options={[{ value: "auto", label: "自動" }, ...WIDTHS]}
+                                value={knownValue(NUMBER_WIDTHS, config.keys.number_width, "auto")}
+                                options={NUMBER_WIDTHS}
                                 onValueChange={(number_width) => change("keys", { number_width })}
                             />
                         )}

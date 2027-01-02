@@ -1,10 +1,3 @@
-//! `ConversionAlgorithms/Zenzai/zenzai.swift`（`extension Kana2Kanji`）
-//!
-//! `PrefixConstraint`・`FixedPrefix` は `zenzai/mod.rs` にある。
-//!
-//! 元の Windows ビルドは Zenzai のトレイトなしで、モデルを読めない（`Zenz::shared` が必ず失敗する）。
-//! このファイルは feature `zenzai` の有無に関わらず同じコードで、モデルを読める場合の変換の本体。
-
 use std::sync::Arc;
 
 use swift_utils::array_utils::has_prefix;
@@ -33,13 +26,11 @@ use crate::input_management::{ComposingText, InputStyle};
 
 use super::super::trap::{at_ref, unwrap_or_trap};
 
-/// `Kana2Kanji.ZenzaiCache`
 #[derive(Clone)]
 pub struct ZenzaiCache {
     pub prefix_constraint: PrefixConstraint,
     pub satisfying_candidate: Option<Candidate>,
     pub evaluated_satisfying_candidate: Option<Candidate>,
-    /// 入力の先頭が決まっている候補。読みが入力の先頭に残っている間、表記を固定部分にする。
     pub prefix_candidate: Option<Candidate>,
     pub input_data: ComposingText,
     cached_lattice: Option<Lattice>,
@@ -68,7 +59,6 @@ pub(super) fn is_user_word(data: &crate::dictionary_management::entry::DicdataEl
         .is_empty()
 }
 
-/// 次に何をするか
 enum NextAction {
     Return {
         constraint: PrefixConstraint,
@@ -80,7 +70,6 @@ enum NextAction {
 }
 
 impl ZenzaiCache {
-    /// `init(_:constraint:satisfyingCandidate:evaluatedSatisfyingCandidate:prefixCandidate:)`（ラティスなし）
     #[must_use]
     pub fn new(
         input_data: ComposingText,
@@ -99,7 +88,6 @@ impl ZenzaiCache {
         )
     }
 
-    /// `init(_:constraint:satisfyingCandidate:evaluatedSatisfyingCandidate:prefixCandidate:lattice:)`
     #[must_use]
     pub fn new_with_lattice(
         input_data: ComposingText,
@@ -121,8 +109,11 @@ impl ZenzaiCache {
         }
     }
 
-    /// 共有済みの変換結果を使う場合、現在の制約だけを更新し、直近の完全な
-    /// ラティスは次の未キャッシュ入力の差分構築用アンカーとして保持する。
+    pub(crate) fn forget_lattice(&mut self) {
+        self.cached_lattice = None;
+        self.cached_lattice_input_data = None;
+    }
+
     #[must_use]
     pub fn updating_result(
         &self,
@@ -141,8 +132,6 @@ impl ZenzaiCache {
         }
     }
 
-    /// 先頭の候補を設定し、以降の変換で先頭の制約として使う。
-    /// 直近のラティスは差分構築用に保持する。
     #[must_use]
     pub fn setting_prefix_candidate(&self, candidate: &Candidate) -> Self {
         Self {
@@ -156,7 +145,6 @@ impl ZenzaiCache {
         }
     }
 
-    /// `getNewConstraint(for:)`
     #[must_use]
     pub fn get_new_constraint(&self, new_input_data: &ComposingText) -> PrefixConstraint {
         self.fixing_prefix(
@@ -165,9 +153,6 @@ impl ZenzaiCache {
         )
     }
 
-    /// `prefixCandidate(remainingIn:)`
-    ///
-    /// 先頭の候補の読みが入力の先頭にそのまま残っていればその候補。残っていなければ nil で、以降は引き継がない。
     #[must_use]
     pub fn prefix_candidate_remaining_in(
         &self,
@@ -188,8 +173,6 @@ impl ZenzaiCache {
         Some(prefix_candidate.clone())
     }
 
-    /// 先頭の候補の読みが入力の先頭にそのまま残っている間、その表記を固定部分にする。
-    /// 制約が表記で始まっていればその長さを固定し、始まっていなければ表記で置き換える。
     fn fixing_prefix(
         &self,
         constraint: &PrefixConstraint,
@@ -220,10 +203,6 @@ impl ZenzaiCache {
         PrefixConstraint::new(fixed, false, false, Some(fixed_prefix))
     }
 
-    /// ローマ字の打ちかけが残る間の、表示用の制約（本家に無い。ADR-051）。
-    ///
-    /// `get_new_constraint` と違い、最後の語も落とさない。モデルで評価し直さず、前の打鍵の先頭の候補を
-    /// そのまま見せるため。前の候補が無ければ、前の制約を使う。
     #[must_use]
     pub fn get_display_constraint(&self, new_input_data: &ComposingText) -> PrefixConstraint {
         self.fixing_prefix(
@@ -232,8 +211,6 @@ impl ZenzaiCache {
         )
     }
 
-    /// 入力から末尾の打ちかけ `dropped_suffix_count` 字を除いた読みが、このキャッシュを作った入力の読みと
-    /// 同じか。同じなら、打ちかけの打鍵はこのキャッシュをそのまま残してよい（ADR-051）。
     #[must_use]
     pub fn continues_with_pending_input(
         &self,
@@ -246,19 +223,15 @@ impl ZenzaiCache {
             .is_some_and(|base| base == characters(self.input_data.convert_target()).as_slice())
     }
 
-    /// 打ちかけの打鍵が次の打鍵へ残すキャッシュ。打ちかけの打鍵はなかったものとして、前のキャッシュのまま
-    /// にする（次のかなが確定する打鍵は、かなを 1 字ずつ打った場合と同じになる。ADR-051）。
     #[must_use]
     pub fn for_pending_input(&self) -> Self {
         self.clone()
     }
 
-    /// モデルの評価で置き換わりうる制約。
     fn get_replaceable_constraint(&self, new_input_data: &ComposingText) -> PrefixConstraint {
         self.replaceable_constraint(new_input_data, false)
     }
 
-    /// `keeps_last_word` が false なら、最後の語は打ち途中の読みで選んだ表記のことがあるので引き継がない（ADR-032）。
     fn replaceable_constraint(
         &self,
         new_input_data: &ComposingText,
@@ -288,7 +261,6 @@ impl ZenzaiCache {
         }
     }
 
-    /// `getPreprocessedLattice(for:kanaKanji:dicdataStoreState:)`
     pub fn get_preprocessed_lattice(
         &self,
         new_input_data: &ComposingText,
@@ -318,7 +290,6 @@ impl ZenzaiCache {
     }
 }
 
-/// `lattice[index: .bothIndex(inputIndex: 0, surfaceIndex: 0)].map { ZenzResolvedLatticeNode(...) }`
 fn resolved_lattice_head(lattice: &Lattice) -> Arc<ZenzResolvedLatticeHead> {
     let nodes = lattice
         .at(DualIndex::BothIndex {
@@ -338,8 +309,6 @@ fn resolved_lattice_head(lattice: &Lattice) -> Arc<ZenzResolvedLatticeHead> {
     Arc::new(ZenzResolvedLatticeHead::new(nodes))
 }
 
-/// 全文経路とは別にprocessResultが参照する先頭辞書ノードだけを復元する。
-/// 可変な探索状態を持つラティス本体は共有しない。
 fn restored_lattice(head: &ZenzResolvedLatticeHead, lattice_input_data: &ComposingText) -> Lattice {
     Lattice::with_raw_nodes(
         lattice_input_data.input().len(),
@@ -357,12 +326,10 @@ fn restored_lattice(head: &ZenzResolvedLatticeHead, lattice_input_data: &Composi
     )
 }
 
-/// 英字で始まる ASCII の表記か（「K.」のような記号を含むものも）
 fn is_latin_word(word: &str) -> bool {
     word.starts_with(|c: char| c.is_ascii_alphabetic()) && word.is_ascii()
 }
 
-/// かなか漢字を含む表記の語か
 fn is_japanese_word(element: &DicdataElement) -> bool {
     element
         .word
@@ -370,7 +337,6 @@ fn is_japanese_word(element: &DicdataElement) -> bool {
         .any(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | '一'..='龯' | '々'))
 }
 
-/// 読みのままのカタカナの語か
 fn is_katakana_word(element: &DicdataElement) -> bool {
     element.word == element.ruby
         && !element.word.is_empty()
@@ -380,18 +346,10 @@ fn is_katakana_word(element: &DicdataElement) -> bool {
             .all(|c| matches!(c, 'ァ'..='ヺ' | 'ー'))
 }
 
-/// モデルが辞書の 1 語を途中で切る語として選びうる、読みのままのカタカナか英字の語
 fn can_split_word(element: &DicdataElement) -> bool {
     (is_latin_word(&element.word) || is_katakana_word(element)) && !is_user_word(element)
 }
 
-/// 制約なしの変換 `draft` の日本語の 1 語を、`carried` が途中で切って英字か読みのままのカタカナの語に
-/// していれば、その語までを `draft` の表記に戻して返す（「ランタイム」に対する「LAN」+「タイム」なら
-/// 「ランタイム」まで、「敬具」に対する「ケイ」+「具」なら「敬具」まで）。本家には無い判定（ADR-034、ADR-041）。
-///
-/// その語より前は `carried` の表記にする（辞書だけの変換より、モデルが選んだ表記を残す）。
-/// 語の切れ目が違うだけで表記が同じもの、読み全体を置き換える語（「ウィンドウズ」に対する「Windows」、
-/// 「敬具」に対する「ケイグ」）、ユーザー辞書の語・学習した語は対象にしない。
 #[must_use]
 pub fn word_split_by_model(draft: &Candidate, carried: &Candidate) -> Option<String> {
     let mut japanese_words: Vec<(usize, usize, &str)> = Vec::new();
@@ -424,8 +382,6 @@ pub fn word_split_by_model(draft: &Candidate, carried: &Candidate) -> Option<Str
     None
 }
 
-/// `candidate` のカタカナの語と、その読み全体に当たる英字の語（ADR-034）。
-/// ユーザー辞書の語と学習した語の英字は、カタカナの語の途中で終わるものも含める。
 fn kept_katakana_words(candidate: &Candidate, lattice: &Lattice) -> Vec<KeptKatakanaWord> {
     let mut words: Vec<(KeptKatakanaWord, &str)> = Vec::new();
     let mut byte_offset = 0_usize;
@@ -466,7 +422,6 @@ fn kept_katakana_words(candidate: &Candidate, lattice: &Lattice) -> Vec<KeptKata
     words.into_iter().map(|(word, _)| word).collect()
 }
 
-/// `(Int, Candidate)?` の最良（`value` が厳密に大きいものだけが置き換える）
 pub(super) fn best_candidate(candidates: &[Candidate]) -> Option<(usize, Candidate)> {
     let mut best: Option<(usize, Candidate)> = None;
     for (i, cand) in candidates.iter().enumerate() {
@@ -480,7 +435,6 @@ pub(super) fn best_candidate(candidates: &[Candidate]) -> Option<(usize, Candida
 }
 
 impl Kana2Kanji {
-    /// zenzaiシステムによる完全変換。
     #[expect(
         clippy::too_many_arguments,
         reason = "Swift の関数と同じ引数を同じ順で受ける"
@@ -907,7 +861,6 @@ impl Kana2Kanji {
                     }
                     NextAction::Retry(candidate_index) => {
                         index = candidate_index;
-                        // INFALLIBLE: `review` は `candidates` の添字だけを返す。
                         candidate = at_ref(&candidates, candidate_index).clone();
                     }
                 }
@@ -920,14 +873,6 @@ impl Kana2Kanji {
         (eos_node, lattice, cache)
     }
 
-    /// ローマ字の打ちかけが残る打鍵の結果（ADR-051）。モデルを呼ばず、前の打鍵の先頭の候補を制約にして
-    /// 辞書の下書きを 1 回だけ作り、その最良の 1 件を結果にする。キャッシュは前の打鍵のままにする。
-    ///
-    /// 次の場合は `None` で、今までの経路（推論する）に戻す。
-    /// - 打ちかけが残っていない。
-    /// - 打ちかけを除いた読みが、前のキャッシュの読みと違う（「ん」「っ」が確定する打鍵、部分確定・削除の直後など）。
-    ///   前のキャッシュのままでは、次のかな確定の打鍵が、かなを 1 字ずつ打った場合と同じにならない。
-    /// - 制約を満たす下書きが無い。
     pub fn all_zenzai_for_pending_input(
         &mut self,
         input_data: &ComposingText,
@@ -950,10 +895,6 @@ impl Kana2Kanji {
         self.draft_for_pending_input(&lattice_input_data, zenzai_cache, dicdata_store_state)
     }
 
-    /// 下書き `draft` の中で覚えた表記を選び直したもの（本家に無い。ADR-053）。変わらなければ `None`
-    ///
-    /// 制約は、制約つきの変換と同じ決まりで守る。モデルが覚えた語を断った後
-    /// （`ignore_memory_and_user_dictionary`）は選び直さない。
     fn respelled_draft(
         &mut self,
         draft: &RegisteredNode,
@@ -1009,7 +950,6 @@ impl Kana2Kanji {
         Some((eos_node, lattice, zenzai_cache.for_pending_input()))
     }
 
-    /// `zenzaiLatticeInputData(for:)`
     #[must_use]
     pub fn zenzai_lattice_input_data(input_data: &ComposingText) -> ComposingText {
         if input_data.is_at_end_index() {
@@ -1019,7 +959,6 @@ impl Kana2Kanji {
         }
     }
 
-    /// `zenzaiInputCursorPosition(for:)`
     #[must_use]
     pub fn zenzai_input_cursor_position(input_data: &ComposingText) -> Option<isize> {
         if input_data.is_at_end_index() {
@@ -1088,7 +1027,6 @@ impl Kana2Kanji {
         }
     }
 
-    /// `review` の `.fixRequired` と `.wholeResult` に共通の後半（元は同じ内容が 2 回書かれている）
     fn review_new_constraint(
         candidate_index: usize,
         candidates: &[Candidate],
@@ -1138,8 +1076,6 @@ impl Kana2Kanji {
         NextAction::Continue
     }
 
-    /// 断られた候補の代わりに見せる、制約を満たす候補。`candidates` は点の順に並んでいないので、
-    /// 点の最も高いものを選ぶ（本家は並びの最初のもの。ADR-057）。同点は先のもの
     fn retry_candidate(
         candidate_index: usize,
         candidates: &[Candidate],
@@ -1160,7 +1096,6 @@ impl Kana2Kanji {
         Some(i)
     }
 
-    /// `normalizedZenzConstraint(_:defaultHasEOS:ignoreMemoryAndUserDictionary:fixedPrefix:)`
     #[must_use]
     pub fn normalized_zenz_constraint(
         constraint_bytes: &[u8],
@@ -1190,7 +1125,6 @@ impl Kana2Kanji {
             return None;
         }
         for index in 0..=(bytes.len() - separator.len()) {
-            // INFALLIBLE: `index + separator.len() <= bytes.len()`。
             let window = unwrap_or_trap(bytes.get(index..index + separator.len()));
             if window == separator {
                 return Some(unwrap_or_trap(bytes.get(..index)).to_vec());
@@ -1199,7 +1133,6 @@ impl Kana2Kanji {
         None
     }
 
-    /// `candidate(_:satisfies:)`
     fn candidate_satisfies(candidate: &Candidate, constraint: &PrefixConstraint) -> bool {
         if constraint.has_eos {
             candidate.text.as_bytes() == constraint.constraint.as_slice()
@@ -1211,7 +1144,6 @@ impl Kana2Kanji {
         }
     }
 
-    /// リトライの候補に対して恣意的なバリデーションを実施する
     fn heuristic_retry_validation(text: &str) -> bool {
         !text.chars().any(|c| c == '\u{3099}' || c == '\u{309A}')
     }
@@ -1226,7 +1158,6 @@ mod tests {
         Candidate::simple(text, value, ComposingCount::InputCount(1), 0, Vec::new())
     }
 
-    /// 断られた候補の代わりは、並びの順によらず、制約を満たす中で点の最も高いもの（ADR-057）
     #[test]
     fn a_rejected_candidate_is_replaced_by_the_best_one() {
         let constraint = PrefixConstraint::new("塞".as_bytes().to_vec(), false, false, None);

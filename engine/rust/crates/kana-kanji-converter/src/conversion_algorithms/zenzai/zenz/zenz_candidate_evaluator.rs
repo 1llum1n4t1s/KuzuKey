@@ -1,5 +1,3 @@
-//! `Zenz/ZenzCandidateEvaluator.swift`
-
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
@@ -20,7 +18,6 @@ use crate::converter_api::convert_request_options::{
 };
 use crate::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
 
-/// `CandidateEvaluationResult.AlternativeConstraint`
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlternativeConstraint {
     pub probability_ratio: f32,
@@ -36,13 +33,11 @@ impl Hash for AlternativeConstraint {
     }
 }
 
-/// `Float.hash(into:)`（`-0.0` と `0.0` は同じ値）
 fn hash_f32<H: Hasher>(value: f32, state: &mut H) {
     let normalized = if value == 0.0 { 0.0_f32 } else { value };
     normalized.to_bits().hash(state);
 }
 
-/// `enum CandidateEvaluationResult`
 #[derive(Clone, Debug, PartialEq)]
 pub enum CandidateEvaluationResult {
     Error,
@@ -76,17 +71,13 @@ impl Hash for CandidateEvaluationResult {
     }
 }
 
-/// モデルが英字で切るように求めても従わない、候補の中のカタカナの語（本家には無い。ADR-034）
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeptKatakanaWord {
-    /// 候補の表記の中で語が始まる位置
     pub byte_offset: usize,
-    /// 従ってよい英字の語（語の読み全体に当たるもの）。大文字と小文字は区別しない
     pub latin_words: Vec<String>,
 }
 
 impl KeptKatakanaWord {
-    /// モデルが語の先頭に求めた `piece` が、語を途中で切る英字か
     #[must_use]
     pub fn refuses(&self, piece: &[u8]) -> bool {
         piece.first().is_some_and(u8::is_ascii_alphabetic)
@@ -98,7 +89,6 @@ impl KeptKatakanaWord {
     }
 }
 
-/// `ZenzEvaluationCacheKey.CandidateSegment`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CandidateSegment {
     pub word: String,
@@ -107,7 +97,6 @@ pub struct CandidateSegment {
     pub is_from_user_dictionary: bool,
 }
 
-/// `ZenzEvaluationCacheKey`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ZenzEvaluationCacheKey {
     pub prompt: String,
@@ -130,14 +119,12 @@ struct EvaluationCacheState {
     access_index: u64,
 }
 
-/// `ZenzEvaluationCache`: モデル評価結果を少量だけ保持する、スレッドセーフな LRU キャッシュ。
 pub struct ZenzEvaluationCache {
     capacity: isize,
     state: Mutex<EvaluationCacheState>,
 }
 
 impl ZenzEvaluationCache {
-    /// `init(capacity:)`（上限は 1 以上）
     #[must_use]
     pub fn new(capacity: isize) -> Self {
         Self {
@@ -149,7 +136,6 @@ impl ZenzEvaluationCache {
         }
     }
 
-    /// `value(for:)`
     #[must_use]
     pub fn value(&self, key: &ZenzEvaluationCacheKey) -> Option<CandidateEvaluationResult> {
         let mut state = lock_ignoring_poison(&self.state);
@@ -161,7 +147,6 @@ impl ZenzEvaluationCache {
         Some(result)
     }
 
-    /// `insert(_:for:)`（入れる前に、満杯なら最も古いものを捨てる）
     pub fn insert(&self, result: CandidateEvaluationResult, key: ZenzEvaluationCacheKey) {
         let mut state = lock_ignoring_poison(&self.state);
         state.access_index = state.access_index.wrapping_add(1);
@@ -188,7 +173,6 @@ impl ZenzEvaluationCache {
     }
 }
 
-/// `(mode: PersonalizationMode, base: EfficientNGram, personal: EfficientNGram)?` の中身
 pub type PersonalizationModeTuple<'a> = (
     &'a PersonalizationMode,
     &'a EfficientNGram,
@@ -229,7 +213,6 @@ fn is_user_word(element: &DicdataElement) -> bool {
     !(element.metadata & user_word_metadata()).is_empty()
 }
 
-/// 文字列の等価（Swift の `==` は正準等価）
 fn same_string(a: &str, b: &str) -> bool {
     a == b || nfc(a) == nfc(b)
 }
@@ -238,11 +221,9 @@ fn join(chars: &[Character]) -> String {
     chars.iter().map(Character::as_str).collect()
 }
 
-/// `struct ZenzCandidateEvaluator`
 pub struct ZenzCandidateEvaluator;
 
 impl ZenzCandidateEvaluator {
-    /// `evaluate(context:input:inputCursorPosition:candidate:requestRichCandidates:prefixConstraint:personalizationMode:versionDependentConfig:memoizationCache:previousEvaluationPrompt:)`
     #[expect(
         clippy::too_many_arguments,
         reason = "Swift の関数と同じ引数を同じ順で受ける"
@@ -525,7 +506,6 @@ impl ZenzCandidateEvaluator {
                 }
             }
         }
-        // INFALLIBLE: プロンプトは BOS を含むので 1 トークン以上ある。
         let start_offset = prompt_tokens.len() - 1 + addressed_tokens.len();
         let n_vocab = context.vocab_size();
         let learned_token_priorities: Option<Vec<f32>> = if has_user_word {
@@ -571,7 +551,6 @@ impl ZenzCandidateEvaluator {
             });
 
         let eos_token = context.eos_token();
-        // INFALLIBLE: ロジットの添字は `evaluateTokenRange` の範囲内。範囲外なら Swift も停止する。
         let logit_at = |logits: &[f32], index: usize| -> f32 {
             *super::super::super::trap::at_ref(logits, index)
         };
@@ -821,7 +800,6 @@ impl ZenzCandidateEvaluator {
         })
     }
 
-    /// `candidateTextForEvaluation(candidateText:input:inputCursorPosition:versionDependentConfig:)`
     #[must_use]
     pub fn candidate_text_for_evaluation(
         candidate_text: &str,
@@ -845,9 +823,6 @@ impl ZenzCandidateEvaluator {
         }
     }
 
-    /// 候補の各tokenが、学習・ユーザ辞書の単語の途中から始まるかどうかを返す
-    ///
-    /// 単語の表記を連結したものが候補の表記と一致しない場合は判定しない
     #[must_use]
     pub fn user_word_continuations(
         data: &[DicdataElement],
@@ -881,7 +856,6 @@ impl ZenzCandidateEvaluator {
             .collect()
     }
 
-    /// `data` の先頭から、表記全体が固定部分に収まる要素だけを落とす
     #[must_use]
     pub fn dropping_fixed_data(data: &[DicdataElement], byte_count: usize) -> Vec<DicdataElement> {
         let mut covered_byte_count = 0_usize;
@@ -921,7 +895,6 @@ impl ZenzCandidateEvaluator {
         }
     }
 
-    /// 固定された表記を除いて評価した結果の制約に、その表記を戻す
     fn prepending(fixed: &[u8], result: CandidateEvaluationResult) -> CandidateEvaluationResult {
         let with_fixed =
             |constraint: Vec<u8>| -> Vec<u8> { fixed.iter().copied().chain(constraint).collect() };
@@ -967,11 +940,9 @@ impl ZenzCandidateEvaluator {
 }
 
 fn to_token(index: usize) -> NeuralToken {
-    // INFALLIBLE: 語彙数は Int32 に収まる（元は `NeuralToken(vocabIndex)` で、収まらなければ停止する）。
     NeuralToken::try_from(index).unwrap_or(NeuralToken::MAX)
 }
 
-/// `tokens.reduce(into: []) { $0.append(contentsOf: context.tokenToPiece(token: $1)) }`
 fn pieces_of(context: &ZenzContext, tokens: &[NeuralToken]) -> Vec<u8> {
     tokens
         .iter()

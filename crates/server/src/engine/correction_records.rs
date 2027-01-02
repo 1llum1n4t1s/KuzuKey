@@ -1,5 +1,3 @@
-//! 訂正の記録（`corrections.jsonl`）に渡す内容。
-
 use super::clause_edit::readings;
 use super::*;
 use crate::clauses::Origin;
@@ -15,7 +13,6 @@ impl Engine {
         }
     }
 
-    /// 文節変換を始めたときの表示を覚える。
     pub(super) fn mark_origin(
         &self,
         clauses: &mut ClauseConversion,
@@ -44,14 +41,12 @@ impl Engine {
         });
     }
 
-    /// 文節変換をやめる。先に確定した文節があれば、その分だけを比べて残す。
     pub(super) fn drop_clauses(&mut self) {
         if let Some(mut clauses) = self.clauses.take() {
             self.end_origin(&mut clauses);
         }
     }
 
-    /// 読みや文字を直した後の文節は、始めたときの表示と比べない。先に確定した文節だけを比べて残す。
     pub(super) fn end_origin(&mut self, clauses: &mut ClauseConversion) {
         let Some(origin) = clauses.origin.take() else {
             return;
@@ -74,7 +69,6 @@ impl Engine {
         });
     }
 
-    /// 文節変換の全体を `committed_text` で確定した。先に確定した文節も合わせて、始めたときの表示と比べる。
     pub(super) fn record_clauses(&mut self, clauses: &ClauseConversion, committed_text: &str) {
         let Some(origin) = &clauses.origin else {
             return;
@@ -91,7 +85,6 @@ impl Engine {
         });
     }
 
-    /// 一覧の `index` 番目が `text` か（数字の幅の違いは除く）。
     fn is_listed(&self, text: &str, index: i32) -> bool {
         let Ok(index) = usize::try_from(index) else {
             return false;
@@ -103,12 +96,10 @@ impl Engine {
         shown.is_some_and(|shown| digits::half(shown) == digits::half(text))
     }
 
-    /// 変換せずに確定したか。ライブ変換がオフのときは、変換せずに確定したかなも、先頭の候補の位置で届く
     pub(super) fn commits_unconverted(&self, text: &str, index: i32) -> bool {
         !self.settings.live_conversion && !self.is_listed(text, index)
     }
 
-    /// 一覧の候補 `committed_text` を確定した。`reading` は入力全体の読み、`predicted` は予測を選んだときの読み。
     pub(super) fn record_listed(
         &mut self,
         reading: &str,
@@ -149,8 +140,6 @@ impl Engine {
     }
 }
 
-/// 読み `predicted` の予測が、打った `reading` の続きまで読むか（訂正ではない）。
-/// 打ちかけの「n」は「ん」として比べる
 pub(super) fn reads_on(reading: &str, predicted: &str) -> bool {
     reading.strip_suffix('n').map_or_else(
         || predicted != reading,

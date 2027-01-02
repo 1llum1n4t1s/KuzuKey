@@ -1,7 +1,3 @@
-//! `Tests/KanaKanjiConverterModuleTests/ConversionAlgorithms/FixedSizeHeapTests.swift` の移植（期待値は変えない）と、
-//! swift-collections 1.7.7 の `Heap` の同点時の挙動の golden 照合。
-//! `tests/golden/heap.json` は `tools/swift-golden` の `heap` モードが書いたもの。
-
 use std::collections::HashSet;
 
 use kana_kanji_converter::conversion_algorithms::zenzai::zenz::{FixedSizeHeap, Heap, HeapOrd};

@@ -1,5 +1,3 @@
-//! 読み全体の、ほかの区切り方・表記の候補。
-
 use std::path::PathBuf;
 
 use kuzukey_server::engine::Engine;
@@ -22,7 +20,6 @@ fn texts(suggestions: &[Suggestion]) -> Vec<&str> {
     suggestions.iter().map(|s| s.text.as_str()).collect()
 }
 
-/// 助詞の無い文の区切り方が、文の一部だけの候補より前に並ぶ。
 #[test]
 fn lists_sentences_without_particles() {
     let mut engine = engine(None);
@@ -46,7 +43,6 @@ fn lists_sentences_without_particles() {
     }
 }
 
-/// 前の打鍵の計算を使い回しても、打ち直した入力の候補と変わらない。
 #[test]
 fn reused_work_does_not_change_the_candidates() {
     let mut reused = engine(None);
@@ -60,12 +56,11 @@ fn reused_work_does_not_change_the_candidates() {
     assert_eq!(texts(&after_edit), texts(&expected));
 }
 
-/// 足した候補を確定すると覚えて、次から先頭に出る。
 #[test]
 fn learns_a_chosen_sentence() {
     let home = common::Home::new(
         "alternatives",
-        r#"{"zenzai":{"enable":false,"profile":"","backend":"cpu"}}"#,
+        r#"{"zenzai":{"enable":false,"profile":""}}"#,
     );
     let mut engine = engine(Some(home.settings_file()));
     engine.load_config();

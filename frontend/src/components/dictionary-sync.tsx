@@ -19,22 +19,16 @@ type SyncStatus = {
     future_stamp: boolean;
 };
 
-/** 同期先の 1 つ。 */
 type Destination = {
     id: string;
     icon: LucideIcon;
     title: string;
-    /** 選ぶ手がかり。説明の上に目立たせて出す */
     recommendation?: string;
     description: string;
-    /** 使っている（止めている間も含む）ときの、アカウントやフォルダー。使っていなければ null */
     current: string | null;
-    /** このビルドで選べるか */
     available: boolean;
-    /** 使っているときのボタン */
     changeLabel: string;
     connect: () => void;
-    /** ログインを待っている間の案内と取り消し */
     waiting: { message: string; cancel: () => void } | null;
 };
 
@@ -58,7 +52,6 @@ const SIGN_IN_POLL_MS = 1000;
 
 const formatTime = (millis: number) => new Date(millis).toLocaleString("ja-JP");
 
-/** ユーザー辞書ページの「ほかの PC との同期」。同じ Google アカウントかフォルダーを選んだ端末と語がそろう。 */
 export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     const [sync, setSync] = useState<SyncConfig | null>(null);
     const [status, setStatus] = useState<SyncStatus | null>(null);
@@ -334,7 +327,6 @@ export function DictionarySync({ onSynced }: { onSynced: () => void }) {
     );
 }
 
-/** 同期先の 1 行。使っている同期先には、そのアカウントやフォルダーを示す。 */
 function DestinationRow({
     destination: { icon: Icon, title, recommendation, description, current, available, changeLabel, connect, waiting },
     started,

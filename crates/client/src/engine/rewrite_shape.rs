@@ -1,29 +1,18 @@
-//! 「言い換え・翻訳」ボタンの形。入力モードのポップ（crates/ui の `base.css`）と同じ角丸・枠・影を、画素ごとに作る。
-//!
-//! Windows の角丸は約 4 px か 8 px しか選べないので、縁をなめらかにした画像を半透明の窓に渡す。
-
-/// 影の下へのずれと、ぼかしの標準偏差（DIP）。`base.css` の `drop-shadow(0 2px 5px)` に当たる
 pub const SHADOW_OFFSET: f32 = 2.0;
 pub const SHADOW_SIGMA: f32 = 2.5;
 
-/// 長さは物理 px、色は `0xRRGGBB`。
 pub struct Shape {
-    /// ボタンの大きさ（影の余白を含まない）
     pub width: i32,
     pub height: i32,
-    /// 影のための、四方の余白
     pub margin: i32,
-    /// 上の角と下の角の半径
     pub radii: [f32; 2],
     pub frame: f32,
     pub border: u32,
     pub shadow: u32,
     pub shadow_alpha: f32,
-    /// 1 DIP の長さ
     pub scale: f32,
 }
 
-/// 点（中心からの位置）から角丸の四角の縁までの距離。中なら負。
 fn distance(x: f32, y: f32, half: (f32, f32), radii: [f32; 2]) -> f32 {
     let [top, bottom] = radii;
     let radius = if y < 0.0 { top } else { bottom }.clamp(0.0, half.0.min(half.1));
@@ -36,8 +25,6 @@ fn channels(color: u32) -> [f32; 3] {
     [16, 8, 0].map(|shift| (color >> shift & 0xFF) as f32)
 }
 
-/// `pixels`（余白を含む、上から下への `0x00RRGGBB`）に描いた面と文字を角丸で切り抜き、枠と影を足して、
-/// 不透明度を掛けた `0xAARRGGBB` にする。
 pub fn compose(pixels: &mut [u32], shape: &Shape) {
     let stride = shape.width + shape.margin * 2;
     let half = (shape.width as f32 / 2.0, shape.height as f32 / 2.0);

@@ -69,7 +69,6 @@ fn normalized(text: &str) -> String {
     text.nfkc().collect::<String>().replace('。', "")
 }
 
-/// 読み全体を使う候補の (位置, 文字列)。`typed` なら 1 字ずつ打つ。
 fn whole_candidates(engine: &mut Engine, reading: &str, typed: bool) -> Vec<(i32, String)> {
     engine.clear_text();
     engine.forget_left();
@@ -100,7 +99,6 @@ fn top(engine: &mut Engine, reading: &str) -> String {
         .unwrap_or_default()
 }
 
-/// 文を文節に分けて、(読み, 表記) を返す。
 fn clauses(engine: &mut Engine, reading: &str) -> Vec<(String, String)> {
     whole_candidates(engine, reading, false);
     let response = engine.edit_clauses(Action::Start, 0);
@@ -113,7 +111,6 @@ fn clauses(engine: &mut Engine, reading: &str) -> Vec<(String, String)> {
     result
 }
 
-/// `text` が候補にあれば確定して覚える。
 fn choose(engine: &mut Engine, reading: &str, texts: &[String]) -> bool {
     let candidates = whole_candidates(engine, reading, false);
     let found = candidates
@@ -126,7 +123,6 @@ fn choose(engine: &mut Engine, reading: &str, texts: &[String]) -> bool {
     true
 }
 
-/// `train` の正解を覚えた後の `test` の先頭と、覚える前の先頭を比べる。
 fn harm(engine: &mut Engine, name: &str, train: &[Item], test: &[Item]) {
     let correct = |item: &Item, text: &str| {
         item.expected
@@ -175,7 +171,6 @@ fn harm(engine: &mut Engine, name: &str, train: &[Item], test: &[Item]) {
     );
 }
 
-/// 文の中の 1 つの文節だけ別の候補を選んで確定し、同じ文を打ち直したときに、選んだ文が先頭に出る割合。
 fn recall_in_sentence(engine: &mut Engine, items: &[Item], limit: usize) {
     for rank in [1, 2] {
         let (mut count, mut kept) = (0, 0);
@@ -208,7 +203,6 @@ fn recall_in_sentence(engine: &mut Engine, items: &[Item], limit: usize) {
     }
 }
 
-/// 全体からまんべんなく選んだ `limit` 件まで。
 fn evenly(items: Vec<Item>, limit: usize) -> Vec<Item> {
     let step = items.len().div_ceil(limit).max(1);
     items.into_iter().step_by(step).collect()
@@ -220,7 +214,7 @@ fn measure_learning() {
     let model = std::env::var("KUZUKEY_MODEL").unwrap_or_default();
     let limit = std::env::var("KZ_LIMIT").map_or(300, |limit| limit.parse().unwrap());
     let json = format!(
-        r#"{{"zenzai":{{"enable":{},"profile":"","backend":"cpu"}},"learning":{{"enable":true,"threshold":1}},"input":{{"typo_correction":false}}}}"#,
+        r#"{{"zenzai":{{"enable":{},"profile":""}},"learning":{{"enable":true,"threshold":1}},"input":{{"typo_correction":false}}}}"#,
         !model.is_empty()
     );
     let mut engine = common::Home::new("learning-measure", &json).into_engine(model);

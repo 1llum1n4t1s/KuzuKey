@@ -2,7 +2,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 export type Option = { value: string; label: string };
 
-/** 値と表示名の一覧から 1 つ選ぶ。残りの属性（名前・幅など）は、開くボタンに渡る。 */
+export const knownValue = (options: Option[], value: string, fallback: string) =>
+    options.some((option) => option.value === value) ? value : fallback;
+
 export function OptionSelect({
     value,
     onValueChange,

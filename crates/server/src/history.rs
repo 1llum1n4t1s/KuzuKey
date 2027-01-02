@@ -1,6 +1,3 @@
-//! 入力の履歴。1 回の入力で確定した (読み, 表記) を `history.json`（`[[読み, 表記, 回数], …]`。
-//! 新しいものほど後ろ）に残し、入力中の予測に出す。
-
 use std::path::PathBuf;
 
 use kana_kanji_converter::input_management::{InputStyleManager, InputTableID};
@@ -8,22 +5,17 @@ use swift_utils::string_utils::StringUtils;
 
 use crate::counts::Counts;
 
-/// 覚えておく件数。超えたら古いものから捨てる
 const CAPACITY: usize = 1000;
 
-/// 覚える読みの字数の下限と上限
 const SHORTEST: usize = 2;
 const LONGEST: usize = 64;
 
-/// 並べ替えで、回数の対数を 1 だけ下げる新しい件数
 const RECENCY: f64 = 50.0;
 
-/// 確定の途中にある、1 回の入力。部分確定を足していき、全体の確定で 1 件にする。
 #[derive(Default)]
 pub(crate) struct Pending {
     reading: String,
     text: String,
-    /// 候補に無い文字列を含むので、覚えない
     invalid: bool,
 }
 
@@ -43,7 +35,6 @@ impl Pending {
         self.invalid = true;
     }
 
-    /// 覚える (読み, 表記) を返して、空にする。覚えない入力なら None。
     pub fn take(&mut self) -> Option<(String, String)> {
         let unit = std::mem::take(self);
         let length = unit.reading.chars().count();
@@ -79,7 +70,6 @@ impl History {
         self.table.unsaved
     }
 
-    /// 確定した入力を覚える。同じものは回数を足して、いちばん新しくする。
     pub fn record(&mut self, reading: String, text: String) {
         let table = &mut self.table;
         table.load();
@@ -93,8 +83,6 @@ impl History {
         table.unsaved = true;
     }
 
-    /// 打った読み `typed` で始まり、`threshold` 回以上確定した (読み, 表記) を `limit` 件まで返す。
-    /// 末尾の打ちかけのローマ字は、続きうるかなに広げて照合する。
     pub fn matches(&mut self, typed: &str, threshold: u32, limit: usize) -> Vec<(String, String)> {
         let kana = typed.trim_end_matches(|c: char| c.is_ascii_alphabetic());
         if kana.is_empty() {
@@ -138,12 +126,10 @@ impl History {
             .collect()
     }
 
-    /// 1 件を消す。無ければ false。
     pub fn remove(&mut self, reading: &str, text: &str) -> bool {
         self.table.forget(Some(reading), text)
     }
 
-    /// 表記が `text` の件を、読みによらず消す。無ければ false。
     pub fn remove_text(&mut self, text: &str) -> bool {
         self.table.forget(None, text)
     }
@@ -152,7 +138,6 @@ impl History {
         self.table.save();
     }
 
-    /// 全部消す。ファイルを消せなければ、最初の失敗を返す（残りも消す）。
     pub fn clear(&mut self) -> std::io::Result<()> {
         self.table.clear()
     }

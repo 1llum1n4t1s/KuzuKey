@@ -1,8 +1,3 @@
-//! 推論の子プロセス。stdin の 1 行の JSON で要求を受け、stdout に 1 行の JSON で案を返す。
-//!
-//! 同時に扱うのは 1 件で、新しい要求か取り消しが来たら前の生成をやめる。stdin が閉じたら（server が
-//! 終わったら）すぐに終わる。入力した文章と案は、どこにも記録しない。
-
 #[cfg(feature = "llama")]
 use std::path::Path;
 
@@ -10,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::prompt::Style;
 
-/// server から子プロセスへ。
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Request {
@@ -18,39 +12,22 @@ pub enum Request {
     Cancel { cancel: u64 },
 }
 
-/// 子プロセスから server へ。
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Reply {
-    Candidate {
-        id: u64,
-        text: String,
-    },
-    /// この要求は終わった。`done` が false なら、取り消されて終えた。受けた要求には必ず返すので、server は
-    /// 子プロセスが応答できることの確認にも使う。
-    Done {
-        id: u64,
-        done: bool,
-    },
-    Failed {
-        id: u64,
-        error: Failure,
-    },
-    /// モデルを読み終えた。
-    Loaded {
-        loaded: bool,
-    },
+    Candidate { id: u64, text: String },
+    Done { id: u64, done: bool },
+    Failed { id: u64, error: Failure },
+    Loaded { loaded: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Failure {
-    /// モデルを読めない
     Load,
     Inference,
 }
 
-/// server の実行ファイルが子プロセスとして起動されたときの本体。モデルの場所は固定で、外から受け取らない。
 #[cfg(feature = "llama")]
 pub fn main() {
     let Some(directory) = crate::model::directory().filter(|_| crate::supported()) else {

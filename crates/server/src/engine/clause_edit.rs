@@ -1,9 +1,6 @@
-//! 文節の編集。
-
 use super::*;
 
 impl Engine {
-    /// 文節変換の開始と操作。文節の状態が無いときの操作は、空の応答を返す。
     pub fn edit_clauses(&mut self, action: Action, value: i32) -> proto::EditClausesResponse {
         match action {
             Action::Start => {
@@ -70,7 +67,6 @@ impl Engine {
         response
     }
 
-    /// 注目文節を決定済みにして次の未決定へ移り、先頭から続く決定済みを確定する。返すのは確定した数。
     fn decide_clause(&mut self, clauses: &mut ClauseConversion) -> usize {
         let Some(unit) = clauses.units.get_mut(clauses.focus) else {
             return 0;
@@ -91,7 +87,6 @@ impl Engine {
         committed
     }
 
-    /// 注目文節の表示の末尾の 1 字を消す。読みの末尾と同じ字なら、読みからも消す。
     pub(super) fn delete_clause_char(&mut self, clauses: &mut ClauseConversion) {
         let Some(unit) = clauses.units.get_mut(clauses.focus) else {
             return;
@@ -122,8 +117,6 @@ impl Engine {
         }
     }
 
-    /// 注目文節の末尾に `text` を打ち足す（Microsoft IME の Esc・Backspace の後の入力）。
-    /// 後ろの文節は変換したまま残す。文節の状態が無ければ空の応答。
     pub fn insert_into_clause(&mut self, text: &str) -> proto::EditClausesResponse {
         let Some(mut clauses) = self.clauses.take() else {
             return proto::EditClausesResponse::default();
@@ -169,7 +162,6 @@ impl Engine {
         self.clause_response(clauses)
     }
 
-    /// 注目文節を、読みごと消す。
     pub(super) fn delete_clause(&mut self, clauses: &mut ClauseConversion) {
         if clauses.focus >= clauses.units.len() {
             return;
@@ -182,8 +174,6 @@ impl Engine {
         self.delete_reading(clauses, &before, end, character_count(&removed.reading));
     }
 
-    /// 変換対象の、`end` 字目までの `count` 字を消す。`before` は消す前の読み全体、
-    /// `clauses` は消した後の文節。
     pub(super) fn delete_reading(
         &mut self,
         clauses: &ClauseConversion,
@@ -216,7 +206,6 @@ impl Engine {
         self.discard_candidates();
     }
 
-    /// 注目文節の文字列を `text` にする（F6〜F10・無変換）。文節の状態が無ければ空の応答。
     pub fn set_clause_text(&mut self, text: &str) -> proto::EditClausesResponse {
         let Some(mut clauses) = self.clauses.take() else {
             return proto::EditClausesResponse::default();
@@ -242,7 +231,6 @@ impl Engine {
         self.clause_response(clauses)
     }
 
-    /// 文節の候補を並べたうえで、`text` を選ぶ（無ければ候補の末尾に足す）。
     pub(super) fn choose_text(&mut self, unit: &mut Unit, text: &str, literal: bool) {
         self.list_choices(unit);
         unit.push(Choice {
@@ -260,8 +248,6 @@ impl Engine {
         }
     }
 
-    /// 読みを書き換えた文節の候補を作り直して、`text` を選ぶ。0 番目は読みの変換のままなので、
-    /// 続けて Space を押せば変換できる。
     pub(super) fn rechoose(&mut self, unit: &mut Unit, text: &str) {
         unit.choices.clear();
         unit.selected = 0;
@@ -317,7 +303,6 @@ impl Engine {
         response
     }
 
-    /// 各文節の打った文字。打った文字を、文節の読みの長さで順に切り分ける。
     fn clause_keys(&self, clauses: &ClauseConversion) -> Vec<String> {
         let input = self.composing_text.input();
         let (mut start, mut surface) = (0, 0);
@@ -347,8 +332,6 @@ impl Engine {
         keys
     }
 
-    /// 先頭の文節を学習して取り除く。文節が 1 つのときは何もしない（client が全体を確定する）。
-    /// `counted` は今回の確定で数えた語（`memorize`）。
     pub(super) fn commit_first_clause(
         &mut self,
         clauses: &mut ClauseConversion,
@@ -400,8 +383,6 @@ impl Engine {
         clauses.focus = 0;
     }
 
-    /// 入力全体を文節に分ける。読みが空なら None。
-    /// `keep_shown`（ライブ変換）では、いま表示している先頭の候補で区切り、表示を変えない。
     pub(super) fn start_clauses(&mut self, keep_shown: bool) -> Option<ClauseConversion> {
         let corrected = self
             .corrected_reading
@@ -484,9 +465,6 @@ impl Engine {
         Some(clauses)
     }
 
-    /// カタカナの続く文節（「ウォー」+「ドッグスを」）の読みが、合わせて辞書の 1 語（`うぉーどっぐす`）なら、
-    /// 1 つの文節にする。モデルは辞書の 1 語も短い語をつないで作るので、分けたままではその語を選べない。
-    /// 表示する文字列は変えない。
     fn join_dictionary_spelling_word(&mut self, units: &mut Vec<Unit>) {
         let mut start = 0;
         while start + 1 < units.len() {
@@ -530,9 +508,6 @@ impl Engine {
         }
     }
 
-    /// `reading` 全体を文節に分ける。`learned` は、学習を反映した読み全体の候補。
-    /// エンジンは文節をつないだ語も学習して 1 文節にまとめるので、学習の記憶を参照しない区切りの
-    /// ほうが文節が多ければ、そちらで分ける。`left` は、読みの左に確定した単語。
     pub(super) fn divide_reading(
         &mut self,
         reading: &[Character],
@@ -578,8 +553,6 @@ impl Engine {
         units
     }
 
-    /// 学習の記憶を参照せずに `reading` を変換し、読み全体と一致する最初の候補を返す。
-    /// 記憶を参照しない設定に切り替えても、まだ保存していない学習は消えない。
     pub(super) fn convert_without_learning(
         &mut self,
         reading: &str,
@@ -600,7 +573,6 @@ impl Engine {
             .find(|candidate| reads_as(candidate, reading))
     }
 
-    /// 注目文節を `offset` 字伸び縮みさせて、後ろの読みは区切り直す。決定済みの文節は越えない。
     pub(super) fn resize_clause(&mut self, clauses: &mut ClauseConversion, offset: isize) {
         let focus = clauses.focus;
         let end = clauses
@@ -644,7 +616,6 @@ impl Engine {
         clauses.units.splice(focus..end, units);
     }
 
-    /// 文節の候補を並べる。区切ったときの文字列、変換した候補、ひらがな、カタカナの順。
     pub(super) fn list_choices(&mut self, unit: &mut Unit) {
         if unit.listed {
             return;
@@ -704,7 +675,6 @@ impl Engine {
         unit.listed = true;
     }
 
-    /// 1 文節の読み `reading` を、辞書と学習で変換した候補。
     pub(super) fn clause_candidates(&mut self, reading: &str) -> Vec<Candidate> {
         let mut options = self.options();
         options.zenzai_mode = ZenzaiMode::off();
@@ -717,8 +687,6 @@ impl Engine {
         )
     }
 
-    /// 読み `reading` を、入力中の変換とは別のセッションで変換する。
-    /// 同じセッションを使うと、入力中の変換の差分キャッシュが壊れる。
     pub(super) fn convert_apart(
         &mut self,
         reading: &str,
@@ -728,7 +696,6 @@ impl Engine {
         self.usable(result)
     }
 
-    /// `convert_apart` の、文字セットなどで候補を落とす前の結果。
     pub(super) fn convert_apart_raw(
         &mut self,
         reading: &str,
@@ -747,8 +714,6 @@ impl Engine {
     }
 }
 
-/// `units` の先頭から続くカタカナの語のうち、2 つ以上の文節にまたがるもの。返すのは (文節の数, 読み)。
-/// 最後の文節は、先頭の 1 語がひらがなでもよく、後ろに助詞などが付いていてもよい。
 fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {
     let mut runs = Vec::new();
     let mut reading = String::new();
@@ -776,8 +741,6 @@ fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {
     runs
 }
 
-/// 注目を `offset` だけ移した先。決定済みの文節には移らず、未決定が無ければ動かない。
-/// ±1 は端の先が反対の端。それより大きい値は端までで、端が決定済みなら内側の未決定まで戻る。
 fn moved_focus(clauses: &ClauseConversion, offset: isize) -> usize {
     let count = clauses.units.len();
     let open = |index: &usize| clauses.units.get(*index).is_some_and(|unit| !unit.decided);
@@ -802,7 +765,6 @@ fn moved_focus(clauses: &ClauseConversion, offset: isize) -> usize {
     found.unwrap_or(clauses.focus)
 }
 
-/// 注目文節が決定済みなら、右、無ければ左の一番近い未決定の文節へ移す。
 fn settle_focus(clauses: &mut ClauseConversion) {
     let focus = clauses.focus;
     let open = |index: &usize| clauses.units.get(*index).is_some_and(|unit| !unit.decided);
@@ -814,7 +776,6 @@ fn settle_focus(clauses: &mut ClauseConversion) {
     }
 }
 
-/// `index` 番目の文節の読みが、変換対象の何字目で終わるか。
 fn reading_end(clauses: &ClauseConversion, index: usize) -> usize {
     clauses
         .units
@@ -824,7 +785,6 @@ fn reading_end(clauses: &ClauseConversion, index: usize) -> usize {
         .sum()
 }
 
-/// 文節の読みをつないだもの。
 pub(super) fn readings(clauses: &ClauseConversion) -> String {
     clauses
         .units
@@ -833,8 +793,6 @@ pub(super) fn readings(clauses: &ClauseConversion) -> String {
         .collect()
 }
 
-/// 読みの先頭 `surface` 文字を打った入力の数。末尾の単独の n のように、後の打鍵で
-/// かなが決まる文字は、前の文節の分に入れる。
 fn input_boundary(input: &[InputElement], surface: usize) -> usize {
     (0..=input.len())
         .rev()
@@ -845,8 +803,6 @@ fn input_boundary(input: &[InputElement], surface: usize) -> usize {
         .unwrap_or(0)
 }
 
-/// 読みの先頭 `surface` 文字を取り除く指定。打鍵の切れ目で分けられるときは打鍵の数で指定し、
-/// 残りの打鍵（F9・F10 の英字になる）を残す。
 fn completed_count(composing_text: &ComposingText, surface: usize) -> ComposingCount {
     let input = composing_text.input();
     let end = input_boundary(input, surface);

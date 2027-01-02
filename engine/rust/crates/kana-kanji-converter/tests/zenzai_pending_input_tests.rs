@@ -1,6 +1,3 @@
-//! ローマ字の打ちかけが残る打鍵は、モデルを呼ばず、前の打鍵の結果を引き継ぐ（ADR-051。本家と違う挙動）。
-//! モデルが要らない範囲（`Kana2Kanji::all_zenzai_for_pending_input`）を、辞書だけで確かめる。
-
 use std::path::{Path, PathBuf};
 
 use kana_kanji_converter::conversion_algorithms::Kana2Kanji;
@@ -25,7 +22,6 @@ fn converter() -> (Kana2Kanji, DicdataStoreState) {
     (Kana2Kanji::new(dicdata_store), state)
 }
 
-/// ローマ字を 1 字ずつ打った入力
 fn typed(keys: &str) -> ComposingText {
     let mut text = ComposingText::default();
     for key in keys.chars() {
@@ -43,7 +39,6 @@ fn candidates_of(kana_kanji: &Kana2Kanji, result: &LatticeNodeRef) -> Vec<Candid
         .collect()
 }
 
-/// `keys` の入力で辞書の最良の候補を先頭として確定した、前の打鍵のキャッシュ
 fn settled_cache(
     kana_kanji: &mut Kana2Kanji,
     state: &mut DicdataStoreState,

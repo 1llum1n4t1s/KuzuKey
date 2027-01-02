@@ -1,18 +1,11 @@
-//! Wikipedia 日本語版の記事の書き出し（`'''東芝'''（とうしば）は、日本の…である。`）から、語釈を取り出す。
-//!
-//! 取り出すのは、最初の見出しより前の本文（導入の段落）。完結した文の単位で、`MAX_LEAD_CHARS` 文字を超えない範囲まで。
-
 use crate::wikitext::{kana_reading, plain, points_elsewhere, render, shorten_to, split_balanced};
 
-/// 導入の文章に残す文字数。超える分は、文の区切りで落とす（最初の文は、これより長くても残して「…」で切る）。
 const MAX_LEAD_CHARS: usize = 900;
 
-/// 記事の導入の段落から作る `読み<TAB>名詞<TAB>語釈` の行。書き出しが無い・曖昧さ回避のページは `None`。
 pub fn extract(title: &str, wikitext: &str) -> Option<String> {
     extract_with_length(title, wikitext).map(|(value, _)| value)
 }
 
-/// `extract` と、文字数で切る前の導入の長さ（上限を決めるための統計に使う）。
 pub fn extract_with_length(title: &str, wikitext: &str) -> Option<(String, usize)> {
     let lower = wikitext.to_lowercase();
     if ["曖昧さ回避}}", "曖昧さ回避|", "{{aimai", "{{disambig"]
@@ -56,7 +49,6 @@ pub fn extract_with_length(title: &str, wikitext: &str) -> Option<(String, usize
     Some((format!("{reading}\t名詞\t{body}"), total))
 }
 
-/// 導入の本文（最初の見出しまで）を、リンクやテンプレートを文字に直した 1 本の文章にする。表・箇条書きの行は使わない。
 fn lead_text(body: &str) -> String {
     let end = body
         .match_indices('\n')
@@ -71,7 +63,6 @@ fn lead_text(body: &str) -> String {
         .collect()
 }
 
-/// 文中の URL（`http://…`・`https://…`。ASCII の文字が続く間）を落とす。
 fn strip_urls(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -95,7 +86,6 @@ fn strip_urls(text: &str) -> String {
     out + rest
 }
 
-/// 途中で切れたり、書式の記号が残ったりしていない 1 文か（複数行にまたがる脚注の手前までなどは使わない）。
 fn is_whole_sentence(gloss: &str) -> bool {
     let count = |mark: char| gloss.matches(mark).count();
     gloss.ends_with('。')
@@ -105,7 +95,6 @@ fn is_whole_sentence(gloss: &str) -> bool {
         && count('「') == count('」')
 }
 
-/// 記事の先頭の表・画像・テンプレートを飛ばした、本文の最初の行から後ろ。
 fn lead(wikitext: &str) -> Option<&str> {
     let mut rest = wikitext.trim_start();
     loop {
@@ -142,7 +131,6 @@ fn is_reading_template(inner: &str) -> bool {
     inner.starts_with("読み仮名") || inner.starts_with("読み")
 }
 
-/// `{{読み仮名|'''東京'''|とうきょう}}` を `'''東京'''（とうきょう）` に直す。
 fn readings_in_parens(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
@@ -161,7 +149,6 @@ fn readings_in_parens(line: &str) -> String {
     out + rest
 }
 
-/// 括弧の外の最初の「。」まで。
 fn first_sentence(line: &str) -> &str {
     let mut depth = 0usize;
     for (at, c) in line.char_indices() {
@@ -175,7 +162,6 @@ fn first_sentence(line: &str) -> &str {
     line
 }
 
-/// `東芝（とうしば、英: …）は、日本の…` を、読みと「は」の後ろに分ける。主語が見つからないときは文のまま。
 fn split_subject(sentence: &str) -> (Option<String>, &str) {
     let mut depth = 0usize;
     let mut reading = None;
@@ -213,7 +199,6 @@ fn split_subject(sentence: &str) -> (Option<String>, &str) {
     (reading, sentence)
 }
 
-/// 括弧の中（`とうしば、英: Toshiba`）の最初の部分が、かなならその読み。
 fn reading_of(inner: &str) -> Option<String> {
     let first = inner
         .split(['、', '，', ',', '；', ';', '/', '／'])

@@ -1,16 +1,9 @@
-//! ユーザー辞書（`%APPDATA%\KuzuKey\user_dictionary.json`）。
-//!
-//! ここは形式と整え方だけを持つ。書くのは設定アプリと server（他の PC との同期）で、どちらも
-//! `user-dictionary-sync` の `store` を通す（同期の記録と食い違わせないため）。server が変換に使うときは読むだけで、
-//! 壊れていたら今の辞書を保つ。
-
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
 pub const FILENAME: &str = "user_dictionary.json";
 
-/// 品詞。`short-reading` は、読みを入力したときに語句へ置き換える短縮よみ。
 pub const PARTS_OF_SPEECH: [&str; 8] = [
     "noun",
     "proper-noun",
@@ -30,11 +23,8 @@ const MAX_COMMENT: usize = 100;
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Default)]
 #[serde(default)]
 pub struct UserWord {
-    /// 読み。ひらがな（と長音・中黒）。
     pub reading: String,
-    /// 語句。
     pub word: String,
-    /// `PARTS_OF_SPEECH` のどれか。
     pub pos: String,
     pub comment: String,
 }
@@ -45,7 +35,6 @@ pub struct UserDictionary {
     pub entries: Vec<UserWord>,
 }
 
-/// カタカナをひらがなにする。
 fn to_hiragana(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -64,7 +53,6 @@ fn has_control(text: &str) -> bool {
 }
 
 impl UserWord {
-    /// 整えて返す。使えない語（読みがひらがな・長音・中黒以外、空、長すぎる、制御文字）は `Err` に理由を返す。
     pub fn sanitized(&self) -> Result<UserWord, &'static str> {
         let reading = to_hiragana(self.reading.trim());
         let word = self.word.trim().to_string();
@@ -102,7 +90,6 @@ impl UserWord {
 }
 
 impl UserDictionary {
-    /// 使えない語を除き、同じ（読み, 語句, 品詞）の重複を 1 つにして、上限までにする。
     pub fn sanitized(self) -> Self {
         let mut entries: Vec<UserWord> = Vec::new();
         let mut seen = HashSet::new();
@@ -119,7 +106,6 @@ impl UserDictionary {
         UserDictionary { entries }
     }
 
-    /// ファイルの中身から読む。壊れていれば `None`。
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         serde_json::from_slice::<UserDictionary>(crate::strip_bom(bytes))
             .ok()

@@ -1,11 +1,3 @@
-//! 取得したインストーラーの検証。取得した直後と、起動する直前に行う。
-//!
-//! HTTPS と SHA-256 は転送の破損と改ざんを防ぐが、配信元に別のビルドが置かれた場合は防げない。
-//! そのため、Authenticode の署名が有効で署名者が本人であることと、版リソースの製品名・製品版を確かめる。
-//! 失効確認（OCSP/CRL）は行わない（サインイン直後でネットワークが無くても適用できるようにするため）。
-//!
-//! 呼び出し側は、書き込みと削除を許さないハンドルを開いたまま呼ぶ（検査と実行の間に差し替えさせない）。
-
 use super::state::Reason;
 use std::ffi::c_void;
 use std::fs::File;
@@ -31,11 +23,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
 };
 
-/// 期待する署名者の CN（共通のコード署名証明書。thumbprint は更新で変わるため CN で照合する）。
 const EXPECTED_SIGNER: &str = "Open Source Developer Yuichiro Shinozaki";
 const PRODUCT_NAME: &str = "KuzuKey";
 
-/// 署名の検証を省いてよいか。`update-test` のビルドで、環境変数が明示されたときだけ真。
 fn unsigned_allowed() -> bool {
     #[cfg(feature = "update-test")]
     {
@@ -47,7 +37,6 @@ fn unsigned_allowed() -> bool {
     }
 }
 
-/// 署名・署名者・製品名・製品版（`expected` と同じで、`may_install` を満たす）を確かめる。
 pub fn verify(
     path: &Path,
     file: &File,
@@ -115,7 +104,6 @@ fn signature_is_valid(path: &Path, file: &File) -> bool {
     }
 }
 
-/// 埋め込み署名の最初の署名者の証明書から、CN を読む（CryptQueryObject の定番の手順）。
 fn signer_common_name(path: &Path) -> Option<String> {
     let path = wide(path);
     let mut store = null_mut();
@@ -196,7 +184,6 @@ fn signer_common_name(path: &Path) -> Option<String> {
     }
 }
 
-/// 版リソースの ProductName と、固定部の製品版の上位 3 要素。
 fn version_resource(path: &Path) -> Option<(String, Version)> {
     let path = wide(path);
     // SAFETY: 取得した版情報は block の中にあり、返るポインタは block が生きている間だけ読む。

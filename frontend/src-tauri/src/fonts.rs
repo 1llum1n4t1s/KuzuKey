@@ -1,12 +1,9 @@
-//! 設定アプリのフォント選択のための、システムのフォント一覧と、同梱フォントの読み出し。
-
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteLocalizedStrings,
     DWRITE_FACTORY_TYPE_SHARED,
 };
 
-/// 同梱フォントのうち、設定アプリが読んでよいファイル名（`ui.exe` が配信するものと同じ）。
 const BUNDLED_FONTS: [&str; 2] = ["IBMPlexSansJP-Regular.woff2", "IBMPlexSansJP-Bold.woff2"];
 
 fn localized(names: &IDWriteLocalizedStrings, locale: PCWSTR) -> Option<String> {
@@ -27,7 +24,6 @@ fn string_at(names: &IDWriteLocalizedStrings, index: u32) -> Option<String> {
     String::from_utf16(&buffer).ok()
 }
 
-/// インストールされているフォントのファミリー名（英語名。無ければ先頭の名前）を、重複なく並べて返す。
 pub fn system_font_families() -> Result<Vec<String>, String> {
     unsafe {
         let factory: IDWriteFactory =
@@ -59,7 +55,6 @@ pub fn system_font_families() -> Result<Vec<String>, String> {
     }
 }
 
-/// インストーラーが導入先の `fonts` に置いた同梱フォントの中身。
 pub fn bundled_font(name: &str) -> Result<Vec<u8>, String> {
     if !BUNDLED_FONTS.contains(&name) {
         return Err("同梱していないフォントです".to_string());

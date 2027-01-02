@@ -1,5 +1,3 @@
-//! `InputManagement/InputStyleManager.swift`
-
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
@@ -10,18 +8,15 @@ use super::input_piece::{InputPiece, Modifier};
 use super::input_table::{InputTable, InputTableMap, KeyElement, ValueElement};
 use super::input_table_id::InputTableID;
 
-/// `InputStyleManager`（シングルトン）
 pub struct InputStyleManager {
     tables: RwLock<HashMap<InputTableID, Arc<InputTable>>>,
 }
 
-/// `InputStyleManager.ExportError`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExportError {
     UnsupportedKeyElement(KeyElement),
 }
 
-/// `loadTable(from:)` が投げるエラー（ファイルを読めない、UTF-8 として読めない）。
 #[derive(Debug)]
 pub enum LoadTableError {
     Io(std::io::Error),
@@ -39,30 +34,24 @@ impl std::fmt::Display for LoadTableError {
 
 impl std::error::Error for LoadTableError {}
 
-/// `InputStyleManager.FormatReport`
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FormatReport {
     FullyValid,
     InvalidLines(Vec<FormatError>),
 }
 
-/// `InputStyleManager.FormatError`
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FormatError {
-    /// 0-indexed line number
     pub line: usize,
-    /// found error
     pub error: FormatErrorCase,
 }
 
-/// `InputStyleManager.FormatErrorCase.Side`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     Key,
     Value,
 }
 
-/// `InputStyleManager.FormatErrorCase`
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FormatErrorCase {
     InvalidTabCount { found: usize },
@@ -80,17 +69,14 @@ fn join(chars: &[Character]) -> String {
     chars.iter().map(Character::as_str).collect()
 }
 
-/// `String ==`（正規等価）
 fn str_eq(a: &str, b: &str) -> bool {
     nfc(a) == nfc(b)
 }
 
-/// `CharacterSet.newlines`: U+000A..U+000D、U+0085、U+2028、U+2029
 fn is_newline(c: char) -> bool {
     matches!(u32::from(c), 0x0A..=0x0D | 0x85 | 0x2028 | 0x2029)
 }
 
-/// `CharacterSet.whitespaces`: 一般カテゴリ Zs とタブ
 fn is_whitespace_set(c: char) -> bool {
     matches!(
         u32::from(c),
@@ -98,12 +84,10 @@ fn is_whitespace_set(c: char) -> bool {
     )
 }
 
-/// `content.components(separatedBy: .newlines)`: 区切り文字 1 つごとに分ける（連続すると空の要素ができる）。
 pub(crate) fn components_by_newlines(content: &str) -> Vec<&str> {
     content.split(is_newline).collect()
 }
 
-/// `Substring.split(separator:maxSplits:omittingEmptySubsequences:)`（`Character` 単位）
 fn split_chars<'a>(
     chars: &'a [Character],
     separator: &Character,
@@ -143,7 +127,6 @@ fn contains_sequence(haystack: &[Character], needle: &[Character]) -> bool {
 }
 
 impl InputStyleManager {
-    /// `InputStyleManager.shared`
     #[must_use]
     pub fn shared() -> &'static Self {
         static SHARED: OnceLock<InputStyleManager> = OnceLock::new();
@@ -164,7 +147,6 @@ impl InputStyleManager {
         })
     }
 
-    /// `table(for:)`。未登録の `.tableName` は警告を出して `empty` を返す。
     #[must_use]
     #[expect(
         clippy::expect_used,
@@ -269,10 +251,6 @@ impl InputStyleManager {
         result
     }
 
-    /// `loadTable(from:)`
-    ///
-    /// # Errors
-    /// ファイルを読めないとき、または UTF-8 として読めないとき。
     pub fn load_table(path: &Path) -> Result<InputTable, LoadTableError> {
         let bytes = std::fs::read(path).map_err(LoadTableError::Io)?;
         let content = String::from_utf8(bytes).map_err(LoadTableError::InvalidUtf8)?;
@@ -294,10 +272,6 @@ impl InputStyleManager {
         Ok(InputTable::new(map))
     }
 
-    /// `exportTable(_:)`
-    ///
-    /// # Errors
-    /// `{shift 0}`・`{shift _}` 以外の key の要素があるとき。
     pub fn export_table(table: &InputTable) -> Result<String, ExportError> {
         fn encode_character(c: &Character) -> String {
             if *c == ch('{') {
@@ -355,7 +329,6 @@ impl InputStyleManager {
         Ok(lines.join("\n"))
     }
 
-    /// `registerInputStyle(table:for:)`
     pub fn register_input_style(table: InputTable, name: &str) {
         let shared = Self::shared();
         shared
@@ -365,7 +338,6 @@ impl InputStyleManager {
             .insert(InputTableID::TableName(name.to_owned()), Arc::new(table));
     }
 
-    /// カスタム入力表の内容を検証し、利用者向けに問題を報告する。
     #[must_use]
     pub fn check_format(content: &str) -> FormatReport {
         const KNOWN_KEY_TOKENS: [&str; 6] = [
@@ -378,7 +350,6 @@ impl InputStyleManager {
         ];
         const KNOWN_VALUE_TOKENS: [&str; 3] = ["any character", "lbracket", "rbracket"];
 
-        /// 戻り値は (allShiftAtTail, encounteredShift)
         fn scan_braces(
             s: &[Character],
             side: Side,
@@ -503,7 +474,6 @@ impl InputStyleManager {
 
 #[cfg(test)]
 mod swift_newlines_tests {
-    /// `tests/golden/newlines.json`（Swift 6.4.3 の実測）: `[入力, components(separatedBy: .newlines)]`
     #[test]
     fn components_separated_by_newlines_match_swift() {
         let cases: Vec<(String, Vec<String>)> =

@@ -1,8 +1,3 @@
-//! 選択した文章の言い換え。言い換え方の一覧と、選んだ言い換え方の案の受信。
-//!
-//! 案は runtime の上のタスクが受け取り、`Inbox` に積んで通知する。取り込むのは TSF のスレッドだけ。
-//! 文字列は文書の本文なので、ログや `Debug` に中身を出さない。
-
 use std::{
     collections::VecDeque,
     future::Future,
@@ -24,10 +19,8 @@ use super::{
     ipc_service::Candidates,
 };
 
-/// 受信全体を待つ時間。server の期限（60 秒）より長くする
 pub const DEADLINE: Duration = Duration::from_secs(65);
 
-/// 一覧に並べる言い換え方。並びが一覧の順で、後ろに翻訳を足す。
 const STYLES: [(RewriteStyle, &str); 4] = [
     (RewriteStyle::Polish, "誤字を直して整える"),
     (RewriteStyle::Polite, "丁寧にする"),
@@ -39,7 +32,6 @@ const TO_JAPANESE: (RewriteStyle, &str) = (RewriteStyle::Japanese, "日本語に
 const TO_CHINESE: (RewriteStyle, &str) = (RewriteStyle::Chinese, "中国語に翻訳");
 const TO_KOREAN: (RewriteStyle, &str) = (RewriteStyle::Korean, "韓国語に翻訳");
 const TO_ENGLISH: (RewriteStyle, &str) = (RewriteStyle::English, "英語に翻訳");
-/// 一覧の行数。候補ウィンドウの 1 ページ（`shared::CANDIDATE_PAGE_SIZE`）に収める
 const ROWS: usize = STYLES.len() + 1;
 const _: () = assert!(ROWS <= shared::CANDIDATE_PAGE_SIZE);
 
@@ -51,48 +43,37 @@ const NOT_YET: &str = "Enter かクリックで言い換えます";
 const TRANSLATING: &str = "翻訳中…";
 const NOT_TRANSLATED: &str = "うまく翻訳できませんでした";
 const NOT_YET_TRANSLATED: &str = "Enter かクリックで翻訳します";
-/// 案が出た直後の確定を無視する時間。待つ間に押した Enter で、見る前に置き換えないため
 const SETTLE: Duration = Duration::from_millis(300);
 
-/// 言い換えの対象。確定するまで文書には触れず、composition も作らない。
 #[derive(Clone, Debug)]
 pub struct Target {
     pub range: ITfRange,
-    /// 始めたときのフォーカスの窓
     pub focus: HWND,
-    /// 見張りが最後に伝えた位置
     pub rect: Option<RECT>,
 }
 
-/// 箱に出す改行。生の CR などは、表示で改行にならない。書き込むのは案のまま
 fn shown_breaks(text: &str) -> String {
     text.replace("\r\n", "\n").replace(is_break, "\n")
 }
 
-/// クリックを知らせる添字のうち、箱の「置き換える」。
 const ACCEPT: isize = -1;
 
-/// 言い換え方ごとの状況。
 #[derive(Clone, Default, PartialEq)]
 pub enum Outcome {
     #[default]
     None,
     Waiting,
     Ready(String),
-    /// 案が原文と同じ
     Unchanged,
     Failed,
 }
 
-/// 1 回の言い換え。言い換え方を選び直しても、できた案は残す。
 #[derive(Clone, Default)]
 pub struct Session {
-    /// 一覧の世代。クリックの宛先に付ける
     pub list: u32,
     original: String,
     rows: Vec<(RewriteStyle, &'static str)>,
     outcomes: [Outcome; ROWS],
-    /// 最後に案が届いた時刻
     arrived: Option<Instant>,
 }
 
@@ -112,7 +93,6 @@ impl Session {
         }
     }
 
-    /// `index` の行の言い換え方と題名。
     fn entry(&self, index: usize) -> Option<(RewriteStyle, &'static str)> {
         self.rows.get(index).copied()
     }
@@ -121,7 +101,6 @@ impl Session {
         self.outcomes.get(usize::try_from(index).ok()?)
     }
 
-    /// 頼むなら、その言い換え方。できているか、待っている間は頼まない。前に頼んだ分は取り消しになる。
     pub fn request(&mut self, index: i32) -> Option<RewriteStyle> {
         let index = usize::try_from(index).ok()?;
         let (style, _) = self.entry(index)?;
@@ -140,7 +119,6 @@ impl Session {
         Some(style)
     }
 
-    /// `index` の言い換え方の案。
     pub fn text(&self, index: i32) -> Option<&str> {
         match self.outcome(index)? {
             Outcome::Ready(text) => Some(text),
@@ -148,12 +126,10 @@ impl Session {
         }
     }
 
-    /// 案が出たばかりで、まだ確定させない。
     pub fn is_settling(&self) -> bool {
         self.arrived.is_some_and(|at| at.elapsed() < SETTLE)
     }
 
-    /// 一覧の横の箱。まだ何も頼んでいなければ出さない。
     pub fn detail(&self, index: i32) -> Option<CandidateDetail> {
         if self
             .outcomes
@@ -185,14 +161,11 @@ impl Session {
     }
 }
 
-/// 受け取ったもの。
 pub enum Update {
     Candidate(RewriteUpdate),
-    /// 受信の終わり（正常・失敗・期限切れ・中断）
     Finished,
 }
 
-/// タスクから TSF のスレッドへ渡す列。古いジョブが後から積んだ分は、世代で捨てる。
 #[derive(Clone, Default)]
 pub struct Inbox(Arc<Mutex<VecDeque<(u64, Update)>>>);
 
@@ -214,7 +187,6 @@ impl Inbox {
         self.lock().push_back((generation, update));
     }
 
-    /// 積まれた分を全部取り出し、`generation` のものだけを返す。
     pub fn take(&self, generation: u64) -> Vec<Update> {
         self.lock()
             .drain(..)
@@ -223,7 +195,6 @@ impl Inbox {
     }
 }
 
-/// 実行中の言い換え。捨てると受信を中断する（server は生成を取り消す）。
 #[derive(Debug)]
 pub struct Job {
     pub generation: u64,
@@ -236,7 +207,6 @@ impl Drop for Job {
     }
 }
 
-/// 案の流れ。
 pub trait Updates: Send {
     fn next_update(&mut self) -> impl Future<Output = Result<Option<RewriteUpdate>, ()>> + Send;
 }
@@ -247,9 +217,6 @@ impl Updates for tonic::Streaming<RewriteUpdate> {
     }
 }
 
-/// 捨てられるときに、受信の終わりを積んで通知する。runtime が止まって（`reconnect` や `discard`）
-/// タスクが途中で消えても、「言い換え中」のまま残さない。`Job` を捨てて中断した分は、世代が古いので
-/// 取り込まれない。runtime の終了中にも呼ばれるので、panic しないことだけを行う。
 struct Ending<N: Fn()> {
     inbox: Inbox,
     generation: u64,
@@ -263,8 +230,6 @@ impl<N: Fn()> Drop for Ending<N> {
     }
 }
 
-/// `open` で始めた流れを終わりまで受け取り、積むたびに `notify` を呼ぶ。
-/// 失敗・期限切れ・中断も、`Finished` として積む。
 pub fn receive<S: Updates>(
     open: impl Future<Output = Result<S, ()>> + Send,
     inbox: Inbox,
@@ -291,7 +256,6 @@ pub fn receive<S: Updates>(
     }
 }
 
-/// `original` に出す行。`translate_to` は、日本語の文章の翻訳先。
 fn rows(original: &str, translate_to: RewriteStyle) -> Vec<(RewriteStyle, &'static str)> {
     if !has_japanese(original) {
         return vec![TO_JAPANESE];
@@ -305,7 +269,6 @@ fn rows(original: &str, translate_to: RewriteStyle) -> Vec<(RewriteStyle, &'stat
     STYLES.into_iter().chain([translation]).collect()
 }
 
-/// `original` の言い換え方の一覧。
 pub fn menu(original: &str, translate_to: RewriteStyle) -> Candidates {
     let texts: Vec<_> = rows(original, translate_to)
         .into_iter()
@@ -323,16 +286,12 @@ pub fn menu(original: &str, translate_to: RewriteStyle) -> Candidates {
     }
 }
 
-/// クリックされたもの。
 #[derive(Debug, PartialEq)]
 pub enum Click {
-    /// 言い換え方の行
     Style(i32),
-    /// 箱の「置き換える」
     Accept,
 }
 
-/// 変換の候補の×を受け付けるなら、その行。取り込み中・古い一覧・覚えていない候補は捨てる。
 pub fn accepted_forget(
     busy: bool,
     composition: &Composition,
@@ -353,7 +312,6 @@ pub fn accepted_forget(
     (learned == Some(&true)).then(|| i32::try_from(index).ok())?
 }
 
-/// 一覧のクリックを受け付けるなら、押されたもの。取り込み中・言い換え中でない・古い一覧・範囲外は捨てる。
 pub fn accepted_click(
     busy: bool,
     composition: &Composition,
@@ -376,12 +334,10 @@ pub fn accepted_click(
     listed.then(|| i32::try_from(index).ok().map(Click::Style))?
 }
 
-/// 対象の変化の知らせを受け付けるか。言い換え中でないときと、古い一覧のものは捨てる。
 pub fn accepts_leave(composition: &Composition, generation: u32) -> bool {
     composition.state == CompositionState::Rewriting && composition.rewrite.list == generation
 }
 
-/// 受け取った分を、待っている言い換え方の案にする。言い換え中でなければ捨てて `false`。
 pub fn apply(composition: &mut Composition, updates: Vec<Update>) -> bool {
     if composition.state != CompositionState::Rewriting || updates.is_empty() {
         return false;

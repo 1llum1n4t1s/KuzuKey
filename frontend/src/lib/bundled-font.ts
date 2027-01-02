@@ -1,9 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/** 同梱フォント。候補ウィンドウと同じ書体を、設定アプリ全体で使う。 */
 export const BUNDLED_FAMILY = "IBM Plex Sans JP";
 
-/** このアプリには同梱していないので、インストール先から読む。読めなければ（開発中など）システムのフォントになる。 */
 export function loadBundledFont() {
     Promise.all(
         [

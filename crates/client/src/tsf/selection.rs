@@ -1,8 +1,3 @@
-//! 再変換する、選択した文字列の読み取り。
-//!
-//! この DLL は全アプリに読み込まれるので、読めない・扱えないときは「選択なし」にして、キーをアプリに渡す。
-//! 文字列は文書の本文なので、ログやエラーに入れない。
-
 use std::{mem::ManuallyDrop, rc::Rc};
 
 use anyhow::Context as _;
@@ -25,13 +20,10 @@ use super::{
     edit_session::edit_session, factory::TextServiceFactory, surrounded_text::is_private_field,
 };
 
-/// 再変換できる長さの上限（UTF-16 の単位）
 const MAX_UNITS: usize = 99;
 
-/// 言い換えで読む長さの上限（UTF-16 の単位）。日本語はこれより短く、`rewrite_text::fits` で確かめる
 const MAX_REWRITE_UNITS: usize = shared::rewrite_text::MAX_WEIGHT;
 
-/// 選択を読む目的。
 #[derive(Clone, Copy)]
 enum Purpose {
     Reconvert,
@@ -47,8 +39,6 @@ impl Purpose {
     }
 }
 
-/// 対象にできる選択なら、その文字列。埋め込みの画像や壊れた UTF-16 を含むものと、長すぎるものは対象に
-/// しない。改行などの制御文字は、再変換では含められない（言い換えは `rewrite_text` の規則）。
 fn readable(units: &[u16], purpose: Purpose) -> Option<SelectedText> {
     if units.is_empty() || units.len() > purpose.max_units() {
         return None;
@@ -63,8 +53,6 @@ fn readable(units: &[u16], purpose: Purpose) -> Option<SelectedText> {
     accepted.then_some(SelectedText(text))
 }
 
-/// 始点と終点が同じ範囲か。比べられなければ、違うとする。
-///
 /// # Safety
 /// `cookie` は、両方の範囲の context への読み取りロックを持つ edit session か、`OnEndEdit` のものであること。
 pub(super) unsafe fn same_range(cookie: u32, range: &ITfRange, other: &ITfRange) -> bool {
@@ -76,8 +64,6 @@ pub(super) unsafe fn same_range(cookie: u32, range: &ITfRange, other: &ITfRange)
         .unwrap_or(false)
 }
 
-/// `range` の全体を読む。`max_units` より長いか、1 回で読み切れなければ `None`。
-///
 /// # Safety
 /// `cookie` は、`range` の context への読み取りロックを持つ edit session のものであること。
 pub unsafe fn range_units(
@@ -99,17 +85,14 @@ pub unsafe fn range_units(
 }
 
 impl TextServiceFactory {
-    /// 再変換できる選択の文字列。文書は書き換えない。
     pub fn selected_text(&self, context: &ITfContext) -> Option<SelectedText> {
         warn_unread(self.read_selection(context, Purpose::Reconvert))
     }
 
-    /// 言い換えられる選択の文字列。パスワードなどの欄と、空白だけの選択は対象にしない。
     pub fn selected_text_to_rewrite(&self, context: &ITfContext) -> Option<SelectedText> {
         warn_unread(self.read_selection_to_rewrite(context))
     }
 
-    /// `selected_text_to_rewrite` と同じ。今は読めない（ロックが取れない）ときはエラー。
     pub fn read_selection_to_rewrite(
         &self,
         context: &ITfContext,
@@ -149,18 +132,12 @@ fn warn_unread(result: anyhow::Result<Option<SelectedText>>) -> Option<SelectedT
     })
 }
 
-/// 書き換えられる文書か。一時的な文書は、書き換えてもアプリの文章に反映されないことがある。
-/// Chromium は、反映できる普通の欄も一時的な文書と名乗るので、例外にする。
 pub(super) fn is_writable(context: &ITfContext) -> windows::core::Result<bool> {
     let status = unsafe { context.GetStatus() }?;
     Ok(status.dwDynamicFlags & TS_SD_READONLY == 0
         && (status.dwStaticFlags & TS_SS_TRANSITORY == 0 || is_chromium(context)))
 }
 
-/// Chromium（Chrome・Edge・Electron・WebView2）が TSF に直接つないだ文書か。
-///
-/// 窓のクラスだけでは、TSF を切った Chromium に Windows が代わりに作る文書と区別できないので、
-/// Chromium が必ず立てるフラグも見る。
 pub(super) fn is_chromium(context: &ITfContext) -> bool {
     let direct = unsafe { context.GetStatus() }.is_ok_and(|status| {
         status.dwStaticFlags & TS_SS_TRANSITORY != 0
@@ -178,11 +155,6 @@ pub(super) fn is_chromium(context: &ITfContext) -> bool {
     String::from_utf16_lossy(class).starts_with("Chrome_WidgetWin_")
 }
 
-/// 言い換えの対象にしない、パスワードなどの欄か。
-///
-/// Chromium は、学習させない設定のとき（シークレットウィンドウと、Recall を止めている Brave）に、普通の欄も
-/// パスワードと同じ種類（`IS_PRIVATE`）と名乗る。パスワードの欄だけは IME も止めるので、それで見分ける。
-///
 /// # Safety
 /// `cookie` は、`context` への読み取りロックを持つ edit session のものであること。
 unsafe fn is_secret_field(context: &ITfContext, cookie: u32, range: &ITfRange) -> bool {
@@ -190,7 +162,6 @@ unsafe fn is_secret_field(context: &ITfContext, cookie: u32, range: &ITfRange) -
         && (!is_chromium(context) || disables_keyboard(context))
 }
 
-/// `owner`（スレッドか context）が IME を使えなくしているか。読めなければ、使えるとみなす。
 pub(super) fn disables_keyboard(owner: &impl Interface) -> bool {
     owner
         .cast::<ITfCompartmentMgr>()
@@ -202,8 +173,6 @@ pub(super) fn disables_keyboard(owner: &impl Interface) -> bool {
         .is_ok_and(|value| i32::try_from(&value).is_ok_and(|value| value != 0))
 }
 
-/// Chromium の欄で、改行を含む文章か。Chromium は置き換える範囲ではなく画面上の選択の全体を書き換え、
-/// 段落に分かれた欄では改行も段落に戻らないので、言い換えの対象にしない。
 fn loses_lines(context: &ITfContext, selected: &SelectedText) -> bool {
     selected
         .0
@@ -211,8 +180,6 @@ fn loses_lines(context: &ITfContext, selected: &SelectedText) -> bool {
         && is_chromium(context)
 }
 
-/// 対象にできる選択の、範囲と文字列。
-///
 /// # Safety
 /// `cookie` は、`context` への読み取りロックを持つ edit session のものであること。
 unsafe fn selection_in(
@@ -234,8 +201,6 @@ unsafe fn selection_in(
         .map(|selected| (range, selected)))
 }
 
-/// 言い換えの対象にできる選択の、範囲と文字列。
-///
 /// # Safety
 /// `cookie` は、`context` への読み取りロックを持つ edit session のものであること。
 pub(super) unsafe fn selection_to_rewrite(
@@ -245,8 +210,6 @@ pub(super) unsafe fn selection_to_rewrite(
     selection_in(context, cookie, Purpose::Rewrite)
 }
 
-/// 今の選択の範囲。
-///
 /// # Safety
 /// `cookie` は、`context` への読み取りロックを持つ edit session か、`OnEndEdit` のものであること。
 pub(super) unsafe fn current_selection(

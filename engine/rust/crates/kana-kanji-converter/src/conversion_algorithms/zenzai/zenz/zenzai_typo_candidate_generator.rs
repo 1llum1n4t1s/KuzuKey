@@ -1,9 +1,3 @@
-//! `Zenz/ZenzaiTypoCandidateGenerator.swift`
-//!
-//! 参照型（`final class`）の `ZenzaiTypoLMState`・`ZenzaiTypoLMDistribution` は `Arc` と `Mutex` で共有する。
-//! Swift の `Dictionary`・`Set` の列挙順は実行ごとに変わるが、結果の順序に効く所は元も並べ替えている。
-//! 並べ替えの同点は安定ソート（Swift の `sort` も実質安定）で、辞書の順は入れた順（ADR-010）にする。
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -29,42 +23,32 @@ use crate::input_management::{
 
 use super::super::super::trap::at_ref;
 
-/// `ExperimentalTypoCorrectionConfig.NGramLanguageModel`
 #[derive(Clone, Debug, PartialEq)]
 pub struct NGramLanguageModel {
-    /// 学習済み marisa ファイル群のプレフィックス（例: `/path/to/lm` または `/path/to/lm_`）
     pub prefix: String,
-    /// n-gram の n
     pub n: isize,
-    /// Kneser-Ney の割引係数
     pub d: f64,
 }
 
 impl NGramLanguageModel {
-    /// `init(prefix:n:d:)`（既定は `n = 5`・`d = 0.75`）
     #[must_use]
     pub fn new(prefix: String, n: isize, d: f64) -> Self {
         Self { prefix, n, d }
     }
 
-    /// `init(prefix:)`
     #[must_use]
     pub fn with_prefix(prefix: String) -> Self {
         Self::new(prefix, 5, 0.75)
     }
 }
 
-/// `ExperimentalTypoCorrectionConfig.LanguageModel`
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum TypoCorrectionLanguageModel {
-    /// Zenz (llama) を利用して確率を評価する
     #[default]
     Zenz,
-    /// 学習済み n-gram モデルを利用して確率を評価する
     Ngram(NGramLanguageModel),
 }
 
-/// `ExperimentalTypoCorrectionConfig`
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExperimentalTypoCorrectionConfig {
     pub language_model: TypoCorrectionLanguageModel,
@@ -72,20 +56,14 @@ pub struct ExperimentalTypoCorrectionConfig {
     pub top_k: isize,
     pub n_best: isize,
     pub max_steps: Option<isize>,
-    /// 1文字置換のチャネルコスト
     pub alpha: f32,
-    /// 1文字脱落（観測文字のスキップ）のチャネルコスト
     pub beta: f32,
-    /// 隣接2文字の転置のチャネルコスト
     pub gamma: f32,
-    /// テスト・診断時だけ探索量を収集する
     pub collects_performance_metrics: bool,
-    /// 増分 checkpoint との完全一致を検証するテストでのみ false にする
     pub uses_incremental_checkpoint: bool,
 }
 
 impl ExperimentalTypoCorrectionConfig {
-    /// `init(languageModel:beamSize:topK:nBest:maxSteps:alpha:beta:gamma:)`
     #[must_use]
     #[expect(
         clippy::too_many_arguments,
@@ -131,24 +109,16 @@ impl Default for ExperimentalTypoCorrectionConfig {
     }
 }
 
-/// `ZenzaiTypoCandidate`: typo探索の最終出力候補
 #[derive(Clone, Debug, PartialEq)]
 pub struct ZenzaiTypoCandidate {
-    /// 訂正後の入力列（入力チャネル側）
     pub corrected_input: String,
-    /// `InputTable` 適用後の表示文字列（変換チャネル側）
     pub converted_text: String,
-    /// 総合スコア。`lmScore - channelCost`
     pub score: f32,
-    /// 言語モデルの対数確率スコア
     pub lm_score: f32,
-    /// typoチャネル由来の累積コスト
     pub channel_cost: f32,
-    /// best候補比の相対重み
     pub prominence: f32,
 }
 
-/// `ZenzaiTypoGenerationMetrics`: typo探索1回分の仕事量を表す診断値
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ZenzaiTypoGenerationMetrics {
     pub input_element_count: usize,
@@ -163,7 +133,6 @@ pub struct ZenzaiTypoGenerationMetrics {
     pub lm_cache_entry_count: usize,
 }
 
-/// 同じ有限履歴またはtoken prefixから得た次token分布と、その派生計算を共有する。
 #[derive(Debug)]
 struct ZenzaiTypoLMDistribution {
     next_log_probs: Vec<f32>,
@@ -185,7 +154,6 @@ impl ZenzaiTypoLMDistribution {
     }
 }
 
-/// token prefixを共有するLM状態。仮説は配列キーではなくこのノードを直接参照する。
 #[derive(Debug)]
 struct ZenzaiTypoLMState {
     emitted_token_ids: Vec<i64>,
@@ -254,7 +222,6 @@ struct ZenzaiTypoIncrementalCheckpoint {
     completed_step_count: usize,
 }
 
-/// セッション跨ぎで typo 探索のLM補助キャッシュを保持するコンテナ。
 #[derive(Clone, Debug)]
 pub struct ZenzaiTypoGenerationCache {
     prompt: String,
@@ -295,7 +262,6 @@ impl Default for ZenzaiTypoGenerationCache {
 }
 
 impl ZenzaiTypoGenerationCache {
-    /// `invalidateAll()`
     pub fn invalidate_all(&mut self) {
         self.prompt = String::new();
         self.prompt_token_ids = Vec::new();
@@ -312,7 +278,6 @@ impl ZenzaiTypoGenerationCache {
         self.incremental_checkpoint = None;
     }
 
-    /// `invalidateForModelChange()`
     pub fn invalidate_for_model_change(&mut self) {
         self.lm_root_state = ZenzaiTypoLMState::new(Vec::new());
         self.lm_cached_distribution_count = 0;
@@ -325,7 +290,6 @@ impl ZenzaiTypoGenerationCache {
     }
 }
 
-/// n-gram 言語モデルのロード結果をセッション単位で再利用するためのコンテナ。
 #[derive(Clone, Debug)]
 pub struct NGramCache {
     model: Option<EfficientNGram>,
@@ -347,27 +311,22 @@ impl Default for NGramCache {
     }
 }
 
-/// キー配置ごとの近傍分布を表すトポロジー。
 struct KeyTopology {
     neighbor_distances_by_character: HashMap<Character, HashMap<Character, f32>>,
 }
 
 fn character_of(text: &str) -> Character {
-    // INFALLIBLE: 呼び出し側は 1 文字の定数だけを渡す。
     Character::new(text).unwrap_or_else(|| Character::from_char(' '))
 }
 
-/// 文字（`Character`）の `<`（正規化した Unicode スカラー値の辞書順）
 fn character_less(a: &Character, b: &Character) -> bool {
     nfc(a.as_str()) < nfc(b.as_str())
 }
 
-/// 文字列の `<`
 fn string_less(a: &str, b: &str) -> bool {
     nfc(a) < nfc(b)
 }
 
-/// 文字列の `==`（正準等価）
 fn same_string(a: &str, b: &str) -> bool {
     a == b || nfc(a) == nfc(b)
 }
@@ -381,7 +340,6 @@ impl KeyTopology {
         self.neighbor_distances_by_character.get(character)
     }
 
-    /// magic keyboardの配置を基にしたQWERTY近傍座標。単位距離はキー間隔1つ分。
     fn mac_os_standard_qwerty() -> &'static Self {
         static TOPOLOGY: OnceLock<KeyTopology> = OnceLock::new();
         TOPOLOGY.get_or_init(|| {
@@ -452,7 +410,6 @@ impl KeyTopology {
         })
     }
 
-    /// iOSのフルキーボード配置を基にしたQWERTY近傍座標。単位距離はキー間隔1つ分。Macと比べて横幅が狭く、縦幅が広い。
     fn ios_standard_qwerty() -> &'static Self {
         static TOPOLOGY: OnceLock<KeyTopology> = OnceLock::new();
         TOPOLOGY.get_or_init(|| {
@@ -523,7 +480,6 @@ impl KeyTopology {
         })
     }
 
-    /// `buildCoordinateNeighborSets` と `buildCoordinateNeighborDistances`（近傍の最大距離は 1.65）
     fn from_coordinates(coordinates: &[(&str, (f32, f32))]) -> Self {
         let neighbor_max_distance: f32 = 1.65;
         let points: Vec<(Character, (f32, f32))> = coordinates
@@ -553,7 +509,6 @@ impl KeyTopology {
         }
     }
 
-    /// `buildTenkeyNeighborDistances`
     fn from_tenkey_groups(groups: &[&str]) -> Self {
         let mut result: HashMap<Character, HashMap<Character, f32>> = HashMap::new();
         for group in groups {
@@ -574,16 +529,12 @@ impl KeyTopology {
     }
 }
 
-/// 観測入力をどこから組み立てるかを示す種別。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ObservedSource {
-    /// 画面上の変換対象文字列を使う（direct/tenkey向け）
     ConvertTarget,
-    /// InputPiece列から組み立てる（roman/mapped向け）
     ComposingInput,
 }
 
-/// 実行時に解決された typo 生成条件。
 struct TypoGenerationConfig {
     table: Arc<InputTable>,
     key_topology: &'static KeyTopology,
@@ -596,7 +547,6 @@ impl TypoGenerationConfig {
     }
 }
 
-/// 探索で扱う観測単位（元のInputPieceと正規化済み文字）。
 struct ObservedElement {
     input_piece: InputPiece,
     character: Character,
@@ -604,7 +554,6 @@ struct ObservedElement {
     target_characters: Vec<Character>,
 }
 
-/// ヒープ管理用の軽量ラッパー。
 struct ScoredHypothesis {
     hypothesis: ZenzaiTypoHypothesis,
     score: f32,
@@ -623,15 +572,12 @@ impl HeapOrd for ScoredHypothesis {
     }
 }
 
-/// deferred評価キューに積む未評価展開。
 struct DeferredRequest {
-    /// `expandWithDeferred` に渡されたbeam内の親仮説位置。
     parent_index: usize,
     advance: Advance,
     upper_bound_score: f32,
 }
 
-/// 1 回の前進（`correctedAppend` から `lastInputPiece` まで）
 #[derive(Clone)]
 struct Advance {
     corrected_append: String,
@@ -653,7 +599,6 @@ impl HeapOrd for TokenLogProb {
     }
 }
 
-/// 次トークン分布と文字列->token変換をキャッシュするLMスコアラー。
 struct LMScorer<'a, C: ZenzCompatibleInputLanguageModelContext> {
     context: &'a mut C,
     cache: &'a mut ZenzaiTypoGenerationCache,
@@ -940,7 +885,6 @@ impl<'a, C: ZenzCompatibleInputLanguageModelContext> LMScorer<'a, C> {
     }
 }
 
-/// `enum ZenzaiTypoCandidateGenerator`
 pub struct ZenzaiTypoCandidateGenerator;
 
 impl ZenzaiTypoCandidateGenerator {
@@ -968,7 +912,6 @@ impl ZenzaiTypoCandidateGenerator {
             .copied()
     }
 
-    /// `resolveNGramContext(experimentalConfig:cache:)`
     #[must_use]
     pub fn resolve_ngram_context(
         experimental_config: &ExperimentalTypoCorrectionConfig,
@@ -1049,7 +992,6 @@ impl ZenzaiTypoCandidateGenerator {
         ))
     }
 
-    /// `generate(context:leftSideContext:composingText:inputStyle:experimentalConfig:cache:)`
     #[must_use]
     pub fn generate<C: ZenzCompatibleInputLanguageModelContext>(
         context: &mut C,
@@ -1240,7 +1182,6 @@ impl ZenzaiTypoCandidateGenerator {
             return Vec::new();
         }
         let sorted = stable_sorted_by(merged_finals, |a, b| a.score > b.score);
-        // INFALLIBLE: 空でないことを確かめた直後。
         let best_score = at_ref(&sorted, 0).score;
 
         let mut unique: IndexMap<String, ZenzaiTypoCandidate> = IndexMap::new();
@@ -1279,7 +1220,6 @@ impl ZenzaiTypoCandidateGenerator {
         result
     }
 
-    /// `table.possibleNexts.isEmpty` の否定（鍵がすべて文字で、2 文字以上のものがあるか）
     fn table_has_possible_nexts(table: &InputTable) -> bool {
         table.base_mapping().entries().iter().any(|(key, _)| {
             let chars: Vec<Character> = key
@@ -1429,7 +1369,6 @@ impl ZenzaiTypoCandidateGenerator {
             }
             let reaches_tail = hypothesis.j + observed_count - 1 == observed_elements.len() - 1;
             if reaches_tail && !pending.is_empty() {
-                // INFALLIBLE: 添字は `reachesTail` の判定どおり末尾の観測要素。
                 let observed_last =
                     &at_ref(observed_elements, hypothesis.j + observed_count - 1).character;
                 if last != observed_last || channel_add > 0.0 {
@@ -1519,7 +1458,6 @@ impl ZenzaiTypoCandidateGenerator {
         (immediate, deferred)
     }
 
-    /// `evaluateOrDefer`（`appendImmediate` を含む）
     #[expect(
         clippy::too_many_arguments,
         reason = "Swift の入れ子関数が捕まえていた変数を引数にした"
@@ -1639,7 +1577,6 @@ impl ZenzaiTypoCandidateGenerator {
                     }
                     break;
                 }
-                // INFALLIBLE: `parentIndex` は `beam` の添字。
                 let parent = at_ref(beam, request.parent_index);
                 let Some(base_state) = parent.generator_state.as_ref() else {
                     continue;
@@ -1736,7 +1673,6 @@ impl ZenzaiTypoCandidateGenerator {
         let base_lm_score = completed.lm_score - old_proxy_logp;
         let mut newly_emitted = String::new();
         while completed.j < observed_elements.len() {
-            // INFALLIBLE: ループ条件で範囲内。
             let element = at_ref(observed_elements, completed.j);
             let observed = &element.character;
             let consumed = scorer.consume_with_emission(&state.pending, observed, table);

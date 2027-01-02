@@ -11,7 +11,7 @@ export type ModelState = {
 };
 
 const FAILURES = {
-    network: "ダウンロードできませんでした。インターネットの接続を確かめてください。しばらくすると自動でやり直します。続くときは「もう一度ダウンロード」を押してください",
+    network: "ダウンロードできませんでした。インターネットの接続を確かめてください。しばらくすると自動でやり直します。進まないときは「もう一度ダウンロード」を押してください",
     disk_full: "空き容量が足りないため、ダウンロードできませんでした。空きを作ってから、もう一度お試しください",
     corrupt: "ダウンロードしたファイルが壊れていました",
     storage: "モデルを保存できませんでした。%LOCALAPPDATA%\\KuzuKey\\models に書き込めるか確かめてください",
@@ -22,7 +22,6 @@ const POLL_MS = 1000;
 
 const megabytes = (bytes: number) => Math.round(bytes / 1_000_000).toLocaleString("ja-JP");
 
-/** 画面に出す状態の文。`enable` は設定のスイッチ、`feature` は「この PC の CPU は」に続く機能の名前。 */
 function describe(status: ModelState | null, enable: boolean, feature: string) {
     if (status === null) return "状態を確認中…";
     switch (status.state) {
@@ -45,7 +44,6 @@ function describe(status: ModelState | null, enable: boolean, feature: string) {
     }
 }
 
-/** 表示している間、モデルの状態を時々尋ねる。`retry` は失敗した取得をやり直す。 */
 export function useModelStatus(command: "rewrite_status" | "neural_model_status") {
     const [status, setStatus] = useState<ModelState | null>(null);
     const latest = useRef(0);
@@ -80,7 +78,6 @@ export function useModelStatus(command: "rewrite_status" | "neural_model_status"
     return { status, retry: () => ask(true) };
 }
 
-/** モデルの状態の文と、ダウンロードの進み具合、やり直すボタン。ボタンが消えるとき、フォーカスを `focus` に移す。 */
 export function ModelStatus({
     status,
     retry,

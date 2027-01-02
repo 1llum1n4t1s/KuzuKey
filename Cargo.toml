@@ -21,7 +21,6 @@ exclude = ["engine", "third_party"]
 [patch.crates-io]
 llama-cpp-sys-2 = { path = "third_party/llama-cpp-sys-2" }
 
-# デバッグ情報は、スタックトレースの行番号だけにする（全部入れると target が数百 GB に膨らむため）
 [profile.dev]
 debug = "line-tables-only"
 

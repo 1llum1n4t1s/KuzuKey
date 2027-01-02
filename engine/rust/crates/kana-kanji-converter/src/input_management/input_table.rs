@@ -1,7 +1,3 @@
-//! `InputManagement/InputTable.swift`
-//!
-//! 入力方式の表と、右から（最後に入力した要素から）引く接尾辞トライ。
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter::Rev;
 use std::slice::Iter;
@@ -12,21 +8,18 @@ use swift_utils::{Character, StringUtils, characters, nfc};
 use super::input_piece::{InputPiece, Modifier};
 use super::input_tables;
 
-/// `InputTable.KeyElement`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum KeyElement {
     Piece(InputPiece),
     Any1,
 }
 
-/// `InputTable.ValueElement`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ValueElement {
     Character(Character),
     Any1,
 }
 
-/// キーが重複したときのエラー（Swift の `OrderedDictionary(uniqueKeysWithValues:)` は停止する）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateKeyError(pub Vec<KeyElement>);
 
@@ -38,7 +31,6 @@ impl std::fmt::Display for DuplicateKeyError {
 
 impl std::error::Error for DuplicateKeyError {}
 
-/// `OrderedDictionary<[KeyElement], [ValueElement]>`: 入れた順を保つ辞書。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InputTableMap {
     entries: Vec<(Vec<KeyElement>, Vec<ValueElement>)>,
@@ -46,10 +38,6 @@ pub struct InputTableMap {
 }
 
 impl InputTableMap {
-    /// `init(uniqueKeysWithValues:)`。キーが重複したら `Err`。
-    ///
-    /// # Errors
-    /// 同じキーが 2 度出てきたとき。
     pub fn from_unique_pairs(
         pairs: impl IntoIterator<Item = (Vec<KeyElement>, Vec<ValueElement>)>,
     ) -> Result<Self, DuplicateKeyError> {
@@ -64,7 +52,6 @@ impl InputTableMap {
         Ok(map)
     }
 
-    /// `merge(_:uniquingKeysWith: { first, _ in first })`: 既にあるキーは元の値を残し、無いキーは末尾へ足す。
     pub fn merge_keeping_first(
         &mut self,
         other: impl IntoIterator<Item = (Vec<KeyElement>, Vec<ValueElement>)>,
@@ -77,7 +64,6 @@ impl InputTableMap {
         }
     }
 
-    /// `map[key] = value`: 既にあるキーは位置を保ったまま値だけ置き換え、無いキーは末尾へ足す。
     pub fn insert(&mut self, key: Vec<KeyElement>, value: Vec<ValueElement>) {
         if let Some(&i) = self.index.get(&key) {
             if let Some(entry) = self.entries.get_mut(i) {
@@ -89,7 +75,6 @@ impl InputTableMap {
         }
     }
 
-    /// 入れた順の要素。
     #[must_use]
     pub fn entries(&self) -> &[(Vec<KeyElement>, Vec<ValueElement>)] {
         &self.entries
@@ -125,7 +110,6 @@ struct State {
     resolved_any1: Option<InputPiece>,
 }
 
-/// `TrieNode`（`.node(output:charChildren:separatorChild:any1Child:keyChildren:)`）
 #[derive(Clone, Debug, Default)]
 struct TrieNode {
     output: Option<Vec<ValueElement>>,
@@ -136,7 +120,6 @@ struct TrieNode {
 }
 
 impl TrieNode {
-    /// 逆順にしたキーを再帰的に入れ、キーの終わりで出力を置く。
     fn add(&mut self, mut reversed_key: Rev<Iter<'_, KeyElement>>, output: &[ValueElement]) {
         let Some(head) = reversed_key.next() else {
             self.output = Some(output.to_vec());
@@ -178,7 +161,6 @@ impl TrieNode {
         self.output.is_some()
     }
 
-    /// このノードの出力。`.any1` は `state.resolved_any1` で置き換える（解決できなければ落とす）。
     fn output_value(&self, state: &State) -> Option<Vec<Character>> {
         self.output.as_ref().map(|output| {
             output
@@ -214,7 +196,6 @@ struct Best<'a> {
     key_exact: usize,
 }
 
-/// 深さ（大きいほど良い）→ any1 の数（少ないほど良い）→ key の一致数（多いほど良い）。
 fn better(depth: usize, any1: usize, key_exact: usize, than: Option<&Best<'_>>) -> bool {
     let Some(cur) = than else {
         return true;
@@ -251,19 +232,16 @@ fn consider<'a>(
     });
 }
 
-/// `InputTable`
 #[derive(Clone, Debug)]
 pub struct InputTable {
     base_mapping: InputTableMap,
     unstable_suffixes: HashSet<Vec<Character>>,
     max_unstable_suffix_length: usize,
     max_key_count: usize,
-    /// キーは NFC に正規化した文字列（Swift の `String` キーは正規等価で比べるため）。
     possible_nexts: HashMap<String, Vec<String>>,
     trie_root: TrieNode,
 }
 
-/// `InputTable.Ordering`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ordering {
     LastInputWins,
@@ -281,11 +259,6 @@ fn join(chars: &[Character]) -> String {
 }
 
 impl InputTable {
-    /// `init(baseMapping:)`
-    ///
-    /// # Panics
-    /// 文字だけで作ったキーの文字列が（正規等価も含めて）重複するとき。Swift は
-    /// `Dictionary(uniqueKeysWithValues:)` で停止する。
     #[must_use]
     #[expect(
         clippy::panic,
@@ -299,7 +272,6 @@ impl InputTable {
                 unstable_suffixes.insert(chars_of_key(prefix).cloned().collect());
             }
         }
-        // INFALLIBLE 以外の panic: 元も重複キーで停止する。
         let mut katakana_changes: Vec<(String, String)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for (key, value) in base_mapping.entries() {
@@ -352,17 +324,12 @@ impl InputTable {
         }
     }
 
-    /// `init(baseMapping: [[KeyElement]: [ValueElement]])`（Dictionary 版）。列の順を入れた順とする。
-    ///
-    /// # Errors
-    /// 同じキーが 2 度出てきたとき（Swift の Dictionary リテラルは重複で停止する）。
     pub fn from_pairs(
         pairs: impl IntoIterator<Item = (Vec<KeyElement>, Vec<ValueElement>)>,
     ) -> Result<Self, DuplicateKeyError> {
         Ok(Self::new(InputTableMap::from_unique_pairs(pairs)?))
     }
 
-    /// `init(tables:order:)`
     #[must_use]
     pub fn from_tables(tables: &[Self], order: Ordering) -> Self {
         let mut map = InputTableMap::default();
@@ -378,14 +345,12 @@ impl InputTable {
         Self::new(map)
     }
 
-    /// `InputTable.empty`
     #[must_use]
     pub fn empty() -> Arc<Self> {
         static TABLE: OnceLock<Arc<InputTable>> = OnceLock::new();
         Arc::clone(TABLE.get_or_init(|| Arc::new(Self::new(InputTableMap::default()))))
     }
 
-    /// `InputTable.defaultRomanToKana`
     #[must_use]
     pub fn default_roman_to_kana() -> Arc<Self> {
         static TABLE: OnceLock<Arc<InputTable>> = OnceLock::new();
@@ -396,7 +361,6 @@ impl InputTable {
         }))
     }
 
-    /// `InputTable.defaultAZIK`
     #[must_use]
     pub fn default_azik() -> Arc<Self> {
         static TABLE: OnceLock<Arc<InputTable>> = OnceLock::new();
@@ -407,7 +371,6 @@ impl InputTable {
         )
     }
 
-    /// `InputTable.defaultKanaJIS`
     #[must_use]
     pub fn default_kana_jis() -> Arc<Self> {
         static TABLE: OnceLock<Arc<InputTable>> = OnceLock::new();
@@ -418,7 +381,6 @@ impl InputTable {
         }))
     }
 
-    /// `InputTable.defaultKanaUS`
     #[must_use]
     pub fn default_kana_us() -> Arc<Self> {
         static TABLE: OnceLock<Arc<InputTable>> = OnceLock::new();
@@ -449,8 +411,6 @@ impl InputTable {
         self.max_key_count
     }
 
-    /// `possibleNexts[prefix]`。元の `[String: [String]]` と同じく正規等価で引く。
-    /// 値の並びは、元は Dictionary の列挙順（実行ごとに変わる）。ここでは表に出てきた順。
     #[must_use]
     pub fn possible_nexts(&self, prefix: &str) -> Option<&[String]> {
         self.possible_nexts
@@ -458,8 +418,6 @@ impl InputTable {
             .map(Vec::as_slice)
     }
 
-    /// 最長一致。`.any1` は具体的な辺が無いときの代替としてだけたどる。
-    /// 同じ深さでは any1 の少ない方、次に key の一致が多い方を採る。
     fn match_greedy<'a>(
         root: &'a TrieNode,
         buffer: &[Character],
@@ -575,7 +533,6 @@ impl InputTable {
         best
     }
 
-    /// ローマ字・カタカナの入力列を仮名へ変換した結果。
     #[must_use]
     pub fn applied(&self, current_text: &[Character], added: &InputPiece) -> Vec<Character> {
         let mut current_text = current_text.to_vec();
@@ -583,7 +540,6 @@ impl InputTable {
         current_text
     }
 
-    /// `buffer` の末尾を直接書き換え、削除した文字数を返す。
     pub fn apply(&self, buffer: &mut Vec<Character>, added: &InputPiece) -> usize {
         let best = Self::match_greedy(&self.trie_root, buffer, added, self.max_key_count);
 
