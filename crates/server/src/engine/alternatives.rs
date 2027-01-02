@@ -15,23 +15,19 @@ impl Engine {
         if body != reading {
             return;
         }
-        let mut options = self.sentence_options();
-        options.require_japanese_prediction = PredictionMode::Disabled;
-        options.request_query = RequestQuery::PerfectMatch;
-        options.zenzai_mode = ZenzaiMode::off();
+        let options = self.alternatives_options();
         let limit = options.n_best;
-
-        let session = match self.alternatives_session.take() {
-            Some(session) => session,
-            None => self.converter.create_session(),
-        };
-        let composing_text = &self.composing_text;
-        let found = self.converter.with_session(&session, |converter| {
-            converter
-                .request_candidates(composing_text, &options)
-                .main_results
+        let found = self.take_alternatives_ahead().or_else(|| {
+            let session = self.alternatives_session();
+            let composing_text = &self.composing_text;
+            self.converter
+                .with_session(&session, |converter| {
+                    converter
+                        .request_candidates(composing_text, &options)
+                        .main_results
+                })
+                .ok()
         });
-        self.alternatives_session = Some(session);
 
         self.dictionary_top = found
             .iter()
@@ -87,6 +83,21 @@ impl Engine {
         }
     }
 
+    pub(super) fn alternatives_options(&self) -> ConvertRequestOptions {
+        let mut options = self.sentence_options();
+        options.require_japanese_prediction = PredictionMode::Disabled;
+        options.request_query = RequestQuery::PerfectMatch;
+        options.zenzai_mode = ZenzaiMode::off();
+        options
+    }
+
+    pub(super) fn alternatives_session(&mut self) -> ConversionSessionID {
+        let converter = &mut self.converter;
+        self.alternatives_session
+            .get_or_insert_with(|| converter.create_session())
+            .clone()
+    }
+
     pub(super) fn lead_with_a_sentence(
         &mut self,
         reading: &str,
@@ -105,14 +116,18 @@ impl Engine {
     }
 
     pub(super) fn stop_composition(&mut self) {
-        self.converter.stop_composition();
         self.forget_alternatives();
+        self.converter.stop_composition();
     }
 
     pub(super) fn forget_alternatives(&mut self) {
-        if let Some(session) = self.alternatives_session.take() {
-            self.converter.remove_session(&session);
-        }
+        let sessions: Vec<ConversionSessionID> = self
+            .alternatives_session
+            .take()
+            .into_iter()
+            .chain(self.finished_session.take())
+            .collect();
+        self.converter.remove_sessions_in_background(&sessions);
     }
 }
 

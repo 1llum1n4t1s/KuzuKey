@@ -9,6 +9,7 @@ use super::convert_request_options::{
 };
 use super::keyboard_language::KeyboardLanguage;
 use super::random::unique_identifier;
+use super::search_together::Searched;
 use super::special_conversion::{
     CalendarSpecialCandidateProvider, CommaSeparatedNumberSpecialCandidateProvider,
     EmailAddressSpecialCandidateProvider, SpecialCandidateProvider,
@@ -34,7 +35,7 @@ use crate::conversion_algorithms::zenzai::{PrefixConstraint, ZenzaiCache};
 use crate::dictionary_management::affinity::role;
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
-use crate::dictionary_management::entry::DicdataElement;
+use crate::dictionary_management::entry::{DicdataElement, DicdataElementMetadata};
 use crate::dictionary_management::learning_memory::{LearningConfig, LearningMemoryError};
 use crate::dictionary_management::left_context::LeftContext;
 use crate::input_management::{ComposingText, InputStyle};
@@ -72,6 +73,7 @@ pub(crate) struct ConversionSessionState {
     pub(crate) stable_prediction_candidate_cache: Option<StablePredictionCandidateCacheEntry>,
     pub(crate) last_data: Option<DicdataElement>,
     pub(crate) left: Option<Arc<LeftContext>>,
+    pub(crate) searched: Option<Arc<Searched>>,
 }
 
 fn default_session_id() -> ConversionSessionID {
@@ -209,6 +211,20 @@ impl KanaKanjiConverter {
         }
     }
 
+    pub fn remove_sessions_in_background(&mut self, session_ids: &[ConversionSessionID]) {
+        let removed: Vec<ConversionSessionState> = session_ids
+            .iter()
+            .filter_map(|session_id| {
+                let state = self.sessions.remove(session_id);
+                self.remove_session(session_id);
+                state
+            })
+            .collect();
+        if !removed.is_empty() {
+            let _ = std::thread::Builder::new().spawn(move || drop(removed));
+        }
+    }
+
     pub fn with_session<R>(
         &mut self,
         session_id: &ConversionSessionID,
@@ -288,7 +304,7 @@ impl KanaKanjiConverter {
             if let Some(cache) = &mut state.zenzai_cache {
                 cache.forget_lattice();
             }
-            state.left = None;
+            state.searched = None;
         }
         self.purge_zenzai_memoization_cache();
     }
@@ -632,7 +648,29 @@ impl KanaKanjiConverter {
         if force_reload {
             self.converter.dicdata_store.forget_left();
             self.discard_lattices();
+            self.forget_removed_user_words();
         }
+    }
+
+    fn forget_removed_user_words(&mut self) {
+        let mut sessions = std::mem::take(&mut self.sessions);
+        for cache in sessions
+            .values_mut()
+            .filter_map(|state| state.stable_prediction_candidate_cache.as_mut())
+        {
+            cache.candidates.retain(|candidate| {
+                candidate.data.iter().all(|word| {
+                    !word
+                        .metadata
+                        .contains(DicdataElementMetadata::IS_FROM_USER_DICTIONARY)
+                        || self
+                            .user_words(&word.ruby)
+                            .iter()
+                            .any(|registered| registered.word == word.word)
+                })
+            });
+        }
+        self.sessions = sessions;
     }
 
     pub fn update_learning_config(&mut self, new_config: LearningConfig) {

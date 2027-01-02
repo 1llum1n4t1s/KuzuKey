@@ -675,12 +675,19 @@ impl Engine {
         unit.listed = true;
     }
 
-    pub(super) fn clause_candidates(&mut self, reading: &str) -> Vec<Candidate> {
+    pub(super) fn clause_options(&self) -> ConvertRequestOptions {
         let mut options = self.options();
         options.zenzai_mode = ZenzaiMode::off();
         options.require_japanese_prediction = PredictionMode::Disabled;
         options.n_best = CLAUSE_CANDIDATE_COUNT;
-        let candidates = self.convert_apart(reading, &options);
+        options
+    }
+
+    pub(super) fn clause_candidates(&mut self, reading: &str) -> Vec<Candidate> {
+        let found = self
+            .take_clause_ahead(reading)
+            .unwrap_or_else(|| self.convert_apart_raw(reading, &self.clause_options()));
+        let candidates = self.usable(found);
         with_capitalized(
             with_english_after_katakana(candidates, &reading.to_katakana()),
             &self.registered_english,
@@ -701,8 +708,7 @@ impl Engine {
         reading: &str,
         options: &ConvertRequestOptions,
     ) -> Vec<Candidate> {
-        let mut composing_text = ComposingText::default();
-        composing_text.insert_str_at_cursor_position(reading, &InputStyle::Direct);
+        let composing_text = directly_typed(reading);
         let session = self.converter.create_session();
         let result = self.converter.with_session(&session, |converter| {
             converter
@@ -712,6 +718,12 @@ impl Engine {
         self.converter.remove_session(&session);
         result.unwrap_or_default()
     }
+}
+
+pub(super) fn directly_typed(reading: &str) -> ComposingText {
+    let mut composing_text = ComposingText::default();
+    composing_text.insert_str_at_cursor_position(reading, &InputStyle::Direct);
+    composing_text
 }
 
 fn katakana_runs(units: &[Unit]) -> Vec<(usize, String)> {

@@ -285,6 +285,10 @@ impl DicdataStore {
         }
     }
 
+    pub(crate) fn awaits_startup_files(&self) -> bool {
+        self.reread_after.is_some()
+    }
+
     pub(crate) fn reread_startup_files(
         &mut self,
         state: &mut DicdataStoreState,
@@ -1183,7 +1187,20 @@ impl DicdataStore {
         data: &DicdataElement,
         range: LatticeRange,
     ) -> PValue {
-        let value = self.get_eos_value(data.rcid);
+        self.load_connection(data.rcid);
+        self.loaded_input_end_value(data, range)
+    }
+
+    pub(crate) fn loaded_input_end_value(
+        &self,
+        data: &DicdataElement,
+        range: LatticeRange,
+    ) -> PValue {
+        let value = if self.eos {
+            self.loaded_cc_value(data.rcid, CIDData::Eos.cid())
+        } else {
+            0.0
+        };
         let is_whole = matches!(
             range.start_index(),
             LatticeIndex::Surface(0) | LatticeIndex::Input(0)
@@ -1848,21 +1865,31 @@ impl DicdataStore {
         self.cc_lines.insert(former, Arc::from(line));
     }
 
-    pub fn get_cc_value(&mut self, former: i64, latter: i64) -> PValue {
+    pub(crate) fn load_connection(&mut self, former: i64) {
         let former = to_index(former);
         if !at(&self.cc_parsed, former) {
             self.load_cc_line(former);
         }
+    }
+
+    pub fn get_cc_value(&mut self, former: i64, latter: i64) -> PValue {
+        self.load_connection(former);
+        self.loaded_cc_value(former, latter)
+    }
+
+    pub(crate) fn loaded_cc_value(&self, former: i64, latter: i64) -> PValue {
         self.cc_lines
-            .get(&former)
+            .get(&to_index(former))
             .map_or(-25.0, |line| at(line, to_index(latter)))
     }
 
     pub fn get_cc_latter(&mut self, former: i64) -> CCLatter {
+        self.load_connection(former);
+        self.loaded_cc_latter(former)
+    }
+
+    pub(crate) fn loaded_cc_latter(&self, former: i64) -> CCLatter {
         let former = to_index(former);
-        if !at(&self.cc_parsed, former) {
-            self.load_cc_line(former);
-        }
         CCLatter {
             former,
             cc_line: self.cc_lines.get(&former).cloned(),
@@ -1889,6 +1916,16 @@ impl DicdataStore {
     #[must_use]
     pub fn get_far_value(&self, left: &LeftWords, homophone: u32) -> PValue {
         self.affinity.far(left, homophone)
+    }
+
+    #[must_use]
+    pub(crate) fn highest_affinity_value(&self, next: Role) -> PValue {
+        self.affinity.highest_bonus(next)
+    }
+
+    #[must_use]
+    pub(crate) fn highest_neighbor_value(&self, left: Role, right: Role) -> PValue {
+        self.affinity.highest_neighbor(left, right)
     }
 
     #[must_use]

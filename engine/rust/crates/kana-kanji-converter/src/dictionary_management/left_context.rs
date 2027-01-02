@@ -46,6 +46,12 @@ pub struct LeftContext {
     middles: Vec<(usize, String, Vec<Path>)>,
 }
 
+impl LeftContext {
+    pub(crate) fn follows_same_words(&self, other: &Self) -> bool {
+        self.words == other.words
+    }
+}
+
 fn value_without_learning(data: &DicdataElement) -> PValue {
     if data.metadata.contains(DicdataElementMetadata::IS_LEARNED) {
         data.base_value

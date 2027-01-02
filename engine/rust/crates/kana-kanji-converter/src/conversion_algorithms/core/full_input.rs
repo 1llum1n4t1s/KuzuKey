@@ -2,6 +2,7 @@ use super::super::kana2kanji::Kana2Kanji;
 use super::super::lattice::{DualIndex, Lattice, LatticeDualIndexMap, LatticeNodeArray};
 use super::super::lattice_node::{LatticeNode, LatticeNodeRef};
 use super::super::registered_node::RegisteredNode;
+use super::arrivals::Arrivals;
 use crate::PValue;
 use crate::dictionary_management::dicdata_store::IndexRange;
 use crate::dictionary_management::dicdata_store_state::DicdataStoreState;
@@ -35,26 +36,65 @@ impl Kana2Kanji {
         preprocessed_lattice: Option<Lattice>,
         dicdata_store_state: &mut DicdataStoreState,
     ) -> (LatticeNodeRef, Lattice) {
+        let lattice = preprocessed_lattice.unwrap_or_else(|| {
+            self.look_up_lattice(input_data, need_typo_correction, dicdata_store_state)
+        });
+        self.load_connections(&lattice);
+        let result = self.search_lattice(input_data, n_best, &lattice);
+        (result, lattice)
+    }
+
+    pub(crate) fn look_up_lattice(
+        &mut self,
+        input_data: &ComposingText,
+        need_typo_correction: bool,
+        dicdata_store_state: &mut DicdataStoreState,
+    ) -> Lattice {
+        let input_count = input_data.input().len();
+        let surface_count = swift_utils::character_count(input_data.convert_target());
+        let index_map = LatticeDualIndexMap::new(input_data);
+        let lattice_indices = index_map.indices(input_count, surface_count);
+        let raw_nodes: Vec<Vec<LatticeNode>> = lattice_indices
+            .iter()
+            .map(|&index| {
+                self.lookup_dicdata_for_index(
+                    input_data,
+                    index,
+                    need_typo_correction,
+                    dicdata_store_state,
+                )
+            })
+            .collect();
+        Lattice::with_raw_nodes(input_count, surface_count, raw_nodes)
+    }
+
+    pub(crate) fn load_connections(&mut self, lattice: &Lattice) {
+        for node in lattice.iter().flat_map(|nodes| (&nodes).into_iter()) {
+            let node = node.lock();
+            self.dicdata_store.load_connection(node.data.rcid);
+            for prev in &node.prevs {
+                self.dicdata_store.load_connection(prev.data().rcid);
+            }
+        }
+    }
+
+    pub(crate) fn search_lattice(
+        &self,
+        input_data: &ComposingText,
+        n_best: usize,
+        lattice: &Lattice,
+    ) -> LatticeNodeRef {
         let result = LatticeNode::eos_node();
         let input_count = input_data.input().len();
         let surface_count = swift_utils::character_count(input_data.convert_target());
         let index_map = LatticeDualIndexMap::new(input_data);
         let lattice_indices = index_map.indices(input_count, surface_count);
-        let lattice = if let Some(preprocessed_lattice) = preprocessed_lattice {
-            preprocessed_lattice
-        } else {
-            let mut raw_nodes: Vec<Vec<LatticeNode>> = Vec::with_capacity(lattice_indices.len());
-            for &index in &lattice_indices {
-                raw_nodes.push(self.lookup_dicdata_for_index(
-                    input_data,
-                    index,
-                    need_typo_correction,
-                    dicdata_store_state,
-                ));
-            }
-            Lattice::with_raw_nodes(input_count, surface_count, raw_nodes)
-        };
-        for (is_head, node_array) in lattice.indexed_nodes(&lattice_indices) {
+        let mut arrivals = Arrivals::new(input_count, surface_count);
+        for (&index, (is_head, node_array)) in lattice_indices
+            .iter()
+            .zip(lattice.indexed_nodes(&lattice_indices))
+        {
+            self.choose_prevs(&mut arrivals, index, &node_array, n_best);
             for node in &node_array {
                 let end_index = {
                     let mut guard = node.lock();
@@ -73,7 +113,7 @@ impl Kana2Kanji {
                             .map(|prev| {
                                 prev.total_value()
                                     + w_value
-                                    + self.dicdata_store.get_cc_value(prev.data().rcid, lcid)
+                                    + self.dicdata_store.loaded_cc_value(prev.data().rcid, lcid)
                             })
                             .collect()
                     } else {
@@ -88,22 +128,29 @@ impl Kana2Kanji {
                 };
                 let next_index = index_map.dual_index(end_index);
                 if next_index.surface_index() == Some(surface_count) {
-                    self.update_result_node(node, &result);
+                    self.add_results(node, &result);
                 } else {
-                    self.update_next_nodes(node, &lattice.at(next_index), n_best);
+                    let cc_latter = self.dicdata_store.loaded_cc_latter(node.lock().data.rcid);
+                    arrivals.push(next_index, node, cc_latter);
                 }
             }
         }
-        (result, lattice)
+        result
     }
 
     pub fn update_result_node(&mut self, node: &LatticeNodeRef, result_node: &LatticeNodeRef) {
+        let rcid = node.lock().data.rcid;
+        self.dicdata_store.load_connection(rcid);
+        self.add_results(node, result_node);
+    }
+
+    fn add_results(&self, node: &LatticeNodeRef, result_node: &LatticeNodeRef) {
         let mut node = node.lock();
         for index in 0..node.prevs.len() {
             let value = *super::super::trap::at_ref(&node.values, index)
                 + self
                     .dicdata_store
-                    .get_input_end_value(&node.data, node.range);
+                    .loaded_input_end_value(&node.data, node.range);
             let newnode = node.get_registered_node(index, value, None);
             result_node.lock().prevs.push(newnode);
         }
@@ -125,15 +172,32 @@ impl Kana2Kanji {
         let registered: Vec<RegisteredNode> = (0..node.prevs.len())
             .map(|index| node.get_registered_node(index, 0.0, None))
             .collect();
+        let highest_value = values
+            .iter()
+            .copied()
+            .fold(PValue::NEG_INFINITY, PValue::max);
         for nextnode in next_nodes {
             let mut next = nextnode.lock();
             if self.dicdata_store.should_be_removed_node(&next) {
                 continue;
             }
             let next_role = next.role();
-            let cc_value: PValue = cc_latter.get(super::super::trap::to_index(next.data.lcid))
-                + self.dicdata_store.get_neighbor_value(role, next_role);
+            let highest_affinity = self.dicdata_store.highest_affinity_value(next_role);
+            let highest_neighbor = self.dicdata_store.highest_neighbor_value(role, next_role);
+            let connection = cc_latter.get(super::super::trap::to_index(next.data.lcid));
+            if is_outranked(
+                &next,
+                n_best,
+                connection + highest_neighbor + highest_value + highest_affinity,
+            ) {
+                continue;
+            }
+            let cc_value: PValue =
+                connection + self.dicdata_store.get_neighbor_value(role, next_role);
             for (index, &value) in values.iter().enumerate() {
+                if is_outranked(&next, n_best, cc_value + value + highest_affinity) {
+                    continue;
+                }
                 let template = super::super::trap::at_ref(&registered, index);
                 let left = &template.left_words();
                 let mut new_value: PValue =
@@ -161,4 +225,10 @@ impl Kana2Kanji {
             }
         }
     }
+}
+
+fn is_outranked(node: &LatticeNode, n_best: usize, highest: PValue) -> bool {
+    node.prevs
+        .get(n_best.wrapping_sub(1))
+        .is_some_and(|last| last.total_value() >= highest)
 }

@@ -146,6 +146,70 @@ fn missing_nodes(lattice: &Lattice, sentences: &[Sentence]) -> Vec<LatticeNode> 
         .collect()
 }
 
+pub(crate) type Converted = (LatticeNodeRef, Lattice, ZenzaiCache);
+
+pub(crate) enum Preparation {
+    Deferred(Box<Converted>),
+    Ready(Box<Prepared>),
+}
+
+pub(crate) struct Prepared {
+    lattice_input_data: ComposingText,
+    reading_count: usize,
+    prefix: Option<Candidate>,
+    fixed: Sentence,
+    fixed_count: usize,
+    fixed_text: String,
+    rest: String,
+    lattice: Lattice,
+    user_words: Vec<UserWord>,
+    left_context: String,
+    thorough: bool,
+}
+
+impl Prepared {
+    fn request(&self) -> SentenceRequest<'_> {
+        SentenceRequest {
+            left_context: &self.left_context,
+            reading: &self.rest,
+            user_words: &self.user_words,
+            limit: if self.thorough {
+                THOROUGH_SENTENCES
+            } else {
+                KEYSTROKE_SENTENCES
+            },
+            thorough: self.thorough,
+        }
+    }
+
+    pub(crate) fn convert(&self, model: &SentenceModelRef) -> Vec<Sentence> {
+        CONVERSION_COUNT.with(|count| count.set(count.get() + 1));
+        model.0.convert(&self.request())
+    }
+
+    pub(crate) fn convert_beside(
+        &self,
+        model: &SentenceModelRef,
+        mut meanwhile: impl FnMut(),
+    ) -> Vec<Sentence> {
+        let request = self.request();
+        let converted = std::thread::scope(|scope| {
+            let converting = std::thread::Builder::new()
+                .spawn_scoped(scope, || model.0.convert(&request))
+                .ok()?;
+            meanwhile();
+            Some(converting.join().unwrap_or_default())
+        });
+        match converted {
+            Some(sentences) => {
+                CONVERSION_COUNT.with(|count| count.set(count.get() + 1));
+                sentences
+            }
+            None => self.convert(model),
+        }
+    }
+}
+
 impl Kana2Kanji {
     pub fn all_sentence_model(
         &mut self,
@@ -154,14 +218,30 @@ impl Kana2Kanji {
         zenzai_cache: Option<&ZenzaiCache>,
         mode: &ZenzaiMode,
         dicdata_store_state: &mut DicdataStoreState,
-    ) -> Option<(LatticeNodeRef, Lattice, ZenzaiCache)> {
+    ) -> Option<Converted> {
+        match self.prepare_sentence_model(input_data, zenzai_cache, mode, dicdata_store_state)? {
+            Preparation::Deferred(deferred) => Some(*deferred),
+            Preparation::Ready(prepared) => {
+                let sentences = prepared.convert(model);
+                self.finish_sentence_model(*prepared, sentences, dicdata_store_state)
+            }
+        }
+    }
+
+    pub(crate) fn prepare_sentence_model(
+        &mut self,
+        input_data: &ComposingText,
+        zenzai_cache: Option<&ZenzaiCache>,
+        mode: &ZenzaiMode,
+        dicdata_store_state: &mut DicdataStoreState,
+    ) -> Option<Preparation> {
         let lattice_input_data = Self::zenzai_lattice_input_data(input_data);
         if mode.defer_pending_input
             && let Some(cache) = zenzai_cache
             && let Some(deferred) =
                 self.all_zenzai_for_pending_input(input_data, cache, dicdata_store_state)
         {
-            return Some(deferred);
+            return Some(Preparation::Deferred(Box::new(deferred)));
         }
         let reading = characters(lattice_input_data.convert_target());
         let prefix =
@@ -208,19 +288,39 @@ impl Kana2Kanji {
         let fixed_text: String = fixed.iter().map(|word| word.word.as_str()).collect();
         let left_context = format!("{}{fixed_text}", context.unwrap_or_default());
         let thorough = mode.inference_limit > 1;
-        CONVERSION_COUNT.with(|count| count.set(count.get() + 1));
-        let mut sentences = model.0.convert(&SentenceRequest {
-            left_context: &left_context,
-            reading: &rest,
-            user_words: &user_words(&lattice),
-            limit: if thorough {
-                THOROUGH_SENTENCES
-            } else {
-                KEYSTROKE_SENTENCES
-            },
+        Some(Preparation::Ready(Box::new(Prepared {
+            user_words: user_words(&lattice),
+            lattice_input_data,
+            reading_count: reading.len(),
+            prefix,
+            fixed,
+            fixed_count,
+            fixed_text,
+            rest,
+            lattice,
+            left_context,
             thorough,
-        });
-        let rest_count = reading.len() - fixed_count;
+        })))
+    }
+
+    pub(crate) fn finish_sentence_model(
+        &mut self,
+        prepared: Prepared,
+        mut sentences: Vec<Sentence>,
+        dicdata_store_state: &mut DicdataStoreState,
+    ) -> Option<Converted> {
+        let Prepared {
+            lattice_input_data,
+            reading_count,
+            prefix,
+            fixed,
+            fixed_count,
+            fixed_text,
+            rest,
+            lattice,
+            ..
+        } = prepared;
+        let rest_count = reading_count - fixed_count;
         sentences.retain(|sentence| {
             sentence
                 .iter()
@@ -250,7 +350,7 @@ impl Kana2Kanji {
         });
         searched.merge(&Lattice::with_raw_nodes(
             lattice_input_data.input().len(),
-            reading.len(),
+            reading_count,
             added.into_iter().map(|node| vec![node]).collect(),
         ));
         let mut found: Vec<(RegisteredNode, Candidate)> = Vec::new();

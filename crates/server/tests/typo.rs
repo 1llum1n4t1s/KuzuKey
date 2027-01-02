@@ -44,6 +44,16 @@ fn typed(engine: &mut Engine, romaji: &str) -> (Vec<String>, f64) {
     (top, slowest)
 }
 
+fn typed_index(engine: &mut Engine, romaji: &str, text: &str) -> i32 {
+    let suggestions = romaji
+        .chars()
+        .map(|key| engine.append_text(&key.to_string()).suggestions)
+        .last()
+        .unwrap_or_default();
+    let index = suggestions.iter().position(|s| s.text == text);
+    i32::try_from(index.expect("candidate")).expect("index")
+}
+
 fn listed(engine: &mut Engine, romaji: &str, forget: bool) -> Vec<Vec<String>> {
     engine.clear_text();
     romaji
@@ -69,6 +79,23 @@ fn remembered_conversions_do_not_change_the_suggestions() {
     for romaji in ["arigatpu", "kyouhaiitenkidseune", "kaigkiga", "konnnichha"] {
         let remembered = listed(&mut engine, romaji, false);
         let recomputed = listed(&mut engine, romaji, true);
+        assert_eq!(remembered, recomputed, "{romaji}");
+    }
+}
+
+#[test]
+fn reloading_after_a_committed_word_does_not_change_the_suggestions() {
+    let _alone = alone();
+    let mut engine = engine(true);
+    let mut after_commit = |romaji: &str, reload: bool| {
+        engine.clear_text();
+        let index = typed_index(&mut engine, "ryokouni", "旅行に");
+        engine.commit_text("旅行に", index);
+        listed(&mut engine, romaji, reload)
+    };
+    for romaji in ["ikitai", "kaigiga", "hatakewo", "kyounotenki"] {
+        let remembered = after_commit(romaji, false);
+        let recomputed = after_commit(romaji, true);
         assert_eq!(remembered, recomputed, "{romaji}");
     }
 }

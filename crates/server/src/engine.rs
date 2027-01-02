@@ -46,6 +46,7 @@ use kana_kanji_converter::dictionary_management::entry::{
     DicdataElement, DicdataElementMetadata, MIDData,
 };
 
+mod ahead;
 mod alternatives;
 mod chosen;
 mod clause_edit;
@@ -61,7 +62,9 @@ mod proofreading;
 mod reconversion;
 mod volitional;
 
+use ahead::Ahead;
 use chosen::mark_chosen;
+use clause_edit::directly_typed;
 use correction::Correction;
 use kinds::{has_kana, is_kana, is_kanji, romaji};
 
@@ -134,6 +137,8 @@ pub struct Engine {
     dictionary_top: Option<Candidate>,
     reordered: bool,
     alternatives_session: Option<ConversionSessionID>,
+    finished_session: Option<ConversionSessionID>,
+    ahead: Option<Ahead>,
     clauses: Option<ClauseConversion>,
     learning_unsaved: bool,
     save_requested: bool,
@@ -216,6 +221,8 @@ impl Engine {
             dictionary_top: None,
             reordered: false,
             alternatives_session: None,
+            finished_session: None,
+            ahead: None,
             clauses: None,
             learning_unsaved: false,
             save_requested: false,
@@ -609,6 +616,7 @@ impl Engine {
 
     fn reload_user_dictionary_at(&mut self, failures: u32, now: Instant) {
         self.scored_readings.clear();
+        self.correction = None;
         self.load_user_dictionary(failures, now);
         self.forget_alternatives();
     }
@@ -757,6 +765,7 @@ impl Engine {
         self.clear_text();
         self.unit = Pending::default();
         self.left.clear();
+        self.ahead = None;
         self.stop_composition();
     }
 
@@ -855,10 +864,7 @@ impl Engine {
 
         let mut options = self.sentence_options();
         options.zenzai_mode.defer_pending_input = true;
-        let result = self
-            .converter
-            .request_candidates(&self.composing_text, &options)
-            .main_results;
+        let result = self.request_sentences(&options);
         let first = result.first().map(|candidate| candidate.text.clone());
         let result = with_capitalized(
             with_english_after_katakana(self.usable(result), &hiragana.to_katakana()),

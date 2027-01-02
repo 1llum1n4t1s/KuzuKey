@@ -103,6 +103,8 @@ fn pair_hash(left: u32, right: u32) -> u64 {
 #[derive(Debug, Default)]
 pub struct ScoreTable {
     slots: Vec<u32>,
+    lowest: f32,
+    highest: f32,
 }
 
 impl ScoreTable {
@@ -127,7 +129,7 @@ impl ScoreTable {
         }
         slots
             .contains(&0)
-            .then_some(Self { slots })
+            .then(|| Self::new(slots))
             .ok_or_else(broken)
     }
 
@@ -144,7 +146,34 @@ impl ScoreTable {
                 *slot = tag | ((score / Self::UNIT + Self::ZERO).round().clamp(1.0, 255.0) as u32);
             }
         }
-        Self { slots }
+        Self::new(slots)
+    }
+
+    fn new(slots: Vec<u32>) -> Self {
+        let (lowest, highest) = slots
+            .iter()
+            .filter(|slot| **slot != 0)
+            .fold((u32::MAX, 0), |(lowest, highest), slot| {
+                (lowest.min(slot & 0xff), highest.max(slot & 0xff))
+            });
+        let (lowest, highest) = if highest == 0 {
+            (0.0, 0.0)
+        } else {
+            (Self::score(lowest), Self::score(highest))
+        };
+        Self {
+            slots,
+            lowest,
+            highest,
+        }
+    }
+
+    fn score(slot: u32) -> f32 {
+        ((slot & 0xff) as f32 - Self::ZERO) * Self::UNIT
+    }
+
+    fn highest(&self, weight: PValue) -> PValue {
+        (self.highest * weight).max(self.lowest * weight).max(0.0)
     }
 
     fn place(left: u32, right: u32, size: usize) -> (usize, u32) {
@@ -166,7 +195,7 @@ impl ScoreTable {
                 break;
             }
             if slot & 0xffff_ff00 == tag {
-                return ((slot & 0xff) as f32 - Self::ZERO) * Self::UNIT;
+                return Self::score(slot);
             }
             at = (at + 1) % self.slots.len();
         }
@@ -270,6 +299,28 @@ impl Affinity {
             far,
             weights,
         })
+    }
+
+    #[must_use]
+    pub(super) fn highest_bonus(&self, next: Role) -> PValue {
+        match next {
+            Role::Content(_) => self
+                .content
+                .highest(self.weights.content)
+                .min(self.weights.content_cap)
+                .max(0.0),
+            _ => 0.0,
+        }
+    }
+
+    #[must_use]
+    pub(super) fn highest_neighbor(&self, left: Role, right: Role) -> PValue {
+        match (left, right) {
+            (Role::Content(_), Role::Function(_)) | (Role::Function(_), Role::Content(_)) => {
+                self.neighbor.highest(self.weights.neighbor)
+            }
+            _ => 0.0,
+        }
     }
 
     #[must_use]

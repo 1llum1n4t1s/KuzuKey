@@ -20,6 +20,7 @@ use crate::conversion_algorithms::post_composition_prediction_candidate::{
     PostCompositionPredictionCandidate, PredictionType,
 };
 use crate::conversion_algorithms::prediction::is_roman_character;
+use crate::conversion_algorithms::zenzai::sentence_model::Preparation;
 use crate::dictionary_management::dicdata_store::DicdataStore;
 use crate::dictionary_management::entry::{CIDData, DicdataElement, MIDData};
 use crate::dictionary_management::learning_memory::LearningConfig;
@@ -36,7 +37,7 @@ fn less_by_ruby_count_then_value(a: &Candidate, b: &Candidate) -> bool {
 }
 
 impl KanaKanjiConverter {
-    fn update_if_required(&mut self, options: &ConvertRequestOptions) {
+    pub(super) fn update_if_required(&mut self, options: &ConvertRequestOptions) {
         self.dicdata_store_state
             .update_weak_one_off_katakana(options.weak_one_off_katakana);
         self.dicdata_store_state.learning_memory_manager.ignored = options.ignore_learning_memory;
@@ -450,6 +451,7 @@ impl KanaKanjiConverter {
         n_best: usize,
         zenzai_mode: &super::convert_request_options::ZenzaiMode,
         need_typo_correction: bool,
+        meanwhile: Option<&mut dyn FnMut(&mut Self)>,
     ) -> Option<((LatticeNodeRef, Lattice), bool)> {
         if input_data.convert_target().is_empty() {
             return None;
@@ -458,16 +460,34 @@ impl KanaKanjiConverter {
         if zenzai_mode.enabled
             && let Some(model) = &zenzai_mode.sentence_model
         {
+            let read_failures = crate::file_system::read_failures();
             let zenzai_cache = self
                 .current_session_state()
                 .and_then(|state| state.zenzai_cache.clone());
-            if let Some((result, nodes, cache)) = self.converter.all_sentence_model(
+            let preparation = self.converter.prepare_sentence_model(
                 input_data,
-                model,
                 zenzai_cache.as_ref(),
                 zenzai_mode,
                 &mut self.dicdata_store_state,
-            ) {
+            );
+            let converted = match preparation {
+                Some(Preparation::Deferred(deferred)) => Some(*deferred),
+                Some(Preparation::Ready(prepared)) => {
+                    let all_files_read = !self.converter.dicdata_store.awaits_startup_files()
+                        && read_failures == crate::file_system::read_failures();
+                    let sentences = match meanwhile.filter(|_| all_files_read) {
+                        Some(meanwhile) => prepared.convert_beside(model, || meanwhile(self)),
+                        None => prepared.convert(model),
+                    };
+                    self.converter.finish_sentence_model(
+                        *prepared,
+                        sentences,
+                        &mut self.dicdata_store_state,
+                    )
+                }
+                None => None,
+            };
+            if let Some((result, nodes, cache)) = converted {
                 self.update_current_session_state(|state| {
                     state.previous_input_data = Some(input_data.clone());
                     state.zenzai_cache = Some(cache);
@@ -521,13 +541,17 @@ impl KanaKanjiConverter {
             .and_then(|state| state.previous_input_data.clone())
         else {
             swift_utils::debug!("convertToLattice: 新規計算用の関数を呼びますA");
-            let result = self.converter.kana2lattice_all(
-                input_data,
-                n_best,
-                need_typo_correction,
-                None,
-                &mut self.dicdata_store_state,
-            );
+            let result = self
+                .take_searched(input_data, n_best, need_typo_correction)
+                .unwrap_or_else(|| {
+                    self.converter.kana2lattice_all(
+                        input_data,
+                        n_best,
+                        need_typo_correction,
+                        None,
+                        &mut self.dicdata_store_state,
+                    )
+                });
             self.update_current_session_state(|state| {
                 state.previous_input_data = Some(input_data.clone());
             });
@@ -674,6 +698,15 @@ impl KanaKanjiConverter {
         input_data: &ComposingText,
         options: &ConvertRequestOptions,
     ) -> ConversionResult {
+        self.request_candidates_beside(input_data, options, None)
+    }
+
+    pub fn request_candidates_beside(
+        &mut self,
+        input_data: &ComposingText,
+        options: &ConvertRequestOptions,
+        meanwhile: Option<&mut dyn FnMut(&mut Self)>,
+    ) -> ConversionResult {
         swift_utils::debug!("requestCandidates");
         if input_data.convert_target().is_empty() {
             return Self::empty_result();
@@ -704,6 +737,7 @@ impl KanaKanjiConverter {
                 options.n_best,
                 &options.zenzai_mode,
                 need_typo_correction,
+                meanwhile,
             )
             .map_or_else(Self::empty_result, |(result, used_zenzai)| {
                 if !used_zenzai {
@@ -727,16 +761,22 @@ impl KanaKanjiConverter {
                 _ => false,
             };
             if !same {
+                let same_words = match (&state.left, &left) {
+                    (Some(old), Some(new)) => old.follows_same_words(new),
+                    _ => false,
+                };
+                if !same_words {
+                    state.stable_prediction_candidate_cache = None;
+                }
                 state.left = left;
                 state.previous_input_data = None;
                 state.lattice = Lattice::default();
                 state.completed_data = None;
-                state.stable_prediction_candidate_cache = None;
             }
         });
     }
 
-    fn is_classic_typo_correction_enabled(options: &ConvertRequestOptions) -> bool {
+    pub(super) fn is_classic_typo_correction_enabled(options: &ConvertRequestOptions) -> bool {
         match options.typo_correction_mode {
             TypoCorrectionMode::Enabled => true,
             TypoCorrectionMode::Disabled | TypoCorrectionMode::Automatic => false,

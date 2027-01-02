@@ -225,3 +225,19 @@ fn reloading_the_user_dictionary_applies_to_the_current_input() {
         assert_eq!(has_word(&mut converter, reading), expected);
     }
 }
+
+#[test]
+fn a_removed_user_word_does_not_remain_in_the_predictions() {
+    let missing = Path::new("./no-user-dictionary");
+    let mut converter = KanaKanjiConverter::with_dictionary_url(&default_dictionary_url(), false);
+    let mut listed = |words: Vec<DicdataElement>, reading: &str| {
+        converter.import_dynamic_user_dictionary(words, Vec::new());
+        converter.update_user_dictionary_url(missing, true);
+        request(&mut converter, reading, missing)
+            .main_results
+            .iter()
+            .any(|candidate| candidate.text == "登録〓ありがたい")
+    };
+    assert!(listed(vec![entry("登録〓", "ズモモ")], "ずももありが"));
+    assert!(!listed(Vec::new(), "ずももありがた"));
+}

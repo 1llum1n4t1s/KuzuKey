@@ -10,6 +10,7 @@ pub mod kana_kanji_converter;
 pub mod keyboard_language;
 pub mod random;
 pub mod replacer;
+mod search_together;
 pub mod session;
 pub mod special_conversion;
 pub mod spell_checker;
