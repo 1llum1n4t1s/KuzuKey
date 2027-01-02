@@ -333,12 +333,13 @@ fn decide_rewriting(
     };
     match action {
         UserAction::Tab if key.shift => select(SetSelectionType::Up),
-        UserAction::Space | UserAction::Tab | UserAction::Navigation(Navigation::Down) => {
-            select(SetSelectionType::Down)
-        }
-        UserAction::Navigation(Navigation::Up) | UserAction::HeadOrPrevious => {
-            select(SetSelectionType::Up)
-        }
+        UserAction::Space
+        | UserAction::Tab
+        | UserAction::Navigation(Navigation::Down)
+        | UserAction::EndOrNext => select(SetSelectionType::Down),
+        UserAction::Navigation(Navigation::Up)
+        | UserAction::HeadOrPrevious
+        | UserAction::SpaceOrPrevious => select(SetSelectionType::Up),
         UserAction::Number(number) => {
             let index = (1..=composition.candidates.texts.len())
                 .position(|row| usize::try_from(number) == Ok(row));
@@ -351,7 +352,7 @@ fn decide_rewriting(
             }
         }
         UserAction::Input(char) => type_after(char.to_string()),
-        UserAction::Enter | UserAction::CommitClause => {
+        UserAction::Enter | UserAction::CommitClause | UserAction::EndOrCommitFirst => {
             let session = &composition.rewrite;
             if session.text(composition.selection_index).is_none() {
                 stay(vec![ClientAction::RequestRewrite])
@@ -396,6 +397,7 @@ fn decide(
     }
     let atok = key.template == Template::Atok;
     let ms = key.template == Template::MsIme;
+    let mozc = key.template == Template::Mozc;
     let composing = composition.state != CompositionState::None;
     let wide_digit = key.wide_digit;
     let digit = |number: i8| digit_text(number, wide_digit);
@@ -459,6 +461,18 @@ fn decide(
     let commit_head = || (CompositionState::Composing, vec![ClientAction::CommitHead]);
     let show_reading = || (CompositionState::Composing, vec![ClientAction::ShowReading]);
 
+    let selecting_list = composition.state == CompositionState::Previewing
+        || (composition.state == CompositionState::Converting && composition.clause_list_open);
+    let action = match action {
+        UserAction::Navigation(Navigation::Up) if mozc && key.shift && selecting_list => {
+            UserAction::Paging(false)
+        }
+        UserAction::Navigation(Navigation::Down) if mozc && key.shift && selecting_list => {
+            UserAction::Paging(true)
+        }
+        action => action,
+    };
+
     if let (true, UserAction::Paging(down)) = (composing, &action) {
         let down = *down;
         let selection = usize::try_from(composition.selection_index).unwrap_or(0);
@@ -474,6 +488,7 @@ fn decide(
             (if next < count { next } else { start }) as i32
         };
         let (transition, actions) = match composition.state {
+            CompositionState::Composing if mozc => (CompositionState::Composing, vec![]),
             CompositionState::Composing => {
                 (CompositionState::None, vec![ClientAction::EndComposition])
             }
@@ -505,6 +520,22 @@ fn decide(
             UserAction::Home
         }
         UserAction::HeadOrPrevious => UserAction::Navigation(Navigation::Up),
+        UserAction::SpaceOrPrevious if composition.state == CompositionState::Composing => {
+            UserAction::Space
+        }
+        UserAction::SpaceOrPrevious => UserAction::Navigation(Navigation::Up),
+        UserAction::EndOrNext | UserAction::EndOrCommitFirst
+            if composition.state == CompositionState::Composing =>
+        {
+            UserAction::End
+        }
+        UserAction::EndOrNext => UserAction::Navigation(Navigation::Down),
+        UserAction::Delete if mozc && composition.state != CompositionState::Composing => {
+            UserAction::Escape
+        }
+        UserAction::ForgetCandidate if composition.state != CompositionState::Composing => {
+            UserAction::Delete
+        }
         UserAction::CtrlArrow(direction)
             if composition.state == CompositionState::Converting
                 || (composition.state == CompositionState::Previewing
@@ -517,8 +548,6 @@ fn decide(
         action => action,
     };
 
-    let selecting_list = composition.state == CompositionState::Previewing
-        || (composition.state == CompositionState::Converting && composition.clause_list_open);
     let action = if action == UserAction::Tab && key.shift && selecting_list {
         UserAction::Navigation(Navigation::Up)
     } else {
@@ -659,7 +688,9 @@ fn decide(
                 CompositionState::Composing,
                 vec![ClientAction::MoveCursor(step)],
             ),
-            UserAction::Revert => (CompositionState::Composing, vec![]),
+            UserAction::Revert | UserAction::ForgetCandidate => {
+                (CompositionState::Composing, vec![])
+            }
             UserAction::Navigation(direction) => match direction {
                 Navigation::Right => (
                     CompositionState::Composing,
@@ -707,7 +738,7 @@ fn decide(
                     vec![ClientAction::ShrinkText(digit(number))],
                 ),
             },
-            UserAction::Backspace if atok => show_reading(),
+            UserAction::Backspace if atok || mozc => show_reading(),
             UserAction::Backspace if last_one => discard(),
             UserAction::Backspace => (CompositionState::Composing, vec![ClientAction::RemoveText]),
             UserAction::Navigation(direction @ (Navigation::Left | Navigation::Right))
@@ -718,10 +749,10 @@ fn decide(
             UserAction::Resize(step) if !composition.text_overridden => {
                 resegment(ClauseEdit::Resize(step))
             }
-            UserAction::Home if key.ctrl && !composition.text_overridden => {
+            UserAction::Home if (key.ctrl || mozc) && !composition.text_overridden => {
                 resegment(ClauseEdit::Focus(i32::MIN))
             }
-            UserAction::End if key.ctrl && !composition.text_overridden => {
+            UserAction::End if (key.ctrl || mozc) && !composition.text_overridden => {
                 resegment(ClauseEdit::Focus(i32::MAX))
             }
             UserAction::Delete if !composition.text_overridden => (
@@ -741,7 +772,7 @@ fn decide(
                 CompositionState::Composing,
                 vec![ClientAction::MoveCursor(i32::MIN)],
             ),
-            UserAction::Enter | UserAction::CommitClause => enter(),
+            UserAction::Enter | UserAction::CommitClause | UserAction::EndOrCommitFirst => enter(),
             UserAction::Escape if atok => escape(),
             UserAction::Escape | UserAction::Revert => show_reading(),
             UserAction::Navigation(direction) => match direction {
@@ -817,10 +848,10 @@ fn decide(
                         ClientAction::EditClauses(ClauseEdit::DeleteChar),
                     ],
                 ),
-                UserAction::Input(char) if composition.unfocused => {
+                UserAction::Input(char) if composition.unfocused && !mozc => {
                     edit(ClauseEdit::Insert(char.to_string()))
                 }
-                UserAction::Number(number) if composition.unfocused => {
+                UserAction::Number(number) if composition.unfocused && !mozc => {
                     edit(ClauseEdit::Insert(digit(number)))
                 }
                 UserAction::Space | UserAction::Tab | UserAction::Navigation(Navigation::Down)
@@ -835,6 +866,16 @@ fn decide(
                 UserAction::Home => edit(ClauseEdit::Focus(i32::MIN)),
                 UserAction::End => edit(ClauseEdit::Focus(i32::MAX)),
                 UserAction::CommitClause => commit_clause(),
+                UserAction::EndOrCommitFirst if composition.clauses.len() <= 1 => {
+                    (CompositionState::None, vec![ClientAction::EndComposition])
+                }
+                UserAction::EndOrCommitFirst => (
+                    CompositionState::Converting,
+                    vec![
+                        ClientAction::EditClauses(ClauseEdit::Focus(i32::MIN)),
+                        ClientAction::EditClauses(ClauseEdit::Decide),
+                    ],
+                ),
                 UserAction::Navigation(Navigation::Down)
                     if atok && !composition.clause_list_open =>
                 {
@@ -869,7 +910,7 @@ fn decide(
                 UserAction::Enter => (CompositionState::None, vec![ClientAction::EndComposition]),
                 UserAction::Escape if atok => escape(),
                 UserAction::Escape | UserAction::Revert => revert(),
-                UserAction::Backspace if atok => revert(),
+                UserAction::Backspace if atok || mozc => revert(),
                 UserAction::Backspace if last_one => discard(),
                 UserAction::Backspace => {
                     (CompositionState::Composing, vec![ClientAction::RemoveText])
@@ -3510,6 +3551,99 @@ mod tests {
             assert_eq!(
                 &atok(&composition, UserAction::Navigation(Navigation::Down)),
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn mozc_cancels_converts_and_commits_like_its_keymap() {
+        let press = |composition: &Composition, action, shift| {
+            decide(
+                composition,
+                &InputMode::Kana,
+                action,
+                &key(Template::Mozc, shift),
+            )
+        };
+        let composing = composition(S::Composing);
+        let start = some(vec![A::EditClauses(ClauseEdit::Start)], S::Converting);
+        assert_eq!(press(&composing, UserAction::SpaceOrPrevious, true), start);
+        for action in [UserAction::EndOrNext, UserAction::EndOrCommitFirst] {
+            assert_eq!(
+                press(&composing, action, false),
+                some(vec![A::MoveCursor(TO_END)], S::Composing)
+            );
+        }
+        assert_eq!(
+            press(&composing, UserAction::Paging(true), false),
+            some(vec![], S::Composing)
+        );
+
+        let mut converting = with_candidates(S::Converting);
+        converting.clauses = vec![Clause::default(), Clause::default()];
+        converting.focus = 1;
+        let reading = some(
+            vec![A::EditClauses(ClauseEdit::Cancel), A::ShowReading],
+            S::Composing,
+        );
+        for action in [
+            UserAction::Escape,
+            UserAction::Backspace,
+            UserAction::Delete,
+        ] {
+            assert_eq!(press(&converting, action, false), reading);
+        }
+        assert_eq!(
+            press(&converting, UserAction::SpaceOrPrevious, true),
+            some(vec![A::EditClauses(ClauseEdit::Previous)], S::Converting)
+        );
+        assert_eq!(
+            press(&converting, UserAction::EndOrCommitFirst, false),
+            some(
+                vec![
+                    A::EditClauses(ClauseEdit::Focus(i32::MIN)),
+                    A::EditClauses(ClauseEdit::Decide),
+                ],
+                S::Converting
+            )
+        );
+        assert_eq!(
+            press(&converting, UserAction::End, false),
+            some(
+                vec![A::EditClauses(ClauseEdit::Focus(i32::MAX))],
+                S::Converting
+            )
+        );
+        converting.unfocused = true;
+        assert_eq!(
+            press(&converting, UserAction::Input('a'), false),
+            some(vec![A::CommitAndType("a".to_string())], S::Composing)
+        );
+        converting.unfocused = false;
+        converting.clause_list_open = true;
+        assert_eq!(
+            press(&converting, UserAction::ForgetCandidate, false),
+            some(vec![A::ForgetCandidate], S::Converting)
+        );
+        assert_eq!(
+            press(&converting, UserAction::Navigation(Navigation::Down), true),
+            press(&converting, UserAction::Paging(true), false)
+        );
+        converting.clauses.truncate(1);
+        assert_eq!(
+            press(&converting, UserAction::EndOrCommitFirst, false),
+            some(vec![A::EndComposition], S::None)
+        );
+
+        let previewing = with_candidates(S::Previewing);
+        for action in [
+            UserAction::Escape,
+            UserAction::Backspace,
+            UserAction::Delete,
+        ] {
+            assert_eq!(
+                press(&previewing, action, false),
+                some(vec![A::ShowReading], S::Composing)
             );
         }
     }

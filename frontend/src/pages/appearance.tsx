@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Type, ALargeSmall, Bold, BookOpen, SunMoon } from "lucide-react";
+import { Type, ALargeSmall, Bold, BookOpen, Droplet, SunMoon } from "lucide-react";
 import { isTheme, THEMES, useTheme } from "@/components/theme-provider";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/option-select";
@@ -31,10 +31,15 @@ export const Appearance = () => {
     const { config, error, reload, change } = useConfig();
     const windowTheme = useTheme();
     const [fonts, setFonts] = useState<string[]>([]);
+    const [glassSupported, setGlassSupported] = useState(false);
     const [sizeDraft, setSizeDraft] = useState<string | null>(null);
 
     useEffect(() => {
         invoke<string[]>("list_fonts").then((names) => setFonts(names.filter(usableFontName))).catch(() => setFonts([]));
+    }, []);
+
+    useEffect(() => {
+        invoke<boolean>("supports_liquid_glass").then(setGlassSupported).catch(() => setGlassSupported(false));
     }, []);
 
     const theme = config && (isTheme(config.appearance.theme) ? config.appearance.theme : "auto");
@@ -87,6 +92,7 @@ export const Appearance = () => {
                     aria-label="候補ウィンドウと入力モードの表示の見本"
                     className="kz-preview flex max-h-[238px] items-start gap-4 overflow-auto rounded-lg p-2"
                     data-theme={theme}
+                    data-glass={glassSupported && config.appearance.liquid_glass ? "" : undefined}
                 >
                     <div className="kz-preview-surface kz-preview-candidates" style={previewStyle}>
                         <ol className="kz-preview-list">
@@ -126,6 +132,15 @@ export const Appearance = () => {
                             />
                         )}
                     </SettingRow>
+                    {glassSupported && (
+                        <SwitchRow
+                            icon={<Droplet />}
+                            title="リキッドグラス"
+                            description="候補ウィンドウと入力モード表示を、背景が透けるガラスのように表示します。どの配色にも使えます"
+                            checked={config.appearance.liquid_glass}
+                            onCheckedChange={(value) => change("appearance", { liquid_glass: value })}
+                        />
+                    )}
                     <SettingRow
                         icon={<Type />}
                         title="フォント"

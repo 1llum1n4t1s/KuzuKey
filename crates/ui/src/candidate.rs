@@ -216,8 +216,9 @@ const PAGE: &str = r##"                <style>
                         padding: 10px 12px;
                         border: var(--kz-frame) solid var(--kz-hairline);
                         border-radius: var(--kz-radius);
-                        background-color: var(--kz-surface);
-                        background-image: var(--kz-surface-image);
+                        background-color: var(--kz-panel);
+                        background-image: var(--kz-panel-image);
+                        box-shadow: var(--kz-panel-shadow);
                         font-size: calc(var(--kz-size) * 0.93);
                         line-height: 1.6;
                         user-select: none;
@@ -282,6 +283,15 @@ const PAGE: &str = r##"                <style>
                         background-image: var(--kz-fade-image);
                         mask-image: linear-gradient(to bottom, transparent, #000 85%);
                         pointer-events: none;
+                    }
+                    #gloss .entry {
+                        display: flow-root;
+                    }
+                    :root[data-glass] #gloss[data-clipped]::after {
+                        background: none;
+                    }
+                    :root[data-glass] #gloss[data-clipped] .entry {
+                        mask-image: linear-gradient(#000 calc(var(--kz-visible-end) - 2.4em), transparent var(--kz-visible-end));
                     }
                     #gloss .head {
                         font-weight: 700;
@@ -568,7 +578,10 @@ const PAGE: &str = r##"                <style>
                             extra.append(label, text);
                             parts.push(extra);
                         });
-                        box.replaceChildren(...parts);
+                        const entry = document.createElement('div');
+                        entry.className = 'entry';
+                        entry.append(...parts);
+                        box.replaceChildren(entry);
                         // 候補を動かしたら、先頭から読ませる
                         box.scrollTop = 0;
                         updateGlossClip();
@@ -604,6 +617,7 @@ const PAGE: &str = r##"                <style>
                     // 下にまだ続きがあるときだけ、下端をぼかす
                     function updateGlossClip() {
                         const box = document.getElementById('gloss');
+                        box.style.setProperty('--kz-visible-end', (box.scrollTop + box.clientHeight - parseFloat(getComputedStyle(box).paddingTop)) + 'px');
                         box.toggleAttribute('data-clipped', !detail && box.scrollTop + box.clientHeight < box.scrollHeight - 1);
                     }
 
@@ -711,6 +725,7 @@ const PAGE: &str = r##"                <style>
                             height: outerHeight(rect),
                             extraWidth: Math.max(0, outerWidth(reserved) - outerWidth(rect)),
                             extraHeight: Math.max(0, outerHeight(reserved) - outerHeight(rect)),
+                            panels: glassPanels(),
                             seq: seq
                         }));
                     }

@@ -42,6 +42,11 @@ pub fn palette(theme: &str, dark: impl FnOnce() -> bool) -> Palette {
         "light" => LIGHT,
         "dark" => DARK,
         "onedark" => flat([0x282C34, 0xABB2BF, 0x3E4451, 0x61AFEF, 0x1B1F27], (0, 55)),
+        "claude-code-dark" => flat([0x262624, 0xFAF9F5, 0x3D3C38, 0xD97757, 0x1F1E1D], (0, 55)),
+        "claude-code-light" => flat(
+            [0xFAF9F5, 0x1F1E1D, 0xDEDBCF, 0xD97757, 0x1F1E1D],
+            (0x503C28, 20),
+        ),
         "pastel-pink" => flat(
             [0xFFF8FB, 0x4A3440, 0xEAC1D3, 0xF7C5DA, 0x4A1F35],
             (0x963C64, 18),

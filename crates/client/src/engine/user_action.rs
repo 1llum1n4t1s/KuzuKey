@@ -27,6 +27,10 @@ pub enum UserAction {
     Paging(bool),
     Reconvert,
     Rewrite,
+    SpaceOrPrevious,
+    EndOrNext,
+    EndOrCommitFirst,
+    ForgetCandidate,
 }
 
 #[derive(Debug, PartialEq)]

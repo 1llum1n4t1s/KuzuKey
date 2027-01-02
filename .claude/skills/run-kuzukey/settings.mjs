@@ -15,7 +15,7 @@ function mockTauri() {
   let config = {
     version: "0.1.0",
     zenzai: { enable: false, profile: "", backend: "cpu" },
-    appearance: { font_family: "", font_size: 16, theme: "light", bold: false, show_gloss: true },
+    appearance: { font_family: "", font_size: 16, theme: "light", bold: false, show_gloss: true, liquid_glass: false },
     keys: { template: "msime", custom: false, muhenkan: "none", henkan: "none", ctrl_space: "none",
       shift_space: "none", space_width: "auto", number_width: "half", rewrite: "none" },
     input: { live_conversion: true, roman_recovery: true, typo_correction: true, proofreading: true,
@@ -41,6 +41,7 @@ function mockTauri() {
         return null;
       }
       if (command === "bundled_font") throw "開発表示には同梱フォントがない";
+      if (command === "supports_liquid_glass") return true;
       if (command === "list_apps" || command === "list_fonts") return [];
       if (command.startsWith("plugin:event|")) return ++callbackId;
       return null;

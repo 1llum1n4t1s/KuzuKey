@@ -30,6 +30,7 @@ use wry::WebView;
 pub mod appearance;
 pub mod candidate;
 mod forget;
+mod glass;
 mod glossary;
 pub mod indicator;
 pub mod ipc;
@@ -43,10 +44,12 @@ pub enum UserEvent {
         width: f64,
         height: f64,
         extra: LogicalSize<f64>,
+        panels: Vec<glass::Panel>,
         seq: u64,
     },
     Ready,
     IndicatorReady,
+    IndicatorPanels(Vec<glass::Panel>),
     HideIndicator(u64),
     PipeClosed,
     WindowAction(WindowAction),
@@ -65,6 +68,7 @@ pub enum UserEvent {
         response: shared::proto::ForgetCandidateResponse,
     },
     WebViewFailed(recovery::Page),
+    GlassFailed,
     Choose {
         choice: u64,
         index: i32,
@@ -85,12 +89,20 @@ enum PageMessage {
         height: f64,
         extra_width: f64,
         extra_height: f64,
+        panels: Vec<glass::Panel>,
         seq: u64,
     },
     Choose {
         choice: u64,
         index: i32,
     },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum IndicatorMessage {
+    Ready,
+    Panels { panels: Vec<glass::Panel> },
 }
 
 const FORGET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
@@ -192,6 +204,7 @@ struct CandidateState {
     extra: LogicalSize<f64>,
     max_width: f64,
     text_scale: f64,
+    panels: Vec<glass::Panel>,
 }
 
 impl CandidateState {
@@ -246,6 +259,14 @@ impl CandidateState {
             self.side = side;
         }
         side
+    }
+
+    fn page_scale(&self, window: &Window) -> f64 {
+        let monitor = self.caret.map_or_else(
+            || window.scale_factor(),
+            |caret| scale_factor_at(window, &caret),
+        );
+        monitor * self.text_scale
     }
 
     fn place(&mut self, window: &Window) {
@@ -304,12 +325,14 @@ fn build_candidate_webview(
                     height,
                     extra_width,
                     extra_height,
+                    panels,
                     seq,
                 } => page_proxy
                     .send_event(UserEvent::Resize {
                         width,
                         height,
                         extra: LogicalSize::new(extra_width, extra_height),
+                        panels,
                         seq,
                     })
                     .unwrap(),
@@ -331,7 +354,14 @@ fn build_indicator_webview(
 ) -> anyhow::Result<WebView> {
     let page_proxy = proxy.clone();
     let webview = indicator::create_indicator_webview(appearance)?
-        .with_ipc_handler(move |_| page_proxy.send_event(UserEvent::IndicatorReady).unwrap())
+        .with_ipc_handler(move |message| {
+            let event = match serde_json::from_str::<IndicatorMessage>(message.body()) {
+                Ok(IndicatorMessage::Ready) => UserEvent::IndicatorReady,
+                Ok(IndicatorMessage::Panels { panels }) => UserEvent::IndicatorPanels(panels),
+                Err(_) => return,
+            };
+            let _ = page_proxy.send_event(event);
+        })
         .with_focused(false)
         .build(window)
         .context("Failed to create webview")?;
@@ -409,14 +439,22 @@ async fn run() -> anyhow::Result<()> {
     let mut indicator_generation = IndicatorGeneration::default();
 
     let candidate_window = candidate::create_candidate_window(&event_loop)?;
-    let mut applied_appearance = appearance::load().unwrap_or_default();
+    let indicator_window = indicator::create_indicator_window(&event_loop)?;
+    let ui_settings = UISettings::new().ok();
+    let candidate_hwnd = HWND(candidate_window.hwnd() as *mut std::ffi::c_void);
+    let mut surfaces = glass::Surfaces::new(event_loop_proxy.clone());
+    let mut applied_appearance = surfaces.usable(
+        appearance::load().unwrap_or_default(),
+        ui_settings.as_ref(),
+        candidate_hwnd,
+        HWND(indicator_window.hwnd() as *mut std::ffi::c_void),
+    );
     let mut candidate_webview = Some(build_candidate_webview(
         &candidate_window,
         &applied_appearance,
         &event_loop_proxy,
     )?);
 
-    let indicator_window = indicator::create_indicator_window(&event_loop)?;
     let mut indicator_webview = Some(build_indicator_webview(
         &indicator_window,
         &applied_appearance,
@@ -461,11 +499,12 @@ async fn run() -> anyhow::Result<()> {
         extra: LogicalSize::new(0.0, 0.0),
         max_width: f64::MAX,
         text_scale: 1.0,
+        panels: Vec::new(),
     };
+    let mut indicator_panels: Vec<glass::Panel> = Vec::new();
 
     let mut input_mode: Option<String> = None;
     let mut glossary = glossary::Glossary::new();
-    let ui_settings = UISettings::new().ok();
     let choose_message = unsafe { RegisterWindowMessageW(w!("KuzuKeyChooseCandidate")) };
 
     event_loop.run(move |event, _, control_flow| {
@@ -490,6 +529,14 @@ async fn run() -> anyhow::Result<()> {
             } if window_id == candidate_window.id() => {
                 *new_inner_size =
                     window_size(state.size, state.text_scale).to_physical(scale_factor);
+                surfaces.show_candidate(&state.panels, scale_factor * state.text_scale);
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::ScaleFactorChanged { scale_factor, .. },
+                ..
+            } if window_id == indicator_window.id() => {
+                surfaces.show_indicator(&indicator_panels, scale_factor * state.text_scale);
             }
             Event::UserEvent(script) => match script {
                 UserEvent::IndicatorReady => {
@@ -498,6 +545,13 @@ async fn run() -> anyhow::Result<()> {
                         script.push_str(&format!(";updateInputMethod({text})"));
                     }
                     let _ = evaluate(&indicator_webview, &script);
+                }
+                UserEvent::IndicatorPanels(panels) => {
+                    indicator_panels = panels;
+                    surfaces.show_indicator(
+                        &indicator_panels,
+                        indicator_window.scale_factor() * state.text_scale,
+                    );
                 }
                 UserEvent::Ready => {
                     let _ = evaluate(
@@ -578,31 +632,46 @@ async fn run() -> anyhow::Result<()> {
                         post_choice(choose_message, target, index);
                     }
                 }
+                UserEvent::GlassFailed => {
+                    applied_appearance.liquid_glass = false;
+                    let script = appearance::apply_script(&applied_appearance);
+                    let seq = state.next_seq();
+                    let _ = evaluate(&candidate_webview, &format!("setSeq({seq});{script}"));
+                    let _ = evaluate(&indicator_webview, &script);
+                }
                 UserEvent::WebViewFailed(page) => match page {
-                    recovery::Page::Candidate => recovery::rebuild(
-                        &mut candidate_webview,
-                        &mut candidate_restarts,
-                        page,
-                        || {
-                            build_candidate_webview(
-                                &candidate_window,
-                                &applied_appearance,
-                                &event_loop_proxy,
-                            )
-                        },
-                    ),
-                    recovery::Page::Indicator => recovery::rebuild(
-                        &mut indicator_webview,
-                        &mut indicator_restarts,
-                        page,
-                        || {
-                            build_indicator_webview(
-                                &indicator_window,
-                                &applied_appearance,
-                                &event_loop_proxy,
-                            )
-                        },
-                    ),
+                    recovery::Page::Candidate => {
+                        state.panels.clear();
+                        surfaces.show_candidate(&[], 1.0);
+                        recovery::rebuild(
+                            &mut candidate_webview,
+                            &mut candidate_restarts,
+                            page,
+                            || {
+                                build_candidate_webview(
+                                    &candidate_window,
+                                    &applied_appearance,
+                                    &event_loop_proxy,
+                                )
+                            },
+                        );
+                    }
+                    recovery::Page::Indicator => {
+                        indicator_panels.clear();
+                        surfaces.show_indicator(&[], 1.0);
+                        recovery::rebuild(
+                            &mut indicator_webview,
+                            &mut indicator_restarts,
+                            page,
+                            || {
+                                build_indicator_webview(
+                                    &indicator_window,
+                                    &applied_appearance,
+                                    &event_loop_proxy,
+                                )
+                            },
+                        );
+                    }
                 },
                 UserEvent::HideIndicator(generation) => {
                     if indicator_generation.is_current(generation) {
@@ -614,9 +683,11 @@ async fn run() -> anyhow::Result<()> {
                     width,
                     height,
                     extra,
+                    panels,
                     seq,
                 } => {
                     state.applied_seq = seq;
+                    state.panels = panels;
                     let size = LogicalSize::new(width.min(state.max_width).max(225.0), height);
                     if size != state.size
                         || extra != state.extra
@@ -626,6 +697,7 @@ async fn run() -> anyhow::Result<()> {
                         state.extra = extra;
                         state.place(&candidate_window);
                     }
+                    surfaces.show_candidate(&state.panels, state.page_scale(&candidate_window));
                     state.sync_visibility(&candidate_window);
                 }
                 UserEvent::WindowAction(action) => match action {
@@ -642,8 +714,16 @@ async fn run() -> anyhow::Result<()> {
                                 )
                             },
                         );
-                        let latest =
-                            appearance::load().filter(|latest| *latest != applied_appearance);
+                        let latest = appearance::load()
+                            .map(|latest| {
+                                surfaces.usable(
+                                    latest,
+                                    ui_settings.as_ref(),
+                                    candidate_hwnd,
+                                    indicator_hwnd,
+                                )
+                            })
+                            .filter(|latest| *latest != applied_appearance);
                         if let Some(latest) = latest {
                             let script = appearance::apply_script(&latest);
                             let seq = state.next_seq();
@@ -730,6 +810,11 @@ async fn run() -> anyhow::Result<()> {
                             );
                         }
                         state.place(&candidate_window);
+                        surfaces.show_candidate(&state.panels, state.page_scale(&candidate_window));
+                        surfaces.show_indicator(
+                            &indicator_panels,
+                            scale_factor_at(&indicator_window, &caret) * state.text_scale,
+                        );
                         let size =
                             indicator::INDICATOR_SIZE * scale_factor_at(&indicator_window, &caret);
                         let (x, y) = indicator_position(&caret, size.round() as i32);

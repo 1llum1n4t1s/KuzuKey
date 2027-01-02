@@ -15,12 +15,16 @@ const VK_LEFT: usize = 0x25;
 const VK_UP: usize = 0x26;
 const VK_RIGHT: usize = 0x27;
 const VK_DOWN: usize = 0x28;
+const VK_DELETE: usize = 0x2E;
+const VK_BACK: usize = 0x08;
+const VK_RETURN: usize = 0x0D;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Template {
     MsIme,
     Atok,
     MacOs,
+    Mozc,
 }
 
 impl Template {
@@ -28,6 +32,7 @@ impl Template {
         match config.template.as_str() {
             "atok" => Template::Atok,
             "macos" => Template::MacOs,
+            "mozc" => Template::Mozc,
             _ => Template::MsIme,
         }
     }
@@ -98,6 +103,31 @@ fn macos_ctrl(key: usize) -> Option<UserAction> {
         0x57 | 0x4F => UserAction::Resize(1),
         0x49 => UserAction::Resize(-1),
         0x48 => UserAction::Backspace,
+        _ => return None,
+    })
+}
+
+fn mozc_ctrl(key: usize) -> Option<UserAction> {
+    Some(match key {
+        0x55 => UserAction::Function(Function::Six),
+        0x49 => UserAction::Function(Function::Seven),
+        0x4F => UserAction::Function(Function::Eight),
+        0x50 => UserAction::Function(Function::Nine),
+        0x54 => UserAction::Function(Function::Ten),
+        0x41 | VK_LEFT => UserAction::Home,
+        0x46 | VK_RIGHT => UserAction::End,
+        0x53 => UserAction::Navigation(Navigation::Left),
+        0x44 => UserAction::Navigation(Navigation::Right),
+        0x45 | VK_UP => UserAction::HeadOrPrevious,
+        0x58 => UserAction::EndOrNext,
+        0x4E | VK_DOWN => UserAction::EndOrCommitFirst,
+        0x4B => UserAction::Resize(-1),
+        0x4C => UserAction::Resize(1),
+        0x47 => UserAction::Delete,
+        0x48 | VK_BACK => UserAction::Backspace,
+        0x4D | VK_RETURN => UserAction::Enter,
+        0x5A => UserAction::Escape,
+        VK_DELETE => UserAction::ForgetCandidate,
         _ => return None,
     })
 }
@@ -209,6 +239,14 @@ pub fn map(
         return ((config.space_width != "half") != shift).then_some(Mapped::WideSpace);
     }
 
+    if composing && shift && !ctrl && Template::of(config) == Template::Mozc {
+        match key {
+            VK_SPACE => return Some(Mapped::Action(UserAction::SpaceOrPrevious)),
+            VK_NONCONVERT => return Some(Mapped::Action(UserAction::Function(Function::Nine))),
+            _ => {}
+        }
+    }
+
     if composing && shift && !ctrl && matches!(key, VK_SPACE | VK_CONVERT) {
         return Some(Mapped::Action(UserAction::Navigation(Navigation::Up)));
     }
@@ -236,6 +274,7 @@ pub fn map(
         Template::MsIme => ms_ime_ctrl(key),
         Template::Atok => atok_ctrl(key),
         Template::MacOs => macos_ctrl(key),
+        Template::Mozc => mozc_ctrl(key),
     }?;
     Some(Mapped::Action(action))
 }
@@ -366,7 +405,7 @@ mod tests {
             shift: true,
             alt: false,
         };
-        for template in ["ms-ime", "atok", "macos"] {
+        for template in ["ms-ime", "atok", "macos", "mozc"] {
             for custom in [false, true] {
                 for (setting, henkan, space, label) in [
                     ("ctrl-henkan", true, false, Some("Ctrl+変換")),
@@ -399,7 +438,7 @@ mod tests {
     #[test]
     fn henkan_reconverts_when_not_composing() {
         let reconvert = Some(Mapped::Action(UserAction::Reconvert));
-        for template in ["ms-ime", "atok", "macos"] {
+        for template in ["ms-ime", "atok", "macos", "mozc"] {
             let config = KeyConfig {
                 template: template.to_string(),
                 ..KeyConfig::default()
@@ -443,6 +482,44 @@ mod tests {
             map(&custom(), VK_NONCONVERT, PLAIN, true, true),
             Some(Mapped::ImeOff)
         );
+    }
+
+    #[test]
+    fn mozc_keys_follow_its_own_keymap() {
+        let mozc = KeyConfig {
+            template: "mozc".to_string(),
+            ..KeyConfig::default()
+        };
+        let action = |key, modifiers| match map(&mozc, key, modifiers, true, true) {
+            Some(Mapped::Action(action)) => Some(action),
+            _ => None,
+        };
+        for (key, expected) in [
+            (VK_LEFT, UserAction::Home),
+            (VK_RIGHT, UserAction::End),
+            (VK_UP, UserAction::HeadOrPrevious),
+            (0x45, UserAction::HeadOrPrevious),
+            (0x58, UserAction::EndOrNext),
+            (VK_DOWN, UserAction::EndOrCommitFirst),
+            (0x4E, UserAction::EndOrCommitFirst),
+            (0x5A, UserAction::Escape),
+            (VK_DELETE, UserAction::ForgetCandidate),
+            (VK_BACK, UserAction::Backspace),
+            (VK_RETURN, UserAction::Enter),
+            (0x54, UserAction::Function(Function::Ten)),
+        ] {
+            assert_eq!(action(key, CTRL), Some(expected), "{key:#x}");
+        }
+        assert_eq!(action(VK_SPACE, SHIFT), Some(UserAction::SpaceOrPrevious));
+        assert_eq!(
+            action(VK_CONVERT, SHIFT),
+            Some(UserAction::Navigation(Navigation::Up))
+        );
+        assert_eq!(
+            action(VK_NONCONVERT, SHIFT),
+            Some(UserAction::Function(Function::Nine))
+        );
+        assert_eq!(map(&mozc, 0x5A, CTRL, false, true), None);
     }
 
     #[test]

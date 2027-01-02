@@ -91,6 +91,60 @@
   color-scheme: dark;
 }
 
+:root[data-theme="claude-code-dark"] {
+  --background: #1F1E1D;
+  --foreground: #FAF9F5;
+  --card: #262624;
+  --card-foreground: #FAF9F5;
+  --popover: #262624;
+  --popover-foreground: #FAF9F5;
+  --primary: #D97757;
+  --primary-foreground: #1F1E1D;
+  --secondary: rgba(250, 249, 245, 0.10);
+  --secondary-foreground: #FAF9F5;
+  --muted: rgba(250, 249, 245, 0.10);
+  --muted-foreground: #B0AEA5;
+  --accent: rgba(250, 249, 245, 0.10);
+  --accent-foreground: #FAF9F5;
+  --border: #3D3C38;
+  --input: #5A5751;
+  --ring: #D97757;
+  --sidebar: #262624;
+  --sidebar-foreground: #FAF9F5;
+  --sidebar-accent: rgba(250, 249, 245, 0.10);
+  --sidebar-accent-foreground: #FAF9F5;
+  --sidebar-border: #3D3C38;
+  --sidebar-ring: #D97757;
+  color-scheme: dark;
+}
+
+:root[data-theme="claude-code-light"] {
+  --background: #F5F4ED;
+  --foreground: #1F1E1D;
+  --card: #FDFCF9;
+  --card-foreground: #1F1E1D;
+  --popover: #FDFCF9;
+  --popover-foreground: #1F1E1D;
+  --primary: #B85532;
+  --primary-foreground: #FFFFFF;
+  --secondary: rgba(120, 110, 80, 0.12);
+  --secondary-foreground: #1F1E1D;
+  --muted: rgba(120, 110, 80, 0.12);
+  --muted-foreground: #68655B;
+  --accent: rgba(120, 110, 80, 0.12);
+  --accent-foreground: #1F1E1D;
+  --border: #E2DFD3;
+  --input: #C9C5B6;
+  --ring: #B85532;
+  --sidebar: #FDFCF9;
+  --sidebar-foreground: #1F1E1D;
+  --sidebar-accent: rgba(120, 110, 80, 0.12);
+  --sidebar-accent-foreground: #1F1E1D;
+  --sidebar-border: #E2DFD3;
+  --sidebar-ring: #B85532;
+  color-scheme: light;
+}
+
 :root[data-theme="pastel-pink"] {
   --background: #FFF5F9;
   --foreground: #4A3440;
@@ -369,13 +423,24 @@
 }
 .kz-preview[data-theme="light"] { color-scheme: light; }
 .kz-preview[data-theme="dark"] { color-scheme: dark; }
+.kz-preview[data-theme^="claude-code"] { background-color: light-dark(#EBE8DD, #141413); }
 .kz-preview-surface {
   border: var(--kz-frame) solid var(--kz-hairline);
   border-radius: var(--kz-radius);
-  background-color: var(--kz-surface);
-  background-image: var(--kz-surface-image);
+  background-color: var(--kz-panel);
+  background-image: var(--kz-panel-image);
+  box-shadow: var(--kz-panel-shadow);
   box-sizing: border-box;
-  filter: drop-shadow(0 2px 5px var(--kz-shadow));
+  filter: var(--kz-drop-shadow);
+}
+.kz-preview[data-glass] {
+  background-image:
+    radial-gradient(circle at 18% 30%, light-dark(#FF9EC4, #A63D72), transparent 38%),
+    radial-gradient(circle at 62% 75%, light-dark(#7CC8FF, #1F62A8), transparent 42%),
+    radial-gradient(circle at 88% 18%, light-dark(#FFD27A, #9A6A1C), transparent 36%);
+}
+.kz-preview[data-glass] .kz-preview-surface {
+  backdrop-filter: blur(14px) saturate(1.5);
 }
 .kz-preview-candidates {
   flex: 0 1 auto;

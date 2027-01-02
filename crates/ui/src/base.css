@@ -27,12 +27,13 @@ body {
     font-weight: var(--kz-weight, 400);
     color: var(--kz-label);
     -webkit-font-smoothing: antialiased;
-    filter: drop-shadow(0 2px 5px var(--kz-shadow));
+    filter: var(--kz-drop-shadow);
 }
 main {
     border: var(--kz-frame) solid var(--kz-hairline);
     border-radius: var(--kz-radius);
-    background-color: var(--kz-surface);
-    background-image: var(--kz-surface-image);
+    background-color: var(--kz-panel);
+    background-image: var(--kz-panel-image);
+    box-shadow: var(--kz-panel-shadow);
     box-sizing: border-box;
 }

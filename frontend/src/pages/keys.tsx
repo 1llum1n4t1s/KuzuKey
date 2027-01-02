@@ -8,17 +8,18 @@ const TEMPLATES = [
     { value: "ms-ime", label: "Microsoft IME" },
     { value: "atok", label: "ATOK" },
     { value: "macos", label: "macOS" },
+    { value: "mozc", label: "Mozc" },
 ];
 
 const TEMPLATE_KEYS = [
-    { action: "ひらがな・カタカナに変換", values: ["Ctrl+U・I", "Ctrl+U・I", "Ctrl+J・K"] },
-    { action: "半角英数に変換", values: ["Ctrl+T", "Ctrl+@", "Ctrl+:"] },
-    { action: "確定", values: ["Ctrl+M", "Ctrl+M", "なし"] },
-    { action: "文節を確定（変換中は注目文節）", values: ["Ctrl+N・Ctrl+↓", "Ctrl+N・↓（↓は一覧を閉じているとき）", "なし"] },
-    { action: "前の文字を削除", values: ["Ctrl+H", "Ctrl+H", "Ctrl+H"] },
-    { action: "全文字削除", values: ["なし", "Ctrl+[", "なし"] },
-    { action: "文節の長さ（変換中）", values: ["Shift+←→・Ctrl+K・L", "←→・Ctrl+K・L", "Shift+←→・Ctrl+I・W・O"] },
-    { action: "Esc（変換中）", values: ["読みに戻す", "全文字削除", "読みに戻す"] },
+    { action: "ひらがな・カタカナに変換", values: ["Ctrl+U・I", "Ctrl+U・I", "Ctrl+J・K", "Ctrl+U・I"] },
+    { action: "半角英数に変換", values: ["Ctrl+T", "Ctrl+@", "Ctrl+:", "Ctrl+T"] },
+    { action: "確定", values: ["Ctrl+M", "Ctrl+M", "なし", "Ctrl+M"] },
+    { action: "文節を確定（変換中は注目文節）", values: ["Ctrl+N・Ctrl+↓", "Ctrl+N・↓（↓は一覧を閉じているとき）", "なし", "Ctrl+N・Ctrl+↓（先頭の文節から）"] },
+    { action: "前の文字を削除", values: ["Ctrl+H", "Ctrl+H", "Ctrl+H", "Ctrl+H（変換中は読みに戻す）"] },
+    { action: "全文字削除", values: ["なし", "Ctrl+[", "なし", "Esc・Ctrl+Z（入力中）"] },
+    { action: "文節の長さ（変換中）", values: ["Shift+←→・Ctrl+K・L", "←→・Ctrl+K・L", "Shift+←→・Ctrl+I・W・O", "Shift+←→・Ctrl+K・L"] },
+    { action: "Esc（変換中）", values: ["読みに戻す", "全文字削除", "読みに戻す", "読みに戻す"] },
 ];
 
 const ON_OFF = [

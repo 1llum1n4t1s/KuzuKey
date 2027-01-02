@@ -6,6 +6,8 @@ export const THEMES = [
   { value: "light", label: "ライト", scheme: "light" },
   { value: "dark", label: "ダーク", scheme: "dark" },
   { value: "onedark", label: "OneDark", scheme: "dark" },
+  { value: "claude-code-dark", label: "Claude Code 風（ダーク）", scheme: "dark" },
+  { value: "claude-code-light", label: "Claude Code 風（ライト）", scheme: "light" },
   { value: "pastel-pink", label: "パステルピンク", scheme: "light" },
   { value: "pastel-blue", label: "パステルブルー", scheme: "light" },
   { value: "pastel-aurora", label: "パステルオーロラ", scheme: "light" },

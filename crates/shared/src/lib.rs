@@ -36,13 +36,16 @@ pub struct AppearanceConfig {
     pub theme: String,
     pub bold: bool,
     pub show_gloss: bool,
+    pub liquid_glass: bool,
 }
 
-pub const THEMES: [&str; 8] = [
+pub const THEMES: [&str; 10] = [
     "auto",
     "light",
     "dark",
     "onedark",
+    "claude-code-dark",
+    "claude-code-light",
     "pastel-pink",
     "pastel-blue",
     "pastel-aurora",
@@ -63,6 +66,7 @@ impl Default for AppearanceConfig {
             theme: "auto".to_string(),
             bold: false,
             show_gloss: true,
+            liquid_glass: false,
         }
     }
 }
@@ -131,7 +135,7 @@ impl KeyConfig {
         };
         keep(
             &mut self.template,
-            &["ms-ime", "atok", "macos"],
+            &["ms-ime", "atok", "macos", "mozc"],
             &default.template,
         );
         keep(&mut self.muhenkan, ON_OFF, &default.muhenkan);
@@ -405,6 +409,18 @@ impl AppConfig {
     }
 }
 
+pub fn supports_liquid_glass() -> bool {
+    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+
+    const WINDOWS_11: u32 = 22000;
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    unsafe { RtlGetVersion(&mut info) == 0 && info.dwBuildNumber >= WINDOWS_11 }
+}
+
 pub fn cpu_supports_zenzai() -> bool {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
@@ -461,6 +477,7 @@ mod tests {
             theme: theme.into(),
             bold: false,
             show_gloss: true,
+            liquid_glass: false,
         }
     }
 
@@ -495,6 +512,7 @@ mod tests {
         assert_eq!(config.appearance.font_size, 20.0);
         assert_eq!(config.appearance.font_family, "");
         assert_eq!(config.appearance.theme, "auto");
+        assert!(!config.appearance.liquid_glass);
     }
 
     #[test]

@@ -59,7 +59,7 @@ pub fn apply_script(config: &AppearanceConfig) -> String {
 }
 
 fn json(config: &AppearanceConfig) -> String {
-    serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme, "bold": config.bold, "gloss": config.show_gloss }).to_string()
+    serde_json::json!({ "family": config.font_family, "size": config.font_size, "theme": config.theme, "bold": config.bold, "gloss": config.show_gloss, "glass": config.liquid_glass }).to_string()
 }
 
 pub fn asset_protocol(

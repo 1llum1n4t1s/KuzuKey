@@ -7,8 +7,8 @@
     <script>
       (function () {
         var t = localStorage.getItem("kuzukey-theme");
-        var light = t === "light" || t === "xp" || (t || "").indexOf("pastel-") === 0;
-        var dark = t === "dark" || t === "onedark" || (!light && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var light = t === "light" || t === "xp" || t === "claude-code-light" || (t || "").indexOf("pastel-") === 0;
+        var dark = t === "dark" || t === "onedark" || t === "claude-code-dark" || (!light && window.matchMedia("(prefers-color-scheme: dark)").matches);
         if (dark) document.documentElement.classList.add("dark");
         if (t) document.documentElement.dataset.theme = t;
       })();

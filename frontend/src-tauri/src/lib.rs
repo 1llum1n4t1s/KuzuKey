@@ -380,6 +380,11 @@ async fn neural_model_status(
 }
 
 #[tauri::command]
+fn supports_liquid_glass() -> bool {
+    shared::supports_liquid_glass()
+}
+
+#[tauri::command]
 async fn list_fonts() -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(fonts::system_font_families)
         .await
@@ -425,6 +430,8 @@ fn window_colors(theme: &str) -> (u32, u32) {
     match theme {
         "dark" => (0x001E_1C1C, 0x00F7_F5F5),
         "onedark" => (0x002B_2521, 0x00BF_B2AB),
+        "claude-code-dark" => (0x001D_1E1F, 0x00F5_F9FA),
+        "claude-code-light" => (0x00ED_F4F5, 0x001D_1E1F),
         "pastel-pink" => (0x00F9_F5FF, 0x0040_344A),
         "pastel-blue" => (0x00FD_FAF3, 0x004F_4024),
         "pastel-aurora" => (0x00FD_F7F8, 0x004A_3234),
@@ -435,10 +442,10 @@ fn window_colors(theme: &str) -> (u32, u32) {
 
 fn window_scheme(theme: &str) -> Option<tauri::Theme> {
     match theme {
-        "light" | "pastel-pink" | "pastel-blue" | "pastel-aurora" | "xp" => {
+        "light" | "claude-code-light" | "pastel-pink" | "pastel-blue" | "pastel-aurora" | "xp" => {
             Some(tauri::Theme::Light)
         }
-        "dark" | "onedark" => Some(tauri::Theme::Dark),
+        "dark" | "onedark" | "claude-code-dark" => Some(tauri::Theme::Dark),
         _ => None,
     }
 }
@@ -531,6 +538,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             initial_page,
             get_config,
+            supports_liquid_glass,
             update_config,
             get_user_dictionary,
             user_dictionary_modified,

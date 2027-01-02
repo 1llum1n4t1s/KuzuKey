@@ -5,6 +5,7 @@
 - フォントは exe の隣の `fonts`（`cargo make fetch_fonts` が固定版・SHA-256 つきで取得）を独自スキーム `kuzukey://` で渡す。設定の `appearance` は候補を出すたびに読み直す。
 - 2 つのページ（候補ウィンドウ・入力モード表示）に共通の書体・外枠・テーマ反映は `crates/ui/src/base.css`・`appearance.js`、配色（`--kz-*`）は `palette.css` に置く。`palette.css` は設定アプリの「外観」の見本も読むので、変えたら両方の表示を確かめる。
 
+- リキッドグラス（`appearance.liquid_glass`）は、CSS の `backdrop-filter` では窓の後ろをぼかせないので、同じ窓の WebView の下に `CreateHostBackdropBrush` の面を敷く（`crates/ui/src/glass.rs`）。面の位置と角丸はページが `glassPanels()` で測って `resize`・`panels` で送り、CSS は `data-glass` のときだけ面を半透明にする。Windows 11 でない・「透明効果」がオフ・用意に失敗したときは `Surfaces::usable` が無効にし、不透明のまま出す。配色を足すときは、白い背景と暗い背景の上の両方で文字が読めるか確かめる（暗い配色は地を濃いめにしてある）。
 - WebView2 の描画・browser プロセスが落ちたら、ui は終了せずに WebView を作り直す（`crates/ui/src/recovery.rs`。作るのは 60 秒に 3 回までで、打ち切った後も次に表示するときに上限内なら作り直す）。入力モード表示のページも読み込み後に `ready` を送り、最後の文字と外観を受け取り直す。設定が一時的に読めないときは、今の外観を保つ。
 
 ## 位置

@@ -61,14 +61,20 @@ const PAGE: &str = r##"                <style>
                     // フォントと配色を反映する（表示は小さな窓に収まる固定の大きさのまま）
                     function setAppearance(appearance) {
                         applyThemeAndFont(appearance);
+                        postPanels();
                     }
+
+                    function postPanels() {
+                        window.ipc.postMessage(JSON.stringify({ type: 'panels', panels: glassPanels() }));
+                    }
+                    window.addEventListener('resize', postPanels);
 
                     window.addEventListener('DOMContentLoaded', () => {
                         if (window.__appearance) {
                             setAppearance(window.__appearance);
                         }
                         // これより前に送られた内容は届いていないので、送り直してもらう
-                        window.ipc.postMessage('ready');
+                        window.ipc.postMessage(JSON.stringify({ type: 'ready' }));
                     });
                 </script>
             </head>
