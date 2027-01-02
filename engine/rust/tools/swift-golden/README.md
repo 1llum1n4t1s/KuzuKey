@@ -5,11 +5,11 @@ Unicode の実測表を作る小さな Swift パッケージ。`engine/Sources` 
 
 ## 構成
 
-- `Package.swift`: ターゲットは `SwiftUtils`・`EfficientNGram`（どちらも `engine/Sources` のコピー）と、実行ファイル `GoldenGen`。
+- `Package.swift`: ターゲットは `SwiftUtils`・`EfficientNGram`（どちらも `engine/Sources` のコピー）と、実行ファイル `GoldenGen`。コピーが無いとき（Dependabot が依存を調べるとき）は `GoldenGen` だけを宣言する。
 - `copy-sources.ps1`: `engine/Sources` の `SwiftUtils` 一式と `EfficientNGram` の `Tokenizer.swift`・`tokenizer/` を `Sources/` へコピーする。
   コピーは `.gitignore` 済み（元のソースが正本）。
 - `run.ps1 <モード> <出力ファイル> [入力ファイル]`: VS の開発環境（`SDKROOT`・ユーザーの `PATH` 込み）を整えて
-  `swift run -c release -Xswiftc -enable-testing GoldenGen ...` を実行する。`build` だけ渡すとビルドのみ。
+  `swift run --manifest-cache none -c release -Xswiftc -enable-testing GoldenGen ...` を実行する。`build` だけ渡すとビルドのみ。
   `-enable-testing` は `@testable import SwiftUtils`（`CharacterUtils.isKogana` などが internal）に要る。
 - `Sources/GoldenGen/main.swift`: 各モードの本体。
 - `gen-rust-tables.ts`: `unicode` モードの出力から Rust のソース（`swift_unicode_tables.rs`）を作る Bun スクリプト。
